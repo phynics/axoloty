@@ -44,18 +44,17 @@ workdir=$(mktemp -d "$scratch_parent/run.XXXXXX")
 trap 'rm -rf -- "$workdir"' EXIT HUP INT TERM
 
 # The contract pins the JSON parser revision. AxolotyZenohCore links no
-# `_JSONCore` (ADR 0009), but the Zenoh package graph still resolves swift-json
-# through the root Axoloty package. Resolve the local lock and assert the
-# parser revision agrees, so a drifted Zenoh lock cannot pass this gate.
-echo "Resolving the locked AxolotyZenoh dependencies..."
+# `_JSONCore` (ADR 0009). Resolve the root Axoloty lock and assert its
+# swift-json revision agrees with the embedded consumer contract.
+echo "Resolving the locked Axoloty dependencies..."
 swift package resolve \
-    --package-path "$zenoh_package" \
+    --package-path "$root_dir" \
     --scratch-path "$workdir/swiftpm" \
     --cache-path "$root_dir/.swiftpm-cache" \
     --disable-automatic-resolution \
     >"$workdir/resolve.log" 2>&1 || {
     cat "$workdir/resolve.log" >&2
-    echo "FAIL: cannot resolve the locked AxolotyZenoh dependencies" >&2
+    echo "FAIL: cannot resolve the locked Axoloty dependencies" >&2
     exit 1
 }
 json_checkout="$workdir/swiftpm/checkouts/swift-json"
@@ -63,7 +62,7 @@ expected_revision=$(node -e 'const fs=require("fs"); const value=JSON.parse(fs.r
 if [ -n "$expected_revision" ]; then
     actual_revision=$(git -C "$json_checkout" rev-parse HEAD)
     [ "$actual_revision" = "$expected_revision" ] || {
-        echo "FAIL: AxolotyZenoh locks swift-json $actual_revision; the embedded consumer contract pins $expected_revision" >&2
+        echo "FAIL: Axoloty locks swift-json $actual_revision; the embedded consumer contract pins $expected_revision" >&2
         exit 1
     }
 fi

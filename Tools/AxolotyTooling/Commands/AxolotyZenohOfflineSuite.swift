@@ -45,10 +45,10 @@ struct AxolotyZenohOfflineSuite {
         try toolchain.runCommand(
             "swift",
             arguments: [
-                "test", "--package-path", "Packages/AxolotyZenoh",
+                "test", "--traits", "Zenoh",
                 "--scratch-path", ".build/zenoh-offline/swift",
                 "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution",
-                "--skip", Self.liveSuite,
+                "--filter", "Zenoh", "--skip", Self.liveSuite,
             ] + zenohC.swiftLinkerArguments,
             environment: childEnvironment,
             streamsOutput: true

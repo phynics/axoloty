@@ -198,8 +198,8 @@ library.
 ## Run the host example
 
 The standalone package at [`Examples/ZenohHost`](../../Examples/ZenohHost)
-uses the checkout-based `Packages/AxolotyZenoh` package. This example shares
-the adapter implementation with the root product.
+enables the `Zenoh` trait on its local Axoloty dependency and uses the root
+`AxolotyZenoh` product.
 
 The steps below use the pinned Linux container. On macOS arm64, see
 [Run the host example natively on macOS](#run-the-host-example-natively-on-macos).

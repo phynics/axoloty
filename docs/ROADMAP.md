@@ -72,7 +72,7 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
   ([#1062](https://github.com/phynics/axoloty/issues/1062)).
 - **Consumption:** host consumers can enable the `Zenoh` trait on the root
   SwiftPM dependency ([ADR 0018](./adr/0018-opt-in-root-zenoh-product.md)).
-  The nested package remains available for checkout-based builds.
+  The nested package exposes the portable core for embedded builds.
   Zenoh remains outside the Core 1.0 stability contract. The graduation
   evidence issue [#1045](https://github.com/phynics/axoloty/issues/1045) is
   closed, and Zenoh stays experimental.

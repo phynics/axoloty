@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Foundation
 import Testing
 #if os(Linux)
@@ -644,3 +645,4 @@ struct ZenohPeerLiveIntegrationTests {
         throw ZenohLiveTestFailure.timeout(description)
     }
 }
+#endif

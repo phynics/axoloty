@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Axoloty
 import AxolotyProtocol
 import AxolotyWire
@@ -264,3 +265,4 @@ final class TraceFrameClock: @unchecked Sendable {
     var value: UInt32 { lock.withLock { storedValue } }
     func set(_ value: UInt32) { lock.withLock { storedValue = value } }
 }
+#endif

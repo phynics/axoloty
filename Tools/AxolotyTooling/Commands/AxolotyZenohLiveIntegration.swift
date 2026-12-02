@@ -82,7 +82,7 @@ struct AxolotyZenohLiveIntegration {
         try toolchain.runCommand(
             "swift",
             arguments: [
-                "test", "--package-path", "Packages/AxolotyZenoh",
+                "test", "--traits", "Zenoh",
                 "--scratch-path", ".build/zenoh-live/swift",
                 "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution",
                 "--filter", "ZenohLiveIntegrationTests",
@@ -98,7 +98,7 @@ struct AxolotyZenohLiveIntegration {
         try toolchain.runCommand(
             "swift",
             arguments: [
-                "test", "--package-path", "Packages/AxolotyZenoh",
+                "test", "--traits", "Zenoh",
                 "--scratch-path", ".build/zenoh-live/swift",
                 "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution",
                 "--filter", "ZenohPeerLiveIntegrationTests",

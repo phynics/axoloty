@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Testing
 
 import AxolotyZenohContract
@@ -315,3 +316,4 @@ struct CAxolotyZenohSessionLifecycleTests {
         #expect(axoloty_zenoh_publish(session, "axoloty/closed", 15, nil, 0) == AXOLOTY_ZENOH_NOT_OPEN)
     }
 }
+#endif

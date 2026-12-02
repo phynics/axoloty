@@ -17,8 +17,8 @@ Foundation-free `AxolotyWire`, `AxolotyObjectModel`, `AxolotyProtocol`, and
 `AxolotyCoatyModels` convenience product, and optional `AxolotyIoRouting`,
 `AxolotySensorThingsModel`, and `AxolotySensorThings` products. The root package
 exposes the experimental `AxolotyZenoh` host adapter through the opt-in
-`Zenoh` trait. The nested package provides the same host sources and the
-portable `AxolotyZenohCore` core for checkout-based and embedded builds.
+`Zenoh` trait. The nested package provides the portable
+`AxolotyZenohCore` for embedded builds.
 See [ADR 0018](./docs/adr/0018-opt-in-root-zenoh-product.md).
 The root package declares no
 executable products: the `Tools` package owns the `axoloty-tool`/`ax`

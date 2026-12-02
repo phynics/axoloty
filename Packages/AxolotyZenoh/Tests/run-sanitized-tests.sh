@@ -16,7 +16,7 @@
 
 set -eu
 
-package_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+package_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 zenoh_dir=${AXOLOTY_ZENOH_C_DIR:-}
 [ -n "$zenoh_dir" ] || {
     echo "FAIL: set AXOLOTY_ZENOH_C_DIR to the unpacked zenoh-c archive root" >&2
@@ -31,7 +31,7 @@ LD_LIBRARY_PATH="$zenoh_dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PKG_CONFIG_PATH LD_LIBRARY_PATH
 
 echo "== AddressSanitizer =="
-swift test --package-path "$package_dir" --sanitize=address --disable-xctest
+swift test --package-path "$package_dir" --traits Zenoh --filter Zenoh --sanitize=address --disable-xctest
 
 echo "== UndefinedBehaviorSanitizer =="
 resource_dir=$(clang -print-resource-dir)
@@ -40,4 +40,4 @@ ubsan_runtime="$resource_dir/lib/linux/libclang_rt.ubsan_standalone-$(uname -m).
     echo "FAIL: UBSan runtime archive not found at $ubsan_runtime" >&2
     exit 1
 }
-swift test --package-path "$package_dir" --sanitize=undefined --disable-xctest -Xlinker "$ubsan_runtime"
+swift test --package-path "$package_dir" --traits Zenoh --filter Zenoh --sanitize=undefined --disable-xctest -Xlinker "$ubsan_runtime"

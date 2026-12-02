@@ -594,7 +594,7 @@
         "MQTTNIO",
         "NIO"
       ],
-      "note": "C-only host test seam for exercising façade receive bounds; available only to the Zenoh package tests."
+      "note": "C-only host test seam for exercising façade receive bounds; available only to the Zenoh tests."
     },
     {
       "name": "CAxolotyZenohTests",

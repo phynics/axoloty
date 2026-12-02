@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Testing
 import Foundation
 
@@ -811,3 +812,4 @@ final class NanosecondTestClock: @unchecked Sendable {
     var value: UInt64 { lock.withLock { current } }
     func advance(by amount: UInt64) { lock.withLock { current &+= amount } }
 }
+#endif

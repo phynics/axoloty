@@ -14,8 +14,10 @@ and supersedes the root-product decisions in
 The repository root exposes the experimental `AxolotyZenoh` host library.
 Consumers enable its implementation by requesting the nondefault `Zenoh`
 SwiftPM trait. Builds that enable the trait use the pinned `zenoh-c` SDK and
-the existing `axoloty/1` CBOR transport. The nested package keeps the host
-qualification and embedded source entry points.
+the existing `axoloty/1` CBOR transport. Host qualification uses the root
+product. The nested package keeps the portable core and embedded source
+entry points. This avoids duplicate SwiftPM targets when the host tests or
+example consume Axoloty.
 
 SwiftPM 6.4 still compiles local targets during a default root build when
 their incoming dependency edges are conditional. Both the dependency edges
@@ -34,5 +36,5 @@ repository. The trait uses the existing repository and release tags.
 
 Build the root package with both the SDK and library absent. Build an external
 SwiftPM consumer from the root Git URL with `traits: ["Zenoh"]` and the pinned
-SDK, then exchange a channel through `zenohd`. Run the checkout-based Zenoh
-and embedded gates to verify their existing entry points.
+SDK, then exchange a channel through `zenohd`. Run the Zenoh host and
+embedded gates to verify the trait and portable core entry points.
