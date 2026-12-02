@@ -18,7 +18,7 @@ let package = Package(
     .library(name: "Axoloty"), .library(name: "AxolotyWire"),
     .library(name: "AxolotyProtocol"), .library(name: "AxolotyObjectModel"),
     .library(name: "AxolotyCoatyModels"), .library(name: "AxolotyMQTT"),
-    .library(name: "AxolotyIoRouting"),
+    .library(name: "AxolotyZenoh"), .library(name: "AxolotyIoRouting"),
     .library(name: "AxolotySensorThingsModel"),
     .library(name: "AxolotySensorThings"), .library(name: "AxolotyStaticRuntime"),
     .library(name: "AxolotyTransportContractTestSupport"),
