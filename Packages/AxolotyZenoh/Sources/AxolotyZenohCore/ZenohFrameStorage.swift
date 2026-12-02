@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import AxolotyWire
 
 private typealias ZenohKeyBytes = InlineArray<256, UInt8>
@@ -81,3 +82,4 @@ public struct ZenohFrameStorage {
         payloadLength = payload
     }
 }
+#endif

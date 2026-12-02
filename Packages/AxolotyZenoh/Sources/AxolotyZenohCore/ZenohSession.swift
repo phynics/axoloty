@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import AxolotyWire
 import CAxolotyZenoh
 
@@ -195,3 +196,4 @@ public struct ZenohSession: ~Copyable {
         return .frame(ZenohFrame(keyLength: Int(keyLength), payloadLength: Int(payloadLength)))
     }
 }
+#endif

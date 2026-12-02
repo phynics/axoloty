@@ -152,8 +152,8 @@ behavior. Client-mode router detection and recovery claims do not apply to
 peer mode.
 
 Both remain experimental qualification levels under the Zenoh products,
-outside the six stable Core products. The package remains separate from the root package, and host
-consumers of `AxolotyZenoh` must provision the pinned native `zenoh-c` archive.
+outside the six stable Core products. Host consumers of `AxolotyZenoh` must
+provision the pinned native `zenoh-c` archive.
 Profile traffic in the host evidence uses only `axoloty/1` CBOR; Coaty
 `coaty/3` remains the MQTT JSON profile. Sample `Encoding` metadata is
 diagnostic only and does not select a second Zenoh profile.
@@ -169,11 +169,37 @@ router on all interfaces at `tcp/0.0.0.0:7447`. The macOS example listens on
 loopback only. Both clients use `tcp/127.0.0.1:7447`. Use the router's reachable
 address when the clients run on other hosts.
 
+## Add Zenoh to a Swift package
+
+Use the existing Axoloty Git URL with a release that contains the root
+`AxolotyZenoh` product. Set `axolotyVersion` to that release in your manifest
+and request the `Zenoh` trait on the dependency.
+
+```swift
+.package(
+    url: "https://github.com/phynics/axoloty.git",
+    exact: axolotyVersion,
+    traits: ["Zenoh"]
+)
+```
+
+Add `.product(name: "AxolotyZenoh", package: "axoloty")` to the target that
+imports `AxolotyZenoh`. Provision the [pinned host SDK](../dependencies/zenoh.md#host-artifacts)
+and set `PKG_CONFIG_PATH` to its `lib/pkgconfig` directory before building.
+Use the runtime library path for your platform when running the executable.
+
+From an Axoloty checkout, build the enabled product with
+`swift build --product AxolotyZenoh --traits Zenoh` in the pinned development
+container. The default trait set leaves the Zenoh implementation disabled.
+Swift Build 6.4 may report a missing `zenohc.pc` while planning a default root
+build. The default build requires neither the SDK headers nor the shared
+library.
+
 ## Run the host example
 
 The standalone package at [`Examples/ZenohHost`](../../Examples/ZenohHost)
-depends on `Axoloty` and `Packages/AxolotyZenoh`. The root package does not
-depend on Zenoh.
+uses the checkout-based `Packages/AxolotyZenoh` package. This example shares
+the adapter implementation with the root product.
 
 The steps below use the pinned Linux container. On macOS arm64, see
 [Run the host example natively on macOS](#run-the-host-example-natively-on-macos).

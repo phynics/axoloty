@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import CAxolotyZenoh
 
 /// The stable result of a Zenoh façade operation.
@@ -53,3 +54,4 @@ public enum ZenohResult: Equatable {
         }
     }
 }
+#endif
