@@ -688,12 +688,16 @@ test("zenoh-offline runs every router-free package test and the Embedded core ga
   assert.equal(embeddedNode.network, "none");
 
   // The offline runner provisions zenoh-c through the shared checksum-verified
-  // path, skips only the router suite, and never launches zenohd.
+  // path, skips the live suites, and never launches zenohd.
   const offlineRunner = fs.readFileSync(path.join(root, "Tools/AxolotyTooling/Commands/AxolotyZenohOfflineSuite.swift"), "utf8");
   assert.match(offlineRunner, /toolchain\.provisionZenohC\(/);
   assert.match(offlineRunner, /"--traits", "Zenoh"/);
-  assert.match(offlineRunner, /"--skip", Self\.liveSuite/);
-  assert.match(offlineRunner, /static let liveSuite = "ZenohLiveIntegrationTests"/);
+  const excludedSuites = offlineRunner.match(/"--skip", "([^"]+)"/)?.[1];
+  assert.ok(excludedSuites);
+  const liveFilter = new RegExp(excludedSuites);
+  assert.match("ZenohLiveIntegrationTests", liveFilter);
+  assert.match("ZenohPeerLiveIntegrationTests", liveFilter);
+  assert.doesNotMatch("ZenohBindingTests", liveFilter);
   assert.doesNotMatch(offlineRunner, /provisionRouter|zenohd"|AXOLOTY_ZENOH_LIVE_ENDPOINT/);
   const packageManifest = fs.readFileSync(path.join(root, "Package.swift"), "utf8");
   for (const target of ["CAxolotyZenohTests", "AxolotyZenohCoreTests", "AxolotyZenohTests"]) {

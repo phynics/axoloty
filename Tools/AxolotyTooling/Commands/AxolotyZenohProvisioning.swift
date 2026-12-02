@@ -265,6 +265,21 @@ struct AxolotyZenohToolchain {
         }
     }
 
+    func runSwiftTests(
+        arguments: [String],
+        environment: [String: String]
+    ) throws(AxolotyZenohCommandError) {
+        let output = try runCommand(
+            "swift", arguments: ["test"] + arguments, environment: environment, streamsOutput: true
+        )
+        let passedTest = output.split(whereSeparator: \.isNewline).contains { line in
+            line.hasPrefix("✔ Test ") && !line.hasPrefix("✔ Test run ") && line.contains(" passed after ")
+        }
+        guard passedTest else {
+            throw .invalidOutput("Zenoh test command completed without a passing test")
+        }
+    }
+
     /// Runs `executable` through `/usr/bin/env` and fails on a nonzero status.
     ///
     /// - Parameters:
@@ -272,10 +287,8 @@ struct AxolotyZenohToolchain {
     ///   - arguments: The command arguments.
     ///   - childEnvironment: The child environment; the toolchain environment
     ///     when `nil`.
-    ///   - streamsOutput: Whether the child writes directly to this process's
-    ///     standard error instead of a captured pipe.
-    /// - Returns: The captured combined output, or an empty string when
-    ///   streaming.
+    ///   - streamsOutput: Whether to mirror captured output to standard error.
+    /// - Returns: The captured combined output.
     /// - Throws: `AxolotyZenohCommandError` when the command cannot start or
     ///   exits unsuccessfully.
     @discardableResult
@@ -289,28 +302,28 @@ struct AxolotyZenohToolchain {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [executable] + arguments
         process.environment = childEnvironment ?? environment
-        let output: Pipe?
-        if streamsOutput {
-            output = nil
-            // Child diagnostics stay off machine-readable stdout.
-            process.standardOutput = FileHandle.standardError
-            process.standardError = FileHandle.standardError
-        } else {
-            let pipe = Pipe()
-            output = pipe
-            process.standardOutput = pipe
-            process.standardError = pipe
-        }
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
         do {
             try process.run()
         } catch {
             throw .invalidOutput("cannot run \(executable): \(error.localizedDescription)")
         }
-        let data = output?.fileHandleForReading.readDataToEndOfFile() ?? Data()
+        var data = Data()
+        while true {
+            let chunk = output.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if streamsOutput {
+                // Keep child diagnostics off machine-readable stdout.
+                FileHandle.standardError.write(chunk)
+            }
+        }
         process.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self)
         guard process.terminationStatus == 0 else {
-            throw .commandFailed(([executable] + arguments).joined(separator: " "), process.terminationStatus, text)
+            throw .commandFailed(([executable] + arguments).joined(separator: " "), process.terminationStatus, streamsOutput ? "" : text)
         }
         return text
     }

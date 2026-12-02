@@ -79,32 +79,28 @@ struct AxolotyZenohLiveIntegration {
         )
         defer { try? fileManager.removeItem(at: cPeer) }
 
-        try toolchain.runCommand(
-            "swift",
+        try toolchain.runSwiftTests(
             arguments: [
-                "test", "--traits", "Zenoh",
+                "--traits", "Zenoh",
                 "--scratch-path", ".build/zenoh-live/swift",
                 "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution",
                 "--filter", "ZenohLiveIntegrationTests",
             ] + zenohC.swiftLinkerArguments,
-            environment: childEnvironment,
-            streamsOutput: true
+            environment: childEnvironment
         )
 
         // Routerless peer scenario. It reuses the same build and zenoh-c
         // installation but opens its own peer-to-peer topology with no router.
         var peerEnvironment = childEnvironment
         peerEnvironment["AXOLOTY_ZENOH_LIVE_PEER"] = "1"
-        try toolchain.runCommand(
-            "swift",
+        try toolchain.runSwiftTests(
             arguments: [
-                "test", "--traits", "Zenoh",
+                "--traits", "Zenoh",
                 "--scratch-path", ".build/zenoh-live/swift",
                 "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution",
                 "--filter", "ZenohPeerLiveIntegrationTests",
             ] + zenohC.swiftLinkerArguments,
-            environment: peerEnvironment,
-            streamsOutput: true
+            environment: peerEnvironment
         )
     }
 
