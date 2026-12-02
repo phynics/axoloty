@@ -6,9 +6,6 @@ import Foundation
 /// archive, inside the pinned project container on Linux or with the native
 /// toolchain on macOS. It never starts `zenohd`.
 struct AxolotyZenohOfflineSuite {
-    /// The suite that needs a live router; it stays in the opt-in zenoh-live tier.
-    static let liveSuite = "ZenohLiveIntegrationTests"
-
     private let environment: [String: String]
     private let root: URL
     private let toolchain: AxolotyZenohToolchain
@@ -42,16 +39,14 @@ struct AxolotyZenohOfflineSuite {
         // proves the package without one.
         let childEnvironment = zenohC.environment(extending: environment)
             .filter { !$0.key.hasPrefix("AXOLOTY_ZENOH_LIVE_") }
-        try toolchain.runCommand(
-            "swift",
+        try toolchain.runSwiftTests(
             arguments: [
-                "test", "--package-path", "Packages/AxolotyZenoh",
+                "--traits", "Zenoh",
                 "--scratch-path", ".build/zenoh-offline/swift",
                 "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution",
-                "--skip", Self.liveSuite,
+                "--filter", "Zenoh", "--skip", "Zenoh.*LiveIntegrationTests",
             ] + zenohC.swiftLinkerArguments,
-            environment: childEnvironment,
-            streamsOutput: true
+            environment: childEnvironment
         )
     }
 }

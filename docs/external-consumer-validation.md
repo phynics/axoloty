@@ -44,10 +44,11 @@ resolution is not host product linkage. The checker records both the resolved
 graph and the target build log, and rejects host-target compilation in the
 Wire-only build.
 
-`AxolotyZenoh` remains experimental in its separate nested package. A root URL
-consumer cannot select a SwiftPM package manifest from a repository
-subdirectory; host consumers use the documented checkout workflow and pinned
-native provisioning in [ADR 0014](adr/0014-optional-zenoh-root-packaging-disposition.md).
+`AxolotyZenoh` is an experimental root product. To build an external host
+consumer, request the `Zenoh` trait on the root dependency and use the
+[pinned native SDK](transports/zenoh.md#add-zenoh-to-a-swift-package).
+The stable consumer matrix covers the six products above. The Zenoh live tier
+exercises the root trait with a pinned router.
 
 The host MQTT consumer constructs the public `RuntimeBuilder`, immutable
 definition, and `MQTTBinding`. It does not connect to a broker. The transport

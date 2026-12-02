@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Axoloty
 import AxolotyWire
 import AxolotyZenohCore
@@ -181,3 +182,4 @@ extension ZenohBinding {
         (0..<slice.length).map { slice.byte(at: $0)! }
     }
 }
+#endif

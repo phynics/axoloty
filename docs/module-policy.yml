@@ -429,7 +429,7 @@
         "CZenohC",
         "AxolotyZenoh"
       ],
-      "note": "Host-only shared protocol trace corpus and replay support. The root package stays Zenoh-free; firmware consumer manifests do not expose this product."
+      "note": "Host-only shared protocol trace corpus and replay support. This product has no Zenoh dependency. Firmware consumer manifests omit it."
     },
     {
       "name": "AxolotyTestBroker",
@@ -485,7 +485,7 @@
         "MQTTNIO",
         "NIO"
       ],
-      "note": "Host-only system-library boundary for the pinned zenoh-c archive. It is declared only by the separate AxolotyZenoh package."
+      "note": "Host-only system-library boundary for the pinned zenoh-c archive. The root package enables the native dependency through the Zenoh trait. The nested package uses it for host builds."
     },
     {
       "name": "CAxolotyZenoh",
@@ -594,7 +594,7 @@
         "MQTTNIO",
         "NIO"
       ],
-      "note": "C-only host test seam for exercising façade receive bounds; available only to the Zenoh package tests."
+      "note": "C-only host test seam for exercising façade receive bounds; available only to the Zenoh tests."
     },
     {
       "name": "CAxolotyZenohTests",

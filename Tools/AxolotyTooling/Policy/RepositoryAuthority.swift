@@ -431,12 +431,12 @@ public struct AxolotyRepositoryAuthorityValidator: Sendable {
         }
 
         for (name, path) in policyPaths where path.hasPrefix("Packages/AxolotyZenoh/") {
-            let key = "Packages/AxolotyZenoh/Package.swift::" + name
-            if !inventory.contains(key) {
+            if !inventory.contains("Package.swift::" + name),
+               !inventory.contains("Packages/AxolotyZenoh/Package.swift::" + name) {
                 findings.append(.init(
                     rule: "modules.target.stale",
                     path: path,
-                    message: "module-policy target " + name + " is not declared by Packages/AxolotyZenoh/Package.swift"
+                    message: "module-policy target " + name + " is not declared by the root or Zenoh manifest"
                 ))
             }
         }

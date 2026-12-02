@@ -651,10 +651,11 @@ test("the declared tiers are the whole taxonomy", () => {
 });
 
 test("zenoh-live selects the declared SwiftPM suite and every router scenario", () => {
-  const packageManifest = fs.readFileSync(path.join(root, "Packages/AxolotyZenoh/Package.swift"), "utf8");
+  const packageManifest = fs.readFileSync(path.join(root, "Package.swift"), "utf8");
   const liveSuite = fs.readFileSync(path.join(root, "Packages/AxolotyZenoh/Tests/AxolotyZenohTests/ZenohLiveIntegrationTests.swift"), "utf8");
   const liveRunner = fs.readFileSync(path.join(root, "Tools/AxolotyTooling/Commands/AxolotyZenohLiveIntegration.swift"), "utf8");
-  assert.match(packageManifest, /name: "AxolotyZenohTests"[\s\S]*?path: "Tests\/AxolotyZenohTests"/);
+  assert.match(packageManifest, /name: "AxolotyZenohTests"[\s\S]*?path: "Packages\/AxolotyZenoh\/Tests\/AxolotyZenohTests"/);
+  assert.match(liveRunner, /"--traits", "Zenoh"/);
   assert.match(liveRunner, /"--filter", "ZenohLiveIntegrationTests"/);
   for (const scenario of [
     "two Axoloty bindings exchange a profile route through zenohd",
@@ -687,13 +688,18 @@ test("zenoh-offline runs every router-free package test and the Embedded core ga
   assert.equal(embeddedNode.network, "none");
 
   // The offline runner provisions zenoh-c through the shared checksum-verified
-  // path, skips only the router suite, and never launches zenohd.
+  // path, skips the live suites, and never launches zenohd.
   const offlineRunner = fs.readFileSync(path.join(root, "Tools/AxolotyTooling/Commands/AxolotyZenohOfflineSuite.swift"), "utf8");
   assert.match(offlineRunner, /toolchain\.provisionZenohC\(/);
-  assert.match(offlineRunner, /"--skip", Self\.liveSuite/);
-  assert.match(offlineRunner, /static let liveSuite = "ZenohLiveIntegrationTests"/);
+  assert.match(offlineRunner, /"--traits", "Zenoh"/);
+  const excludedSuites = offlineRunner.match(/"--skip", "([^"]+)"/)?.[1];
+  assert.ok(excludedSuites);
+  const liveFilter = new RegExp(excludedSuites);
+  assert.match("ZenohLiveIntegrationTests", liveFilter);
+  assert.match("ZenohPeerLiveIntegrationTests", liveFilter);
+  assert.doesNotMatch("ZenohBindingTests", liveFilter);
   assert.doesNotMatch(offlineRunner, /provisionRouter|zenohd"|AXOLOTY_ZENOH_LIVE_ENDPOINT/);
-  const packageManifest = fs.readFileSync(path.join(root, "Packages/AxolotyZenoh/Package.swift"), "utf8");
+  const packageManifest = fs.readFileSync(path.join(root, "Package.swift"), "utf8");
   for (const target of ["CAxolotyZenohTests", "AxolotyZenohCoreTests", "AxolotyZenohTests"]) {
     assert.match(packageManifest, new RegExp(`\\.testTarget\\(\\s*name: "${target}"`), target);
   }

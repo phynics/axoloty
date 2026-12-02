@@ -49,7 +49,7 @@ Zenoh and do not interoperate with this binding.
 
 ### Axoloty Zenoh binding
 
-The `AxolotyZenoh` Swift package implements the host runtime transport. It opens
+The `AxolotyZenoh` Swift library implements the host runtime transport. It opens
 a Zenoh client session, declares profile and exact external-route
 subscriptions, publishes resolved route and payload pairs, and polls bounded
 receive queues. The C façade owns Zenoh's C values and their lifetimes. Swift
@@ -152,8 +152,8 @@ behavior. Client-mode router detection and recovery claims do not apply to
 peer mode.
 
 Both remain experimental qualification levels under the Zenoh products,
-outside the six stable Core products. The package remains separate from the root package, and host
-consumers of `AxolotyZenoh` must provision the pinned native `zenoh-c` archive.
+outside the six stable Core products. Host consumers of `AxolotyZenoh` must
+provision the pinned native `zenoh-c` archive.
 Profile traffic in the host evidence uses only `axoloty/1` CBOR; Coaty
 `coaty/3` remains the MQTT JSON profile. Sample `Encoding` metadata is
 diagnostic only and does not select a second Zenoh profile.
@@ -169,11 +169,45 @@ router on all interfaces at `tcp/0.0.0.0:7447`. The macOS example listens on
 loopback only. Both clients use `tcp/127.0.0.1:7447`. Use the router's reachable
 address when the clients run on other hosts.
 
+## Add Zenoh to a Swift package
+
+Use the existing Axoloty Git URL with a release that contains the root
+`AxolotyZenoh` product. Set `axolotyVersion` to that release in your manifest
+and request the `Zenoh` trait on the dependency.
+
+```swift
+.package(
+    url: "https://github.com/phynics/axoloty.git",
+    exact: axolotyVersion,
+    traits: ["Zenoh"]
+)
+```
+
+Add `.product(name: "AxolotyZenoh", package: "axoloty")` to the target that
+imports `AxolotyZenoh`. Provision the [pinned host SDK](../dependencies/zenoh.md#host-artifacts)
+and set `PKG_CONFIG_PATH` to its `lib/pkgconfig` directory before building.
+Use the runtime library path for your platform when running the executable.
+
+If your host manifest already points at a local Axoloty checkout, keep one
+path dependency on the checkout root and add `traits: ["Zenoh"]` to it.
+Select the `AxolotyZenoh` product from that root dependency and remove the
+dependency on `Packages/AxolotyZenoh`. When updating its Core pin to this
+version, the Axoloty Embedded host interop runner also stops setting
+`AXOLOTY_ZENOH_PACKAGE_DIR`. The nested package still supplies
+`AxolotyZenohCore` for firmware.
+
+From an Axoloty checkout, build the enabled product with
+`swift build --product AxolotyZenoh --traits Zenoh` in the pinned development
+container. The default trait set leaves the Zenoh implementation disabled.
+Swift Build 6.4 may report a missing `zenohc.pc` while planning a default root
+build. The default build requires neither the SDK headers nor the shared
+library.
+
 ## Run the host example
 
 The standalone package at [`Examples/ZenohHost`](../../Examples/ZenohHost)
-depends on `Axoloty` and `Packages/AxolotyZenoh`. The root package does not
-depend on Zenoh.
+enables the `Zenoh` trait on its local Axoloty dependency and uses the root
+`AxolotyZenoh` product.
 
 The steps below use the pinned Linux container. On macOS arm64, see
 [Run the host example natively on macOS](#run-the-host-example-natively-on-macos).
@@ -289,7 +323,7 @@ accepts them.
 
 | Symptom | Cause and fix |
 |---|---|
-| SwiftPM cannot find the `zenohc` pkg-config package, or `zenoh_commons.h` is missing | `CZenohC` resolves `zenoh-c` only through pkg-config. Point `PKG_CONFIG_PATH` at the `lib/pkgconfig` directory of the pinned archive, as the example commands above do. An archive unpacked outside `/usr/local` needs its `zenohc.pc` `prefix` line rewritten; see [`docs/dependencies/zenoh.md`](../dependencies/zenoh.md). The root `Axoloty` package never needs `zenoh-c`. |
+| SwiftPM cannot find the `zenohc` pkg-config package, or `zenoh_commons.h` is missing | `CZenohC` resolves `zenoh-c` only through pkg-config. Point `PKG_CONFIG_PATH` at the `lib/pkgconfig` directory of the pinned archive, as the example commands above do. An archive unpacked outside `/usr/local` needs its `zenohc.pc` `prefix` line rewritten; see [`docs/dependencies/zenoh.md`](../dependencies/zenoh.md). Default Core builds run without `zenoh-c`. |
 | Linux: `libzenohc.so: cannot open shared object file` at launch | The library linked but is not on the loader path. Set `LD_LIBRARY_PATH` to the archive's `lib` directory. |
 | macOS: `Library not loaded: @rpath/libzenohc.dylib` at launch | SwiftPM drops the runtime search path from pkg-config output. Pass `-Xlinker -rpath -Xlinker <zenoh-c>/lib`, as in [the macOS steps](#run-the-host-example-natively-on-macos). |
 | The session opens but behavior differs from these docs | Use the pinned versions from [`docs/dependencies/zenoh.md`](../dependencies/zenoh.md) for both `zenohd` and `zenoh-c`. Other versions and other host architectures are not qualified. |

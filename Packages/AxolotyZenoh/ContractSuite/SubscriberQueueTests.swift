@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Testing
 
 import AxolotyZenohContract
@@ -625,3 +626,4 @@ extension CAxolotyZenohSessionLifecycleTests {
         axoloty_zenoh_test_publisher_close(publisher)
     }
 }
+#endif

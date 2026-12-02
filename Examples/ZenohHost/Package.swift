@@ -10,15 +10,14 @@ let package = Package(
         .executable(name: "ZenohHost", targets: ["ZenohHost"]),
     ],
     dependencies: [
-        .package(name: "Axoloty", path: "../.."),
-        .package(name: "AxolotyZenoh", path: "../../Packages/AxolotyZenoh"),
+        .package(name: "Axoloty", path: "../..", traits: ["Zenoh"]),
     ],
     targets: [
         .executableTarget(
             name: "ZenohHost",
             dependencies: [
                 .product(name: "Axoloty", package: "Axoloty"),
-                .product(name: "AxolotyZenoh", package: "AxolotyZenoh"),
+                .product(name: "AxolotyZenoh", package: "Axoloty"),
             ]
         ),
     ]

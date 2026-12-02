@@ -37,6 +37,10 @@ let package = Package(
             targets: ["AxolotyMQTT"]
         ),
         .library(
+            name: "AxolotyZenoh",
+            targets: ["AxolotyZenoh"]
+        ),
+        .library(
             name: "AxolotyIoRouting",
             targets: ["AxolotyIoRouting"]
         ),
@@ -74,6 +78,9 @@ let package = Package(
             targets: ["AxolotyTestBroker"]
         ),
     ],
+    traits: [
+        .trait(name: "Zenoh", description: "Enable the experimental host Zenoh transport and its native SDK dependency.")
+    ],
     dependencies: [
         .package(url: "https://github.com/swift-server-community/mqtt-nio.git", from: "2.13.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.101.2"),
@@ -85,6 +92,91 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
     ],
     targets: [
+        .systemLibrary(
+            name: "CZenohC",
+            path: "Packages/AxolotyZenoh/Sources/CZenohC",
+            pkgConfig: "zenohc"
+        ),
+        .target(
+            name: "CAxolotyZenoh",
+            dependencies: [.target(name: "CZenohC", condition: .when(traits: ["Zenoh"]))],
+            path: "Packages/AxolotyZenoh/Sources/CAxolotyZenoh",
+            publicHeadersPath: "include",
+            cSettings: [
+                .define("AXOLOTY_ROOT_PACKAGE"),
+                .define("AXOLOTY_ENABLE_ZENOH", .when(traits: ["Zenoh"])),
+            ]
+        ),
+        .target(
+            name: "AxolotyZenohCore",
+            dependencies: [
+                .target(name: "CAxolotyZenoh", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyWire", condition: .when(traits: ["Zenoh"])),
+            ],
+            path: "Packages/AxolotyZenoh/Sources/AxolotyZenohCore",
+            swiftSettings: [.define("AXOLOTY_ROOT_PACKAGE")]
+        ),
+        .target(
+            name: "AxolotyZenoh",
+            dependencies: [
+                .target(name: "AxolotyZenohCore", condition: .when(traits: ["Zenoh"])),
+                .target(name: "Axoloty", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyProtocol", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyWire", condition: .when(traits: ["Zenoh"])),
+            ],
+            path: "Packages/AxolotyZenoh/Sources/AxolotyZenoh",
+            swiftSettings: [.define("AXOLOTY_ROOT_PACKAGE")]
+        ),
+        .target(
+            name: "AxolotyZenohContract",
+            path: "Packages/AxolotyZenoh/Sources/AxolotyZenohContract",
+            resources: [.copy("Resources/axoloty-zenoh-facade-v2.json")]
+        ),
+        .target(
+            name: "CAxolotyZenohTestSupport",
+            dependencies: [.target(name: "CZenohC", condition: .when(traits: ["Zenoh"]))],
+            path: "Packages/AxolotyZenoh/Tests/CAxolotyZenohTestSupport",
+            publicHeadersPath: "include",
+            cSettings: [
+                .define("AXOLOTY_ROOT_PACKAGE"),
+                .define("AXOLOTY_ENABLE_ZENOH", .when(traits: ["Zenoh"])),
+            ]
+        ),
+        .testTarget(
+            name: "CAxolotyZenohTests",
+            dependencies: [
+                .target(name: "CAxolotyZenoh", condition: .when(traits: ["Zenoh"])),
+                .target(name: "CAxolotyZenohTestSupport", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyZenohContract", condition: .when(traits: ["Zenoh"])),
+            ],
+            path: "Packages/AxolotyZenoh/ContractSuite",
+            swiftSettings: [.define("AXOLOTY_ROOT_PACKAGE")]
+        ),
+        .testTarget(
+            name: "AxolotyZenohCoreTests",
+            dependencies: [
+                .target(name: "AxolotyZenohCore", condition: .when(traits: ["Zenoh"])),
+                .target(name: "CAxolotyZenoh", condition: .when(traits: ["Zenoh"])),
+                .target(name: "CAxolotyZenohTestSupport", condition: .when(traits: ["Zenoh"])),
+            ],
+            path: "Packages/AxolotyZenoh/Tests/AxolotyZenohCoreTests",
+            swiftSettings: [.define("AXOLOTY_ROOT_PACKAGE")]
+        ),
+        .testTarget(
+            name: "AxolotyZenohTests",
+            dependencies: [
+                .target(name: "AxolotyZenoh", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyTransportContractTestSupport", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyProtocolTraceTestSupport", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyTestBroker", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyMQTT", condition: .when(traits: ["Zenoh"])),
+                .target(name: "Axoloty", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyProtocol", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyWire", condition: .when(traits: ["Zenoh"])),
+            ],
+            path: "Packages/AxolotyZenoh/Tests/AxolotyZenohTests",
+            swiftSettings: [.define("AXOLOTY_ROOT_PACKAGE")]
+        ),
         .macro(
             name: "AxolotyStaticRuntimeMacrosImplementation",
             dependencies: [

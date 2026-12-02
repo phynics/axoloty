@@ -125,8 +125,8 @@ The `zenoh-offline` tier proves the package without a router. It never starts
 - `zenoh-offline-package` provisions only the pinned `zenoh-c` archive through
   the same checksum-verified path as `zenoh-live`, under
   `.build/zenoh-offline`. It then runs every `AxolotyZenoh` package test except
-  `ZenohLiveIntegrationTests`: the façade contract suite, `AxolotyZenohCoreTests`,
-  the `ZenohBinding` and receive-pump suites, and the protocol trace parity
+  the live router and peer suites. It covers the façade contract suite,
+  `AxolotyZenohCoreTests`, the `ZenohBinding` and receive-pump suites, and the protocol trace parity
   replay. These are the tests that `Packages/AxolotyZenoh/Tests/run-sanitized-tests.sh`
   runs, without sanitizers.
 - `zenoh-core-embedded` compiles `AxolotyZenohCore` and `AxolotyWire` as
@@ -148,9 +148,8 @@ swift run --package-path Tools axoloty-tool test-tier zenoh-offline
 ```
 
 The `Zenoh offline` workflow runs this tier for pull requests and pushes to
-`main` and `exploration/zenoh`. The tier is not in the `ci` tier, so
-`make verify` is unchanged. The package node downloads the pinned archive, and
-it builds the separate Zenoh package, which the root package never resolves.
+`main` and `exploration/zenoh`. The package node downloads the pinned
+archive and enables the `Zenoh` trait on the root package.
 
 ## Qualification evidence
 
@@ -222,9 +221,9 @@ this exact worktree built and ran in the pinned container. `ldd` resolved
 `libzenohc.so` from the checksum-verified `zenoh-c 1.10.0` archive. A second
 fresh consumer selected only the root `Axoloty` product, built and ran with no
 Zenoh environment configured, and had no `libzenohc` entry in `ldd`. These are
-local-checkout exact-candidate proofs. The separate package remains a checkout
-package with native provisioning; immutable public-revision consumption must
-be repeated by the release owner after publishing the exact release head.
+historical local-checkout tests. Current releases containing the root
+`AxolotyZenoh` product use the [root dependency](../transports/zenoh.md#add-zenoh-to-a-swift-package)
+with the `Zenoh` trait and the pinned native SDK.
 
 Run output and consumer link maps are retained with the task evidence bundle
 under `/tmp/axoloty-batch2-382c4846/core-v010-zenoh-luna-evidence/`. These results

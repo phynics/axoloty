@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Testing
 
 import CAxolotyZenoh
@@ -241,3 +242,4 @@ struct AxolotyZenohCoreTests {
     }
 
 }
+#endif

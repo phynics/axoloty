@@ -15,9 +15,12 @@ The released implementation consists of the root `Axoloty` host library, the
 Foundation-free `AxolotyWire`, `AxolotyObjectModel`, `AxolotyProtocol`, and
 `AxolotyStaticRuntime` products, the separate `AxolotyMQTT` transport adapter,
 `AxolotyCoatyModels` convenience product, and optional `AxolotyIoRouting`,
-`AxolotySensorThingsModel`, and `AxolotySensorThings` products. The separate
-`AxolotyZenoh` package provides the experimental `AxolotyZenoh` host adapter
-and its portable `AxolotyZenohCore` core. The root package declares no
+`AxolotySensorThingsModel`, and `AxolotySensorThings` products. The root package
+exposes the experimental `AxolotyZenoh` host adapter through the opt-in
+`Zenoh` trait. The nested package provides the portable
+`AxolotyZenohCore` for embedded builds.
+See [ADR 0018](./docs/adr/0018-opt-in-root-zenoh-product.md).
+The root package declares no
 executable products: the `Tools` package owns the `axoloty-tool`/`ax`
 orchestration harness, and the sibling `phynics/axoloty-debug` package owns the
 `axoloty-inspect` inspector and `axoloty-mcp` server, so neither `swift-sdk`

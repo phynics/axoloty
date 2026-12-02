@@ -70,8 +70,9 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
   `application/cbor` and reports it once; the sample is still delivered. The
   Swift binding does not expose that count
   ([#1062](https://github.com/phynics/axoloty/issues/1062)).
-- **Consumption:** the adapter is consumed by path from a checkout, not through
-  a URL dependency ([ADR 0007](./adr/0007-zenoh-adapter-package-boundary.md)).
+- **Consumption:** host consumers can enable the `Zenoh` trait on the root
+  SwiftPM dependency ([ADR 0018](./adr/0018-opt-in-root-zenoh-product.md)).
+  The nested package exposes the portable core for embedded builds.
   Zenoh remains outside the Core 1.0 stability contract. The graduation
   evidence issue [#1045](https://github.com/phynics/axoloty/issues/1045) is
   closed, and Zenoh stays experimental.

@@ -991,12 +991,17 @@ internal struct AxolotyEmbeddedConsumerContractValidator {
     }
 
     private func declarationBlocks(kind: String, in text: String) -> [String] {
-        let pattern = "\\." + NSRegularExpression.escapedPattern(for: kind) + #"\s*\("#
+        // A target may contain dependency calls such as .target(name: ..., condition: ...).
+        // Scan the enclosing declaration first so those calls never enter the target inventory.
+        let targetKinds = "target|testTarget|executableTarget|systemLibrary|macro|binaryTarget|plugin"
+        let kinds = kind == "target" || kind == "macro" ? targetKinds : NSRegularExpression.escapedPattern(for: kind)
+        let pattern = "\\.(" + kinds + #")\s*\("#
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
         let nsText = text as NSString
         let matches = expression.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         var blocks: [String] = []
-        for match in matches {
+        var nextDeclarationOffset = 0
+        for match in matches where match.range.location >= nextDeclarationOffset {
             let open = match.range.location + match.range.length - 1
             var depth = 0
             var quoted = false
@@ -1020,7 +1025,10 @@ internal struct AxolotyEmbeddedConsumerContractValidator {
                     }
                 }
             }
-            blocks.append(nsText.substring(with: NSRange(location: match.range.location, length: close - match.range.location + 1)))
+            nextDeclarationOffset = close + 1
+            if nsText.substring(with: match.range(at: 1)) == kind {
+                blocks.append(nsText.substring(with: NSRange(location: match.range.location, length: close - match.range.location + 1)))
+            }
         }
         return blocks
     }

@@ -12,6 +12,7 @@ const EXPECTED = Object.freeze({
     "AxolotyObjectModel",
     "AxolotyCoatyModels",
     "AxolotyMQTT",
+    "AxolotyZenoh",
     "AxolotyIoRouting",
     "AxolotySensorThingsModel",
     "AxolotySensorThings",

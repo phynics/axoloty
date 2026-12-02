@@ -3,9 +3,8 @@ name: Zenoh offline
 # Runs the hardware-free, router-free zenoh-offline tier. It provisions the
 # pinned zenoh-c archive through axoloty-tool and never starts zenohd; the
 # zenohd-backed suite stays in the opt-in zenoh-live workflows. The path list
-# covers every input the tier builds: the separate Zenoh package, the root
-# package it depends on, the tooling that provisions zenoh-c, and the
-# container.
+# covers the root manifests, Zenoh sources, provisioning tooling, and
+# container used by the tier.
 on:
   push:
     branches: [main, exploration/zenoh]

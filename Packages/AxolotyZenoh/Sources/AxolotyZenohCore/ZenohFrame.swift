@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 /// Metadata for one received frame stored in `ZenohFrameStorage`.
 public struct ZenohFrame: Equatable {
     /// Number of bytes in the frame's key expression.
@@ -20,3 +21,4 @@ public enum ZenohPollResult: Equatable {
     /// Polling did not produce a frame.
     case result(ZenohResult)
 }
+#endif

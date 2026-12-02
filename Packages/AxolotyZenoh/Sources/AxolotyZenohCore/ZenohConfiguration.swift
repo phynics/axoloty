@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import AxolotyWire
 
 /// The connectivity mode for a Zenoh session.
@@ -38,3 +39,4 @@ public struct ZenohConfiguration {
         self.multicastScoutingEnabled = multicastScoutingEnabled
     }
 }
+#endif

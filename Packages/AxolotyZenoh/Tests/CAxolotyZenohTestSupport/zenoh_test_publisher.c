@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if defined(AXOLOTY_ENABLE_ZENOH) || !defined(AXOLOTY_ROOT_PACKAGE)
 #include "axoloty_zenoh_test_publisher.h"
 
 #include <stdlib.h>
@@ -151,3 +152,4 @@ void axoloty_zenoh_test_publisher_close(void *handle) {
     z_session_drop(z_session_move(&publisher->session));
     free(publisher);
 }
+#endif

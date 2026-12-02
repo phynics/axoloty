@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+#if defined(AXOLOTY_ENABLE_ZENOH) || !defined(AXOLOTY_ROOT_PACKAGE)
 #include "axoloty_zenoh.h"
 
 #include <assert.h>
@@ -721,3 +722,4 @@ axoloty_zenoh_result_t axoloty_zenoh_unsupported_encoding_count(const axoloty_ze
                                                                 uint32_t *out_count) {
     return axoloty_zenoh_counter(session, handle, out_count, 2);
 }
+#endif
