@@ -9,7 +9,18 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.2.0]
+
+### Added
+
+- The root SwiftPM package publishes the experimental `AxolotyZenoh` product
+  under the opt-in `Zenoh` trait. See [ADR 0018](docs/adr/0018-opt-in-root-zenoh-product.md)
+  and the [1.2.0 release notes](docs/releases/1.2.0.md) (#1122).
+
 ### Fixed
+
+- The `axoloty/1` event decoders enforce documented field types and reject an
+  Advertise with a missing or malformed object UUID before changing state (#1099).
 
 - `WireReader.isValidJSONValue` no longer copies an unaligned input into a
   fixed 512-byte stack value. An unaligned value between 513 and 2,048 bytes
@@ -776,7 +787,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/phynics/axoloty/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/phynics/axoloty/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/phynics/axoloty/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/phynics/axoloty/compare/v0.10.0...v1.0.0
