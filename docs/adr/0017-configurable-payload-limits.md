@@ -174,7 +174,13 @@ own request ledger, subscription tokens, presence, pending calls, object state
 and transport lifecycle. The application owns any identity or authority
 relationship between objects it advertises in both. There is no automatic
 forwarding, duplication or bridge. Large broadcasts in a mixed-capacity
-namespace are outside the initial qualification.
+namespace are outside the initial qualification. Separate namespaces are the
+first deployment to qualify. [#1124](https://github.com/phynics/axoloty/issues/1124)
+compares that composition with shared-namespace rejection, carrier-selective
+delivery, and common discovery with selective hosted routes. Measure receiver
+memory and discovery completeness for each candidate. Application event
+selectors run after carrier delivery. Capacity declarations therefore need
+separate evidence that the carrier restricts the intended audience.
 
 Peer declarations are optional future work in #1092. A demonstrated need for
 directed larger responses, mixed receive capacities or discovery of nonstandard
@@ -266,9 +272,12 @@ APIs. Release qualification must match the selected transport.
   overflow boundaries. Rejected input leaves state unchanged. Compare
   host/static traces on overlapping supported operations and rerun live CoatyJS
   interoperability and the golden corpus.
-- Measure small allocations, count and byte saturation, reservation cleanup,
-  concurrent ingress and egress, handler and event-stream lifetimes, sustained
-  mixed traffic, teardown, transport retention and peak RSS.
+- Qualify an 8 MiB encoded-frame increment before qualifying the 64 MiB
+  reference. Measure small allocations, count and byte saturation, reservation
+  cleanup, concurrent ingress and egress, handler and event-stream lifetimes,
+  sustained mixed traffic, teardown, transport retention and peak RSS. Include
+  small responses, presence, cancellation and shutdown during large transfers.
+  Use measured progress to decide whether scheduling changes are needed.
 - Qualify two hosted and two constrained participants, with one hosted
   application explicitly in both environments. Exercise common discovery,
   presence, request/response and telemetry, hosted large traffic, oversized
