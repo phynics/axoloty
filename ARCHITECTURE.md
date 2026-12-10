@@ -142,17 +142,19 @@ supersession, cancellation, reconnect replay, and outbound shutdown draining
 therefore remain explicit responsibilities of the actor rather than a hidden
 session object.
 
-## Capacity presets and payload bound
+## Runtime state and current frame bound
 
 [ADR 0004](./docs/adr/0004-literal-inline-bounded-runtime-state.md) selects the
 measured tiny/static/host capacity presets of 1/16/64 for runtime state. Those
 measurements do not select object byte or field capacities: the object model
 owns its own evidence, and the 2,048-byte/24-field convenience aliases are
-wire-authority bounds rather than resource presets. Static runtime
+fixed object storage bounds. Static runtime
 specializations spell both dimensions (`StaticRuntime<capacity,
 payloadCapacity>`); the payload dimension may be reduced below 2,048 bytes but
-cannot exceed Axoloty's sealed wire maximum. This bounded-memory ceiling is an
-intentional divergence from Coaty, which does not define a 2 KiB payload limit.
+cannot exceed the current 2,048-byte codec and storage ceiling. The bound
+is a Core implementation policy. Coaty does not define that limit.
+[Proposed ADR 0017](./docs/adr/0017-configurable-payload-limits.md) records
+the candidate replacement with configured common and hosted environments.
 
 ## Embedded consumer boundary
 

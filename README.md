@@ -190,10 +190,12 @@ registration) with bounded capacities:
   limit, so longer topics are an intentional compatibility divergence.
 - Advertised external IO routes also reject control characters, quotation
   marks, and backslashes to keep their encoded metadata statically bounded.
-- Axoloty max payload size: 2,048 bytes. Coaty itself does not impose this
-  limit, so messages above 2 KiB are an intentional compatibility divergence.
-- Static runtimes may select a smaller compile-time payload capacity (for
-  example, `StaticRuntime<16, 128>`); 2,048 bytes remains the sealed maximum.
+- Current Core frame limit: 2,048 bytes, including the protocol envelope.
+  Coaty wire syntax defines no such bound.
+- Static runtimes may select a smaller compile-time frame capacity, for
+  example `StaticRuntime<16, 128>`. The legacy capacity remains the default.
+  Larger hosted compositions are proposed in
+  [ADR 0017](docs/adr/0017-configurable-payload-limits.md).
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.

@@ -101,9 +101,13 @@ Every other tag is rejected as `cborUnsupportedTag`.
 | Bound | Value | Source |
 |---|---|---|
 | Route length | 256 bytes | ``WireBufferConfig.maxTopicLength`` |
-| Payload length | 2,048 bytes | ``WireBufferConfig.maxPayloadSize`` |
+| Current implementation frame capacity | 2,048 bytes | ``WireBufferConfig.maxPayloadSize`` |
 | Container nesting | 32 | ``WireBufferConfig.maxCBORNestingDepth`` |
 | Indexed top-level fields | 24 | ``WireBufferConfig.maxIndexedFields`` |
+
+Frame capacity covers the encoded envelope and excludes route bytes.
+[ADR 0017](../adr/0017-configurable-payload-limits.md) proposes configurable
+composition without a new route grammar or wire profile.
 
 The hot path stays allocation-free: the reader walks a borrowed buffer and
 returns borrowed ``ByteSlice`` values; the writer encodes into a caller-owned
