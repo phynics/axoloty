@@ -11,7 +11,33 @@ record; this document summarizes the active strategy.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
-## Active direction: Core 1.0 and embedded v1
+## Proposed post-1.0 direction
+
+Keep one production protocol implementation for constrained and hosted
+participants. Build on the six stable Core products. Axoloty continues to own
+generic discovery, routing and observation, with application-owned authority
+and explicit resource limits. The [strategy issue](https://github.com/phynics/axoloty/issues/1125)
+holds decisions and progress.
+
+- Resolve protocol and wire defects first. Keep `coaty/3` sealed and
+  resolve parity questions against pinned CoatyJS evidence in
+  [#1119](https://github.com/phynics/axoloty/issues/1119). Use
+  `axoloty/1` for native evolution with host/static parity.
+- Qualify bounded common and hosted compositions using
+  [proposed ADR 0017](./adr/0017-configurable-payload-limits.md).
+  Keep frame admission and semantic value storage independent. Test
+  transport deployment and device limits before claiming compatibility.
+- Improve soft-state presence, recovery and operation outcome reporting.
+  Keep existing authority boundaries. Reconnect does not authorize replay of
+  accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
+  qualify Zenoh on its own evidence. Zenoh remains experimental.
+- Use [Gnostic](https://github.com/phynics/Gnostic) as one source of hosted
+  consumer evidence and axoloty-embedded for device evidence. Evaluate
+  optional observable-object workflows through real consumers under
+  [#1044](https://github.com/phynics/axoloty/issues/1044). Keep the optional
+  workflow and Gnostic outside the Core dependency closure.
+
+## Completed: Core 1.0 and embedded v1
 
 Axoloty 1.0.0 freezes the six Core products. It builds on 0.10.0, which shipped
 the `axoloty/1` CBOR profile
