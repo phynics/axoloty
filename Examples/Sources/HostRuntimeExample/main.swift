@@ -13,6 +13,14 @@ struct HostRuntimeExample {
         case unexpectedEvent
     }
 
+    private struct ChannelPayload: Codable, Equatable {
+        struct Count: Codable, Equatable {
+            let count: Int
+        }
+
+        let privateData: Count
+    }
+
     static func main() async throws {
         if CommandLine.arguments.contains("--help") {
             print("Usage: HostRuntimeExample (requires a local MQTT broker on port 1883)")
@@ -38,13 +46,15 @@ struct HostRuntimeExample {
         do {
             try await receiver.start()
             try await sender.start()
-            let payload = Array(#"{"privateData":{"count":42}}"#.utf8)
+            let value = ChannelPayload(privateData: .init(count: 42))
+            let payload = Array(try JSONEncoder().encode(value))
             let receipt = await sender.publish(.channel(identifier: channel, payload: payload))
             guard receipt == .accepted else { throw ExampleError.rejected(receipt) }
             let received = try await nextEvent(from: events)
             guard received.context.provenance == .transport,
                   received.context.sourceID == senderID,
-                  received.value == payload else {
+                  received.value == payload,
+                  try JSONDecoder().decode(ChannelPayload.self, from: Data(received.value)) == value else {
                 throw ExampleError.unexpectedEvent
             }
             print("Receiver verified the sender and Channel payload over MQTT.")

@@ -138,8 +138,8 @@ Start a local MQTT broker on port 1883 and run
 `swift run --package-path Examples HostRuntimeExample` in the development
 container. The [example](./Examples/Sources/HostRuntimeExample/main.swift)
 starts two independent runtimes with unique source IDs. One publishes a
-Channel value. The other checks that the expected sender and encoded value
-arrived over the carrier before both runtimes close.
+typed count using an explicit Coaty JSON envelope. The other checks the
+sender, encoded bytes and decoded count before both runtimes close.
 
 The sender checks its local admission receipt. The receiver supplies evidence
 of delivery for this run.
