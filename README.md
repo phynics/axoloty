@@ -134,32 +134,15 @@ independent wire-only package resolution, use the standalone package at
 
 ### Minimal host example
 
-The checked-in, compilable version is [`Examples/Sources/HostRuntimeExample/main.swift`](./Examples/Sources/HostRuntimeExample/main.swift); run it with
-`swift run --package-path Examples HostRuntimeExample`.
+Start a local MQTT broker on port 1883 and run
+`swift run --package-path Examples HostRuntimeExample` in the development
+container. The [example](./Examples/Sources/HostRuntimeExample/main.swift)
+starts two independent runtimes with unique source IDs. One publishes a
+Channel value. The other checks that the expected sender and encoded value
+arrived over the carrier before both runtimes close.
 
-```swift
-import Axoloty
-import AxolotyMQTT
-
-func runAgent() async throws {
-    let identity = try RuntimeIdentity(id: .zero, name: "my-agent")
-    var builder = try RuntimeBuilder(identity: identity, namespace: "my-app")
-    _ = try builder.events(
-        matching: .family(.advertise),
-        buffering: .fail(capacity: 64)
-    )
-    let definition = try builder.finish()
-    let runtime = AxolotyRuntime(
-        definition: definition,
-        transport: try MQTTBinding(configuration: .init(host: "localhost", port: 1883))
-    )
-    try await runtime.run()
-}
-```
-
-Call `runAgent()` from your application lifecycle when the MQTT broker is
-available. Startup is explicit: `run()` is the operation that starts and owns
-the runtime lifecycle.
+The sender checks its local admission receipt. The receiver supplies evidence
+of delivery for this run.
 
 ### Minimal AxolotyWire example
 
