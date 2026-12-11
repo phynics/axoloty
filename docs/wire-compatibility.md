@@ -242,6 +242,10 @@ payloads before publication. Axoloty does not fragment or reassemble oversized
 Coaty messages. A Coaty peer that relies on payloads above 2 KiB is not
 wire-compatible with Axoloty for those messages.
 
+[ADR 0017](adr/0017-configurable-payload-limits.md) proposes keeping the
+legacy default while allowing a finite capacity per runtime and transport
+composition. The proposal has no effect on current wire or storage claims.
+
 This decision is locked by the exact-limit and one-over-limit fixtures in
 [WireBoundsTests.swift](../Packages/AxolotyWire/Tests/AxolotyWireTests/WireBoundsTests.swift),
 the shared protocol action-sink tests, and the physical ESP32 vectors now
