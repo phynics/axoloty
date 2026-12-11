@@ -3,8 +3,7 @@
 import Axoloty
 import AxolotyMQTT
 
-func runAgent() async throws {
-    let identity = try RuntimeIdentity(id: .zero, name: "my-agent")
+func runAgent(identity: RuntimeIdentity) async throws {
     var builder = try RuntimeBuilder(identity: identity, namespace: "my-app")
     _ = try builder.events(
         matching: .family(.advertise),

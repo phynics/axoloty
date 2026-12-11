@@ -144,6 +144,29 @@ sender, encoded bytes and decoded count before both runtimes close.
 The sender checks its local admission receipt. The receiver supplies evidence
 of delivery for this run.
 
+To wire a single runtime into your application, supply a deployment-specific
+source identity unique within the namespace. The compiled quick-start fixture
+uses this setup.
+
+```swift
+import Axoloty
+import AxolotyMQTT
+
+func runAgent(identity: RuntimeIdentity) async throws {
+    var builder = try RuntimeBuilder(identity: identity, namespace: "my-app")
+    _ = try builder.events(
+        matching: .family(.advertise),
+        buffering: .fail(capacity: 64)
+    )
+    let definition = try builder.finish()
+    let runtime = AxolotyRuntime(
+        definition: definition,
+        transport: try MQTTBinding(configuration: .init(host: "localhost", port: 1883))
+    )
+    try await runtime.run()
+}
+```
+
 ### Minimal AxolotyWire example
 
 The corresponding checked-in source is [`Examples/Sources/WireExample/main.swift`](./Examples/Sources/WireExample/main.swift); run it with
