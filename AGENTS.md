@@ -85,6 +85,9 @@ Before each commit or push, verify the worktree and branch. Preserve unrelated c
 - Host and static runtime profiles share the production wire and protocol path.
 - `coaty/3` remains sealed as Coaty Core Profile 3. Add new behavior through a separately versioned profile.
 - Portable state is finite. Saturation and stale-token rejection are structured and atomic.
+- Preserve the 1.x default frame capacity and firmware storage contracts. Treat
+  proposed hosted capacity and isolation as unqualified until ADR 0017 is
+  accepted and the binding and deployment evidence exists.
 - Borrowed values stay inside synchronous calls. Materialize owned values before an asynchronous or isolation boundary.
 - Static runtime and transport adapters contain no protocol rule absent from `AxolotyProtocol`.
 - The runtime does not expose a general raw-MQTT application API.

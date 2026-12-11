@@ -41,6 +41,12 @@ re-dispatch those synthesized changes as Associate events. See
 
 ## Compatibility rule
 
+Current Axoloty compositions impose a 2,048-byte encoded payload limit.
+The Coaty route grammar and envelope carry no capacity fields. See
+[wire compatibility](../wire-compatibility.md#decision-axoloty-2-kib-payload-ceiling)
+for the current bound and [proposed ADR 0017](../adr/0017-configurable-payload-limits.md)
+for configurable communication environments.
+
 **Status: Complete.**
 
 Axoloty matches the pinned CoatyJS reference where possible. A captured discrepancy is a defect unless matching is impossible or more harmful than an intentional break. Any unavoidable divergence requires regression coverage, evidence, and an update to [`docs/wire-compatibility.md`](../wire-compatibility.md).

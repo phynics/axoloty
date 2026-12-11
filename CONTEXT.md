@@ -8,12 +8,32 @@ Axoloty is a bounded, Embedded-Swift-capable distributed object runtime with Coa
 A supported Axoloty execution environment that shares protocol semantics while selecting capabilities and resource policies.
 
 **Host runtime profile**:
-The full runtime profile for unconstrained Swift platforms.
+The asynchronous runtime profile for general-purpose computers. Its state and queues have finite admission limits.
 _Avoid_: host implementation
 
 **Static runtime profile**:
 A bounded runtime profile with fixed composition and bounded state; embedded firmware is one deployment of it.
 _Avoid_: embedded implementation
+
+**Frame capacity**:
+The maximum complete encoded protocol payload a runtime composition admits.
+It includes the envelope and excludes route bytes and transport overhead.
+
+**Value capacity**:
+The storage bound for a semantic object or I/O value. Frame capacity and
+value capacity describe different resources.
+
+**Byte budget**:
+The aggregate retained storage permitted within a named ownership scope.
+
+**Transport capacity**:
+The frame capacity a binding and its deployment can support.
+
+**Communication environment**:
+A deployment-owned composition of namespace, wire profile, transport and
+capacity policy. [Proposed ADR 0017](docs/adr/0017-configurable-payload-limits.md)
+uses *common communication environment* for embedded and hosted traffic and
+*hosted communication environment* for hosted-scale traffic.
 
 **Portable protocol path**:
 The shared interpretation and state-transition path used by every runtime profile.
@@ -36,6 +56,15 @@ The `axoloty/1` CBOR protocol profile used for Axoloty-native communication.
 
 **Wire domain**:
 A profile-specific route and encoding space shared by communicating peers. `coaty/3` and `axoloty/1` are separate wire domains.
+
+**Field presence**:
+Whether a schema or wire field is supplied, absent or otherwise represented
+by its declared field semantics.
+
+**Soft-state presence**:
+Current reachability evidence for a participant or advertised object. Presence
+can expire under [ADR 0015](docs/adr/0015-axoloty-1-soft-state-presence.md).
+Durable object authority belongs to the application.
 
 **Object authority**:
 The application owns durable object data and conflict resolution. Axoloty provides bounded object representation and protocol operations, not a shared source of truth.
