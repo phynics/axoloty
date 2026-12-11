@@ -15,7 +15,11 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "HostRuntimeExample",
-            dependencies: [.product(name: "Axoloty", package: "Axoloty")]
+            dependencies: [
+                .product(name: "Axoloty", package: "Axoloty"),
+                .product(name: "AxolotyMQTT", package: "Axoloty"),
+                .product(name: "AxolotyWire", package: "Axoloty"),
+            ]
         ),
         .executableTarget(
             name: "WireExample",

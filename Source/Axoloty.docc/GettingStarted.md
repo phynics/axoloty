@@ -26,14 +26,14 @@ dependencies: [
 ## Define and start a runtime
 
 The ``RuntimeBuilder`` is mutable only before ``finish()``. Register
-bounded event streams and responders before calling `finish()`:
+bounded event streams and responders before calling `finish()`. Supply a
+deployment-specific source identity unique within the namespace.
 
 ```swift
 import Axoloty
 import AxolotyMQTT
 
-func runAgent() async throws {
-    let identity = try RuntimeIdentity(id: .zero, name: "my-agent")
+func runAgent(identity: RuntimeIdentity) async throws {
     var builder = try RuntimeBuilder(identity: identity, namespace: "my-app")
     _ = try builder.events(
         matching: .family(.advertise),
