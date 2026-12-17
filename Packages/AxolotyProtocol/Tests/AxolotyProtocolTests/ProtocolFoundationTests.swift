@@ -504,7 +504,7 @@ struct ProtocolFoundationTests {
 
     @Test("borrowed frames and actions cross into owned values explicitly")
     func borrowedOwnedBoundary() throws {
-        let topic = Array("coaty/3/test/DSC:objects/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000".utf8)
+        let topic = Array("coaty/3/test/CLL:objects/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000".utf8)
         let payload = Array("{\"value\":1}".utf8)
         let frame = try topic.withUnsafeBufferPointer { topicBuffer in
             try payload.withUnsafeBufferPointer { payloadBuffer in
@@ -514,7 +514,7 @@ struct ProtocolFoundationTests {
             }
         }
         let owned = frame.owned()
-        #expect(owned.routingKey.capability == .discover)
+        #expect(owned.routingKey.capability == .call)
         #expect(frame.eventTypeFilter?.equals("objects") == true)
         #expect(owned.payload == payload)
 
@@ -613,7 +613,7 @@ struct ProtocolFoundationTests {
     @Test("transport reset retains local advertisements for one replay")
     func localAdvertisementReplay() throws {
         let source = UUID16.zero
-        let payload = protocolSlice("{\"object\":{\"objectId\":\"00000000-0000-4000-8000-000000000001\"}}")
+        let payload = protocolSlice("{\"object\":{\"coreType\":\"CoatyObject\",\"objectId\":\"00000000-0000-4000-8000-000000000001\"}}")
         let advertise = try ProtocolLocalOperation(
             capability: .advertise,
             sourceID: source,

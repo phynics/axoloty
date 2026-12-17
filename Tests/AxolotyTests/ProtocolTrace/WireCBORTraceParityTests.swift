@@ -12,8 +12,8 @@ import AxolotyWire
 /// and structured rejections.
 ///
 /// The trace corpus stores `coaty/3` JSON fixture text in its sealed schema.
-/// This suite pairs each step with the frozen `axoloty/1` CBOR bytes from the
-/// T5 golden corpus that encode the same logical payload. Both replays use the
+/// This suite pairs each step with `axoloty/1` CBOR bytes for the same logical
+/// payload, using the frozen T5 golden corpus where it fits. Both replays use the
 /// same object, correlation, and route decisions; only the bound route prefix
 /// (`coaty/3` vs `axoloty/1`) and the raw payload bytes differ. The suite drops
 /// action payload bytes before comparing, so any difference in operations,
@@ -302,7 +302,7 @@ struct WireCBORTraceParityTests {
             state: afterRequest
         ))
 
-        let update = try loadGolden(manifest, id: "update-full")
+        let update = outboundUpdateFixture()
         let complete = try loadGolden(manifest, id: "complete-full")
         cases.append(familyCase(
             id: "upd",
@@ -339,6 +339,26 @@ struct WireCBORTraceParityTests {
         ))
 
         return cases
+    }
+
+    // The payload-only golden omits coreType. An outbound Update uses it
+    // to select the profile topic filter.
+    private static func outboundUpdateFixture() -> GoldenCase {
+        var cbor: [UInt8] = [0xA1, 0x66]
+        cbor.append(contentsOf: "object".utf8)
+        cbor += [0xA2, 0x68]
+        cbor.append(contentsOf: "coreType".utf8)
+        cbor.append(0x6B)
+        cbor.append(contentsOf: "CoatyObject".utf8)
+        cbor.append(0x6A)
+        cbor.append(contentsOf: "objectType".utf8)
+        cbor.append(0x6D)
+        cbor.append(contentsOf: "example.Thing".utf8)
+        return GoldenCase(
+            id: "outbound-update", family: "UPD",
+            json: #"{"object":{"coreType":"CoatyObject","objectType":"example.Thing"}}"#,
+            cbor: cbor
+        )
     }
 
     /// Builds a one-step parity case. `state` is both the trace's initial

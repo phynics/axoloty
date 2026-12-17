@@ -10,7 +10,7 @@
     {"family": "RSV", "valid": "{\"object\":{\"id\":\"x\"}}", "malformed": "{\"object\":", "externalRoute": "{\"object\":{\"id\":\"x\"},"},
     {"family": "QRY", "valid": "{}", "malformed": "{\"objectTypes\":", "externalRoute": "{\"objectTypes\":[\"com.example.Sensor\"],"},
     {"family": "RTV", "valid": "{\"object\":{\"id\":\"x\"}}", "malformed": "{\"objects\":", "externalRoute": "{\"objects\":[{\"id\":\"x\"}],"},
-    {"family": "UPD", "valid": "{\"object\":{\"id\":\"x\"}}", "malformed": "{\"object\":", "externalRoute": "{\"object\":{\"id\":\"x\"},"},
+    {"family": "UPD", "valid": "{\"object\":{\"id\":\"x\",\"coreType\":\"CoatyObject\"}}", "malformed": "{\"object\":", "externalRoute": "{\"object\":{\"id\":\"x\"},"},
     {"family": "CPL", "valid": "{}", "malformed": "{\"object\":", "externalRoute": "{\"object\":{\"id\":\"x\"},"},
     {"family": "CLL", "valid": "{\"parameters\":{\"value\":1},\"filter\":null}", "malformed": "{\"parameters\":", "externalRoute": "{\"parameters\":{\"value\":1},"},
     {"family": "RTN", "valid": "{}", "malformed": "{\"result\":", "externalRoute": "{\"result\":{\"answer\":1},"}
