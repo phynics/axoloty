@@ -276,7 +276,7 @@ extension OwnedIoValueWireData {
     ///     to label.
     /// - Throws: ``WireEncodeError/bufferOverflow`` if the item exceeds
     ///   ``WireBufferConfig/maxPayloadSize`` or ``WireEncodeError/invalidValue``
-    ///   if `taggedItem` is not one complete CBOR item.
+    ///   if the complete tagged value is invalid for the profile.
     public init(cborTag tag: UInt64, taggedItem: [UInt8]) throws(WireEncodeError) {
         let encoded = try taggedItem.withUnsafeBufferPointer { buffer throws(WireEncodeError) -> [UInt8] in
             let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
@@ -284,6 +284,11 @@ extension OwnedIoValueWireData {
                 try writer.writeTag(tag)
                 try writer.writeRawValue(slice)
             }
+        }
+        do throws(WireDecodeError) {
+            try validateOwnedValue(encoded, profile: .axoloty1CBOR, field: "payload")
+        } catch {
+            throw .invalidValue
         }
         self.init(unchecked: encoded, profile: .axoloty1CBOR)
     }

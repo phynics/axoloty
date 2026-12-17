@@ -85,10 +85,10 @@ extension WireWriter {
     /// object member. The JSON engine has no tag writer, so it throws.
     ///
     /// - Parameter tag: The tag number to encode.
-    /// - Throws: ``WireEncodeError/invalidValue`` when the writer emits JSON,
+    /// - Throws: ``WireEncodeError/invalidValue`` when the writer emits JSON or the tag is outside the profile allow-list,
     ///   or ``WireEncodeError/bufferOverflow`` when the buffer is too small.
     public mutating func writeTag(_ tag: UInt64) throws(WireEncodeError) {
-        guard isCBOR else { throw .invalidValue }
+        guard isCBOR, CBORTagPolicy.profile.allows(tag) else { throw .invalidValue }
         try cborBeginValueEmission()
         try cborEmit { try $0.writeTag(tag) }
         cborTagPending = true
@@ -102,12 +102,12 @@ extension WireWriter {
     /// - Parameters:
     ///   - key: The member key to write.
     ///   - tag: The tag number to encode.
-    /// - Throws: ``WireEncodeError/invalidValue`` when the writer emits JSON,
+    /// - Throws: ``WireEncodeError/invalidValue`` when the writer emits JSON or the tag is outside the profile allow-list,
     ///   or ``WireEncodeError/bufferOverflow`` when the buffer is too small.
     public mutating func writeTagField(
         _ key: StaticString, _ tag: UInt64
     ) throws(WireEncodeError) {
-        guard isCBOR else { throw .invalidValue }
+        guard isCBOR, CBORTagPolicy.profile.allows(tag) else { throw .invalidValue }
         try cborBeginField(key)
         try cborEmit { try $0.writeTag(tag) }
         cborTagPending = true
