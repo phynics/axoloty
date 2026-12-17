@@ -146,11 +146,20 @@ workflow. It discovers one exact Thing, queries bounded Sensors whose
 changes. Its observation stream accepts only the default Sensor-ID Channel
 after both the Sensor and Thing are registered.
 
-Discover and Query are multi-response correlations. Update and Call are unary
-correlations. A request with a finite `timeoutMS` expires at the caller's
-monotonic deadline; a Discover request with `timeoutMS: nil` remains active
-until a response, explicit cancellation, reconnect, or shutdown. Late,
-duplicate, mismatched, and expired responses are rejected without mutation.
+Discover accepts Resolve responses and Query accepts Retrieve responses while
+their correlations are active. A Complete received for a Query is rejected
+as a correlation mismatch and leaves the Query open. Update and Call close
+their correlations on the first matching response.
+
+A finite `timeoutMS` must be in `1...Int32.max` milliseconds. Call
+`expire(nowMS:)` at least once every `Int32.max` milliseconds while timed
+correlations are outstanding. The signed comparison uses truncated monotonic
+time and works across a wrap within that interval. Discover with
+`timeoutMS: nil` remains active until cancellation, reconnect, or shutdown.
+A correlation ID cannot be reused while its active or terminal record is
+retained. Free slots are used before terminal records are reclaimed.
+Late, duplicate, mismatched, and expired responses are rejected without
+mutation.
 Reconnect restores profile subscriptions and local advertisements, but it does
 not replay accepted request commands or reopen their pending correlations.
 

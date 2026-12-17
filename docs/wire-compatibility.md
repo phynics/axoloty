@@ -106,6 +106,13 @@ These are the wire-visible consequences of
 behind the codec facade, and the bare IO gate and external routes are the only
 deliberate profile divergences. `coaty/3` keeps its stricter gate.
 
+### Query response matching
+
+The shared processor accepts Retrieve responses for an active Query. A
+Complete on that correlation returns `correlationMismatch` and leaves the
+Query active until its deadline or cancellation. The pinned CoatyJS receiver
+also discards Complete on a Query. See [#1101](https://github.com/phynics/axoloty/issues/1101).
+
 ### G5 host typed IO evidence
 
 Host typed IO uses the same bounded `ProtocolProcessor` path as static IO for
