@@ -183,17 +183,13 @@ extension AxolotyRuntimeTests {
         await runtime.stop()
     }
 
-    @Test("a multi-response request delivers every partial result before completion")
+    @Test("Discover and Query deliver multiple responses while their correlations remain open")
     func partialMultiResponseResults() async throws {
         let discover = try #require(UUID16(parsing: "54000000-0000-4000-8000-000000000001"))
         let query = try #require(UUID16(parsing: "54000000-0000-4000-8000-000000000002"))
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test")
         let resolves = try builder.events(
             matching: .correlatedResponse(capability: .resolve, correlationID: discover),
-            buffering: .dropOldest(capacity: 4)
-        )
-        let retrieveAndComplete = try builder.events(
-            matching: .correlatedResponse(capability: .complete, correlationID: query),
             buffering: .dropOldest(capacity: 4)
         )
         let retrieves = try builder.events(
@@ -216,7 +212,6 @@ extension AxolotyRuntimeTests {
 
         let resolveBox = RuntimeTestIteratorBox(resolves.makeAsyncIterator())
         let retrieveBox = RuntimeTestIteratorBox(retrieves.makeAsyncIterator())
-        let completeBox = RuntimeTestIteratorBox(retrieveAndComplete.makeAsyncIterator())
 
         for nowMS: UInt32 in [20, 30] {
             #expect(await runtime.receive(.profile(
@@ -231,27 +226,27 @@ extension AxolotyRuntimeTests {
             #expect(await runtime.conformanceObservation().state.pendingCorrelationIDs == [discover, query])
         }
 
-        #expect(await runtime.receive(.profile(
-            route: responseRoute("RTV", correlation: query.topicString),
-            payload: Array(#"{"objects":[]}"#.utf8),
-            nowMS: 40
-        )) == .accepted)
-        let retrieveEvent = try await withTimeout("retrieve event", timeout: .seconds(2)) {
-            await retrieveBox.next()
+        for nowMS: UInt32 in [40, 60] {
+            if nowMS == 60 {
+                #expect(await runtime.receive(.profile(
+                    route: responseRoute("CPL", correlation: query.topicString),
+                    payload: Array("{}".utf8),
+                    nowMS: 50
+                )) == .rejected(.protocol(.correlationMismatch)))
+            }
+            #expect(await runtime.receive(.profile(
+                route: responseRoute("RTV", correlation: query.topicString),
+                payload: Array(#"{"objects":[]}"#.utf8),
+                nowMS: nowMS
+            )) == .accepted)
+            let event = try await withTimeout("partial retrieve event", timeout: .seconds(2)) {
+                await retrieveBox.next()
+            }
+            #expect(event?.context.correlationID == query)
+            #expect(await runtime.conformanceObservation().state.pendingCorrelationIDs == [discover, query])
         }
-        #expect(retrieveEvent?.context.correlationID == query)
 
-        #expect(await runtime.receive(.profile(
-            route: responseRoute("CPL", correlation: query.topicString),
-            payload: Array("{}".utf8),
-            nowMS: 50
-        )) == .accepted)
-        let completeEvent = try await withTimeout("complete event", timeout: .seconds(2)) {
-            await completeBox.next()
-        }
-        #expect(completeEvent?.context.correlationID == query)
-        #expect(await runtime.conformanceObservation().state.pendingCorrelationIDs == [discover])
-
+        #expect(await runtime.cancel(correlationID: query))
         #expect(await runtime.cancel(correlationID: discover))
         await runtime.stop()
     }
