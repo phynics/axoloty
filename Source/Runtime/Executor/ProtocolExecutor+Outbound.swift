@@ -156,7 +156,7 @@ extension ProtocolExecutor {
                         ByteSlice(bytes: $0, length: operationBuffer.count)
                     }
                 let local: ProtocolLocalOperation
-                do {
+                do throws(ProtocolError) {
                     local = try ProtocolLocalOperation(
                         capability: operation.capability,
                         sourceID: operation.sourceID,
@@ -166,7 +166,7 @@ extension ProtocolExecutor {
                         operationName: operationName
                     )
                 } catch {
-                    return .rejected(.invalidCorrelation)
+                    return .rejected(error.code)
                 }
                 actionSink.prepare(maximumActionCount: maximumActionCount)
                 let outcome = processor.processOutbound(

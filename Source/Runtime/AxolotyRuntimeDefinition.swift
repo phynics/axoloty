@@ -3,19 +3,21 @@
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 
 import AxolotyObjectModel
-import AxolotyWire
+@_spi(AxolotyProtocol) import AxolotyWire
 
 /// Boundary validation shared by Call responders and filtered Call requests.
 enum RuntimeOperationValidation {
     static let maximumUTF8Bytes = 128
 
     static func isValidCallOperation(_ operation: String) -> Bool {
-        !operation.isEmpty
-            && operation.utf8.count <= maximumUTF8Bytes
-            && !operation.contains("/")
-            && !operation.contains("#")
-            && !operation.contains("+")
-            && !operation.utf8.contains(0)
+        guard operation.utf8.count <= maximumUTF8Bytes else { return false }
+        var contiguous = operation
+        return contiguous.withUTF8 { bytes in
+            guard let base = bytes.baseAddress else { return false }
+            return WireEventType.call.validatesFilter(
+                ByteSlice(bytes: base, length: bytes.count), isObjectType: false
+            )
+        }
     }
 }
 

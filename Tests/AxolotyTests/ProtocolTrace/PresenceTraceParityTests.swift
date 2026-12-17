@@ -21,6 +21,40 @@ import Testing
 struct PresenceTraceParityTests {
     private static let peer = UUID16(parsing: "00000000-0000-4000-8000-000000000701")!
 
+    @Test
+    func escapedAdvertiseFiltersMatchAfterOwningPublications() async throws {
+        let host = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: "filter-parity").finish(),
+            transport: TestTransport()
+        )
+        try await host.start()
+        defer { await host.stop() }
+        var runtime = try StaticRuntime<4, 512>(registryID: ObjectID(uuid: .zero))
+        let payload = Array(
+            #"{"object":{"objectId":"00000000-0000-4000-8000-000000000701","coreType":"CoatyObject","objectType":"com.example.\u0054hing"}}"#.utf8
+        )
+        #expect(await host.publish(.advertise(payload), nowMS: 10) == .accepted)
+        let staticOutcome = payload.withUnsafeBufferPointer { bytes in
+            runtime.send(.advertise(
+                sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+            ), nowMS: 10)
+        }
+        #expect(staticOutcome == .accepted)
+        let hostActions = await host.conformanceObservation().actions
+        var staticActions: [OwnedProtocolAction] = []
+        runtime.drain { staticActions.append($0.owned()) }
+        func filters(_ actions: [OwnedProtocolAction]) -> [[UInt8]] {
+            actions.compactMap { action in
+                guard case .publish(let publication) = action,
+                      case .profile(let filter, _) = publication.target else { return nil }
+                return filter
+            }
+        }
+        let expected = [Array("CoatyObject".utf8), Array("com.example.Thing".utf8)]
+        #expect(filters(hostActions) == expected)
+        #expect(filters(staticActions) == expected)
+    }
+
     // MARK: - Comparable observations
 
     private struct ParityState: Equatable {
