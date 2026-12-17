@@ -285,7 +285,12 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return nil
     }
 
-    /// Expires the outstanding request using caller-supplied monotonic time.
+    /// Expires outstanding requests using caller-supplied monotonic time.
+    ///
+    /// Call at least once every `Int32.max` milliseconds while timed
+    /// correlations remain outstanding so wrapped deadlines stay comparable.
+    /// - Parameter nowMS: Monotonic time in milliseconds, truncated to 32 bits.
+    /// - Returns: Whether at least one request expired.
     public mutating func expire(nowMS: UInt32) -> Bool {
         var expired = false
         for index in 0..<capacity {
@@ -295,6 +300,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             pending[index].state = .expired
             expired = true
         }
+        if expired { generation &+= 1 }
         return expired
     }
 
@@ -1281,13 +1287,15 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         var requestPlan: (index: Int, correlationID: UUID16, deadlineMS: UInt32?)?
         switch operation.capability {
         case .discover, .query, .update, .call:
-            guard let correlation = operation.correlationID,
-                  let index = pendingSlot(for: correlation) else {
-                return .rejected(.capacityExceeded)
+            guard let correlation = operation.correlationID else { return .rejected(.invalidCorrelation) }
+            let index: Int
+            switch pendingSlot(for: correlation) {
+            case .success(let slot): index = slot
+            case .failure(let error): return .rejected(error.code)
             }
             let deadlineMS: UInt32?
             if let timeout = operation.requestTimeoutMS {
-                guard timeout > 0 else { return .rejected(.deadlineExpired) }
+                guard timeout > 0, timeout <= UInt32(Int32.max) else { return .rejected(.deadlineExpired) }
                 deadlineMS = nowMS &+ timeout
             } else {
                 deadlineMS = nil
@@ -1830,26 +1838,27 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return valid && (!local || matched > 0)
     }
 
-    private func pendingSlot(for correlationID: UUID16) -> Int? {
+    private func pendingSlot(for correlationID: UUID16) -> Result<Int, ProtocolError> {
+        var activeCount = 0
+        var firstFree: Int?
+        var firstTerminal: Int?
         for index in 0..<capacity {
-            guard case .free = pending[index].state else {
-                guard pending[index].id == correlationID else { continue }
-                return nil
-            }
-            continue
-        }
-        var occupied = 0
-        for index in 0..<capacity {
-            if case .active = pending[index].state { occupied += 1 }
-        }
-        guard occupied < maximumPendingCorrelations else { return nil }
-        for index in 0..<capacity {
-            switch pending[index].state {
-            case .free, .resolved, .expired, .cancelled: return index
-            case .active: continue
+            let record = pending[index]
+            switch record.state {
+            case .free:
+                if firstFree == nil { firstFree = index }
+            case .active:
+                if record.id == correlationID { return .failure(ProtocolError(.duplicate)) }
+                activeCount += 1
+            case .resolved, .expired, .cancelled:
+                if record.id == correlationID { return .failure(ProtocolError(.duplicate)) }
+                if firstTerminal == nil { firstTerminal = index }
             }
         }
-        return nil
+        guard activeCount < maximumPendingCorrelations, let slot = firstFree ?? firstTerminal else {
+            return .failure(ProtocolError(.capacityExceeded))
+        }
+        return .success(slot)
     }
 
     private static func requestKind(for capability: ProtocolCapability) -> PendingRequestKind {
@@ -1864,7 +1873,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private static func accepts(response: ProtocolCapability, for request: PendingRequestKind) -> Bool {
         switch (request, response) {
-        case (.discover, .resolve), (.query, .retrieve), (.query, .complete),
+        case (.discover, .resolve), (.query, .retrieve),
              (.update, .complete), (.call, .returnEvent):
             return true
         default:

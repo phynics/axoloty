@@ -116,8 +116,73 @@ extension ProtocolProcessorTests {
             return processor.processInbound(.profile(frame), nowMS: 60, sink: &sink)
         }
         #expect(retrieve == .accepted)
-        #expect(complete == .accepted)
-        #expect(processor.state.pendingCorrelations == 0)
+        #expect(complete == .rejected(.correlationMismatch))
+        let laterRetrieve = try withResponseFrame(
+            correlation: "00000000-0000-0000-0000-000000000000", event: "RTV"
+        ) { frame in
+            var sink = InlineProtocolActionSink<2>()
+            return processor.processInbound(.profile(frame), nowMS: 61, sink: &sink)
+        }
+        #expect(laterRetrieve == .accepted)
+        #expect(processor.state.pendingCorrelations == 1)
+    }
+
+    @Test
+    func correlationReuseAndTerminalRetention() throws {
+        let first = UUID16.zero
+        let second = UUID16(bytes: (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        var processor = ProtocolProcessor<2>()
+        var sink = InlineProtocolActionSink<2>()
+        let request = try ProtocolLocalOperation(
+            capability: .discover, sourceID: .zero, correlationID: first,
+            payload: protocolSlice("{}"), requestTimeoutMS: 100
+        )
+        #expect(processor.processOutbound(request, nowMS: 10, sink: &sink) == .accepted)
+        sink.removeAll()
+        #expect(processor.processOutbound(request, nowMS: 11, sink: &sink) == .rejected(.duplicate))
+        let cancelled = processor.cancel(correlationID: first)
+        #expect(cancelled)
+        #expect(processor.processOutbound(request, nowMS: 12, sink: &sink) == .rejected(.duplicate))
+        let unrelated = try ProtocolLocalOperation(
+            capability: .discover, sourceID: .zero, correlationID: second,
+            payload: protocolSlice("{}"), requestTimeoutMS: 100
+        )
+        #expect(processor.processOutbound(unrelated, nowMS: 13, sink: &sink) == .accepted)
+        sink.removeAll()
+        let late = try withResponseFrame(correlation: "00000000-0000-0000-0000-000000000000") { frame in
+            processor.processInbound(.profile(frame), nowMS: 14, sink: &sink)
+        }
+        #expect(late == .rejected(.duplicate))
+    }
+
+    @Test(arguments: [UInt32(0x7FFF_FFFF), 0x8000_0000, 0x8000_0001])
+    func requestTimeoutUsesRepresentableHalfRange(timeout: UInt32) throws {
+        var processor = ProtocolProcessor<1>()
+        var sink = InlineProtocolActionSink<1>()
+        let operation = try ProtocolLocalOperation(
+            capability: .discover, sourceID: .zero, correlationID: .zero,
+            payload: protocolSlice("{}"), requestTimeoutMS: timeout
+        )
+        let before = processor.state
+        let now = UInt32.max - 10
+        let result = processor.processOutbound(operation, nowMS: now, sink: &sink)
+        if timeout > UInt32(Int32.max) {
+            #expect(result == .rejected(.deadlineExpired))
+            #expect(processor.state == before)
+            #expect(sink.count == 0)
+        } else {
+            #expect(result == .accepted)
+            let afterAdmission = processor.state.generation
+            let early = processor.expire(nowMS: now &+ timeout &- 1)
+            #expect(!early)
+            #expect(processor.state.generation == afterAdmission)
+            let expired = processor.expire(nowMS: now &+ timeout)
+            #expect(expired)
+            #expect(processor.state.generation == afterAdmission &+ 1)
+            let repeated = processor.expire(nowMS: now &+ timeout)
+            #expect(!repeated)
+            #expect(processor.state.generation == afterAdmission &+ 1)
+        }
     }
 
     @Test("response families cannot cross request correlation policies")
