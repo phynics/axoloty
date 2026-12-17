@@ -36,7 +36,7 @@ struct EmbeddedCBORConsumerProbe {
             )
             try writer.writeIntField("count", 7)
             try writer.writeBoolField("active", true)
-            try writer.writeIntField(#"name"#, 9)
+            try writer.writeIntField(#"na\u006De"#, 9)
             try writer.endObject()
         } catch {
             fatalError("CBOR-only encode failed")
@@ -52,7 +52,7 @@ struct EmbeddedCBORConsumerProbe {
         precondition(reader.readString("name")?.equals("sensor") == true, "name mismatch")
         precondition(reader.readInt("count") == 7, "count mismatch")
         precondition(reader.readBool("active") == true, "active mismatch")
-        precondition(reader.readInt(#"name"#) == 9, "literal key mismatch")
+        precondition(reader.readInt(#"na\u006De"#) == 9, "literal key mismatch")
 
         // Decode one `axoloty/1` event through the borrowed-message surface.
         // Issue #1027: `reader()`, `reader(workspace:)`, and `ownedEvent()`
