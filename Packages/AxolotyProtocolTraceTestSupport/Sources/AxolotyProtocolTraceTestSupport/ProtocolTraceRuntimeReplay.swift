@@ -9,6 +9,24 @@ import AxolotyProtocol
 import AxolotyStaticRuntime
 import AxolotyWire
 
+private func traceEventLevel(_ family: TraceEventFamily) -> String {
+    switch family {
+    case .advertise, .update: return family.rawValue + ":CoatyObject"
+    case .associate, .call, .channel: return family.rawValue + ":trace"
+    default: return family.rawValue
+    }
+}
+
+private func traceOperationName(_ capability: ProtocolCapability) -> ByteSlice? {
+    switch capability {
+    case .associate, .call, .channel:
+        let name: StaticString = "trace"
+        return ByteSlice(bytes: name.utf8Start, length: name.utf8CodeUnitCount)
+    default:
+        return nil
+    }
+}
+
 /// Carries the result of ``StaticTraceReplayAdapter/runOnLargeStack(_:)``
 /// back off the dedicated thread that ran the body.
 private final class LargeStackResultBox<Value>: @unchecked Sendable {
@@ -457,7 +475,7 @@ private struct HostRuntimeTraceReplay: RuntimeTraceDriver {
     private mutating func seed(state: TraceState, time: UInt64, family: TraceEventFamily) async throws {
         for objectID in state.activeObjectIDs {
             let object = Self.identity(objectID)
-            let topic = "\(wireInputs.routePrefix)/trace/ADV/\(Self.uuidText(object))"
+            let topic = "\(wireInputs.routePrefix)/trace/ADV:CoatyObject/\(Self.uuidText(object))"
             let payload = try wireInputs.seedPayload(objectID: Self.uuidText(object), name: objectID)
             _ = try await injectAndAwaitReceipt(.profile(route: topic, payload: payload, nowMS: UInt32(time)))
         }
@@ -467,13 +485,13 @@ private struct HostRuntimeTraceReplay: RuntimeTraceDriver {
             switch family {
             case .resolve: payloadJSON = "{}"
             case .retrieve: payloadJSON = "{}"
-            case .complete: payloadJSON = "{\"object\":{\"id\":\"x\"}}"
+            case .complete: payloadJSON = "{\"object\":{\"id\":\"x\",\"coreType\":\"CoatyObject\"}}"
             case .return: payloadJSON = "{\"parameters\":{\"value\":1},\"filter\":null}"
             default: payloadJSON = "{}"
             }
             let payload = wireInputs.payload(forJSON: payloadJSON)
             let request: RuntimeRequest = family == .return
-                ? .call(correlationID: correlation, payload: payload, timeoutMS: 5_000)
+                ? .call(correlationID: correlation, operation: "trace", payload: payload, timeoutMS: 5_000)
                 : family == .complete
                     ? .update(correlationID: correlation, payload: payload, timeoutMS: 5_000)
                     : family == .retrieve
@@ -496,12 +514,12 @@ private struct HostRuntimeTraceReplay: RuntimeTraceDriver {
             case .advertise: receipt = await runtime.publish(.advertise(payload), nowMS: UInt32(step.timeMilliseconds))
             case .deadvertise: receipt = await runtime.publish(.deadvertise(payload), nowMS: UInt32(step.timeMilliseconds))
             case .channel: receipt = await runtime.publish(.channel(identifier: "trace", payload: payload), nowMS: UInt32(step.timeMilliseconds))
-            case .associate: receipt = await runtime.publish(.associate(payload), nowMS: UInt32(step.timeMilliseconds))
+            case .associate: receipt = await runtime.publish(.associateInContext(contextName: "trace", payload: payload), nowMS: UInt32(step.timeMilliseconds))
             case .ioValue: receipt = await runtime.publish(.ioValue(payload), nowMS: UInt32(step.timeMilliseconds))
             case .discover: receipt = await runtime.request(.discover(correlationID: correlation!, payload: payload, timeoutMS: input.deadlineExpired ? 0 : 5_000), nowMS: UInt32(step.timeMilliseconds))
             case .query: receipt = await runtime.request(.query(correlationID: correlation!, payload: payload, timeoutMS: input.deadlineExpired ? 0 : 5_000), nowMS: UInt32(step.timeMilliseconds))
             case .update: receipt = await runtime.request(.update(correlationID: correlation!, payload: payload, timeoutMS: input.deadlineExpired ? 0 : 5_000), nowMS: UInt32(step.timeMilliseconds))
-            case .call: receipt = await runtime.request(.call(correlationID: correlation!, payload: payload, timeoutMS: input.deadlineExpired ? 0 : 5_000), nowMS: UInt32(step.timeMilliseconds))
+            case .call: receipt = await runtime.request(.call(correlationID: correlation!, operation: "trace", payload: payload, timeoutMS: input.deadlineExpired ? 0 : 5_000), nowMS: UInt32(step.timeMilliseconds))
             case .resolve: receipt = await runtime.respond(.resolve(correlationID: correlation!, payload: payload), nowMS: UInt32(step.timeMilliseconds))
             case .retrieve: receipt = await runtime.respond(.retrieve(correlationID: correlation!, payload: payload), nowMS: UInt32(step.timeMilliseconds))
             case .complete: receipt = await runtime.respond(.complete(correlationID: correlation!, payload: payload), nowMS: UInt32(step.timeMilliseconds))
@@ -509,7 +527,7 @@ private struct HostRuntimeTraceReplay: RuntimeTraceDriver {
             }
         } else {
             let correlationText = correlation.map(Self.uuidText)
-            let topic = "\(wireInputs.routePrefix)/trace/\(input.family.rawValue)/\(Self.uuidText(source))"
+            let topic = "\(wireInputs.routePrefix)/trace/\(traceEventLevel(input.family))/\(Self.uuidText(source))"
                 + (correlationText.map { "/\($0)" } ?? "")
             let frame = RuntimeInboundFrame.profile(
                 route: topic,
@@ -729,7 +747,8 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
                         sourceID: Self.identity("trace-requester"),
                         correlationID: Self.identity(correlationID),
                         payload: payload,
-                        requestTimeoutMS: 5_000
+                        requestTimeoutMS: 5_000,
+                        operationName: traceOperationName(request.capability)
                     )
                     _ = processor.processOutbound(
                         operation,
@@ -782,7 +801,8 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
                             sourceID: Self.identity("trace-requester"),
                             correlationID: Self.identity(correlationID),
                             payload: payload,
-                            requestTimeoutMS: 5_000
+                            requestTimeoutMS: 5_000,
+                            operationName: traceOperationName(request.capability)
                         )
                         _ = processor.processOutbound(
                             operation,
@@ -817,7 +837,7 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
 
     fileprivate static func seedObject<S: ~Copyable & ProtocolActionSink>(_ name: String, wireInputs: TraceWireInputs, processor: inout ProtocolProcessor<capacity>, sink: inout S, time: UInt64) throws {
         let object = Self.identity(name)
-        let topic = "\(wireInputs.routePrefix)/trace/ADV/\(Self.uuidText(object))"
+        let topic = "\(wireInputs.routePrefix)/trace/ADV:CoatyObject/\(Self.uuidText(object))"
         // Seed through the same validated Advertise path as the trace step.
         // The profile's wire writer keeps the sealed `coaty/3` JSON bytes and
         // gives the `axoloty/1` leg a native CBOR object rather than JSON.
@@ -836,7 +856,7 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
         // processor can record the intended payload rejection.
         let correlation = input.correlationID.map(Self.identity)
             ?? (capabilityValue.isOneWay ? nil : Self.identity("malformed-correlation"))
-        let code = input.family.rawValue
+        let code = traceEventLevel(input.family)
         let correlationText = correlation.map(Self.uuidText)
         let topic = "\(wireInputs.routePrefix)/trace/\(code)/\(Self.uuidText(source))" + (correlationText.map { "/\($0)" } ?? "")
         let payloadBytes = wireInputs.payload(for: step)
@@ -845,7 +865,8 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
                 let operation = try ProtocolLocalOperation(
                     capability: capabilityValue, sourceID: source, correlationID: correlation,
                     payload: payload,
-                    requestTimeoutMS: input.deadlineExpired ? 0 : (correlation == nil ? nil : 5_000)
+                    requestTimeoutMS: input.deadlineExpired ? 0 : (correlation == nil ? nil : 5_000),
+                    operationName: traceOperationName(capabilityValue)
                 )
                 let outcome = processor.processOutbound(operation, nowMS: UInt32(step.timeMilliseconds), sink: &sink)
                 return (outcome, Self.copyActions(sink))
@@ -968,11 +989,13 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
         case .resolve: return (.discover, Self.seedBytes("{}", cbor: [0xA0], profile: profile))
         case .retrieve: return (.query, Self.seedBytes("{}", cbor: [0xA0], profile: profile))
         case .complete: return (.update, Self.seedBytes(
-            "{\"object\":{\"id\":\"x\"}}",
+            "{\"object\":{\"id\":\"x\",\"coreType\":\"CoatyObject\"}}",
             cbor: [
                 0xA1,
                 0x66, 0x6F, 0x62, 0x6A, 0x65, 0x63, 0x74,
-                0xA1, 0x62, 0x69, 0x64, 0x61, 0x78
+                0xA2, 0x62, 0x69, 0x64, 0x61, 0x78,
+                0x68, 0x63, 0x6F, 0x72, 0x65, 0x54, 0x79, 0x70, 0x65,
+                0x6B, 0x43, 0x6F, 0x61, 0x74, 0x79, 0x4F, 0x62, 0x6A, 0x65, 0x63, 0x74
             ],
             profile: profile
         ))
@@ -1089,7 +1112,8 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
                     sourceID: Self.identity("trace-requester"),
                     correlationID: Self.identity(correlationID),
                     payload: payload,
-                    requestTimeoutMS: 5_000
+                    requestTimeoutMS: 5_000,
+                    operationName: traceOperationName(request.capability)
                 )
                 _ = runtime.send(operation, nowMS: UInt32(time))
                 _ = drainOwned()
@@ -1167,7 +1191,7 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
 
     private mutating func seedObject(_ name: String, time: UInt64) throws {
         let object = Self.identity(name)
-        let topic = "\(wireInputs.routePrefix)/trace/ADV/\(Self.uuidText(object))"
+        let topic = "\(wireInputs.routePrefix)/trace/ADV:CoatyObject/\(Self.uuidText(object))"
         let payload = try wireInputs.seedPayload(objectID: Self.uuidText(object), name: name)
         _ = try Self.withBorrowed(topic: topic, payload: payload) { frame in
             runtime.receive(frame, nowMS: UInt32(time))
@@ -1181,7 +1205,7 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
         let capability = SharedProtocolTraceReplay<traceCapacity>.capability(input.family)
         let correlation = input.correlationID.map(Self.identity)
             ?? (capability.isOneWay ? nil : Self.identity("malformed-correlation"))
-        let topic = "\(wireInputs.routePrefix)/trace/\(input.family.rawValue)/\(Self.uuidText(source))"
+        let topic = "\(wireInputs.routePrefix)/trace/\(traceEventLevel(input.family))/\(Self.uuidText(source))"
             + (correlation.map { "/\(Self.uuidText($0))" } ?? "")
         let payloadBytes = wireInputs.payload(for: step)
         let outcome: ProtocolProcessOutcome
@@ -1192,7 +1216,8 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
                     sourceID: source,
                     correlationID: correlation,
                     payload: payload,
-                    requestTimeoutMS: input.deadlineExpired ? 0 : (correlation == nil ? nil : 5_000)
+                    requestTimeoutMS: input.deadlineExpired ? 0 : (correlation == nil ? nil : 5_000),
+                    operationName: traceOperationName(capability)
                 )
                 return runtime.send(operation, nowMS: UInt32(step.timeMilliseconds))
             }
@@ -1282,11 +1307,13 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
         case .resolve: return (.discover, Self.seedBytes("{}", cbor: [0xA0], profile: profile))
         case .retrieve: return (.query, Self.seedBytes("{}", cbor: [0xA0], profile: profile))
         case .complete: return (.update, Self.seedBytes(
-            "{\"object\":{\"id\":\"x\"}}",
+            "{\"object\":{\"id\":\"x\",\"coreType\":\"CoatyObject\"}}",
             cbor: [
                 0xA1,
                 0x66, 0x6F, 0x62, 0x6A, 0x65, 0x63, 0x74,
-                0xA1, 0x62, 0x69, 0x64, 0x61, 0x78
+                0xA2, 0x62, 0x69, 0x64, 0x61, 0x78,
+                0x68, 0x63, 0x6F, 0x72, 0x65, 0x54, 0x79, 0x70, 0x65,
+                0x6B, 0x43, 0x6F, 0x61, 0x74, 0x79, 0x4F, 0x62, 0x6A, 0x65, 0x63, 0x74
             ],
             profile: profile
         ))

@@ -41,19 +41,19 @@ struct WireProfileRouteTests {
 
     @Test
     func parsedProfileRecognizesBothPrefixes() {
-        #expect(profile(of: "coaty/3/ns/ADV/\(sourceId)") == .coaty3JSON)
-        #expect(profile(of: "axoloty/1/ns/ADV/\(sourceId)") == .axoloty1CBOR)
-        #expect(profile(of: "coaty/4/ns/ADV/\(sourceId)") == nil)
-        #expect(profile(of: "axoloty/2/ns/ADV/\(sourceId)") == nil)
-        #expect(profile(of: "other/1/ns/ADV/\(sourceId)") == nil)
+        #expect(profile(of: "coaty/3/ns/ADV:Identity/\(sourceId)") == .coaty3JSON)
+        #expect(profile(of: "axoloty/1/ns/ADV:Identity/\(sourceId)") == .axoloty1CBOR)
+        #expect(profile(of: "coaty/4/ns/ADV:Identity/\(sourceId)") == nil)
+        #expect(profile(of: "axoloty/2/ns/ADV:Identity/\(sourceId)") == nil)
+        #expect(profile(of: "other/1/ns/ADV:Identity/\(sourceId)") == nil)
     }
 
     @Test
     func recognizedProfileRoutesAreNotRaw() {
-        #expect(!rawTopic(of: "coaty/3/ns/ADV/\(sourceId)"))
-        #expect(!rawTopic(of: "axoloty/1/ns/ADV/\(sourceId)"))
-        #expect(rawTopic(of: "external/1/ns/ADV/\(sourceId)"))
-        #expect(rawTopic(of: "coaty/4/ns/ADV/\(sourceId)"))
+        #expect(!rawTopic(of: "coaty/3/ns/ADV:Identity/\(sourceId)"))
+        #expect(!rawTopic(of: "axoloty/1/ns/ADV:Identity/\(sourceId)"))
+        #expect(rawTopic(of: "external/1/ns/ADV:Identity/\(sourceId)"))
+        #expect(rawTopic(of: "coaty/4/ns/ADV:Identity/\(sourceId)"))
     }
 
     private func rawTopic(of topic: String) -> Bool {
@@ -95,7 +95,7 @@ struct WireProfileRouteTests {
 
     @Test
     func axolotyRoutePassesAxolotyValidation() throws {
-        try validated("axoloty/1/ns/ADV/\(sourceId)", profile: .axoloty1CBOR)
+        try validated("axoloty/1/ns/ADV:Identity/\(sourceId)", profile: .axoloty1CBOR)
         try validated("axoloty/1/ns/IOV/\(sourceId)", profile: .axoloty1CBOR)
         try validated("axoloty/1/ns/DSC/\(sourceId)/\(correlationId)", profile: .axoloty1CBOR)
         try validated("axoloty/1/ns/UPD:type/\(sourceId)/\(correlationId)", profile: .axoloty1CBOR)
@@ -105,24 +105,24 @@ struct WireProfileRouteTests {
     func profilesAreNotInterchangeable() {
         // The default validation stays sealed to coaty/3.
         #expect(throws: (any Error).self) {
-            try validated("axoloty/1/ns/ADV/\(sourceId)", profile: .coaty3JSON)
+            try validated("axoloty/1/ns/ADV:Identity/\(sourceId)", profile: .coaty3JSON)
         }
         #expect(throws: (any Error).self) {
-            try validated("coaty/3/ns/ADV/\(sourceId)", profile: .axoloty1CBOR)
+            try validated("coaty/3/ns/ADV:Identity/\(sourceId)", profile: .axoloty1CBOR)
         }
         // The parameterless default is coaty/3.
         #expect(throws: (any Error).self) {
-            try validated("axoloty/1/ns/ADV/\(sourceId)", profile: .coaty3JSON)
+            try validated("axoloty/1/ns/ADV:Identity/\(sourceId)", profile: .coaty3JSON)
         }
     }
 
     @Test
     func axolotyRouteRejectsMalformedLayouts() {
         #expect(throws: (any Error).self) {
-            try validated("axoloty/1/ns/ADV/\(sourceId)/extra", profile: .axoloty1CBOR)
+            try validated("axoloty/1/ns/ADV:Identity/\(sourceId)/extra", profile: .axoloty1CBOR)
         }
         #expect(throws: (any Error).self) {
-            try validated("axoloty/1/ns/ADV/not-a-uuid", profile: .axoloty1CBOR)
+            try validated("axoloty/1/ns/ADV:Identity/not-a-uuid", profile: .axoloty1CBOR)
         }
         #expect(throws: (any Error).self) {
             try validated("axoloty/1/ns/DSC/\(sourceId)", profile: .axoloty1CBOR)

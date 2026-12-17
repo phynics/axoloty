@@ -6,7 +6,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/../../.." && pwd)
 cd "$root"
 
-known_fingerprint="04dd2e9dfecb529ee523d0f3478608ab8c7b8db1812e64a0b675b5020eae4943"
+known_fingerprint="bca2b43d452eb644d606c1b0f274ce5de24d384c16cab53d6007839b8954a49c"
 oracle_fingerprint=$(node "$root/Tests/Support/benchmarks/corpus-fingerprint.mjs" "$root/Benchmarks/Corpus")
 [ "$oracle_fingerprint" = "$known_fingerprint" ] || {
     echo "Node corpus oracle does not match known digest" >&2

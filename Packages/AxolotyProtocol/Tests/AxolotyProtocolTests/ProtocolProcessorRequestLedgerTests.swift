@@ -195,6 +195,8 @@ extension ProtocolProcessorTests {
             correlationID: correlation,
             payload: protocolSlice("{}"),
             requestTimeoutMS: 100
+,
+            operationName: protocolSlice("test-call")
         )
         var sink = InlineProtocolActionSink<1>()
         #expect(processor.processOutbound(operation, nowMS: 10, sink: &sink) == .accepted)

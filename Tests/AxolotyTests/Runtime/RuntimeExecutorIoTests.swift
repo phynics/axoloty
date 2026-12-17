@@ -36,7 +36,7 @@ struct RuntimeExecutorIoTests {
 
         let association = "{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"\(actorID)\",\"associatingRoute\":\"coaty/executor-stop\"}"
         #expect(await runtime.receive(.profile(
-            route: "coaty/3/executor-stop/ASC/\(sourceID)",
+            route: "coaty/3/executor-stop/ASC:test-context/\(sourceID)",
             payload: Array(association.utf8),
             nowMS: 1
         )) == .accepted)
@@ -98,7 +98,7 @@ struct RuntimeExecutorIoTests {
 
         let association = "{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"\(actorID)\",\"associatingRoute\":\"coaty/handler-capacity\"}"
         #expect(await runtime.receive(.profile(
-            route: "coaty/3/handler-capacity/ASC/\(sourceID)",
+            route: "coaty/3/handler-capacity/ASC:test-context/\(sourceID)",
             payload: Array(association.utf8),
             nowMS: 1
         )) == .accepted)
@@ -177,7 +177,7 @@ struct RuntimeExecutorIoTests {
         }
         let association = "{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"00000000-0000-4000-8000-000000000752\",\"associatingRoute\":\"coaty/shared-transport\"}"
         #expect(await runtime.receive(.profile(
-            route: "coaty/3/shared-transport/ASC/\(sourceID)",
+            route: "coaty/3/shared-transport/ASC:test-context/\(sourceID)",
             payload: Array(association.utf8),
             nowMS: 1
         )) == .accepted)

@@ -128,7 +128,7 @@ extension ProtocolProcessorTests {
         into processor: inout ProtocolProcessor<4>,
         nowMS: UInt32
     ) throws -> (ProtocolProcessOutcome, Int) {
-        try withCBORFrame(topic: "axoloty/1/presence/ADV/\(source)", payload: payload) { frame in
+        try withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(source)", payload: payload) { frame in
             var sink = InlineProtocolActionSink<8>()
             let outcome = processor.processInbound(.profile(frame), nowMS: nowMS, sink: &sink)
             return (outcome, sink.count)
@@ -141,7 +141,7 @@ extension ProtocolProcessorTests {
         into processor: inout ProtocolProcessor<4>,
         nowMS: UInt32
     ) throws -> ProtocolProcessOutcome {
-        try withCBORFrame(topic: "axoloty/1/presence/ASC/\(source)", payload: payload) { frame in
+        try withCBORFrame(topic: "axoloty/1/presence/ASC:test-context/\(source)", payload: payload) { frame in
             var sink = InlineProtocolActionSink<8>()
             return processor.processInbound(.profile(frame), nowMS: nowMS, sink: &sink)
         }
@@ -153,7 +153,7 @@ extension ProtocolProcessorTests {
         into processor: inout ProtocolProcessor<4>,
         nowMS: UInt32
     ) throws -> ProtocolProcessOutcome {
-        try withCBORFrame(topic: "axoloty/1/presence/ASC/\(source)", payload: payload) { frame in
+        try withCBORFrame(topic: "axoloty/1/presence/ASC:test-context/\(source)", payload: payload) { frame in
             var sink = InlineProtocolActionSink<8>()
             return processor.processInbound(
                 .profile(frame),
@@ -231,7 +231,7 @@ extension ProtocolProcessorTests {
         let generation = processor.state.generation
 
         let second = try Self.advertisePayload(objectID: Self.peer, leaseMS: 10_000, ownerEpoch: 2)
-        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV/\(Self.peer)", payload: second) { frame in
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: second) { frame in
             var sink = InlineProtocolActionSink<1>()
             let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
             #expect(outcome == .rejected(.capacityExceeded))
@@ -361,7 +361,7 @@ extension ProtocolProcessorTests {
             ownerEpoch: 1,
             coreType: "CoatyObject"
         )
-        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV/00000000-0000-4000-8000-000000000229", payload: candidate) { frame in
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/00000000-0000-4000-8000-000000000229", payload: candidate) { frame in
             var sink = InlineProtocolActionSink<1>()
             let operation = ProtocolLocalOperation.advertise(
                 sourceID: UUID16(parsing: "00000000-0000-4000-8000-000000000229")!,
@@ -395,12 +395,12 @@ extension ProtocolProcessorTests {
         let payload = """
         {"object":{"objectId":"\(Self.peer)","coreType":"IoSource","objectType":"coaty.IoSource","name":"json"},"leaseMs":1000,"ownerEpoch":1}
         """
-        try withBorrowedFrame(topic: "coaty/3/test/ADV/\(Self.peer)", payload: payload) { frame in
+        try withBorrowedFrame(topic: "coaty/3/test/ADV:CoatyObject/\(Self.peer)", payload: payload) { frame in
             var sink = InlineProtocolActionSink<4>()
             #expect(processor.processInbound(.profile(frame), nowMS: 100, sink: &sink) == .accepted)
             #expect(sink.count == 1)
         }
-        try withBorrowedFrame(topic: "coaty/3/test/ADV/\(Self.peer)", payload: payload) { frame in
+        try withBorrowedFrame(topic: "coaty/3/test/ADV:CoatyObject/\(Self.peer)", payload: payload) { frame in
             var sink = InlineProtocolActionSink<4>()
             #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &sink) == .rejected(.duplicate))
         }
@@ -433,7 +433,7 @@ extension ProtocolProcessorTests {
         let reannounce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 2)
         let generation = processor.state.generation
 
-        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV/\(Self.peer)", payload: reannounce) { frame in
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
             var sink = InlineProtocolActionSink<2>()
             let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
             #expect(outcome == .rejected(.capacityExceeded))
@@ -442,7 +442,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 1)
         #expect(processor.state.generation == generation)
 
-        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV/\(Self.peer)", payload: reannounce) { frame in
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
             var sink = InlineProtocolActionSink<3>()
             let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
             #expect(outcome == .accepted)

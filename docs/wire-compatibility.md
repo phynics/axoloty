@@ -200,6 +200,16 @@ governed by the existing IO runners and is a separate transport/runtime gate.
 
 Allowed results are `Compatible`, `Compatible with normalization`, `Partial`, `Fixture-backed`, `Intentional divergence`, `Unsupported`, and `Not tested`. Any intentional divergence requires a linked decision and fixture update.
 
+### Profile event filters
+
+Both profiles require nonempty filters for ADV, UPD, CHN, CLL, and ASC, as
+the pinned CoatyJS grammar does. ADV and UPD also accept the double-colon
+object-type form. Other families reject filter suffixes. Trailing separators
+are rejected. Outbound Advertise and Update filters come from decoded object
+fields. Reserved topic characters are rejected before publication or state
+mutation. Use the named Call and Associate operations to supply an operation
+name or IO context. See [#1102](https://github.com/phynics/axoloty/issues/1102).
+
 ### Decision: Axoloty 256-byte topic ceiling
 
 MQTT and Coaty do not define Axoloty's 256-byte topic limit. Axoloty adds the

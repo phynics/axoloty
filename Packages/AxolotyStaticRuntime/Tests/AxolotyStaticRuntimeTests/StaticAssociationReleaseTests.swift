@@ -79,7 +79,7 @@ struct StaticAssociationReleaseTests {
         )
 
         let advertise = withStaticReleaseInbound(
-            topic: "coaty/3/release/ADV/\(peerSource)",
+            topic: "coaty/3/release/ADV:CoatyObject/\(peerSource)",
             payload: """
             {"object":{"objectId":"\(peerSource)","coreType":"IoSource","objectType":"coaty.IoSource","name":"peer-source"}}
             """
@@ -90,7 +90,7 @@ struct StaticAssociationReleaseTests {
         _ = runtime.drain { _ in }
 
         let associate = withStaticReleaseInbound(
-            topic: "coaty/3/release/ASC/\(peerSource)",
+            topic: "coaty/3/release/ASC:test-context/\(peerSource)",
             payload: """
             {"ioSourceId":"\(peerSource)","ioActorId":"\(localActor)","associatingRoute":"coaty/io-release"}
             """
@@ -115,7 +115,7 @@ struct StaticAssociationReleaseTests {
         #expect(deadvertiseHandlerCount == 1)
 
         let reusable = withStaticReleaseInbound(
-            topic: "coaty/3/release/ASC/\(freshSource)",
+            topic: "coaty/3/release/ASC:test-context/\(freshSource)",
             payload: """
             {"ioSourceId":"\(freshSource)","ioActorId":"\(localActor)","associatingRoute":"coaty/io-release"}
             """

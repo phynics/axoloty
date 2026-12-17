@@ -138,6 +138,9 @@ extension AxolotyRuntimeTests {
         let invalidNames = [
             "",
             "invalid/operation",
+            "invalid@operation",
+            "invalid^operation",
+            ":invalid-marker",
             "invalid\0operation",
             String(repeating: "x", count: RuntimeOperationValidation.maximumUTF8Bytes + 1)
         ]

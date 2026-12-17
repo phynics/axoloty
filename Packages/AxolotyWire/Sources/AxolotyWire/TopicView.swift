@@ -168,8 +168,9 @@ public struct TopicView: ~Sendable {
     /// * level 0 is exactly the profile's protocol name
     /// * level 1 is exactly the profile's protocol version
     /// * the namespace level is non-empty
-    /// * the event level is exactly a recognized three-byte code with an
-    ///   optional filter
+    /// * ADV, UPD, CHN, CLL, and ASC carry a nonempty filter
+    /// * ADV and UPD alone recognize the double-colon object-type marker
+    /// * other event families carry only the recognized three-byte code
     /// * the source-id level is a valid hyphenated UUID
     /// * two-way event types carry exactly one additional correlation-id
     ///   level, while one-way event types carry none
@@ -182,9 +183,7 @@ public struct TopicView: ~Sendable {
     ///
     /// - Parameters:
     ///   - maximumTopicLength: Maximum accepted topic length for this
-    ///     binding. The Embedded wire uses ``WireBufferConfig/maxTopicLength``;
-    ///     a host runtime may select a larger bounded budget for generated
-    ///     profile topics.
+    ///     binding, up to the shared ``WireBufferConfig/maxTopicLength`` ceiling.
     ///   - profile: The exact profile whose prefix levels 0 and 1 must carry.
     ///     Defaults to ``WireProfile/coaty3JSON``, preserving the sealed
     ///     `coaty/3` contract. Pass ``WireProfile/axoloty1CBOR`` to validate an
@@ -196,10 +195,11 @@ public struct TopicView: ~Sendable {
         maximumTopicLength: Int = WireBufferConfig.maxTopicLength,
         profile: WireProfile = .coaty3JSON
     ) throws(WireDecodeError) {
-        guard maximumTopicLength >= 0, byteCount <= maximumTopicLength else {
+        guard maximumTopicLength >= 0,
+              byteCount <= min(maximumTopicLength, WireBufferConfig.maxTopicLength),
+              levelCount >= 4, rawBytes.byte(at: byteCount - 1) != 0x2F else {
             throw WireDecodeError(.malformedTopic)
         }
-        guard levelCount >= 4 else { throw WireDecodeError(.malformedTopic) }
         guard let proto = level(0), proto.equals(profile.protocolName) else {
             throw WireDecodeError(.malformedTopic)
         }
@@ -209,7 +209,10 @@ public struct TopicView: ~Sendable {
         guard let namespace = level(2), namespace.length > 0 else {
             throw WireDecodeError(.malformedTopic)
         }
-        guard let eventType = self.eventType else {
+        guard let eventType = self.eventType, let eventLevel = level(3),
+              eventType.validatesFilter(
+                  eventTypeFilter, isObjectType: eventLevel.byte(at: 4) == 0x3A
+              ) else {
             throw WireDecodeError(.malformedTopic)
         }
         guard let sourceId = level(4), UUID16(parsing: sourceId) != nil else {
@@ -229,6 +232,35 @@ public struct TopicView: ~Sendable {
                 throw WireDecodeError(.malformedTopic)
             }
         }
+    }
+}
+
+extension WireEventType {
+    /// Checks the filter's presence, marker, and UTF-8 spelling for this family.
+    /// - Parameters:
+    ///   - filter: Decoded topic filter bytes, if present.
+    ///   - isObjectType: Whether the filter uses the double-colon marker.
+    /// - Returns: Whether the filter matches this family's route grammar.
+    @_spi(AxolotyProtocol)
+    public func validatesFilter(_ filter: ByteSlice?, isObjectType: Bool) -> Bool {
+        switch self {
+        case .advertise, .update:
+            break
+        case .associate, .call, .channel:
+            guard !isObjectType else { return false }
+        default:
+            return filter == nil
+        }
+        guard let filter, filter.length > 0, filter.isValidUTF8() else { return false }
+        // A leading colon changes a direct filter into an object-type marker.
+        if !isObjectType, filter.byte(at: 0) == 0x3A { return false }
+        for index in 0..<filter.length {
+            switch filter.byte(at: index) {
+            case 0, 0x2F, 0x23, 0x2B, 0x5E, 0x40: return false
+            default: break
+            }
+        }
+        return true
     }
 }
 

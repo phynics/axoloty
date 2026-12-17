@@ -22,7 +22,9 @@ axoloty/1/<namespace>/<eventType>[:<filter>]/<sourceId>[/<correlationId>]
 The layout is identical to `coaty/3` except for the prefix. The same event
 codes (`ADV`, `DAD`, `CHN`, `ASC`, `IOV`, `DSC`, `RSV`, `QRY`, `RTV`, `UPD`,
 `CPL`, `CLL`, `RTN`), the same one-way/two-way correlation rule, and the same
-bounds apply.
+bounds apply. ADV, UPD, CHN, CLL, and ASC require nonempty event filters,
+with a double-colon object-type form on ADV and UPD. The other families
+carry only the event code in that level.
 
 The route prefix is the authoritative encoding signal on every transport,
 because subscriptions partition on routes and MQTT 3.1.1 has no content type.

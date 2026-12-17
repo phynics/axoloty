@@ -33,7 +33,7 @@ extension AxolotyRuntimeTests {
         {"object":{"objectId":"\(peerSourceID)","coreType":"IoSource","objectType":"coaty.IoSource","name":"peer-source"}}
         """.utf8)
         #expect(await runtime.receive(.profile(
-            route: "coaty/3/release/ADV/\(peerSourceID)",
+            route: "coaty/3/release/ADV:CoatyObject/\(peerSourceID)",
             payload: advertise,
             nowMS: 1
         )) == .accepted)
@@ -42,7 +42,7 @@ extension AxolotyRuntimeTests {
         {"ioSourceId":"\(peerSourceID)","ioActorId":"\(localActorID)","associatingRoute":"coaty/io-release"}
         """.utf8)
         #expect(await runtime.receive(.profile(
-            route: "coaty/3/release/ASC/\(peerSourceID)",
+            route: "coaty/3/release/ASC:test-context/\(peerSourceID)",
             payload: associate,
             nowMS: 2
         )) == .accepted)

@@ -37,7 +37,7 @@ extension ProtocolProcessorTests {
         into processor: inout ProtocolProcessor<2>
     ) throws {
         try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(source)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(source)",
             payload: advertises(source, coreType: coreType)
         ) { frame in
             var sink = InlineProtocolActionSink<4>()
@@ -52,7 +52,7 @@ extension ProtocolProcessorTests {
         _ body: (ProtocolProcessOutcome) -> Void = { _ in }
     ) throws {
         try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: associate(source, actor)
         ) { frame in
             var sink = InlineProtocolActionSink<4>()
@@ -156,7 +156,7 @@ extension ProtocolProcessorTests {
         // association endpoint.
         for object in [firstObject, secondObject] {
             try withBorrowedFrame(
-                topic: "coaty/3/test/ADV/\(owner)",
+                topic: "coaty/3/test/ADV:CoatyObject/\(owner)",
                 payload: Self.advertises(object)
             ) { frame in
                 var sink = InlineProtocolActionSink<4>()
@@ -216,7 +216,7 @@ extension ProtocolProcessorTests {
         try Self.advertise(Self.releasedSource, into: &processor)
 
         try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(Self.releasedSource)",
+            topic: "coaty/3/test/ASC:test-context/\(Self.releasedSource)",
             payload: """
             {"ioSourceId":"\(Self.releasedSource)","ioActorId":"\(Self.releasedActor)","associatingRoute":"\(externalRoute)"}
             """

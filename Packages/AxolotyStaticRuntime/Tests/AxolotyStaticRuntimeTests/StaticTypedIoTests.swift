@@ -178,7 +178,7 @@ struct StaticTypedIoTests {
 
         let associatePayload = #"{"ioSourceId":"00000000-0000-4000-8000-000000000051","ioActorId":"00000000-0000-4000-8000-000000000052","associatingRoute":"coaty/io-typed","updateRate":0}"#
         let associate = withStaticInbound(
-            topic: "coaty/3/test/ASC/00000000-0000-4000-8000-000000000051",
+            topic: "coaty/3/test/ASC:test-context/00000000-0000-4000-8000-000000000051",
             payload: associatePayload
         ) { topic, payload in
             runtime.receive(topic: topic, payload: payload, nowMS: 40)
@@ -232,7 +232,7 @@ struct StaticTypedIoTests {
         _ = runtime.drain { _ in }
         let associatePayload = #"{"ioSourceId":"00000000-0000-4000-8000-000000000061","ioActorId":"00000000-0000-4000-8000-000000000062","associatingRoute":"coaty/io-latest"}"#
         #expect(withStaticInbound(
-            topic: "coaty/3/test/ASC/00000000-0000-4000-8000-000000000061",
+            topic: "coaty/3/test/ASC:test-context/00000000-0000-4000-8000-000000000061",
             payload: associatePayload
         ) { topic, payload in
             runtime.receive(topic: topic, payload: payload, nowMS: 1)

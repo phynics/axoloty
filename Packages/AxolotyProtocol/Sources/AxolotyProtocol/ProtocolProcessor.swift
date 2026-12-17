@@ -1060,11 +1060,20 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         _ operation: ProtocolLocalOperation,
         key: ProtocolRoutingKey,
         sink: inout S
-    ) -> Bool {
+    ) -> ProtocolError.Code? {
         let filters = outboundEventTypeFilters(for: operation)
-        guard Self.eventTypeFiltersFit(filters) else { return false }
+        let decodesJSON = codec.profile == .coaty3JSON
+            && (operation.capability == .advertise || operation.capability == .update)
+        let eventType = operation.capability.wireEventType
+        if let code = validatePublicationFilter(
+            filters.primary?.value, kind: filters.primary?.kind ?? .direct, eventType: eventType, decodesJSON: decodesJSON
+        ) { return code }
+        if let secondary = filters.secondary,
+           let code = validatePublicationFilter(
+               secondary.value, kind: secondary.kind, eventType: eventType, decodesJSON: decodesJSON
+           ) { return code }
         let actionCount = filters.secondary == nil ? 1 : 2
-        guard sink.preflight(actionCount: actionCount) else { return false }
+        guard sink.preflight(actionCount: actionCount) else { return .capacityExceeded }
         guard sink.append(.publish(BorrowedProtocolPublication(
             routingKey: key,
             target: .profile(
@@ -1072,8 +1081,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 filterKind: filters.primary?.kind ?? .direct
             ),
             payload: operation.payload,
-            isApplicationDelivery: true
-        ))) else { return false }
+            isApplicationDelivery: true,
+            decodesJSONFilter: decodesJSON && filters.primary?.value.findByteIndex(0x5C) != nil
+        ))) else { return .capacityExceeded }
         if let secondary = filters.secondary {
             guard sink.append(.publish(BorrowedProtocolPublication(
                 routingKey: key,
@@ -1082,10 +1092,11 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                     filterKind: secondary.kind
                 ),
                 payload: operation.payload,
-                isApplicationDelivery: false
-            ))) else { return false }
+                isApplicationDelivery: false,
+                decodesJSONFilter: decodesJSON && secondary.value.findByteIndex(0x5C) != nil
+            ))) else { return .capacityExceeded }
         }
-        return true
+        return nil
     }
 
     /// Processes one local `axoloty/1` Advertise with opt-in presence.
@@ -1125,8 +1136,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             let isRenew = presence != nil
                 && objects[index].leaseMS > 0
                 && objects[index].ownerEpoch == presence?.ownerEpoch
-            guard emitProfilePublications(operation, key: key, sink: &sink) else {
-                return .rejected(.capacityExceeded)
+            if let rejection = emitProfilePublications(operation, key: key, sink: &sink) {
+                return .rejected(rejection)
             }
             objects[index].announced = true
             // A same-epoch renew keeps the stored role: refresh bytes are
@@ -1159,8 +1170,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         } else {
             return .rejected(.capacityExceeded)
         }
-        guard emitProfilePublications(operation, key: key, sink: &sink) else {
-            return .rejected(.capacityExceeded)
+        if let rejection = emitProfilePublications(operation, key: key, sink: &sink) {
+            return .rejected(rejection)
         }
         objects[slot] = ObjectRecord(
             id: objectID,
@@ -1263,7 +1274,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// - Returns: The atomic transition result.
     public mutating func processOutbound<Classifier: ProtocolRouteClassifier, S: ~Copyable & ProtocolActionSink>(_ operation: ProtocolLocalOperation, nowMS: UInt32 = 0, classifier: Classifier, sink: inout S) -> ProtocolProcessOutcome {
         guard capabilities.contains(operation.capability) else { return .rejected(.unsupportedCapability) }
-        guard operation.hasValidTopicFilter else { return .rejected(.malformedFrame) }
         guard operation.payload.length <= maximumPayloadBytes,
               operation.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
@@ -1370,8 +1380,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 guard appended else { return .rejected(.capacityExceeded) }
             }
         } else {
-            guard emitProfilePublications(operation, key: key, sink: &sink) else {
-                return .rejected(.capacityExceeded)
+            if let rejection = emitProfilePublications(operation, key: key, sink: &sink) {
+                return .rejected(rejection)
             }
         }
         if let requestPlan {
@@ -1444,15 +1454,32 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
-    private static func eventTypeFiltersFit(
-        _ filters: (
-            primary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?,
-            secondary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?
-        )
-    ) -> Bool {
-        if let primary = filters.primary, primary.value.length > 128 { return false }
-        if let secondary = filters.secondary, secondary.value.length > 128 { return false }
-        return true
+    private func validatePublicationFilter(
+        _ value: ByteSlice?,
+        kind: ProtocolEventTypeFilterKind,
+        eventType: WireEventType,
+        decodesJSON: Bool
+    ) -> ProtocolError.Code? {
+        if let value, decodesJSON, value.findByteIndex(0x5C) != nil {
+            var storage = InlineArray<128, UInt8>(repeating: 0)
+            do throws(WireDecodeError) {
+                let length = try codec.copyDecodedString(value, into: &storage)
+                let valid = withUnsafeBytes(of: storage) { bytes in
+                    eventType.validatesFilter(
+                        ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length),
+                        isObjectType: kind == .objectType
+                    )
+                }
+                return valid ? nil : .malformedFrame
+            } catch {
+                if case .payloadExceedsLimit = error.reason { return .capacityExceeded }
+                return .malformedFrame
+            }
+        }
+        if let value, value.length > 128 {
+            return eventType == .advertise || eventType == .update ? .capacityExceeded : .malformedFrame
+        }
+        return eventType.validatesFilter(value, isObjectType: kind == .objectType) ? nil : .malformedFrame
     }
 
     private func advertisedObjectType(_ payload: ByteSlice) -> ByteSlice? {
@@ -1491,7 +1518,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             guard let coreType = advertisedObjectField("coreType", payload: operation.payload) else {
                 return (nil, nil)
             }
-            guard Self.equals(coreType, "CoatyObject"),
+            let hasSecondary = codec.profile == .coaty3JSON
+                ? coreType.semanticEquals("CoatyObject") : coreType.equals("CoatyObject")
+            guard hasSecondary,
                   let objectType = advertisedObjectType(operation.payload) else {
                 return ((coreType, .direct), nil)
             }
@@ -1506,14 +1535,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         default:
             return (nil, nil)
         }
-    }
-
-    private static func equals(_ slice: ByteSlice, _ value: StaticString) -> Bool {
-        guard slice.length == value.utf8CodeUnitCount else { return false }
-        for index in 0..<slice.length where slice.byte(at: index) != value.utf8Start[index] {
-            return false
-        }
-        return true
     }
 
     private func planAssociation<Classifier: ProtocolRouteClassifier>(_ payload: ByteSlice, classifier: Classifier) -> AssociationResult {

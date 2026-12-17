@@ -65,8 +65,7 @@ public struct BorrowedProtocolFrame: ~Sendable {
     /// Parses a validated profile topic and borrows its payload.
     ///
     /// - Parameter maximumTopicLength: Maximum topic length accepted by the
-    ///   binding. The default preserves the bounded Embedded wire contract;
-    ///   host runtimes may supply their own finite topic budget.
+    ///   binding, up to the shared ``WireBufferConfig/maxTopicLength`` ceiling.
     /// - Throws: ``ProtocolError`` for malformed topics, unsupported families,
     ///   invalid UUIDs, or invalid correlation layout.
     public init(

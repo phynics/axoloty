@@ -237,6 +237,8 @@ struct StaticRuntimeTests {
                     capability: .associate,
                     sourceID: source,
                     payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+,
+                    operationName: staticPayload("test-associate")
                 )
                 return runtime.send(operation)
             }
@@ -408,13 +410,13 @@ struct StaticRuntimeTests {
         let firstPayload: StaticString = #"{"object":{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"CoatyObject","objectType":"test.Object","name":"first"}}"#
         let secondPayload: StaticString = #"{"object":{"objectId":"22222222-2222-4222-8222-222222222222","coreType":"CoatyObject","objectType":"test.Object","name":"second"}}"#
         #expect(runtime.receive(
-            topic: staticPayload("coaty/3/ns/ADV/11111111-1111-4111-8111-111111111111"),
+            topic: staticPayload("coaty/3/ns/ADV:CoatyObject/11111111-1111-4111-8111-111111111111"),
             payload: staticPayload(firstPayload),
             nowMS: 3
         ) == .accepted)
         #expect(runtime.drain { _ in } == 1)
         #expect(runtime.receive(
-            topic: staticPayload("coaty/3/ns/ADV/22222222-2222-4222-8222-222222222222"),
+            topic: staticPayload("coaty/3/ns/ADV:CoatyObject/22222222-2222-4222-8222-222222222222"),
             payload: staticPayload(secondPayload),
             nowMS: 4
         ) == .rejected(.capacityExceeded))
@@ -557,6 +559,8 @@ struct StaticRuntimeTests {
             correlationID: source,
             payload: staticPayload(),
             requestTimeoutMS: 100
+,
+            operationName: staticPayload("test-call")
         )
         var runtime = try AxolotyStaticRuntime(registryID: staticRegistryID())
         #expect(runtime.send(operation, nowMS: 10) == .accepted)

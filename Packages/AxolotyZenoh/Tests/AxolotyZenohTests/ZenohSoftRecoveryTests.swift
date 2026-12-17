@@ -42,7 +42,7 @@ struct ZenohSoftRecoveryTests {
             let route = "legacy/soft-recovery/\(cycle)"
             let associateJSON = #"{"ioSourceId":"\#(Self.remoteSourceID)","ioActorId":"\#(Self.actorID)","associatingRoute":"\#(route)"}"#
             session.enqueuePublication(
-                route: "axoloty/1/\(Self.namespace)/ASC/\(Self.remoteSourceID)",
+                route: "axoloty/1/\(Self.namespace)/ASC:test/\(Self.remoteSourceID)",
                 payload: TracePayloadCBOR.encode(associateJSON)
             )
             _ = binding.drainReceiveQueues()
