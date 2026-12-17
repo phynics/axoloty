@@ -60,8 +60,9 @@ public struct BorrowedProtocolFrame: ~Sendable {
     public let routingKey: ProtocolRoutingKey
     /// The borrowed payload view.
     public let payload: ByteSlice
+    let profile: WireProfile
 
-    /// Parses a validated Coaty topic and borrows its payload.
+    /// Parses a validated profile topic and borrows its payload.
     ///
     /// - Parameter maximumTopicLength: Maximum topic length accepted by the
     ///   binding. The default preserves the bounded Embedded wire contract;
@@ -73,15 +74,9 @@ public struct BorrowedProtocolFrame: ~Sendable {
         payload: ByteSlice,
         maximumTopicLength: Int = WireBufferConfig.maxTopicLength
     ) throws(ProtocolError) {
-        do {
-            // The topic prefix is the authoritative profile signal. A
-            // recognized `axoloty/1` route validates the same bounded layout
-            // with the CBOR profile; an unknown prefix stays on the sealed
-            // `coaty/3` shape and is rejected here.
-            try topic.validate(
-                maximumTopicLength: maximumTopicLength,
-                profile: topic.profile ?? .coaty3JSON
-            )
+        guard let profile = topic.profile else { throw ProtocolError(.malformedFrame) }
+        do throws(WireDecodeError) {
+            try topic.validate(maximumTopicLength: maximumTopicLength, profile: profile)
         } catch {
             throw ProtocolError(.malformedFrame)
         }
@@ -101,6 +96,7 @@ public struct BorrowedProtocolFrame: ~Sendable {
             correlationID = nil
         }
         self.topic = topic.rawBytes
+        self.profile = profile
         self.eventTypeFilter = topic.eventTypeFilter
         self.routingKey = try ProtocolRoutingKey(
             capability: capability,
