@@ -30,19 +30,18 @@ public enum WireObjectFieldKind: UInt8, Sendable {
 /// A borrowed top-level object field produced by ``WireReader/withObjectFields(_:)``.
 public struct WireObjectField: ~Copyable, ~Sendable {
     @usableFromInline let bytes: UnsafeRawPointer
-    /// The decoded key content range, excluding JSON quotes.
+    let decodesKeyEscapes: Bool
+    /// The encoded key content range, excluding JSON quotes.
     public let keyRange: Range<Int>
     /// The complete value range, including container delimiters or quotes.
     public let valueRange: Range<Int>
     /// The lexical value kind.
     public let kind: WireObjectFieldKind
 
-    /// Compares the decoded key against a static key using JSON escape semantics.
+    /// Compares the field name with a static key. JSON escapes are
+    /// interpreted and CBOR text keys are compared byte for byte.
     public borrowing func keyEquals(_ key: StaticString) -> Bool {
-        let pointer = bytes.advanced(by: keyRange.lowerBound)
-        var left = WireKeyCursor(bytes: pointer, range: 0..<keyRange.count, decodesEscapes: true)
-        var right = WireKeyCursor(key: key)
-        return wireSemanticKeysEqual(&left, &right)
+        wireFieldKeyEquals(bytes: bytes, range: keyRange, key: key, decodesEscapes: decodesKeyEscapes)
     }
 
     /// Borrows the decoded key content for the duration of `body`.
@@ -237,14 +236,28 @@ func wireSemanticKeysEqual(_ lhs: inout WireKeyCursor, _ rhs: inout WireKeyCurso
     }
 }
 
-func wireSemanticKeysEqual(bytes: UnsafeRawPointer, range: Range<Int>, key: StaticString) -> Bool {
+func wireFieldKeyEquals(
+    bytes: UnsafeRawPointer, range: Range<Int>, key: StaticString, decodesEscapes: Bool
+) -> Bool {
+    if !decodesEscapes {
+        return ByteSlice(pointer: bytes.advanced(by: range.lowerBound), length: range.count).equals(key)
+    }
     var field = WireKeyCursor(bytes: bytes, range: range, decodesEscapes: true)
     var requested = WireKeyCursor(key: key)
     return wireSemanticKeysEqual(&field, &requested)
 }
 
-func wireSemanticKeysEqual(bytes: UnsafeBufferPointer<UInt8>, lhs: Range<Int>, rhs: Range<Int>) -> Bool {
+func wireFieldKeysEqual(
+    bytes: UnsafeBufferPointer<UInt8>, lhs: Range<Int>, rhs: Range<Int>, decodesEscapes: Bool
+) -> Bool {
     guard let baseAddress = bytes.baseAddress else { return false }
+    if !decodesEscapes {
+        guard lhs.count == rhs.count else { return false }
+        for offset in 0..<lhs.count where bytes[lhs.lowerBound + offset] != bytes[rhs.lowerBound + offset] {
+            return false
+        }
+        return true
+    }
     var first = WireKeyCursor(bytes: UnsafeRawPointer(baseAddress), range: lhs, decodesEscapes: true)
     var second = WireKeyCursor(bytes: UnsafeRawPointer(baseAddress), range: rhs, decodesEscapes: true)
     return wireSemanticKeysEqual(&first, &second)
@@ -370,7 +383,7 @@ public struct WireReader: ~Sendable {
         self.bytes = UnsafeRawPointer(cborBytes)
         self.length = clamped
         self.isCBOR = true
-        self.index = WireFieldIndex()
+        self.index = WireFieldIndex(decodesKeyEscapes: false)
         withUnsafeMutablePointer(to: &self.index) { indexPointer in
             Self.fillCBORIndex(indexPointer, bytes: UnsafeRawPointer(cborBytes), length: clamped)
         }
@@ -426,8 +439,8 @@ public struct WireReader: ~Sendable {
     }
 
     /// Visits every top-level field using the same bounded tokenizer as all
-    /// other wire reads. Keys are compared semantically by the tokenizer, so
-    /// escaped-equivalent names and duplicate names are handled consistently.
+    /// other wire reads. JSON field names are compared after decoding escapes.
+    /// CBOR field names are compared byte for byte.
     /// The current portable index accepts at most 24 top-level fields;
     /// exceeding that bound throws ``WireDecodeError/Reason/fieldIndexOverflow``.
     public func withObjectFields(_ body: (borrowing WireObjectField) -> Void) throws(WireDecodeError) {
@@ -439,6 +452,7 @@ public struct WireReader: ~Sendable {
             }
             body(WireObjectField(
                 bytes: bytes,
+                decodesKeyEscapes: !isCBOR,
                 keyRange: slot.key,
                 valueRange: slot.value,
                 kind: kind

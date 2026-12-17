@@ -1555,32 +1555,20 @@ actor ProtocolExecutor {
         var inboundPresence: (ProtocolCapability, UUID16, [UInt8])?
         switch frame {
         case .profile(var topic, let payload, let nowMS):
-            guard !topic.isEmpty else { return .rejected(.malformedFrame(.malformedFrame)) }
-            guard !payload.isEmpty else { return .rejected(.malformedPayload) }
             outcome = topic.withUTF8 { topicBuffer in
                 guard let topicBase = topicBuffer.baseAddress else {
                     parseFailure = "topic is empty"
                     return .rejected(.malformedFrame)
                 }
                 let topicView = TopicView(topicBytes: topicBase, length: topicBuffer.count)
-                do throws(WireDecodeError) {
-                    try topicView.validate(
-                        maximumTopicLength: definition.capacities.protocolMaximumTopicBytes,
-                        profile: wireProfile
-                    )
-                } catch {
-                    parseFailure = runtimeErrorDetail(error)
-                    return .rejected(.malformedFrame)
-                }
                 return payload.withUnsafeBufferPointer { payloadBuffer in
-                    guard let payloadBase = payloadBuffer.baseAddress else {
-                        parseFailure = "payload is empty"
-                        return .rejected(.malformedPayload)
-                    }
+                    let payloadSlice = payloadBuffer.baseAddress.map {
+                        ByteSlice(bytes: $0, length: payloadBuffer.count)
+                    } ?? .empty
                     do throws(ProtocolError) {
                         let borrowed = try BorrowedProtocolFrame(
                             topic: topicView,
-                            payload: ByteSlice(bytes: payloadBase, length: payloadBuffer.count),
+                            payload: payloadSlice,
                             maximumTopicLength: definition.capacities.protocolMaximumTopicBytes
                         )
                         let capability = borrowed.routingKey.capability
@@ -1600,6 +1588,9 @@ actor ProtocolExecutor {
                             maximumTopicLength: definition.capacities.protocolMaximumTopicBytes,
                             sink: &actionSink
                         )
+                        if outcome == .rejected(.malformedFrame) {
+                            parseFailure = "route profile differs from the runtime profile"
+                        }
                         if case .accepted = outcome {
                             if (capability == .advertise || capability == .deadvertise),
                                hasDelivery(for: capability) {
@@ -1610,9 +1601,12 @@ actor ProtocolExecutor {
                         return outcome
                     } catch {
                         parseFailure = runtimeErrorDetail(error)
-                        return .rejected(.malformedFrame)
+                        return .rejected(error.code)
                     }
                 }
+            }
+            if payload.isEmpty, outcome == .rejected(.malformedPayload) {
+                return .rejected(.malformedPayload)
             }
         case .externalIo(var route, let payload, let nowMS):
             guard !route.isEmpty,

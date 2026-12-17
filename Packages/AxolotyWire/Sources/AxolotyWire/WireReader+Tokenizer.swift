@@ -32,6 +32,12 @@ import _JSONCore
     }
 
     @usableFromInline struct WireFieldIndex {
+        let decodesKeyEscapes: Bool
+
+        init(decodesKeyEscapes: Bool = true) {
+            self.decodesKeyEscapes = decodesKeyEscapes
+        }
+
         var rootObject = false; var completeValue = false; var failure: WireDecodeError?; var count = 0
         // Contiguous storage; valid entries are 0..<count. The capacity must
         // equal WireBufferConfig.maxIndexedFields (24); a static property is not
@@ -51,7 +57,9 @@ import _JSONCore
         func find(bytes: UnsafeRawPointer, key: StaticString) -> WireFieldSlot? {
             for n in 0..<count {
                 let value = slots[n]
-                if wireSemanticKeysEqual(bytes: bytes, range: value.key, key: key) { return value }
+                if wireFieldKeyEquals(bytes: bytes, range: value.key, key: key, decodesEscapes: decodesKeyEscapes) {
+                    return value
+                }
             }
             return nil
         }
@@ -79,7 +87,9 @@ import _JSONCore
         }
 
         private func hasDuplicate(_ value: WireFieldSlot, bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-            for n in 0..<count where wireSemanticKeysEqual(bytes: bytes, lhs: slots[n].key, rhs: value.key) {
+            for n in 0..<count where wireFieldKeysEqual(
+                bytes: bytes, lhs: slots[n].key, rhs: value.key, decodesEscapes: decodesKeyEscapes
+            ) {
                 return true
             }
             return false

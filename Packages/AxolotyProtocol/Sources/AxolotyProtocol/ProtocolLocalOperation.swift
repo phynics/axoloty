@@ -94,6 +94,7 @@ public enum ProtocolLocalOperation {
         switch self { case let .advertise(_,p), let .deadvertise(_,p), let .channel(_,p,_), let .associate(_,p,_), let .ioValue(_,p), let .discover(_,_,p,_), let .resolve(_,_,p), let .query(_,_,p,_), let .retrieve(_,_,p), let .update(_,_,p,_), let .complete(_,_,p), let .call(_,_,p,_,_), let .returnEvent(_,_,p): return p }
     }
     /// The request timeout, when this operation opens a response ledger entry.
+    /// A finite timeout must be in `1...Int32.max` milliseconds.
     public var requestTimeoutMS: UInt32? {
         switch self { case let .discover(_,_,_,t), let .query(_,_,_,t), let .update(_,_,_,t), let .call(_,_,_,t,_): return t; default: return nil }
     }

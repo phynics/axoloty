@@ -71,7 +71,8 @@ extension (24–255).
 
 ### Map keys (CD-5)
 
-`axoloty/1` uses **text keys** that match the `coaty/3` field names. The
+`axoloty/1` uses **text keys** that match the `coaty/3` field names.
+Readers compare UTF-8 key bytes directly, including literal backslashes. The
 epic's size measurement shows a further reduction from a versioned
 integer-key registry, but text keys keep one schema, one decoder shape, and a
 readable CDDL for both profiles. A registry is deferred; adopting one later
@@ -96,7 +97,8 @@ The reader allow-list is:
 | 1 | Epoch-based date/time |
 | 37 | UUID |
 
-Every other tag is rejected as `cborUnsupportedTag`.
+The profile writer rejects other tag numbers before emitting bytes. The
+reader rejects other tags as `cborUnsupportedTag`.
 
 ## Bounds
 
