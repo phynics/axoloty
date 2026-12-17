@@ -460,6 +460,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         maximumTopicLength: Int,
         sink: inout S
     ) -> ProtocolProcessOutcome {
+        guard frame.profile == codec.profile else { return .rejected(.malformedFrame) }
+        guard frame.payload.length > 0 else { return .rejected(.malformedPayload) }
         guard capabilities.contains(frame.routingKey.capability) else { return .rejected(.unsupportedCapability) }
         guard maximumTopicLength >= 0,
               frame.topic.length <= maximumTopicLength,
@@ -863,7 +865,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         nowMS: UInt32,
         sink: inout S
     ) -> ProtocolProcessOutcome {
-        guard frameProfile(frame) == .axoloty1CBOR else { return .rejected(.malformedFrame) }
         let presence: PresenceLease?
         switch presenceLease(from: frame.payload) {
         case .success(let value): presence = value
@@ -982,17 +983,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         objects[index].ownerEpoch = presence?.ownerEpoch ?? 0
         generation &+= 1
         return .accepted
-    }
-
-    /// The profile prefix carried by a borrowed frame's topic bytes.
-    private borrowing func frameProfile(_ frame: BorrowedProtocolFrame) -> WireProfile? {
-        frame.topic.withBytes { pointer, length in
-            let view = TopicView(
-                topicBytes: pointer.assumingMemoryBound(to: UInt8.self),
-                length: length
-            )
-            return view.profile
-        }
     }
 
     private borrowing func planAssociationReleases(for objectID: UUID16) -> AssociationReleasePlan {
