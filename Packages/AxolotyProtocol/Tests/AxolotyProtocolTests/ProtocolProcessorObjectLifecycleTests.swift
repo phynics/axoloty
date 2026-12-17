@@ -69,8 +69,8 @@ extension ProtocolProcessorTests {
     @Test("one source can advertise multiple object identities")
     func multipleAdvertisementsPerSource() throws {
         let source = Self.source
-        let first = Array("{\"object\":{\"objectId\":\"11111111-1111-4111-8111-111111111111\"}}".utf8)
-        let second = Array("{\"object\":{\"objectId\":\"22222222-2222-4222-8222-222222222222\"}}".utf8)
+        let first = Array("{\"object\":{\"objectId\":\"11111111-1111-4111-8111-111111111111\",\"coreType\":\"Identity\"}}".utf8)
+        let second = Array("{\"object\":{\"objectId\":\"22222222-2222-4222-8222-222222222222\",\"coreType\":\"Identity\"}}".utf8)
         var processor = ProtocolProcessor<2>()
         var sink = InlineProtocolActionSink<2>()
         for payload in [first, second] {
@@ -100,8 +100,8 @@ extension ProtocolProcessorTests {
     @Test("deadvertise removes every object named by one source atomically")
     func deadvertiseRemovesMultipleObjects() throws {
         let source = Self.source
-        let first = Array("{\"object\":{\"objectId\":\"11111111-1111-4111-8111-111111111111\"}}".utf8)
-        let second = Array("{\"object\":{\"objectId\":\"22222222-2222-4222-8222-222222222222\"}}".utf8)
+        let first = Array("{\"object\":{\"objectId\":\"11111111-1111-4111-8111-111111111111\",\"coreType\":\"Identity\"}}".utf8)
+        let second = Array("{\"object\":{\"objectId\":\"22222222-2222-4222-8222-222222222222\",\"coreType\":\"Identity\"}}".utf8)
         let removal = Array("{\"objectIds\":[\"11111111-1111-4111-8111-111111111111\",\"22222222-2222-4222-8222-222222222222\"]}".utf8)
         var processor = ProtocolProcessor<2>()
         var sink = InlineProtocolActionSink<2>()
@@ -135,14 +135,14 @@ extension ProtocolProcessorTests {
         let sourceText = "00000000-0000-4000-8000-000000000001"
         let source = try #require(UUID16(parsing: sourceText))
         let objectID = "11111111-1111-4111-8111-111111111111"
-        var advertise = "{\"object\":{\"objectId\":\"\(objectID)\"}}"
+        var advertise = "{\"object\":{\"objectId\":\"\(objectID)\",\"coreType\":\"Identity\"}}"
         var deadvertise = "{\"objectIds\":[\"\(objectID)\"]}"
         var associate = "{\"ioSourceId\":\"\(sourceText)\",\"ioActorId\":\"00000000-0000-4000-8000-000000000002\",\"associatingRoute\":\"coaty/paired\"}"
         var inbound = ProtocolProcessor<2>()
         var outbound = ProtocolProcessor<2>()
 
         let inboundAdvertise = try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(sourceText)", payload: advertise
+            topic: "coaty/3/test/ADV:CoatyObject/\(sourceText)", payload: advertise
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
             return inbound.processInbound(.profile(frame), nowMS: 1, sink: &sink)
@@ -184,7 +184,7 @@ extension ProtocolProcessorTests {
         #expect(inbound.state.activeObjects == outbound.state.activeObjects)
 
         let inboundAssociate = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(sourceText)", payload: associate
+            topic: "coaty/3/test/ASC:test-context/\(sourceText)", payload: associate
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
             return inbound.processInbound(.profile(frame), nowMS: 3, sink: &sink)
@@ -195,6 +195,8 @@ extension ProtocolProcessorTests {
                 capability: .associate,
                 sourceID: source,
                 payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+,
+                operationName: protocolSlice("test-associate")
             )
             return outbound.processOutbound(
                 operation, sink: &sink

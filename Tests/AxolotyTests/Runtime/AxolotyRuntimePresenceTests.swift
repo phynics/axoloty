@@ -127,7 +127,8 @@ private func presenceAdvertiseFrame(_ peer: UUID16, nowMS: UInt32 = 7) throws ->
 
 private func presenceRoute(_ capability: ProtocolCapability, sourceID: UUID16) throws -> String {
     try CoatyRoute.route(
-        for: ProtocolRoutingKey(capability: capability, sourceID: sourceID), namespace: "presence", profile: .axoloty1CBOR
+        for: ProtocolRoutingKey(capability: capability, sourceID: sourceID), namespace: "presence",
+        eventTypeFilter: capability == .advertise ? Array("Identity".utf8) : nil, profile: .axoloty1CBOR
     )
 }
 

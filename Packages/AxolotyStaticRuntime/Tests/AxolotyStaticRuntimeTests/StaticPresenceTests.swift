@@ -114,7 +114,7 @@ struct StaticPresenceTests {
         let payload = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
         #expect(presenceReceive(
             &runtime,
-            topic: "axoloty/1/static/ADV/\(Self.peer)",
+            topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)",
             payload: payload,
             nowMS: 100
         ) == .accepted)
@@ -131,10 +131,10 @@ struct StaticPresenceTests {
     func renewPresence() throws {
         var runtime = try makeRuntime()
         let payload = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
         let generation = runtime.state.generation
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 500) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 500) == .accepted)
         #expect(runtime.actionCount == 0)
         #expect(runtime.state.generation == generation)
     }
@@ -143,7 +143,7 @@ struct StaticPresenceTests {
     func suspendAndResume() throws {
         var runtime = try makeRuntime()
         let payload = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
         runtime.suspendPresence()
         #expect(runtime.state.activeObjects == 1)
@@ -158,7 +158,7 @@ struct StaticPresenceTests {
     func hardReset() throws {
         var runtime = try makeRuntime()
         let payload = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
         runtime.resetTransport()
         #expect(runtime.state.activeObjects == 0)
@@ -169,13 +169,13 @@ struct StaticPresenceTests {
     func reAdvertiseAfterExpiry() throws {
         var runtime = try makeRuntime()
         let payload = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 200) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 200) == .accepted)
         _ = runtime.drain { _ in }
         #expect(runtime.expirePresence(nowMS: 1_200) != nil)
         #expect(runtime.actionCount == 0)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: payload, nowMS: 1_300) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: payload, nowMS: 1_300) == .accepted)
         #expect(runtime.state.activeObjects == 1)
     }
 
@@ -183,7 +183,7 @@ struct StaticPresenceTests {
     func unleasedPeerNeverExpires() throws {
         var runtime = try makeRuntime()
         let payload = try presenceAdvertisePayload(objectID: Self.other, leaseMS: nil, ownerEpoch: nil)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.other)", payload: payload, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.other)", payload: payload, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
         #expect(runtime.expirePresence(nowMS: 1_000_000) == nil)
         #expect(runtime.state.activeObjects == 1)
@@ -210,11 +210,11 @@ struct StaticPresenceTests {
     func expiryReusesSlot() throws {
         var runtime = try makeRuntime()
         let peer = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: peer, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: peer, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
         #expect(runtime.expirePresence(nowMS: 1_100) != nil)
         let replacement = try presenceAdvertisePayload(objectID: Self.other, leaseMS: 1_000, ownerEpoch: 1)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.other)", payload: replacement, nowMS: 200) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.other)", payload: replacement, nowMS: 200) == .accepted)
         #expect(runtime.state.activeObjects == 1)
     }
 
@@ -223,9 +223,9 @@ struct StaticPresenceTests {
         var runtime = try makeRuntime()
         let leased = try presenceAdvertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
         let unleased = try presenceAdvertisePayload(objectID: Self.other, leaseMS: nil, ownerEpoch: nil)
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.peer)", payload: leased, nowMS: 100) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.peer)", payload: leased, nowMS: 100) == .accepted)
         _ = runtime.drain { _ in }
-        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV/\(Self.other)", payload: unleased, nowMS: 101) == .accepted)
+        #expect(presenceReceive(&runtime, topic: "axoloty/1/static/ADV:CoatyObject/\(Self.other)", payload: unleased, nowMS: 101) == .accepted)
         _ = runtime.drain { _ in }
         runtime.suspendPresence()
         #expect(runtime.state.activeObjects == 1)
@@ -248,7 +248,7 @@ struct StaticPresenceTests {
         let payload = """
         {"object":{"objectId":"\(Self.peer)","coreType":"IoSource","objectType":"coaty.IoSource","name":"json"},"leaseMs":1000,"ownerEpoch":1}
         """
-        let topicBytes = Array("coaty/3/static/ADV/\(Self.peer)".utf8)
+        let topicBytes = Array("coaty/3/static/ADV:CoatyObject/\(Self.peer)".utf8)
         let payloadBytes = Array(payload.utf8)
         let outcome = topicBytes.withUnsafeBufferPointer { topicBuffer in
             payloadBytes.withUnsafeBufferPointer { payloadBuffer in

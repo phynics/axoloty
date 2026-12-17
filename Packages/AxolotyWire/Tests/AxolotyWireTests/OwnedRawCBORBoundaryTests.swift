@@ -305,7 +305,7 @@ struct OwnedRawCBORBoundaryTests {
 
     @Test("a borrowed CBOR message owns its raw slices in the route profile")
     func borrowedCBORMessageOwnsInRouteProfile() throws {
-        let topic = Array("axoloty/1/ns/ASC/55555555-5555-4555-8555-555555555555".utf8)
+        let topic = Array("axoloty/1/ns/ASC:test/55555555-5555-4555-8555-555555555555".utf8)
         let source = "33333333-3333-4333-8333-333333333333"
         let actor = "44444444-4444-4444-8444-444444444444"
         let payload = cborMap([

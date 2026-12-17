@@ -108,7 +108,7 @@ struct TopicLayoutConformanceTests {
 
     @Test
     func validOneWayLayoutPasses() throws {
-        try validated("coaty/3/ns/ADV/\(sourceId)")
+        try validated("coaty/3/ns/ADV:Identity/\(sourceId)")
         try validated("coaty/3/ns/DAD/\(sourceId)")
         try validated("coaty/3/ns/CHN:channel-a/\(sourceId)")
         try validated("coaty/3/ns/ASC:io-ctx/\(sourceId)")
@@ -131,7 +131,7 @@ struct TopicLayoutConformanceTests {
     func extraPathSegmentIsRejected() {
         // A valid prefix plus an extra trailing path segment must not route.
         #expect(throws: (any Error).self) {
-            try validated("coaty/3/ns/ADV/\(sourceId)/extra")
+            try validated("coaty/3/ns/ADV:Identity/\(sourceId)/extra")
         }
         #expect(throws: (any Error).self) {
             try validated("coaty/3/ns/DSC/\(sourceId)/\(correlationId)/extra")
@@ -142,7 +142,7 @@ struct TopicLayoutConformanceTests {
     func oneWayEventWithCorrelationIsRejected() {
         // One-way events carry exactly 5 levels and never a correlation ID.
         #expect(throws: (any Error).self) {
-            try validated("coaty/3/ns/ADV/\(sourceId)/\(correlationId)")
+            try validated("coaty/3/ns/ADV:Identity/\(sourceId)/\(correlationId)")
         }
         #expect(throws: (any Error).self) {
             try validated("coaty/3/ns/IOV/\(sourceId)/\(correlationId)")
@@ -175,10 +175,10 @@ struct TopicLayoutConformanceTests {
     @Test
     func invalidSourceIdIsRejected() {
         #expect(throws: (any Error).self) {
-            try validated("coaty/3/ns/ADV/not-a-uuid")
+            try validated("coaty/3/ns/ADV:Identity/not-a-uuid")
         }
         #expect(throws: (any Error).self) {
-            try validated("coaty/3/ns/ADV/")
+            try validated("coaty/3/ns/ADV:Identity/")
         }
     }
 
@@ -199,6 +199,33 @@ struct TopicLayoutConformanceTests {
         // carry the `coaty/3` prefix at all.
         #expect(throws: (any Error).self) {
             try validated("external/io-external-1")
+        }
+    }
+
+    @Test(arguments: [WireProfile.coaty3JSON, .axoloty1CBOR])
+    func validatesFamilySpecificFilters(profile: WireProfile) {
+        let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
+        let invalid: [(event: String, correlated: Bool)] = [
+            ("ADV:", false), ("ADV::", false), ("DAD:x", false), ("IOV::x", false),
+            ("DSC:x", true), ("RSV:x", true), ("QRY:x", true), ("RTV:x", true),
+            ("CPL:x", true), ("RTN:x", true), ("ADV", false), ("UPD", true),
+            ("CHN", false), ("CLL", true), ("ASC", false), ("CLL::operation", true),
+            ("CHN:foo+", false), ("CHN:foo#", false), ("CHN:foo\0bar", false)
+        ]
+        for entry in invalid {
+            let correlation = entry.correlated ? "/\(correlationId)" : ""
+            let route = "\(prefix)/ns/\(entry.event)/\(sourceId)\(correlation)"
+            #expect(!accepts(route, profile: profile), "Unexpected valid route: \(route)")
+        }
+        #expect(!accepts("\(prefix)/ns/DAD/\(sourceId)/", profile: profile))
+        #expect(accepts("\(prefix)/ns/ADV::com.example.Thing/\(sourceId)", profile: profile))
+        #expect(accepts("\(prefix)/ns/CLL:operation/\(sourceId)/\(correlationId)", profile: profile))
+    }
+
+    private func accepts(_ topic: String, profile: WireProfile) -> Bool {
+        Array(topic.utf8).withUnsafeBufferPointer { bytes in
+            let view = TopicView(topicBytes: bytes.baseAddress!, length: bytes.count)
+            return (try? view.validate(profile: profile)) != nil
         }
     }
 

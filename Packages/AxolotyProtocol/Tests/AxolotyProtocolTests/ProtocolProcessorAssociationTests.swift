@@ -11,7 +11,7 @@ extension ProtocolProcessorTests {
             externalRoute: "external/wire-compat-v1/io-external-1"
         )
         let route = Array("external/wire-compat-v1/io-external-1".utf8)
-        let topic = Array("coaty/3/test/ASC/00000000-0000-0000-0000-000000000001".utf8)
+        let topic = Array("coaty/3/test/ASC:test-context/00000000-0000-0000-0000-000000000001".utf8)
         let payload = Array("{\"ioSourceId\":\"00000000-0000-0000-0000-000000000001\",\"ioActorId\":\"00000000-0000-0000-0000-000000000002\",\"associatingRoute\":\"external/wire-compat-v1/io-external-1\"}".utf8)
         var processor = ProtocolProcessor<1>()
         var sink = InlineProtocolActionSink<1>()
@@ -41,7 +41,7 @@ extension ProtocolProcessorTests {
         let actor = "00000000-0000-4000-8000-000000000002"
         let classifier = ExactProtocolRouteClassifier(externalRoute: "external/wire-compat-v1/io-external-1")
         try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"external\\/wire-compat-v1\\/io-external-1\"}"
         ) { frame in
             var processor = ProtocolProcessor<1>()
@@ -67,7 +67,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<2>()
 
         let establishedAction: OwnedProtocolAction = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -108,7 +108,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<1>()
         var sink = InlineProtocolActionSink<1>()
         let result = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/00000000-0000-4000-8000-000000000001",
+            topic: "coaty/3/test/ASC:test-context/00000000-0000-4000-8000-000000000001",
             payload: "{\"ioSourceId\":\"00000000-0000-4000-8000-000000000001\",\"ioActorId\":\"00000000-0000-4000-8000-000000000002\",\"isExternalRoute\":true}"
         ) { frame in
             processor.processInbound(
@@ -131,7 +131,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<4>()
         let classifier = ExactProtocolRouteClassifier(externalRoute: "external/wire-compat-v1/io-external-1")
         let first = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(sourceOne)",
+            topic: "coaty/3/test/ASC:test-context/\(sourceOne)",
             payload: "{\"ioSourceId\":\"\(sourceOne)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/source-one\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -140,7 +140,7 @@ extension ProtocolProcessorTests {
         #expect(first == .accepted)
 
         let second = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(sourceTwo)",
+            topic: "coaty/3/test/ASC:test-context/\(sourceTwo)",
             payload: "{\"ioSourceId\":\"\(sourceTwo)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/source-two\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -150,7 +150,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 2)
 
         let partialDetach = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(sourceOne)",
+            topic: "coaty/3/test/ASC:test-context/\(sourceOne)",
             payload: "{\"ioSourceId\":\"\(sourceOne)\",\"ioActorId\":\"\(actor)\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -160,7 +160,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 1)
 
         let finalDetach = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(sourceTwo)",
+            topic: "coaty/3/test/ASC:test-context/\(sourceTwo)",
             payload: "{\"ioSourceId\":\"\(sourceTwo)\",\"ioActorId\":\"\(actor)\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -180,7 +180,7 @@ extension ProtocolProcessorTests {
         var sink = InlineProtocolActionSink<1>()
 
         let established = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"
         ) { frame in
             processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink)
@@ -190,7 +190,7 @@ extension ProtocolProcessorTests {
 
         let updatedRoute = "coaty/source-updated"
         let updatedAction: OwnedProtocolAction = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(updatedRoute)\"}"
         ) { frame in
             let result = processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink)
@@ -211,7 +211,7 @@ extension ProtocolProcessorTests {
         sink.removeAll()
 
         let removedAction: OwnedProtocolAction = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\"}"
         ) { frame in
             let result = processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink)
@@ -240,7 +240,7 @@ extension ProtocolProcessorTests {
         #expect(appended)
 
         let result = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/00000000-0000-4000-8000-000000000001",
+            topic: "coaty/3/test/ASC:test-context/00000000-0000-4000-8000-000000000001",
             payload: "{\"ioSourceId\":\"00000000-0000-4000-8000-000000000001\",\"ioActorId\":\"00000000-0000-4000-8000-000000000002\",\"associatingRoute\":\"unrelated\"}"
         ) { frame in
             processor.processInbound(.profile(frame), nowMS: 1, classifier: UnrelatedRouteClassifier(), sink: &sink)
@@ -287,7 +287,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<4>()
 
         try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(actor)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(actor)",
             payload: "{\"object\":{\"objectId\":\"\(actor)\",\"coreType\":\"IoActor\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\"}}"
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -296,7 +296,7 @@ extension ProtocolProcessorTests {
         }
 
         let established = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(firstRoute)\",\"updateRate\":500}"
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -312,7 +312,7 @@ extension ProtocolProcessorTests {
         }
 
         let replaced = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(secondRoute)\",\"updateRate\":750}"
         ) { frame in
             var sink = InlineProtocolActionSink<3>()
@@ -328,7 +328,7 @@ extension ProtocolProcessorTests {
         }
 
         let removed = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -354,13 +354,13 @@ extension ProtocolProcessorTests {
         let classifier = MultiExternalRouteClassifier()
         let payload = "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/io-a\",\"updateRate\":500}"
         var sink = InlineProtocolActionSink<2>()
-        let first = try withBorrowedFrame(topic: "coaty/3/test/ASC/\(source)", payload: payload) { frame in
+        let first = try withBorrowedFrame(topic: "coaty/3/test/ASC:test-context/\(source)", payload: payload) { frame in
             processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink)
         }
         #expect(first == .accepted)
         let generation = processor.state.generation
         sink.removeAll()
-        let duplicate = try withBorrowedFrame(topic: "coaty/3/test/ASC/\(source)", payload: payload) { frame in
+        let duplicate = try withBorrowedFrame(topic: "coaty/3/test/ASC:test-context/\(source)", payload: payload) { frame in
             processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink)
         }
         #expect(duplicate == .ignored)
@@ -368,7 +368,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state.generation == generation)
 
         let secondPayload = "{\"ioSourceId\":\"\(sourceTwo)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/io-b\",\"updateRate\":800}"
-        let second = try withBorrowedFrame(topic: "coaty/3/test/ASC/\(sourceTwo)", payload: secondPayload) { frame in
+        let second = try withBorrowedFrame(topic: "coaty/3/test/ASC:test-context/\(sourceTwo)", payload: secondPayload) { frame in
             processor.processInbound(.profile(frame), nowMS: 3, classifier: classifier, sink: &sink)
         }
         #expect(second == .accepted)
@@ -386,7 +386,7 @@ extension ProtocolProcessorTests {
         let classifier = MultiExternalRouteClassifier()
 
         let zeroRate = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/zero\",\"isExternalRoute\":false,\"updateRate\":0}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -396,7 +396,7 @@ extension ProtocolProcessorTests {
         #expect(processor.ioAssociationState(forSource: UUID16(parsing: source)!).recommendedUpdateRateMS == 0)
 
         let omittedFlag = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/zero\",\"updateRate\":1}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -405,7 +405,7 @@ extension ProtocolProcessorTests {
         #expect(omittedFlag == .accepted)
 
         let noRate = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/zero\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -416,7 +416,7 @@ extension ProtocolProcessorTests {
 
         let beforeInvalid = processor.state
         let negative = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/negative\",\"updateRate\":-1}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -426,7 +426,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state == beforeInvalid)
 
         let overflow = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/overflow\",\"updateRate\":4294967296}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -436,7 +436,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state == beforeInvalid)
 
         let contradictoryCoaty = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/contradictory\",\"isExternalRoute\":true}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -446,7 +446,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state == beforeInvalid)
 
         let contradictoryExternal = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"external/io-a\",\"isExternalRoute\":false}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -456,7 +456,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state == beforeInvalid)
 
         let maxRate = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"external/io-a\",\"isExternalRoute\":true,\"updateRate\":4294967295}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -475,7 +475,7 @@ extension ProtocolProcessorTests {
         let classifier = MultiExternalRouteClassifier()
         for (actor, route) in [(actorOne, "coaty/shared"), (actorTwo, "coaty/shared"), ("00000000-0000-4000-8000-000000000004", "coaty/distinct")] {
             let payload = "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"
-            try withBorrowedFrame(topic: "coaty/3/test/ASC/\(source)", payload: payload) { frame in
+            try withBorrowedFrame(topic: "coaty/3/test/ASC:test-context/\(source)", payload: payload) { frame in
                 var sink = InlineProtocolActionSink<1>()
                 #expect(processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink) == .accepted)
             }
@@ -511,7 +511,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<2>()
         let classifier = MultiExternalRouteClassifier()
         try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(actor)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(actor)",
             payload: "{\"object\":{\"objectId\":\"\(actor)\",\"coreType\":\"IoActor\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\"}}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -519,7 +519,7 @@ extension ProtocolProcessorTests {
             #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
         }
         try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -558,7 +558,7 @@ extension ProtocolProcessorTests {
 
         for actor in [actorOne, actorTwo] {
             try withBorrowedFrame(
-                topic: "coaty/3/test/ADV/\(actor)",
+                topic: "coaty/3/test/ADV:CoatyObject/\(actor)",
                 payload: "{\"object\":{\"objectId\":\"\(actor)\",\"coreType\":\"IoActor\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\"}}"
             ) { frame in
                 var sink = InlineProtocolActionSink<1>()
@@ -573,7 +573,7 @@ extension ProtocolProcessorTests {
 
         for actor in [actorOne, actorTwo, remoteActor] {
             try withBorrowedFrame(
-                topic: "coaty/3/test/ASC/\(source)",
+                topic: "coaty/3/test/ASC:test-context/\(source)",
                 payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"
             ) { frame in
                 var sink = InlineProtocolActionSink<2>()
@@ -621,7 +621,7 @@ extension ProtocolProcessorTests {
 
         for actor in [actorOne, actorTwo] {
             try withBorrowedFrame(
-                topic: "coaty/3/test/ASC/\(source)",
+                topic: "coaty/3/test/ASC:test-context/\(source)",
                 payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\"}"
             ) { frame in
                 var sink = InlineProtocolActionSink<2>()
@@ -651,7 +651,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<2>()
         let classifier = MultiExternalRouteClassifier()
         try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(actor)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(actor)",
             payload: "{\"object\":{\"objectId\":\"\(actor)\",\"coreType\":\"IoActor\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\"}}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
@@ -659,7 +659,7 @@ extension ProtocolProcessorTests {
             #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
         }
         try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"external/io-a\"}"
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -672,7 +672,7 @@ extension ProtocolProcessorTests {
         let markerAppended = sink.append(.deliver(BorrowedProtocolDelivery(routingKey: key, payload: marker)))
         #expect(markerAppended)
         let result = try withBorrowedFrame(
-            topic: "coaty/3/test/ASC/\(source)",
+            topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"external/io-b\"}"
         ) { frame in
             processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink)

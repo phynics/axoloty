@@ -19,7 +19,7 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<2>()
 
         let established = try Self.receiveJSON(
-            "coaty/3/test/ASC/\(source)",
+            "coaty/3/test/ASC:test-context/\(source)",
             #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","associatingRoute":"coaty/3/IOV/\#(source)"}"#,
             into: &processor,
             nowMS: 1
@@ -34,7 +34,7 @@ extension ProtocolProcessorTests {
             #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","updateRate":"fast"}"#,
         ]
         for payload in malformed {
-            let result = try Self.receiveJSON("coaty/3/test/ASC/\(source)", payload, into: &processor, nowMS: 2)
+            let result = try Self.receiveJSON("coaty/3/test/ASC:test-context/\(source)", payload, into: &processor, nowMS: 2)
             #expect(result.outcome == .rejected(.malformedPayload), "payload: \(payload)")
             #expect(result.actions == 0, "payload: \(payload)")
             #expect(processor.state.activeAssociations == 1, "payload: \(payload)")
@@ -42,7 +42,7 @@ extension ProtocolProcessorTests {
 
         // Omitting the route still means "disassociate".
         let omitted = try Self.receiveJSON(
-            "coaty/3/test/ASC/\(source)",
+            "coaty/3/test/ASC:test-context/\(source)",
             #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)"}"#,
             into: &processor,
             nowMS: 3
@@ -58,13 +58,13 @@ extension ProtocolProcessorTests {
         var processor = ProtocolProcessor<2>()
 
         _ = try Self.receiveJSON(
-            "coaty/3/test/ASC/\(source)",
+            "coaty/3/test/ASC:test-context/\(source)",
             #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","associatingRoute":"coaty/3/IOV/\#(source)"}"#,
             into: &processor,
             nowMS: 1
         )
         let result = try Self.receiveJSON(
-            "coaty/3/test/ASC/\(source)",
+            "coaty/3/test/ASC:test-context/\(source)",
             #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","associatingRoute":""}"#,
             into: &processor,
             nowMS: 2
@@ -86,13 +86,13 @@ extension ProtocolProcessorTests {
             #"{"object":{"objectId":"not-a-uuid","coreType":"IoSource"}}"#,
         ]
         for payload in malformed {
-            let result = try Self.receiveJSON("coaty/3/test/ADV/\(source)", payload, into: &processor, nowMS: 1)
+            let result = try Self.receiveJSON("coaty/3/test/ADV:CoatyObject/\(source)", payload, into: &processor, nowMS: 1)
             #expect(result.outcome == .rejected(.malformedPayload), "payload: \(payload)")
             #expect(processor.state.activeObjects == 0, "payload: \(payload)")
         }
 
         let valid = try Self.receiveJSON(
-            "coaty/3/test/ADV/\(source)",
+            "coaty/3/test/ADV:CoatyObject/\(source)",
             #"{"object":{"objectId":"\#(source)","coreType":"IoSource"}}"#,
             into: &processor,
             nowMS: 2
@@ -135,7 +135,7 @@ extension ProtocolProcessorTests {
         for object in malformedObjects {
             let payload = try Self.advertiseCBOR(object: object)
             let result = try Self.receiveCBOR(
-                "axoloty/1/presence/ADV/\(source)",
+                "axoloty/1/presence/ADV:CoatyObject/\(source)",
                 payload,
                 into: &processor,
                 nowMS: 1
@@ -152,7 +152,7 @@ extension ProtocolProcessorTests {
             try writer.endObject()
         }
         let valid = try Self.receiveCBOR(
-            "axoloty/1/presence/ADV/\(source)",
+            "axoloty/1/presence/ADV:CoatyObject/\(source)",
             Self.advertiseCBOR(object: validObject),
             into: &processor,
             nowMS: 2

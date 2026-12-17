@@ -9,11 +9,11 @@ extension ProtocolProcessorTests {
     func resetMakesRemotePresenceUncertain() throws {
         let sourceText = "00000000-0000-4000-8000-000000000001"
         let objectID = "22222222-2222-4222-8222-222222222222"
-        let payload = "{\"object\":{\"objectId\":\"\(objectID)\"}}"
+        let payload = "{\"object\":{\"objectId\":\"\(objectID)\",\"coreType\":\"Identity\"}}"
         var processor = ProtocolProcessor<2>()
 
         let first = try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(sourceText)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(sourceText)",
             payload: payload
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -26,7 +26,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeObjects == 0)
 
         let renewed = try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(sourceText)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(sourceText)",
             payload: payload
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -36,7 +36,7 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeObjects == 1)
 
         let duplicate = try withBorrowedFrame(
-            topic: "coaty/3/test/ADV/\(sourceText)",
+            topic: "coaty/3/test/ADV:CoatyObject/\(sourceText)",
             payload: payload
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
@@ -49,7 +49,7 @@ extension ProtocolProcessorTests {
     @Test("transport reset retains the local incarnation for exactly one replay")
     func resetRetainsLocalIncarnationForOneReplay() throws {
         let objectID = "11111111-1111-4111-8111-111111111111"
-        let payload: StaticString = "{\"object\":{\"objectId\":\"11111111-1111-4111-8111-111111111111\"}}"
+        let payload: StaticString = "{\"object\":{\"objectId\":\"11111111-1111-4111-8111-111111111111\",\"coreType\":\"Identity\"}}"
         let advertise = try ProtocolLocalOperation(
             capability: .advertise,
             sourceID: .zero,

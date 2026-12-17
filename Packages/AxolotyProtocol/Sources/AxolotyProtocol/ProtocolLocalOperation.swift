@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyWire
+@_spi(AxolotyProtocol) import AxolotyWire
 
 /// A closed, borrowed local operation covering every Coaty Core family.
 public enum ProtocolLocalOperation {
@@ -46,12 +46,12 @@ public enum ProtocolLocalOperation {
         case .advertise: self = .advertise(sourceID: sourceID, payload: payload)
         case .deadvertise: self = .deadvertise(sourceID: sourceID, payload: payload)
         case .channel:
-            guard let operationName, Self.isValidTopicLevel(operationName) else {
+            guard let operationName, Self.isValidOperationName(operationName, for: capability) else {
                 throw ProtocolError(.malformedFrame)
             }
             self = .channel(sourceID: sourceID, payload: payload, identifier: operationName)
         case .associate:
-            if let operationName, !Self.isValidTopicLevel(operationName) {
+            if let operationName, !Self.isValidOperationName(operationName, for: capability) {
                 throw ProtocolError(.malformedFrame)
             }
             self = .associate(sourceID: sourceID, payload: payload, contextName: operationName)
@@ -63,7 +63,7 @@ public enum ProtocolLocalOperation {
         case .update: self = .update(sourceID: sourceID, correlationID: try requireCorrelation(correlationID), payload: payload, requestTimeoutMS: requestTimeoutMS)
         case .complete: self = .complete(sourceID: sourceID, correlationID: try requireCorrelation(correlationID), payload: payload)
         case .call:
-            if let operationName, !Self.isValidTopicLevel(operationName) {
+            if let operationName, !Self.isValidOperationName(operationName, for: capability) {
                 throw ProtocolError(.malformedFrame)
             }
             self = .call(
@@ -107,32 +107,10 @@ public enum ProtocolLocalOperation {
         }
     }
 
-    private static func isValidTopicLevel(_ value: ByteSlice) -> Bool {
-        guard value.length > 0, value.length <= 128 else { return false }
-        for index in 0..<value.length {
-            guard let byte = value.byte(at: index),
-                  byte != 0, byte != 0x2F, byte != 0x23, byte != 0x2B else {
-                return false
-            }
-        }
-        return true
+    private static func isValidOperationName(_ name: ByteSlice, for capability: ProtocolCapability) -> Bool {
+        name.length <= 128 && capability.wireEventType.validatesFilter(name, isObjectType: false)
     }
 
-    var hasValidTopicFilter: Bool {
-        switch capability {
-        case .channel:
-            guard let operationName else { return false }
-            return Self.isValidTopicLevel(operationName)
-        case .associate:
-            guard let operationName else { return true }
-            return Self.isValidTopicLevel(operationName)
-        case .call:
-            guard let operationName else { return true }
-            return Self.isValidTopicLevel(operationName)
-        default:
-            return true
-        }
-    }
 }
 
 private func requireCorrelation(_ correlationID: UUID16?) throws(ProtocolError) -> UUID16 {

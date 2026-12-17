@@ -74,7 +74,10 @@ func exerciseTopicBuilder() -> Bool {
     do throws(WireEncodeError) {
         try builder.writePrefix()
         try builder.writeNamespace("ns")
-        try builder.writeEventType(.advertise, filter: nil)
+        let filter: StaticString = "CoatyObject"
+        try builder.writeEventType(
+            .advertise, filter: ByteSlice(bytes: filter.utf8Start, length: filter.utf8CodeUnitCount)
+        )
         try builder.writeSourceId(UUID16.zero)
         ok = builder.build().length > 0
     } catch {

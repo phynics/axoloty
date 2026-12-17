@@ -57,7 +57,7 @@ extension AxolotyRuntimeTests {
             await transport.sentCount() > startupPublications
         }
         await transport.deliver(.profile(
-            route: "coaty/3/test/ASC/\(sourceID)",
+            route: "coaty/3/test/ASC:test-context/\(sourceID)",
             payload: Array("{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"\(actorID)\",\"associatingRoute\":\"counter/external\"}".utf8),
             nowMS: 1
         ))
@@ -348,7 +348,7 @@ extension AxolotyRuntimeTests {
         for cycle in 0..<3 {
             let route = "recovery/external/\(cycle)"
             await transport.deliver(.profile(
-                route: "coaty/3/test/ASC/\(sourceID)",
+                route: "coaty/3/test/ASC:test-context/\(sourceID)",
                 payload: Array("{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"00000000-0000-4000-8000-000000000812\",\"associatingRoute\":\"\(route)\"}".utf8),
                 nowMS: 1
             ))

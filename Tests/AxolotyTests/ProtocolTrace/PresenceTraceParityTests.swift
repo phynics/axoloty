@@ -411,6 +411,8 @@ struct PresenceTraceParityTests {
         try CoatyRoute.route(
             for: ProtocolRoutingKey(capability: capability, sourceID: sourceID),
             namespace: "presence",
+            eventTypeFilter: capability == .advertise ? Array("IoSource".utf8)
+                : capability == .associate ? Array("presence".utf8) : nil,
             profile: .axoloty1CBOR
         )
     }

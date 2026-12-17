@@ -99,7 +99,17 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
             }
             slot.setSecondary(offset: retained.offset, length: retained.length)
         case .publish(let publication):
-            if case .associationRoute(let route, _) = publication.target {
+            switch publication.target {
+            case .profile(let filter, _):
+                if filter != nil {
+                    let retained = publication.withDecodedFilter { $0.flatMap { retainRoute($0) } }
+                    guard let retained else {
+                        rollbackBatch()
+                        return false
+                    }
+                    slot.setSecondary(offset: retained.offset, length: retained.length)
+                }
+            case .associationRoute(let route, _):
                 guard let retained = retainRoute(route) else {
                     rollbackBatch()
                     return false
@@ -281,11 +291,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
     private static func secondaryBytes(of action: BorrowedProtocolAction) -> ByteSlice? {
         switch action {
         case .deliver(let delivery): return delivery.topic
-        case .publish(let publication):
-            switch publication.target {
-            case .profile(let filter, _): return filter
-            case .associationRoute: return nil
-            }
+        case .publish: return nil
         case .associationChanged(let transition): return transition.delivery.topic
         case .externalRouteActivated, .externalRouteDeactivated: return nil
         }

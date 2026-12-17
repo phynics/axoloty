@@ -90,6 +90,8 @@ fileprivate enum LateJoinProfile: CaseIterable, CustomTestStringConvertible {
         var innerWriter = WireCodec(profile: wireProfile).writer(buffer: inner, capacity: 256)
         try innerWriter.beginObject()
         try innerWriter.writeUUIDField("objectId", id)
+        try innerWriter.writeComma()
+        try innerWriter.writeStringField("coreType", protocolSlice("CoatyObject"))
         try innerWriter.endObject()
         var writer = WireCodec(profile: wireProfile).writer(buffer: outer, capacity: 512)
         try writer.beginObject()
@@ -111,7 +113,7 @@ fileprivate enum LateJoinProfile: CaseIterable, CustomTestStringConvertible {
         var builder = TopicBuilder(buffer: storage, capacity: 256)
         try builder.writePrefix(wireProfile)
         try builder.writeNamespace("late-join")
-        try builder.writeEventType(capability.wireEventType)
+        try builder.writeEventType(capability.wireEventType, filter: capability == .advertise ? protocolSlice("CoatyObject") : nil)
         try builder.writeSourceId(source)
         let topic = builder.build()
         return try payload.withUnsafeBufferPointer { buffer in

@@ -23,13 +23,13 @@ struct CoatyRouteCapacityTests {
     }
 
     /// Asserts the topic carries no trailing NUL bytes and validates as a
-    /// well-formed Coaty topic under a generous host-runtime budget.
+    /// well-formed Coaty topic within the shared wire budget.
     private static func assertWellFormed(_ topic: String) throws {
         #expect(!topic.utf8.contains(0), "topic must not contain a trailing NUL byte: \(topic.debugDescription)")
         let bytes = Array(topic.utf8)
         try bytes.withUnsafeBufferPointer { (buffer: UnsafeBufferPointer<UInt8>) in
             let view = TopicView(topicBytes: buffer.baseAddress!, length: buffer.count)
-            try view.validate(maximumTopicLength: 512)
+            try view.validate()
         }
     }
 
@@ -41,8 +41,8 @@ struct CoatyRouteCapacityTests {
         // namespace's UTF-8 byte count diverges sharply from its character
         // count, stressing the hand-rolled capacity arithmetic.
         let namespace = "café-日本語"
-        let topic = try CoatyRoute.route(for: key, namespace: namespace)
-        #expect(topic == "coaty/3/\(namespace)/ADV/44444444-4444-4444-8444-444444444444")
+        let topic = try CoatyRoute.route(for: key, namespace: namespace, eventTypeFilter: Array("Identity".utf8))
+        #expect(topic == "coaty/3/\(namespace)/ADV:Identity/44444444-4444-4444-8444-444444444444")
         try Self.assertWellFormed(topic)
     }
 
@@ -75,7 +75,7 @@ struct CoatyRouteCapacityTests {
     func topicTruncatesForCombinedWorstCaseShape() throws {
         let id = try Self.sourceID()
         let correlation = try Self.correlationID()
-        let key = try ProtocolRoutingKey(capability: .query, sourceID: id, correlationID: correlation)
+        let key = try ProtocolRoutingKey(capability: .update, sourceID: id, correlationID: correlation)
         let namespace = "工場-café"
         let filter = "com.example.axoloty.VeryLongQualifiedObjectTypeName"
         let topic = try CoatyRoute.route(
@@ -84,7 +84,7 @@ struct CoatyRouteCapacityTests {
             eventTypeFilter: Array(filter.utf8),
             eventTypeFilterKind: .objectType
         )
-        #expect(topic == "coaty/3/\(namespace)/QRY::\(filter)/44444444-4444-4444-8444-444444444444/55555555-5555-4555-8555-555555555555")
+        #expect(topic == "coaty/3/\(namespace)/UPD::\(filter)/44444444-4444-4444-8444-444444444444/55555555-5555-4555-8555-555555555555")
         try Self.assertWellFormed(topic)
     }
 }

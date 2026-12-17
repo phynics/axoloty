@@ -70,7 +70,7 @@ extension AxolotyRuntimeTests {
         try await runtime.start()
 
         await transport.deliver(.profile(
-            route: "coaty/3/io-api-contract/ASC/\(sourceID)",
+            route: "coaty/3/io-api-contract/ASC:test-context/\(sourceID)",
             payload: Array("{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"\(actorID)\",\"associatingRoute\":\"coaty/io-api-contract\"}".utf8),
             nowMS: 1
         ))

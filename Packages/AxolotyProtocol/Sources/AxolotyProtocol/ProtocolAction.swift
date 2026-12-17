@@ -136,8 +136,11 @@ public struct OwnedProtocolDelivery: Sendable, Equatable {
 public struct BorrowedProtocolPublication: ~Sendable {
     /// The normalized routing key.
     public let routingKey: ProtocolRoutingKey
-    /// The publication target and route information.
+    /// The publication target and route information. A payload-derived JSON
+    /// filter can borrow encoded string content. Use ``owned()`` to obtain
+    /// decoded filter bytes for publication.
     public let target: BorrowedProtocolPublishTarget
+    let decodesJSONFilter: Bool
     /// The borrowed payload.
     public let payload: ByteSlice
     /// Whether this publication represents the logical application event.
@@ -150,17 +153,53 @@ public struct BorrowedProtocolPublication: ~Sendable {
         payload: ByteSlice,
         isApplicationDelivery: Bool = true
     ) {
+        self.init(
+            routingKey: routingKey, target: target, payload: payload,
+            isApplicationDelivery: isApplicationDelivery, decodesJSONFilter: false
+        )
+    }
+
+    init(
+        routingKey: ProtocolRoutingKey,
+        target: BorrowedProtocolPublishTarget,
+        payload: ByteSlice,
+        isApplicationDelivery: Bool,
+        decodesJSONFilter: Bool
+    ) {
         self.routingKey = routingKey
         self.target = target
         self.payload = payload
         self.isApplicationDelivery = isApplicationDelivery
+        self.decodesJSONFilter = decodesJSONFilter
     }
 
-    /// Copies the complete publication context.
+    borrowing func withDecodedFilter<Result>(
+        _ body: (ByteSlice?) -> Result
+    ) -> Result {
+        guard case .profile(let filter, _) = target else { return body(nil) }
+        guard decodesJSONFilter, let filter else { return body(filter) }
+        var storage = InlineArray<128, UInt8>(repeating: 0)
+        // The processor validated this borrowed string against the same bound
+        // before appending the action.
+        guard let length = try? WireCodec(profile: .coaty3JSON).copyDecodedString(filter, into: &storage) else {
+            preconditionFailure("validated publication filter could not be decoded")
+        }
+        return withUnsafeBytes(of: storage) { bytes in
+            body(ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length))
+        }
+    }
+
+    /// Copies the complete publication context, decoding any JSON filter escapes.
     public borrowing func owned() -> OwnedProtocolPublication {
-        OwnedProtocolPublication(
+        let ownedTarget: OwnedProtocolPublishTarget
+        if case .profile(_, let kind) = target {
+            ownedTarget = withDecodedFilter { .profile(eventTypeFilter: $0?.ownedBytes(), filterKind: kind) }
+        } else {
+            ownedTarget = target.owned()
+        }
+        return OwnedProtocolPublication(
             routingKey: routingKey,
-            target: target.owned(),
+            target: ownedTarget,
             payload: payload.ownedBytes(),
             isApplicationDelivery: isApplicationDelivery
         )
