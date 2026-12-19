@@ -1606,9 +1606,13 @@ actor ProtocolExecutor {
                 }
             }
         case .externalIo(var route, let payload, let nowMS):
-            guard !route.isEmpty,
-                  route.utf8.count <= WireBufferConfig.maxTopicLength,
-                  payload.count <= WireBufferConfig.maxPayloadSize else {
+            let maximumTopicLength = definition.capacities.protocolMaximumTopicBytes
+            guard route.utf8.count <= maximumTopicLength else {
+                emit(.init(kind: .capacityExceeded, detail: "external IO route exceeds the configured topic byte limit"))
+                outcome = .rejected(.capacityExceeded)
+                break
+            }
+            guard !route.isEmpty, payload.count <= WireBufferConfig.maxPayloadSize else {
                 return .rejected(.malformedPayload)
             }
             outcome = route.withUTF8 { routeBuffer in
@@ -1626,6 +1630,7 @@ actor ProtocolExecutor {
                         .externalIo(route: routeSlice, payload: payloadSlice),
                         nowMS: nowMS,
                         classifier: TransportRouteClassifier(transport: transport),
+                        maximumTopicLength: maximumTopicLength,
                         sink: &actionSink
                     )
                     if case .accepted = outcome {
