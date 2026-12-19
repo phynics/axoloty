@@ -42,10 +42,14 @@ public struct ExactProtocolRouteClassifier: ProtocolRouteClassifier, Sendable {
     }
 
     /// Classifies the configured external route, treating other non-empty
-    /// routes as Coaty and empty routes as unrelated.
+    /// routes within ``ProtocolBufferConfig/maxRouteBytes`` as Coaty and empty
+    /// or over-long routes as unrelated.
     public func classify(_ route: ByteSlice) -> ProtocolRouteClassification {
-        guard route.length == externalLength,
-              route.length <= ProtocolBufferConfig.maxRouteBytes else { return .coaty }
+        guard route.length > 0,
+              route.length <= ProtocolBufferConfig.maxRouteBytes else {
+            return .unrelated
+        }
+        guard route.length == externalLength else { return .coaty }
         for index in 0..<route.length {
             guard route.byte(at: index) == externalRoute[index] else { return .coaty }
         }

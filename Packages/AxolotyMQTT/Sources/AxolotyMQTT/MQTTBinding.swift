@@ -58,7 +58,8 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     ///     acknowledgement before failing the operation. Must be in
     ///     `1...120000`.
     ///   - maximumProfileTopicBytes: Largest Coaty profile topic admitted
-    ///     before runtime validation. Must be in `1...65536`.
+    ///     before runtime validation. Must be in
+    ///     `1...256` (``WireBufferConfig/maxTopicLength``).
     ///   - maximumExternalRoutes: Maximum exact external compatibility
     ///     routes tracked simultaneously. Must be in `1...64`.
     /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` when any
@@ -71,9 +72,9 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
         password: String? = nil,
         connectionTimeoutMS: UInt32 = 10_000,
         operationTimeoutMS: UInt32 = 10_000,
-        maximumProfileTopicBytes: Int = 512,
+        maximumProfileTopicBytes: Int = WireBufferConfig.maxTopicLength,
         maximumExternalRoutes: Int = 64
-    ) throws {
+    ) throws(AxolotyError) {
         guard !host.isEmpty, port > 0 else {
             throw AxolotyError.invalidArgument(argument: "broker", reason: "host and port are required")
         }
@@ -89,10 +90,11 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
                 reason: "must be in 1...120000"
             )
         }
-        guard maximumProfileTopicBytes > 0, maximumProfileTopicBytes <= 65_536 else {
+        guard maximumProfileTopicBytes > 0,
+              maximumProfileTopicBytes <= WireBufferConfig.maxTopicLength else {
             throw AxolotyError.invalidArgument(
                 argument: "maximumProfileTopicBytes",
-                reason: "must be in 1...65536"
+                reason: "must be in 1...\(WireBufferConfig.maxTopicLength)"
             )
         }
         guard maximumExternalRoutes > 0, maximumExternalRoutes <= 64 else {

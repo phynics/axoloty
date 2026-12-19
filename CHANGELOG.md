@@ -9,6 +9,22 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Changed
+
+- `MQTTBindingConfiguration.maximumProfileTopicBytes` now defaults to
+  `WireBufferConfig.maxTopicLength` (256) instead of 512, and its accepted range
+  is narrowed from `1...65536` to `1...256`. Passing a value above 256 now
+  throws `AxolotyError.invalidArgument` (#1109).
+
+### Fixed
+
+- `MQTTBinding` now records oversized `coaty/3` topics (such as 300-byte topics)
+  in `oversizedSamples` before runtime admission instead of admitting them up
+  to 512 bytes (#1109).
+- `ExactProtocolRouteClassifier.classify` now returns `.unrelated` for empty
+  routes and routes exceeding `ProtocolBufferConfig.maxRouteBytes`, regardless
+  of the configured `externalRoute` literal (#1109).
+
 ## [1.2.0]
 
 ### Added
