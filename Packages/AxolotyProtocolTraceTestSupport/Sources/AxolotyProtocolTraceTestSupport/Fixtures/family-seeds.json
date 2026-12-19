@@ -5,7 +5,7 @@
     {"family": "DAD", "valid": "{\"objectIds\":[\"c019ba64-0000-4000-8000-000000000001\"]}", "malformed": "{\"objectIds\":", "externalRoute": "{\"objectIds\":[\"object-001\"],"},
     {"family": "CHN", "valid": "{\"object\":{\"id\":\"x\"}}", "malformed": "{\"object\":", "externalRoute": "{\"object\":{\"id\":\"x\"},\"privateData\":"},
     {"family": "ASC", "valid": "{\"ioSourceId\":\"00000000-0000-4000-8000-000000000001\",\"ioActorId\":\"00000000-0000-4000-8000-000000000002\"}", "malformed": "{\"ioSourceId\":", "externalRoute": "{\"ioSourceId\":\"00000000-0000-4000-8000-000000000001\",\"ioActorId\":\"00000000-0000-4000-8000-000000000002\",\"associatingRoute\":\"external/wire-compat-v1/io-external-1\"}"},
-    {"family": "IOV", "valid": "{\"payload\":1}", "malformed": "{\"payload\":", "externalRoute": "{\"payload\":1,"},
+    {"family": "IOV", "valid": "{\"payload\":1}", "malformed": "", "externalRoute": "{\"payload\":1,"},
     {"family": "DSC", "valid": "{}", "malformed": "{\"objectTypes\":", "externalRoute": "{\"objectTypes\":[\"com.example.Sensor\"],"},
     {"family": "RSV", "valid": "{\"object\":{\"id\":\"x\"}}", "malformed": "{\"object\":", "externalRoute": "{\"object\":{\"id\":\"x\"},"},
     {"family": "QRY", "valid": "{}", "malformed": "{\"objectTypes\":", "externalRoute": "{\"objectTypes\":[\"com.example.Sensor\"],"},

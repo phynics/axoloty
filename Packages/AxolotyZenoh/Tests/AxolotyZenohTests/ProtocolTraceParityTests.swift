@@ -18,12 +18,10 @@ struct ProtocolTraceParityTests {
     //
     // `negative-payload-limit` measures the JSON fixture against the 2_048-byte
     // payload bound, so the encoding-neutral CBOR leg cannot reproduce its
-    // rejection. `malformed-IOV` relies on the `coaty/3` bare-value first-byte
-    // sniff: every byte opens a legal CBOR item, so `axoloty/1` accepts the
-    // fixture the JSON leg rejects. Both differences are profile-defined.
+    // rejection. `malformed-IOV` uses an empty payload, which both profiles
+    // reject with `malformedPayload`.
     private static let tracesExcludedFromCarrierParity: Set<String> = [
         "negative-payload-limit",
-        "malformed-IOV",
     ]
 
     @Test("the shared corpus has identical normalized observations on both carriers")
@@ -31,7 +29,7 @@ struct ProtocolTraceParityTests {
         let storedCorpus = try ProtocolTraceCorpus.load()
         let corpus = storedCorpus.filter { !Self.tracesExcludedFromCarrierParity.contains($0.id) }
         #expect(storedCorpus.count == 35)
-        #expect(corpus.count == 33)
+        #expect(corpus.count == 34)
         #expect(Set(storedCorpus.map(\.id)).subtracting(Set(corpus.map(\.id))) == Self.tracesExcludedFromCarrierParity)
         let broker = TestMQTTBroker(configuration: .init(excludesPublisherFromDelivery: true))
         let port = try broker.start()
@@ -202,11 +200,7 @@ struct ProtocolTraceParityTests {
         let traceIDs = Set(runs.map(\.traceID))
         for family in TraceEventFamily.allCases {
             #expect(traceIDs.contains("positive-\(family.rawValue)"))
-            // `malformed-IOV` is profile-defined: `axoloty/1` has no bare-value
-            // first-byte sniff, so it is not part of cross-profile parity.
-            if family != .ioValue {
-                #expect(traceIDs.contains("malformed-\(family.rawValue)"))
-            }
+            #expect(traceIDs.contains("malformed-\(family.rawValue)"))
         }
     }
 

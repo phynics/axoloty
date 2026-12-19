@@ -1605,9 +1605,6 @@ actor ProtocolExecutor {
                     }
                 }
             }
-            if payload.isEmpty, outcome == .rejected(.malformedPayload) {
-                return .rejected(.malformedPayload)
-            }
         case .externalIo(var route, let payload, let nowMS):
             guard !route.isEmpty,
                   route.utf8.count <= WireBufferConfig.maxTopicLength,

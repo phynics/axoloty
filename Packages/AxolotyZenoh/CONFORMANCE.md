@@ -134,17 +134,14 @@ carrier keys, timestamps, and transport identifiers. It compares actions,
 families, normalized correlation labels, payloads, route classes, rejections,
 and protocol state.
 
-The parity run uses 33 of the 35 stored traces. It covers all 13 closed-profile
+The parity run uses 34 of the 35 stored traces. It covers all 13 closed-profile
 families (`ADV`, `DAD`, `CHN`, `ASC`, `IOV`, `DSC`, `RSV`, `QRY`, `RTV`, `UPD`,
 `CPL`, `CLL`, `RTN`), plus malformed, duplicate, saturation, correlation,
-deadline, and external-route cases. It omits two profile-defined fixtures:
+deadline, and external-route cases. It omits one profile-defined fixture:
 
 - `negative-payload-limit` measures the JSON fixture against Zenoh's fixed
   2,048-byte receive-buffer maximum, so the CBOR leg cannot reproduce its
   rejection; the frame is rejected before it reaches `AxolotyProtocol`.
-- `malformed-IOV` relies on the `coaty/3` bare-value first-byte sniff. Every
-  byte opens a legal CBOR item, so the `axoloty/1` leg accepts the fixture that
-  the JSON leg rejects.
 
 The root trace suite continues to verify both cases against the shared protocol
 implementation. They are outside cross-carrier protocol-observation parity

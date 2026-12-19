@@ -714,18 +714,29 @@ struct WireCodecTests {
     func wireCodecAppliesTheProfilesBareValueGate() {
         let binary: [UInt8] = [0x00, 0x01, 0x02]
         let invalidJSON: [UInt8] = [0x22, 0x61, 0x22, 0x22] // "a""
+        let jsonStartPayloads: [[UInt8]] = [
+            [0x22, 0x61, 0x62, 0x63],
+            [0x2D, 0x00, 0x01, 0x02],
+        ] + (UInt8(0x30)...UInt8(0x39)).map { [$0, 0x33, 0x2E, 0x35, 0x20, 0x43] } + [
+            [0x5B, 0x00, 0x01],
+            [0x66, 0x61, 0x6C, 0x73],
+            [0x6E, 0x75, 0x6C, 0x21],
+            [0x74, 0x72, 0x75, 0x21],
+            [0x7B, 0x00, 0x00, 0x00],
+        ]
         let jsonCodec = WireCodec(profile: .coaty3JSON)
         let cborCodec = WireCodec(profile: .axoloty1CBOR)
-        for bytes in [binary, invalidJSON] {
+        for bytes in [binary, invalidJSON] + jsonStartPayloads {
             let slice = bytes.withUnsafeBufferPointer {
                 ByteSlice(bytes: $0.baseAddress!, length: $0.count)
             }
-            // coaty/3 keeps the sealed first-byte sniff.
-            #expect(jsonCodec.isValidBareValue(slice) == (bytes == binary))
-            // axoloty/1 cannot sniff, so the gate accepts and the bounded
-            // decode owns validation.
+            // Both coaty/3 and axoloty/1 admit nonempty bare IO values
+            // without first-byte JSON sniffing; JSON boundaries validate JSON.
+            #expect(jsonCodec.isValidBareValue(slice))
             #expect(cborCodec.isValidBareValue(slice))
         }
+        #expect(!jsonCodec.isValidBareValue(.empty))
+        #expect(!cborCodec.isValidBareValue(.empty))
     }
 
     @Test

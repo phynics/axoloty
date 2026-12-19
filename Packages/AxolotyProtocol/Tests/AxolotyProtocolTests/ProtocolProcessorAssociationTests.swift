@@ -277,6 +277,130 @@ extension ProtocolProcessorTests {
         #expect(jsonResult == .accepted)
     }
 
+    @Test("coaty/3 IoValue admits non-JSON bytes starting with all 17 JSON-start bytes and rejects empty payloads")
+    func coaty3RawIoValueStartBytesAndEmpty() throws {
+        let source = "00000000-0000-4000-8000-000000000001"
+        let actor = "00000000-0000-4000-8000-000000000002"
+        let externalRoute = "external/io-a"
+        let classifier = MultiExternalRouteClassifier()
+        var processor = ProtocolProcessor<4>(wireCodec: WireCodec(profile: .coaty3JSON))
+
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ADV:CoatyObject/\(actor)",
+            payload: "{\"object\":{\"objectId\":\"\(actor)\",\"coreType\":\"IoActor\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\"}}"
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            let operation = try ProtocolLocalOperation(capability: .advertise, sourceID: UUID16(parsing: actor)!, payload: frame.payload)
+            #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
+        }
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ASC:test-context/\(source)",
+            payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(externalRoute)\"}"
+        ) { frame in
+            var sink = InlineProtocolActionSink<2>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink) == .accepted)
+        }
+
+        let jsonStartPayloads: [[UInt8]] = [
+            [0x22, 0x61, 0x62, 0x63],             // "abc
+            [0x2D, 0x00, 0x01, 0x02],             // - + binary
+        ] + (UInt8(0x30)...UInt8(0x39)).map { digit in
+            [digit, 0x33, 0x2E, 0x35, 0x20, 0x43] // 03.5 C .. 93.5 C
+        } + [
+            [0x5B, 0x00, 0x01],                   // [ + binary
+            [0x66, 0x61, 0x6C, 0x73],             // fals
+            [0x6E, 0x75, 0x6C, 0x21],             // nul!
+            [0x74, 0x72, 0x75, 0x21],             // tru!
+            [0x7B, 0x00, 0x00, 0x00],             // 4-byte LE starting with '{'
+        ]
+        #expect(jsonStartPayloads.count == 17)
+
+        let profileTopic = Array("coaty/3/test/IOV/\(source)".utf8)
+        let externalBytes = Array(externalRoute.utf8)
+        var nowMS: UInt32 = 10
+        for raw in jsonStartPayloads {
+            raw.withUnsafeBufferPointer { rawBuffer in
+                let slice = ByteSlice(bytes: rawBuffer.baseAddress!, length: rawBuffer.count)
+                #expect(!WireReader.isValidJSONValue(slice))
+            }
+
+            let profileAction = try profileTopic.withUnsafeBufferPointer { topicBuffer in
+                try raw.withUnsafeBufferPointer { payloadBuffer in
+                    let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
+                    let payload = ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
+                    var sink = InlineProtocolActionSink<2>()
+                    let outcome = processor.processInbound(
+                        .profile(try BorrowedProtocolFrame(topic: view, payload: payload)),
+                        nowMS: nowMS,
+                        classifier: classifier,
+                        sink: &sink
+                    )
+                    #expect(outcome == .accepted)
+                    return sink[0]?.owned()
+                }
+            }
+            guard case .deliver(let profileDelivery) = profileAction else {
+                Issue.record("profile raw IoValue did not deliver for leading byte \(raw[0])")
+                return
+            }
+            #expect(profileDelivery.payload == raw)
+
+            let externalAction = externalBytes.withUnsafeBufferPointer { routeBuffer in
+                raw.withUnsafeBufferPointer { payloadBuffer in
+                    let routeSlice = ByteSlice(bytes: routeBuffer.baseAddress!, length: routeBuffer.count)
+                    let payloadSlice = ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
+                    var sink = InlineProtocolActionSink<2>()
+                    let outcome = processor.processInbound(
+                        .externalIo(route: routeSlice, payload: payloadSlice),
+                        nowMS: nowMS &+ 1,
+                        classifier: classifier,
+                        sink: &sink
+                    )
+                    #expect(outcome == .accepted)
+                    return sink[0]?.owned()
+                }
+            }
+            guard case .deliver(let externalDelivery) = externalAction else {
+                Issue.record("external raw IoValue did not deliver for leading byte \(raw[0])")
+                return
+            }
+            #expect(externalDelivery.routeClassification == .external)
+            #expect(externalDelivery.payload == raw)
+            nowMS &+= 2
+        }
+
+        // Zero-length payloads reject consistently across profile and external routes on both profiles.
+        for profile in [WireProfile.coaty3JSON, .axoloty1CBOR] {
+            var emptyProcessor = ProtocolProcessor<4>(wireCodec: WireCodec(profile: profile))
+            let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
+            let emptyTopic = Array("\(prefix)/test/IOV/\(source)".utf8)
+            try emptyTopic.withUnsafeBufferPointer { topicBuffer in
+                let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
+                var sink = InlineProtocolActionSink<1>()
+                let outcome = emptyProcessor.processInbound(
+                    .profile(try BorrowedProtocolFrame(topic: view, payload: .empty)),
+                    nowMS: 1,
+                    classifier: classifier,
+                    sink: &sink
+                )
+                #expect(outcome == .rejected(.malformedPayload))
+                #expect(sink.count == 0)
+            }
+            externalBytes.withUnsafeBufferPointer { routeBuffer in
+                let routeSlice = ByteSlice(bytes: routeBuffer.baseAddress!, length: routeBuffer.count)
+                var sink = InlineProtocolActionSink<1>()
+                let outcome = emptyProcessor.processInbound(
+                    .externalIo(route: routeSlice, payload: .empty),
+                    nowMS: 2,
+                    classifier: classifier,
+                    sink: &sink
+                )
+                #expect(outcome == .rejected(.malformedPayload))
+                #expect(sink.count == 0)
+            }
+        }
+    }
+
     @Test("association lifecycle effects preserve ordered route replacement")
     func associationLifecycleOrdering() throws {
         let source = "00000000-0000-4000-8000-000000000001"

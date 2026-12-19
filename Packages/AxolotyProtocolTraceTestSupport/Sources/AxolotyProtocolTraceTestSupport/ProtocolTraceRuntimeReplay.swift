@@ -663,7 +663,8 @@ fileprivate struct TraceLabels {
         guard input.family == .associate else { return }
         let bytes = Array(input.fixturePayload.utf8)
         bytes.withUnsafeBufferPointer { buffer in
-            let reader = WireReader(bytes: buffer.baseAddress!, length: buffer.count)
+            guard let base = buffer.baseAddress else { return }
+            let reader = WireReader(bytes: base, length: buffer.count)
             if let event = try? AssociateWireData(from: reader), let label = input.objectID {
                 associations.append((event.ioSourceId, label))
             }
@@ -960,7 +961,8 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
         return try topicBytes.withUnsafeBufferPointer { topicBuffer in
             try payloadBytes.withUnsafeBufferPointer { payloadBuffer in
                 let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
-                return try body(try BorrowedProtocolFrame(topic: view, payload: ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)))
+                let slice = payloadBuffer.baseAddress.map { ByteSlice(bytes: $0, length: payloadBuffer.count) } ?? .empty
+                return try body(try BorrowedProtocolFrame(topic: view, payload: slice))
             }
         }
     }
@@ -969,16 +971,23 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
         return try topicBytes.withUnsafeBufferPointer { topicBuffer in
             try payload.withUnsafeBufferPointer { payloadBuffer in
                 let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
-                return try body(try BorrowedProtocolFrame(topic: view, payload: ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)))
+                let slice = payloadBuffer.baseAddress.map { ByteSlice(bytes: $0, length: payloadBuffer.count) } ?? .empty
+                return try body(try BorrowedProtocolFrame(topic: view, payload: slice))
             }
         }
     }
     private static func withBorrowedPayload<R>(_ payload: String, _ body: (ByteSlice) throws -> R) throws -> R {
         let bytes = Array(payload.utf8)
-        return try bytes.withUnsafeBufferPointer { try body(ByteSlice(bytes: $0.baseAddress!, length: $0.count)) }
+        return try bytes.withUnsafeBufferPointer { buffer in
+            let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
+            return try body(slice)
+        }
     }
     private static func withBorrowedPayload<R>(_ payload: [UInt8], _ body: (ByteSlice) throws -> R) throws -> R {
-        try payload.withUnsafeBufferPointer { try body(ByteSlice(bytes: $0.baseAddress!, length: $0.count)) }
+        try payload.withUnsafeBufferPointer { buffer in
+            let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
+            return try body(slice)
+        }
     }
     private static func requestSeed(for responseFamily: TraceEventFamily, profile: WireProfile) -> (capability: ProtocolCapability, payload: [UInt8]) {
         // The CBOR bytes encode the same logical request as the JSON text.
@@ -1268,9 +1277,10 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
         return try topicBytes.withUnsafeBufferPointer { topicBuffer in
             try payloadBytes.withUnsafeBufferPointer { payloadBuffer in
                 let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
+                let slice = payloadBuffer.baseAddress.map { ByteSlice(bytes: $0, length: payloadBuffer.count) } ?? .empty
                 return try body(try BorrowedProtocolFrame(
                     topic: view,
-                    payload: ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
+                    payload: slice
                 ))
             }
         }
@@ -1281,9 +1291,10 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
         return try topicBytes.withUnsafeBufferPointer { topicBuffer in
             try payload.withUnsafeBufferPointer { payloadBuffer in
                 let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
+                let slice = payloadBuffer.baseAddress.map { ByteSlice(bytes: $0, length: payloadBuffer.count) } ?? .empty
                 return try body(try BorrowedProtocolFrame(
                     topic: view,
-                    payload: ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
+                    payload: slice
                 ))
             }
         }
@@ -1291,14 +1302,16 @@ fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
 
     private static func withBorrowedPayload<R>(_ payload: String, _ body: (ByteSlice) throws -> R) throws -> R {
         let bytes = Array(payload.utf8)
-        return try bytes.withUnsafeBufferPointer {
-            try body(ByteSlice(bytes: $0.baseAddress!, length: $0.count))
+        return try bytes.withUnsafeBufferPointer { buffer in
+            let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
+            return try body(slice)
         }
     }
 
     private static func withBorrowedPayload<R>(_ payload: [UInt8], _ body: (ByteSlice) throws -> R) throws -> R {
-        try payload.withUnsafeBufferPointer {
-            try body(ByteSlice(bytes: $0.baseAddress!, length: $0.count))
+        try payload.withUnsafeBufferPointer { buffer in
+            let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
+            return try body(slice)
         }
     }
 

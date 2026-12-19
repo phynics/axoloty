@@ -86,9 +86,9 @@ extension RuntimeBuilder {
             )
             let wrapped: @Sendable ([UInt8], IoDeliveryContext) async throws -> Void = { bytes, context in
                 let value: Value? = bytes.withUnsafeBufferPointer { buffer in
-                    guard let base = buffer.baseAddress else { return nil }
+                    let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
                     return try? Value.decodeIoPayload(
-                        ByteSlice(bytes: base, length: buffer.count),
+                        slice,
                         representation: Value.representation
                     )
                 }
@@ -128,9 +128,9 @@ extension RuntimeBuilder {
             )
             let wrapped: @Sendable ([UInt8], IoDeliveryContext) async throws -> Void = { bytes, context in
                 let value: DynamicIoValue? = bytes.withUnsafeBufferPointer { buffer in
-                    guard let base = buffer.baseAddress else { return nil }
+                    let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
                     return try? DynamicIoValue.decodeIoPayload(
-                        ByteSlice(bytes: base, length: buffer.count),
+                        slice,
                         representation: representation
                     )
                 }

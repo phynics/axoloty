@@ -96,27 +96,20 @@ public struct WireCodec: Sendable, Equatable {
 
     /// Returns whether a payload is acceptable as a bare IO value.
     ///
-    /// `coaty/3` keeps its sealed first-byte sniff: input that can only be
-    /// JSON must be well-formed JSON, and bytes that cannot be JSON are
-    /// accepted as external raw input. `axoloty/1` has no first-byte sniff —
-    /// every byte value opens a legal CBOR item, and external IO routes carry
-    /// application-defined bytes — so the bare-value gate is the caller's
-    /// bounded decode and this method accepts the payload. In a build without
-    /// `_JSONCore`, `.coaty3JSON` has no parser and rejects every payload.
+    /// Both `coaty/3` and `axoloty/1` admit any nonempty bare IO value payload
+    /// without guessing JSON from its leading byte; payloads that must be JSON
+    /// are validated at the boundary that explicitly claims JSON. Empty
+    /// payloads are rejected. In a build without `_JSONCore`, `.coaty3JSON` has
+    /// no parser and rejects every payload.
     ///
     /// - Parameter payload: The borrowed bare-value payload to accept.
     /// - Returns: Whether the payload passes the profile's bare-value gate.
     public func isValidBareValue(_ payload: ByteSlice) -> Bool {
+        guard payload.length > 0 else { return false }
         switch profile {
         case .coaty3JSON:
             #if canImport(_JSONCore)
-            guard let first = payload.byte(at: 0) else { return true }
-            switch first {
-            case 0x22, 0x2D, 0x30...0x39, 0x5B, 0x66, 0x6E, 0x74, 0x7B:
-                return WireReader.isValidJSONValue(payload)
-            default:
-                return true
-            }
+            return true
             #else
             return false
             #endif
