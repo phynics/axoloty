@@ -66,6 +66,15 @@ inside the façade
 ([`axoloty_zenoh_session.c`](../../Packages/AxolotyZenoh/Sources/CAxolotyZenoh/axoloty_zenoh_session.c)).
 The binding exposes no setting for it.
 
+Each `ZenohBinding` owns a per-instance lock that serializes its lifecycle
+(`start`, `stop`), subscription updates, publications, diagnostics/handlers, and
+receive-queue drains. Process-wide C session-registry slot reservation and
+release use C11 atomics in `axoloty_zenoh_session.c` (`reserved` claimed before
+`z_open()`, `open` cleared before `reserved` after `z_session_drop()`), and
+`zenoh-c` opens distinct sessions concurrently, so a slow or blocked session
+open on one binding never stalls publish, subscription changes, or receive
+drains on other bindings in the same process.
+
 The binding's receive queues hold up to four frames per subscription. This is a
 fixed façade bound and cannot be configured. It accepts keys up to 256 UTF-8
 bytes and payloads up to 2,048 bytes. Configuration can lower the key and

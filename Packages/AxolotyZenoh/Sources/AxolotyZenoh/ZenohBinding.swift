@@ -17,9 +17,11 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         [.recoveryNotifications, .activityCounters, .profileInterest, .externalRouteSubscriptions]
     }
 
-    // The C façade has one process-wide fixed session registry, so serialize
-    // calls across binding instances as well as within each session.
-    static let sessionRegistryLock = NSLock()
+    // Each binding serializes its own lifecycle, subscription state, callbacks,
+    // and C façade session calls. Process-wide C registry slot reservation and
+    // release are atomic inside the C façade, and `z_open()` runs concurrently
+    // across distinct sessions.
+    let stateLock = NSLock()
     let configuration: ZenohBindingConfiguration
     let session: any ZenohBindingSession
     let clock: @Sendable () -> UInt32
@@ -134,21 +136,21 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     public func setFailureHandler(
         _ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void
     ) async {
-        Self.sessionRegistryLock.withLock { failureHandler = handler }
+        stateLock.withLock { failureHandler = handler }
     }
 
     /// Stores the callback invoked once when a reported router outage recovers.
     ///
     /// - Parameter handler: The runtime's soft-recovery callback.
     public func setRecoveryHandler(_ handler: @escaping @Sendable () -> Void) async {
-        Self.sessionRegistryLock.withLock { recoveryHandler = handler }
+        stateLock.withLock { recoveryHandler = handler }
     }
 
     /// Stores the runtime-owned transport counter sink.
     ///
     /// - Parameter diagnostics: Shared fixed-size counter sink.
     public func setDiagnostics(_ diagnostics: RuntimeTransportDiagnostics) async {
-        Self.sessionRegistryLock.withLock { self.diagnostics = diagnostics }
+        stateLock.withLock { self.diagnostics = diagnostics }
     }
 
     /// Applies one resolved publication or exact external-route transition.
@@ -166,7 +168,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// A close error during an intentional stop is ignored. Shutdown must not
     /// report a transport failure that could request reconnect handling.
     public func stop() async {
-        let pump = Self.sessionRegistryLock.withLock { () -> Task<Void, Never>? in
+        let pump = stateLock.withLock { () -> Task<Void, Never>? in
             guard started else { return nil }
             started = false
             stopping = true
@@ -177,7 +179,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         guard let pump else { return }
         pump.cancel()
         await pump.value
-        Self.sessionRegistryLock.withLock {
+        stateLock.withLock {
             activeNamespace = nil
             profileSubscriptions.removeAll(keepingCapacity: true)
             externalSubscriptions.removeAll(keepingCapacity: true)
@@ -225,7 +227,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///
     /// The receive pump uses this seam for asynchronous façade failures.
     func reportFailure(_ failure: RuntimeTransportFailure) {
-        let handler = Self.sessionRegistryLock.withLock { () -> (@Sendable (RuntimeTransportFailure) -> Void)? in
+        let handler = stateLock.withLock { () -> (@Sendable (RuntimeTransportFailure) -> Void)? in
             guard started && !stopping else { return nil }
             diagnostics?.recordSessionFailure()
             return failureHandler
@@ -234,7 +236,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     }
 
     func reportRecovery() {
-        let handler = Self.sessionRegistryLock.withLock { started && !stopping ? recoveryHandler : nil }
+        let handler = stateLock.withLock { started && !stopping ? recoveryHandler : nil }
         handler?()
     }
 
@@ -276,8 +278,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     private func startLocked(
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void
     ) throws(AxolotyError) {
-        Self.sessionRegistryLock.lock()
-        defer { Self.sessionRegistryLock.unlock() }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard !started, !stopping else {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is already started")
         }
@@ -307,8 +309,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     }
 
     private func performLocked(_ effect: RuntimeTransportEffect) throws(AxolotyError) {
-        Self.sessionRegistryLock.lock()
-        defer { Self.sessionRegistryLock.unlock() }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard started else {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is not started")
         }
@@ -327,8 +329,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     }
 
     private func activateProfileInterestLocked(namespace: String) throws(AxolotyError) {
-        Self.sessionRegistryLock.lock()
-        defer { Self.sessionRegistryLock.unlock() }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard started else {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is not started")
         }
@@ -390,8 +392,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     }
 
     private func deactivateProfileInterestLocked(namespace: String) throws(AxolotyError) {
-        Self.sessionRegistryLock.lock()
-        defer { Self.sessionRegistryLock.unlock() }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard started else { return }
         guard activeNamespace == namespace else { return }
 

@@ -20,7 +20,7 @@ extension ZenohBinding {
     /// scheduled 10 ms pump interval.
     @discardableResult
     func drainReceiveQueues() -> Bool {
-        let outcome = Self.sessionRegistryLock.withLock { drainReceiveQueuesLocked() }
+        let outcome = stateLock.withLock { drainReceiveQueuesLocked() }
         guard let callback = outcome.callback else { return false }
         for frame in outcome.frames { callback(frame) }
         if let failure = outcome.failure {

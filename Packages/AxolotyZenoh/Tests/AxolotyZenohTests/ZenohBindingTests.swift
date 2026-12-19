@@ -541,6 +541,143 @@ struct ZenohBindingTests {
         }
     }
 
+    @Test("blocked session open on one binding does not stall publish, subscription changes, or receive drain on another")
+    func blockedOpenDoesNotStallOtherBinding() async throws {
+        let blockedSession = BlockingOpenZenohSession()
+        let blockedBinding = try makeBinding(session: blockedSession)
+
+        let activeSession = RecordingZenohSession()
+        let activeBinding = try makeBinding(session: activeSession)
+        let received = ConcurrentFrameRecorder()
+        try await activeBinding.start { received.append($0) }
+        try await activeBinding.activateProfileInterest(namespace: "node")
+        let externalRoute = "legacy/source/value"
+        try await activeBinding.perform(.externalRouteActivated(transition(externalRoute)))
+
+        let inboundRoute = "axoloty/1/node/IOV/00000000-0000-4000-8000-000000000001"
+        activeSession.enqueue(.frame(PollFrameSource(key: Array(inboundRoute.utf8), payload: [7, 8])), for: 1)
+
+        let concurrentBinding = try makeBinding(session: RecordingZenohSession())
+
+        let startTask = Task.detached {
+            try await blockedBinding.start { _ in }
+        }
+        defer { blockedSession.releaseOpen() }
+
+        #expect(blockedSession.waitUntilOpenEntered())
+
+        let completedBeforeOpenRelease = await Self.runWithinBound(seconds: 2) {
+            try await activeBinding.perform(.publish(RuntimeOutboundMessage(
+                route: "axoloty/1/node/ADV/source",
+                payload: [1, 2, 3]
+            )))
+            let drained = activeBinding.drainReceiveQueues()
+            try await activeBinding.perform(.externalRouteDeactivated(transition(externalRoute)))
+            try await activeBinding.perform(.externalRouteActivated(transition("legacy/other/value")))
+            try await activeBinding.deactivateProfileInterest(namespace: "node")
+            try await activeBinding.activateProfileInterest(namespace: "node")
+
+            try await concurrentBinding.start { _ in }
+            try await concurrentBinding.perform(.publish(RuntimeOutboundMessage(
+                route: "axoloty/1/node/ADV/concurrent",
+                payload: [4, 5]
+            )))
+            _ = concurrentBinding.drainReceiveQueues()
+            await concurrentBinding.stop()
+            return drained
+        }
+
+        #expect(completedBeforeOpenRelease == true)
+        #expect(received.snapshot() == [.profile(route: inboundRoute, payload: [7, 8], nowMS: 0)])
+
+        blockedSession.releaseOpen()
+        try await startTask.value
+        await blockedBinding.stop()
+        await activeBinding.stop()
+    }
+
+    @Test("concurrent start, stop, and reconnect on a single binding stay consistent")
+    func concurrentStartStopAndReconnectOnSingleBinding() async throws {
+        let session = RecordingZenohSession()
+        let binding = try makeBinding(session: session, receivePumpIntervalNanoseconds: 1_000_000)
+        let counters = RuntimeTransportDiagnostics()
+        await binding.setDiagnostics(counters)
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<8 {
+                group.addTask {
+                    for iteration in 0..<5 {
+                        if (index + iteration).isMultiple(of: 2) {
+                            try? await binding.start { _ in }
+                            try? await binding.perform(.publish(RuntimeOutboundMessage(
+                                route: "axoloty/1/node/ADV/source",
+                                payload: [UInt8(index), UInt8(iteration)]
+                            )))
+                            _ = binding.drainReceiveQueues()
+                        } else {
+                            await binding.stop()
+                        }
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        await binding.stop()
+        try await binding.start { _ in }
+        try await binding.perform(.publish(RuntimeOutboundMessage(
+            route: "axoloty/1/node/ADV/final",
+            payload: [9]
+        )))
+        await binding.stop()
+
+        let snapshot = counters.snapshot()
+        #expect(snapshot.sessionOpens >= 1)
+        #expect(snapshot.publishedFrames >= 1)
+    }
+
+    @Test("two real façade peer bindings open, publish, and close concurrently")
+    func concurrentFacadeBindingsOpenPublishAndClose() async throws {
+        let firstConfig = try ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: false)
+        let secondConfig = try ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: false)
+        let first = ZenohBinding(configuration: firstConfig)
+        let second = ZenohBinding(configuration: secondConfig)
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (binding, namespace) in [(first, "peer-a"), (second, "peer-b")] {
+                group.addTask {
+                    try await binding.start { _ in }
+                    try await binding.activateProfileInterest(namespace: namespace)
+                    try await binding.perform(.publish(RuntimeOutboundMessage(
+                        route: "axoloty/1/\(namespace)/ADV/source",
+                        payload: [1, 2, 3]
+                    )))
+                    _ = binding.drainReceiveQueues()
+                    try await binding.deactivateProfileInterest(namespace: namespace)
+                    await binding.stop()
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
+    private static func runWithinBound(
+        seconds: Int,
+        operation: @escaping @Sendable () async throws -> Bool
+    ) async -> Bool {
+        let state = BoundCompletionState()
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let result = (try? await operation()) ?? false
+            state.complete(result)
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + .seconds(seconds)) == .success else {
+            return false
+        }
+        return state.value
+    }
+
     private func makeBinding(
         configuration: ZenohBindingConfiguration? = nil,
         session: any ZenohBindingSession,
@@ -577,7 +714,7 @@ struct ZenohBindingTests {
     }
 }
 
-final class RecordingZenohSession: ZenohBindingSession {
+final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     enum Operation: Equatable {
         case open([UInt8], mode: ZenohBindingMode, multicastScoutingEnabled: Bool)
         case close
@@ -586,17 +723,49 @@ final class RecordingZenohSession: ZenohBindingSession {
         case unsubscribe(Int)
     }
 
-    private(set) var operations: [Operation] = []
+    private let lock = NSLock()
+    private var _operations: [Operation] = []
     private var nextID = 0
     private var queuedPolls: [Int: [PollEntry]] = [:]
-    private(set) var pollCount = 0
-    var mutateQueuedBytesAfterPoll = false
-    var closeResult: ZenohResult = .success
-    var publishResult: ZenohResult = .success
-    var unsubscribeResult: ZenohResult = .success
-    var subscribeFailureOnAttempt: Int?
-    var connectedRouters: UInt32 = 0
-    var connectedRouterQueryFailure: ZenohResult?
+    private var _pollCount = 0
+    private var _mutateQueuedBytesAfterPoll = false
+    private var _closeResult: ZenohResult = .success
+    private var _publishResult: ZenohResult = .success
+    private var _unsubscribeResult: ZenohResult = .success
+    private var _subscribeFailureOnAttempt: Int?
+    private var _connectedRouters: UInt32 = 0
+    private var _connectedRouterQueryFailure: ZenohResult?
+
+    var operations: [Operation] { lock.withLock { _operations } }
+    var pollCount: Int { lock.withLock { _pollCount } }
+    var mutateQueuedBytesAfterPoll: Bool {
+        get { lock.withLock { _mutateQueuedBytesAfterPoll } }
+        set { lock.withLock { _mutateQueuedBytesAfterPoll = newValue } }
+    }
+    var closeResult: ZenohResult {
+        get { lock.withLock { _closeResult } }
+        set { lock.withLock { _closeResult = newValue } }
+    }
+    var publishResult: ZenohResult {
+        get { lock.withLock { _publishResult } }
+        set { lock.withLock { _publishResult = newValue } }
+    }
+    var unsubscribeResult: ZenohResult {
+        get { lock.withLock { _unsubscribeResult } }
+        set { lock.withLock { _unsubscribeResult = newValue } }
+    }
+    var subscribeFailureOnAttempt: Int? {
+        get { lock.withLock { _subscribeFailureOnAttempt } }
+        set { lock.withLock { _subscribeFailureOnAttempt = newValue } }
+    }
+    var connectedRouters: UInt32 {
+        get { lock.withLock { _connectedRouters } }
+        set { lock.withLock { _connectedRouters = newValue } }
+    }
+    var connectedRouterQueryFailure: ZenohResult? {
+        get { lock.withLock { _connectedRouterQueryFailure } }
+        set { lock.withLock { _connectedRouterQueryFailure = newValue } }
+    }
 
     enum PollEntry {
         case frame(PollFrameSource)
@@ -604,51 +773,63 @@ final class RecordingZenohSession: ZenohBindingSession {
     }
 
     func open(endpoint: [UInt8], mode: ZenohBindingMode, multicastScoutingEnabled: Bool) -> ZenohResult {
-        operations.append(.open(endpoint, mode: mode, multicastScoutingEnabled: multicastScoutingEnabled))
-        return .success
+        lock.withLock {
+            _operations.append(.open(endpoint, mode: mode, multicastScoutingEnabled: multicastScoutingEnabled))
+            return .success
+        }
     }
 
     func close() -> ZenohResult {
-        operations.append(.close)
-        return closeResult
+        lock.withLock {
+            _operations.append(.close)
+            return _closeResult
+        }
     }
 
     func publish(route: [UInt8], payload: [UInt8]) -> ZenohResult {
-        operations.append(.publish(route, payload))
-        return publishResult
+        lock.withLock {
+            _operations.append(.publish(route, payload))
+            return _publishResult
+        }
     }
 
     func subscribe(route: [UInt8]) throws(AxolotyError) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
         nextID += 1
-        operations.append(.subscribe(route, id: nextID))
-        if nextID == subscribeFailureOnAttempt {
+        _operations.append(.subscribe(route, id: nextID))
+        if nextID == _subscribeFailureOnAttempt {
             throw AxolotyError.runtime(code: .subscriptionFailed, reason: "injected subscribe failure")
         }
         return nextID
     }
 
     func unsubscribe(_ subscription: Int) -> ZenohResult {
-        operations.append(.unsubscribe(subscription))
-        return unsubscribeResult
+        lock.withLock {
+            _operations.append(.unsubscribe(subscription))
+            return _unsubscribeResult
+        }
     }
 
-    /// Reads recorded operations under the binding's serialization lock.
+    /// Reads recorded operations under the session's lock.
     func withOperations<Result>(_ body: ([Operation]) -> Result) -> Result {
-        ZenohBinding.sessionRegistryLock.withLock { body(operations) }
+        lock.withLock { body(_operations) }
     }
 
     func enqueue(_ entry: PollEntry, for subscription: Int) {
-        queuedPolls[subscription, default: []].append(entry)
+        lock.withLock {
+            queuedPolls[subscription, default: []].append(entry)
+        }
     }
 
     func enqueuePublication(route: String, payload: [UInt8]) {
-        ZenohBinding.sessionRegistryLock.withLock {
+        lock.withLock {
             let key = Array(route.utf8)
-            for operation in operations {
+            for operation in _operations {
                 guard case let .subscribe(filterBytes, id) = operation else { continue }
                 let filter = String(decoding: filterBytes, as: UTF8.self)
                 guard Self.matches(filter: filter, route: route) else { continue }
-                enqueue(.frame(PollFrameSource(key: key, payload: payload)), for: id)
+                queuedPolls[id, default: []].append(.frame(PollFrameSource(key: key, payload: payload)))
             }
         }
     }
@@ -663,32 +844,36 @@ final class RecordingZenohSession: ZenohBindingSession {
     }
 
     func poll(_ subscription: Int, into storage: inout ZenohFrameStorage) -> ZenohPollResult {
-        pollCount += 1
-        guard var entries = queuedPolls[subscription], !entries.isEmpty else { return .result(.queueEmpty) }
-        let entry = entries.removeFirst()
-        queuedPolls[subscription] = entries
-        switch entry {
-        case let .frame(source):
-            let key = source.key
-            let payload = source.payload
-            storage.withMutableBuffers { keyBuffer, payloadBuffer in
-                for (index, byte) in key.enumerated() { keyBuffer[index] = byte }
-                for (index, byte) in payload.enumerated() { payloadBuffer[index] = byte }
+        lock.withLock {
+            _pollCount += 1
+            guard var entries = queuedPolls[subscription], !entries.isEmpty else { return .result(.queueEmpty) }
+            let entry = entries.removeFirst()
+            queuedPolls[subscription] = entries
+            switch entry {
+            case let .frame(source):
+                let key = source.key
+                let payload = source.payload
+                storage.withMutableBuffers { keyBuffer, payloadBuffer in
+                    for (index, byte) in key.enumerated() { keyBuffer[index] = byte }
+                    for (index, byte) in payload.enumerated() { payloadBuffer[index] = byte }
+                }
+                storage.setLengths(key: key.count, payload: payload.count)
+                if _mutateQueuedBytesAfterPoll {
+                    source.key = Array(repeating: 0, count: key.count)
+                    source.payload = Array(repeating: 0, count: payload.count)
+                }
+                return .frame(ZenohFrame(keyLength: key.count, payloadLength: payload.count))
+            case let .result(result):
+                return .result(result)
             }
-            storage.setLengths(key: key.count, payload: payload.count)
-            if mutateQueuedBytesAfterPoll {
-                source.key = Array(repeating: 0, count: key.count)
-                source.payload = Array(repeating: 0, count: payload.count)
-            }
-            return .frame(ZenohFrame(keyLength: key.count, payloadLength: payload.count))
-        case let .result(result):
-            return .result(result)
         }
     }
 
     func connectedRouterCount() -> ZenohRouterCountResult {
-        if let connectedRouterQueryFailure { return .failure(connectedRouterQueryFailure) }
-        return .count(connectedRouters)
+        lock.withLock {
+            if let _connectedRouterQueryFailure { return .failure(_connectedRouterQueryFailure) }
+            return .count(_connectedRouters)
+        }
     }
 }
 
@@ -811,5 +996,60 @@ final class NanosecondTestClock: @unchecked Sendable {
 
     var value: UInt64 { lock.withLock { current } }
     func advance(by amount: UInt64) { lock.withLock { current &+= amount } }
+}
+
+private final class BlockingOpenZenohSession: ZenohBindingSession, @unchecked Sendable {
+    private let openEntered = DispatchSemaphore(value: 0)
+    private let openRelease = DispatchSemaphore(value: 0)
+
+    func waitUntilOpenEntered(timeout: DispatchTimeInterval = .seconds(5)) -> Bool {
+        openEntered.wait(timeout: .now() + timeout) == .success
+    }
+
+    func releaseOpen() {
+        openRelease.signal()
+    }
+
+    func open(
+        endpoint: [UInt8],
+        mode: ZenohBindingMode,
+        multicastScoutingEnabled: Bool
+    ) -> ZenohResult {
+        _ = (endpoint, mode, multicastScoutingEnabled)
+        openEntered.signal()
+        _ = openRelease.wait(timeout: .now() + .seconds(10))
+        return .success
+    }
+
+    func close() -> ZenohResult { .success }
+    func publish(route: [UInt8], payload: [UInt8]) -> ZenohResult { .success }
+    func subscribe(route: [UInt8]) throws(AxolotyError) -> Int { 1 }
+    func unsubscribe(_ subscription: Int) -> ZenohResult { .success }
+    func poll(_ subscription: Int, into storage: inout ZenohFrameStorage) -> ZenohPollResult { .result(.queueEmpty) }
+    func connectedRouterCount() -> ZenohRouterCountResult { .count(0) }
+}
+
+private final class ConcurrentFrameRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames: [RuntimeInboundFrame] = []
+
+    func append(_ frame: RuntimeInboundFrame) {
+        lock.withLock { frames.append(frame) }
+    }
+
+    func snapshot() -> [RuntimeInboundFrame] {
+        lock.withLock { frames }
+    }
+}
+
+private final class BoundCompletionState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result = false
+
+    var value: Bool { lock.withLock { result } }
+
+    func complete(_ value: Bool) {
+        lock.withLock { result = value }
+    }
 }
 #endif

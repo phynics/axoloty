@@ -37,7 +37,7 @@ extension ZenohBindingMode {
 
 /// Couples the move-only Swift session with its opaque façade handles.
 ///
-/// The binding's process-wide registry lock serializes every call to this owner.
+/// Each binding's per-instance lock serializes every call to this owner.
 final class ZenohFacadeSession: ZenohBindingSession {
     private var session = ZenohSession()
     private var subscriptions: [(id: Int, handle: ZenohSubscription)] = []
