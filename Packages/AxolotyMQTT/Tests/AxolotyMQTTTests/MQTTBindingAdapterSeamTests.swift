@@ -324,7 +324,7 @@ enum FakeError: Error, Equatable {
     case publish, subscribe, unsubscribe, connection
 }
 
-private final class FrameRecorder: @unchecked Sendable {
+final class FrameRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [RuntimeInboundFrame] = []
 
