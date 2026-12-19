@@ -8,12 +8,21 @@ const brokerUrl = process.env.BROKER_URL;
 const namespace = process.env.COATY_NAMESPACE || "wire-compat-v1";
 const peerAckFile = process.env.WIRE_PEER_ACK_FILE;
 const peerAckToken = process.env.WIRE_PEER_ACK_TOKEN;
-const expected = {
-    coreType: "CoatyObject",
-    objectType: "com.coaty.test.WireFixture",
-    objectId: "11111111-1111-4111-8111-111111111111",
-    name: "wire-fixture"
-};
+const expectedObjects = [
+    {
+        coreType: "CoatyObject",
+        objectType: "com.coaty.test.WireFixture",
+        objectId: "11111111-1111-4111-8111-111111111111",
+        name: "wire-fixture"
+    },
+    {
+        coreType: "IoSource",
+        objectType: "com.coaty.test.Thermometer",
+        objectId: "11111111-1111-4111-8111-111111111112",
+        name: "wire-io-source-fixture",
+        valueType: "com.coaty.test.Temperature"
+    }
+];
 
 const container = Container.resolve({}, {
     common: { agentIdentity: { name: "coatyjs-reverse-consumer" } },
@@ -46,28 +55,39 @@ let readySubscription;
 
 async function run() {
     await container.communicationManager.start({ brokerUrl });
-    const subscription = container.communicationManager
-        .observeAdvertiseWithObjectType(expected.objectType)
-        .subscribe(event => {
-        const object = event.data.object;
-        if (object.objectId !== expected.objectId) {
-            return;
-        }
-        for (const [key, value] of Object.entries(expected)) {
-            if (object[key] !== value) {
-                throw new Error(`Advertise ${key}: expected ${value}, got ${object[key]}`);
+    const matchedIds = new Set();
+    const subscriptions = [];
+    for (const expected of expectedObjects) {
+        const subscription = container.communicationManager
+            .observeAdvertiseWithObjectType(expected.objectType)
+            .subscribe(event => {
+            const object = event.data.object;
+            if (object.objectId !== expected.objectId) {
+                return;
             }
-        }
-        writePeerAcknowledgement({ objectId: object.objectId });
-        clearTimeout(timeout);
-        subscription.unsubscribe();
-        if (readySubscription) readySubscription.unsubscribe();
-        process.stdout.write(`${JSON.stringify({ state: "ack", scenario: "axoloty-advertise", objectId: object.objectId })}\n`);
-        container.shutdown();
-        setTimeout(() => process.exit(0), 100);
-    });
+            for (const [key, value] of Object.entries(expected)) {
+                if (object[key] !== value) {
+                    throw new Error(`Advertise ${key}: expected ${value}, got ${object[key]}`);
+                }
+            }
+            matchedIds.add(object.objectId);
+            subscription.unsubscribe();
+            if (matchedIds.size < expectedObjects.length) {
+                return;
+            }
+            const objectIds = expectedObjects.map(item => item.objectId);
+            writePeerAcknowledgement({ objectId: objectIds[0], objectIds });
+            clearTimeout(timeout);
+            for (const active of subscriptions) active.unsubscribe();
+            if (readySubscription) readySubscription.unsubscribe();
+            process.stdout.write(`${JSON.stringify({ state: "ack", scenario: "axoloty-advertise", objectIds })}\n`);
+            container.shutdown();
+            setTimeout(() => process.exit(0), 100);
+        });
+        subscriptions.push(subscription);
+    }
     // CoatyJS does not surface SUBACK. A self-ping after requesting the
-    // scenario subscription proves the broker has registered both routes.
+    // scenario subscriptions proves the broker has registered all routes.
     const readyChannel = `wire-fixture-ready-${process.pid}`;
     const token = `ready-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     readySubscription = container.communicationManager.observeChannel(readyChannel).subscribe(event => {
@@ -76,7 +96,7 @@ async function run() {
         readySubscription = undefined;
         process.stdout.write(`${JSON.stringify({ state: "ready", scenario: "axoloty-advertise" })}\n`);
     });
-    container.communicationManager.publishChannel(ChannelEvent.withObject(readyChannel, expected, { token }));
+    container.communicationManager.publishChannel(ChannelEvent.withObject(readyChannel, expectedObjects[0], { token }));
 }
 
 run().catch(error => {

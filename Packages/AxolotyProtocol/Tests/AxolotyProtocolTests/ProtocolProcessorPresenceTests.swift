@@ -47,7 +47,8 @@ extension ProtocolProcessorTests {
 
     private static func objectPayload(
         objectID: String,
-        coreType: String = "IoSource"
+        coreType: String = "IoSource",
+        objectType: String? = nil
     ) throws -> [UInt8] {
         try encodeCBOR { writer in
             try writer.beginObject()
@@ -55,7 +56,7 @@ extension ProtocolProcessorTests {
             try writer.writeComma()
             try writeText(&writer, "coreType", coreType)
             try writer.writeComma()
-            try writeText(&writer, "objectType", "coaty.\(coreType)")
+            try writeText(&writer, "objectType", objectType ?? "coaty.\(coreType)")
             try writer.writeComma()
             try writeText(&writer, "name", "presence-object")
             try writer.endObject()
@@ -66,9 +67,10 @@ extension ProtocolProcessorTests {
         objectID: String,
         leaseMS: Int?,
         ownerEpoch: Int?,
-        coreType: String = "IoSource"
+        coreType: String = "IoSource",
+        objectType: String? = nil
     ) throws -> [UInt8] {
-        let object = try objectPayload(objectID: objectID, coreType: coreType)
+        let object = try objectPayload(objectID: objectID, coreType: coreType, objectType: objectType)
         return try encodeCBOR { writer in
             try writer.beginObject()
             try object.withUnsafeBufferPointer { buffer throws in
@@ -359,7 +361,8 @@ extension ProtocolProcessorTests {
             objectID: "00000000-0000-4000-8000-000000000229",
             leaseMS: 1_000,
             ownerEpoch: 1,
-            coreType: "CoatyObject"
+            coreType: "CoatyObject",
+            objectType: "com.example.Candidate"
         )
         try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/00000000-0000-4000-8000-000000000229", payload: candidate) { frame in
             var sink = InlineProtocolActionSink<1>()

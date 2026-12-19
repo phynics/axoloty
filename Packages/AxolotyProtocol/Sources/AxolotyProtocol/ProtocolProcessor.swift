@@ -1430,22 +1430,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return .capability(frame.routingKey.capability)
     }
 
-    private func deliveryKey(for operation: ProtocolLocalOperation) -> BorrowedProtocolDeliveryKey {
-        switch operation {
-        case .advertise:
-            if let objectType = advertisedObjectType(operation.payload) {
-                return .advertiseFilter(objectType)
-            }
-        case .resolve, .retrieve, .complete, .returnEvent:
-            if let correlation = operation.correlationID {
-                return .correlated(operation.capability, correlation)
-            }
-        default:
-            break
-        }
-        return .capability(operation.capability)
-    }
-
     private static func deliveryKeyFits(_ key: BorrowedProtocolDeliveryKey) -> Bool {
         switch key {
         case .advertiseFilter(let value), .channel(let value):
@@ -1519,10 +1503,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             guard let coreType = advertisedObjectField("coreType", payload: operation.payload) else {
                 return (nil, nil)
             }
-            let hasSecondary = codec.profile == .coaty3JSON
-                ? coreType.semanticEquals("CoatyObject") : coreType.equals("CoatyObject")
-            guard hasSecondary,
-                  let objectType = advertisedObjectType(operation.payload) else {
+            let decodesJSON = codec.profile == .coaty3JSON
+            guard let objectType = advertisedObjectType(operation.payload),
+                  !Self.isCanonicalObjectType(objectType, for: coreType, decodesJSON: decodesJSON) else {
                 return ((coreType, .direct), nil)
             }
             return ((coreType, .direct), (objectType, .objectType))
@@ -1536,6 +1519,44 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         default:
             return (nil, nil)
         }
+    }
+
+    private static func sliceEquals(
+        _ value: ByteSlice,
+        _ literal: StaticString,
+        decodesJSON: Bool
+    ) -> Bool {
+        decodesJSON ? value.semanticEquals(literal) : value.equals(literal)
+    }
+
+    private static func canonicalObjectType(
+        for coreType: ByteSlice,
+        decodesJSON: Bool
+    ) -> StaticString? {
+        if sliceEquals(coreType, "CoatyObject", decodesJSON: decodesJSON) { return "coaty.CoatyObject" }
+        if sliceEquals(coreType, "User", decodesJSON: decodesJSON) { return "coaty.User" }
+        if sliceEquals(coreType, "Annotation", decodesJSON: decodesJSON) { return "coaty.Annotation" }
+        if sliceEquals(coreType, "Task", decodesJSON: decodesJSON) { return "coaty.Task" }
+        if sliceEquals(coreType, "IoSource", decodesJSON: decodesJSON) { return "coaty.IoSource" }
+        if sliceEquals(coreType, "IoActor", decodesJSON: decodesJSON) { return "coaty.IoActor" }
+        if sliceEquals(coreType, "IoNode", decodesJSON: decodesJSON) { return "coaty.IoNode" }
+        if sliceEquals(coreType, "IoContext", decodesJSON: decodesJSON) { return "coaty.IoContext" }
+        if sliceEquals(coreType, "Identity", decodesJSON: decodesJSON) { return "coaty.Identity" }
+        if sliceEquals(coreType, "Log", decodesJSON: decodesJSON) { return "coaty.Log" }
+        if sliceEquals(coreType, "Location", decodesJSON: decodesJSON) { return "coaty.Location" }
+        if sliceEquals(coreType, "Snapshot", decodesJSON: decodesJSON) { return "coaty.Snapshot" }
+        return nil
+    }
+
+    private static func isCanonicalObjectType(
+        _ objectType: ByteSlice,
+        for coreType: ByteSlice,
+        decodesJSON: Bool
+    ) -> Bool {
+        guard let canonical = canonicalObjectType(for: coreType, decodesJSON: decodesJSON) else {
+            return false
+        }
+        return sliceEquals(objectType, canonical, decodesJSON: decodesJSON)
     }
 
     private func planAssociation<Classifier: ProtocolRouteClassifier>(_ payload: ByteSlice, classifier: Classifier) -> AssociationResult {

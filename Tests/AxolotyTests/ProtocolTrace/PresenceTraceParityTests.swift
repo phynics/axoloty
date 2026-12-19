@@ -55,6 +55,129 @@ struct PresenceTraceParityTests {
         #expect(filters(staticActions) == expected)
     }
 
+    @Test("host and static runtimes publish identical Advertise topics for canonical and non-canonical core types")
+    func hostAndStaticPublishIdenticalAdvertiseTopics() async throws {
+        let sourceText = "00000000-0000-4000-8000-000000000702"
+        let source = try #require(UUID16(parsing: sourceText))
+        let cases: [(objectID: String, coreType: String, objectType: String, expectedTopicSuffixes: [String])] = [
+            ("00000000-0000-4000-8000-000000000711", "CoatyObject", "coaty.CoatyObject", ["ADV:CoatyObject"]),
+            ("00000000-0000-4000-8000-000000000712", "CoatyObject", "com.example.Device", ["ADV:CoatyObject", "ADV::com.example.Device"]),
+            ("00000000-0000-4000-8000-000000000713", "IoSource", "coaty.IoSource", ["ADV:IoSource"]),
+            ("00000000-0000-4000-8000-000000000714", "IoSource", "com.example.Thermometer", ["ADV:IoSource", "ADV::com.example.Thermometer"]),
+            ("00000000-0000-4000-8000-000000000715", "CustomCore", "coaty.CustomCore", ["ADV:CustomCore", "ADV::coaty.CustomCore"])
+        ]
+
+        for profile in [WireProfile.coaty3JSON, .axoloty1CBOR] {
+            let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
+            let transport = TestTransport(wireProfile: profile)
+            let host = AxolotyRuntime(
+                definition: try RuntimeBuilder(sourceID: source, namespace: "topic-parity").finish(),
+                transport: transport
+            )
+            try await host.start()
+            do {
+                var staticRuntime = try StaticRuntime<8, 2048>(
+                    registryID: ObjectID(uuid: source),
+                    wireCodec: WireCodec(profile: profile)
+                )
+                var staticTopics: [String] = []
+                var expectedTopics: [String] = []
+
+                for (index, item) in cases.enumerated() {
+                    let payload = try Self.encodeAdvertisePayload(
+                        objectIDText: item.objectID,
+                        coreType: item.coreType,
+                        objectType: item.objectType,
+                        profile: profile
+                    )
+                    #expect(await host.publish(.advertise(payload), nowMS: UInt32(index + 1)) == .accepted)
+                    let staticOutcome = try payload.withUnsafeBufferPointer { bytes in
+                        let operation = try ProtocolLocalOperation(
+                            capability: .advertise,
+                            sourceID: source,
+                            payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                        )
+                        return staticRuntime.send(operation, nowMS: UInt32(index + 1))
+                    }
+                    #expect(staticOutcome == .accepted)
+                    staticRuntime.drain { action in
+                        guard case .publish(let publication) = action,
+                              case .profile(let filter, let kind) = publication.target else { return }
+                        let topic = try? CoatyRoute.route(
+                            for: publication.routingKey,
+                            namespace: "topic-parity",
+                            eventTypeFilter: filter?.ownedBytes(),
+                            eventTypeFilterKind: kind,
+                            profile: profile
+                        )
+                        if let topic { staticTopics.append(topic) }
+                    }
+                    for suffix in item.expectedTopicSuffixes {
+                        expectedTopics.append("\(prefix)/topic-parity/\(suffix)/\(sourceText)")
+                    }
+                }
+
+                try await waitUntil("host Advertise publications reach transport") {
+                    await transport.sentCount() == expectedTopics.count
+                }
+                let hostTopics = await transport.publications().map(\.route)
+                #expect(hostTopics == expectedTopics)
+                #expect(staticTopics == expectedTopics)
+                await host.stop()
+            } catch {
+                await host.stop()
+                throw error
+            }
+        }
+    }
+
+    private static func encodeAdvertisePayload(
+        objectIDText: String,
+        coreType: String,
+        objectType: String,
+        profile: WireProfile
+    ) throws -> [UInt8] {
+        switch profile {
+        case .coaty3JSON:
+            return Array(
+                #"{"object":{"objectId":"\#(objectIDText)","coreType":"\#(coreType)","objectType":"\#(objectType)"}}"#.utf8
+            )
+        case .axoloty1CBOR:
+            let objectID = try #require(UUID16(parsing: objectIDText))
+            let objectStorage = UnsafeMutablePointer<UInt8>.allocate(capacity: 256)
+            defer { objectStorage.deallocate() }
+            var objectWriter = WireCodec(profile: .axoloty1CBOR).writer(buffer: objectStorage, capacity: 256)
+            try objectWriter.beginObject()
+            var mutableCoreType = coreType
+            try mutableCoreType.withUTF8 { bytes in
+                try objectWriter.writeStringField(
+                    "coreType",
+                    ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                )
+            }
+            try objectWriter.writeUUIDField("objectId", objectID)
+            var mutableObjectType = objectType
+            try mutableObjectType.withUTF8 { bytes in
+                try objectWriter.writeStringField(
+                    "objectType",
+                    ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                )
+            }
+            try objectWriter.endObject()
+
+            let payloadStorage = UnsafeMutablePointer<UInt8>.allocate(capacity: 320)
+            defer { payloadStorage.deallocate() }
+            var payloadWriter = WireCodec(profile: .axoloty1CBOR).writer(buffer: payloadStorage, capacity: 320)
+            try payloadWriter.beginObject()
+            try payloadWriter.writeRawField(
+                "object",
+                ByteSlice(bytes: UnsafePointer(objectStorage), length: objectWriter.position)
+            )
+            try payloadWriter.endObject()
+            return Array(UnsafeBufferPointer(start: payloadStorage, count: payloadWriter.position))
+        }
+    }
+
     // MARK: - Comparable observations
 
     private struct ParityState: Equatable {
