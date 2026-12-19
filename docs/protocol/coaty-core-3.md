@@ -44,8 +44,8 @@ re-dispatch those synthesized changes as Associate events. See
 Current Axoloty compositions impose a 2,048-byte encoded payload limit.
 The Coaty route grammar and envelope carry no capacity fields. See
 [wire compatibility](../wire-compatibility.md#decision-axoloty-2-kib-payload-ceiling)
-for the current bound and [proposed ADR 0017](../adr/0017-configurable-payload-limits.md)
-for configurable communication environments.
+for the current bound and [ADR 0017](../adr/0017-configurable-payload-limits.md)
+for the common and hosted capacity targets.
 
 **Status: Complete.**
 

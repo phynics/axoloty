@@ -89,6 +89,11 @@ of eight subscriber slots for profile subscriptions, so the binding supports at
 most six exact
 external routes. A route containing `*` is not exact and is rejected.
 
+The hosted target in [ADR 0017](../adr/0017-configurable-payload-limits.md)
+exceeds the current façade's 2,048-byte slots.
+[#1093](https://github.com/phynics/axoloty/issues/1093) tracks Zenoh sample
+ownership and qualification for larger frames.
+
 The binding has no lifecycle last will. The runtime passes an MQTT-compatible
 last will: the identity's Deadvertise on its `DAD` route. `ZenohBinding`
 accepts this value and discards it, because the v1 client profile uses only put

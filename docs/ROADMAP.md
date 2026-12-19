@@ -11,20 +11,22 @@ record; this document summarizes the active strategy.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
-## Proposed post-1.0 direction
+## Active post-1.0 direction
 
 Keep one production protocol implementation for constrained and hosted
 participants. Build on the six stable Core products. Axoloty continues to own
 generic discovery, routing and observation, with application-owned authority
-and explicit resource limits. The [strategy issue](https://github.com/phynics/axoloty/issues/1125)
-holds decisions and progress.
+and explicit resource limits. The owner accepted this direction on
+2026-12-19 in [#1125](https://github.com/phynics/axoloty/issues/1125).
 
 - Resolve protocol and wire defects first. Keep `coaty/3` sealed and
   resolve parity questions against pinned CoatyJS evidence in
   [#1119](https://github.com/phynics/axoloty/issues/1119). Use
   `axoloty/1` for native evolution with host/static parity.
 - Qualify bounded common and hosted compositions using
-  [proposed ADR 0017](./adr/0017-configurable-payload-limits.md).
+  [ADR 0017](./adr/0017-configurable-payload-limits.md).
+  [#1085](https://github.com/phynics/axoloty/issues/1085) tracks implementation
+  and qualification, starting with 8 MiB frames before the 64 MiB hosted target.
   Keep frame admission and semantic value storage independent. Test
   transport deployment and device limits before claiming compatibility.
 - Improve soft-state presence, recovery and operation outcome reporting.

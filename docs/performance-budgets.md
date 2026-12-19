@@ -240,8 +240,11 @@ but it is unconfirmed; check the embedded toolchain with a stack-painted
 
 | Input | Limit | Behavior |
 |-------|-------|----------|
-| Payload | Axoloty limit: 2,048 bytes (static runtimes may select a smaller capacity) | Accepted at the selected limit, rejected above it; values above 2,048 are never accepted. Coaty does not impose this ceiling, so this is an intentional divergence. |
+| Payload | Current maximum of 2,048 bytes. Static runtimes may select a smaller capacity. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
 | Topic | Axoloty limit: 256 bytes | Accepted at 256 bytes and rejected at 257 bytes. MQTT and Coaty do not impose this ceiling, so this is an intentional compatibility divergence. |
+
+[ADR 0017](adr/0017-configurable-payload-limits.md) requires separate
+measurements at 8 MiB before qualification at the 64 MiB hosted target.
 
 The subscriber and family-capacity rows were removed in 0.8.0 together with
 the `WireBufferConfig` constants that named them; nothing enforced those
