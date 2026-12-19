@@ -21,12 +21,14 @@ import Foundation
 /// a time, so non-ASCII text is Latin-1 rather than UTF-8, and it rejects
 /// fractional or exponent numbers. The corpus holds only ASCII integers.
 enum TracePayloadCBOR {
-    /// Returns the CBOR encoding of `json`, or a malformed item when `json`
-    /// is not a complete JSON value.
+    /// Returns the CBOR encoding of `json`, `[]` for an empty payload, or a
+    /// malformed item when nonempty `json` is not a complete JSON value.
     ///
     /// - Parameter json: The `coaty/3` JSON fixture text.
-    /// - Returns: Deterministic CBOR bytes, or `[0xFF]` for invalid input.
+    /// - Returns: Deterministic CBOR bytes, `[]` for empty input, or `[0xFF]`
+    ///   for invalid nonempty input.
     static func encode(_ json: String) -> [UInt8] {
+        if json.isEmpty { return [] }
         guard let value = JSONValue.parse(json) else { return [0xFF] }
         var output: [UInt8] = []
         output.reserveCapacity(json.utf8.count)

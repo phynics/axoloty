@@ -1213,6 +1213,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ) -> ProtocolProcessOutcome {
         guard route.length > 0, route.length <= ProtocolBufferConfig.maxRouteBytes,
               classifier.classify(route) == .external else { return .ignored }
+        guard payload.length > 0 else { return .rejected(.malformedPayload) }
         guard payload.length <= maximumPayloadBytes,
               payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
@@ -1898,9 +1899,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private func validatePayload(_ payload: ByteSlice, for capability: ProtocolCapability) -> Bool {
         if capability == .ioValue {
-            // IoValue is the one profile family whose payload may be a bare
-            // value or arbitrary binary bytes. The codec owns the profile's
-            // bare-value gate; raw external input never requires UTF-8.
+            // IoValue payloads are bare application bytes on both profiles;
+            // explicit JSON validation lives at JSON actor and encoder boundaries.
             return codec.isValidBareValue(payload)
         }
         return payload.withBytes { pointer, length in

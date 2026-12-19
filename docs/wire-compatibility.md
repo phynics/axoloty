@@ -79,19 +79,39 @@ On `axoloty/1`, the skip path also verifies that tag 37 wraps exactly a
 16-byte byte string. These checks tighten acceptance only; they do not alter
 any emitted wire bytes.
 
+### Bare IO value gate on `coaty/3` and `axoloty/1`
+
+Per Owner Decision 5A in [#1119](https://github.com/phynics/axoloty/issues/1119)
+and [#1105](https://github.com/phynics/axoloty/issues/1105), `coaty/3` removes
+its former inbound first-byte JSON heuristic. Previously, `coaty/3` rejected
+bare `IoValue` payloads starting with any of the 17 JSON-start leading bytes
+(`"`, `-`, `0`–`9`, `[`, `f`, `n`, `t`, `{`) whenever the payload was not
+well-formed JSON. Both `coaty/3` and `axoloty/1` now admit any nonempty bare
+`IoValue` payload independently of its leading byte on profile and external
+routes, so previously rejected raw binary and text payloads starting with those
+17 bytes are now accepted (matching CoatyJS raw `IoActor` delivery).
+
+Zero-length `IoValue` payloads are rejected with
+`ProtocolError.Code.malformedPayload` consistently across profile routes
+([#1100](https://github.com/phynics/axoloty/issues/1100) / `#1131`) and
+external routes on both host and static runtimes, and on outbound `IoValue`
+operations. Explicit JSON validation remains enforced at every boundary that
+claims JSON: typed JSON IO actors (`JSONIoValue.decodeIoPayload`,
+`DynamicIoValue.decodeIoPayload` for `.json`), outbound JSON IO encoders
+(`IoJSONOutput`, `DynamicIoValue.withEncodedIoPayload` for `.json`), and JSON
+wire DTOs (`OwnedIoValueWireData`, `WireWriter`).
+
+Regression: `WireCodecTests` (`wireCodecAppliesTheProfilesBareValueGate`),
+`ProtocolProcessorAssociationTests` (`coaty3RawIoValueStartBytesAndEmpty`),
+`StaticTypedIoTests` (`staticRawVsJsonAndEmptyAdmission`),
+`AxolotyRuntimeIoTests` (`hostRawVsJsonAndEmptyAdmission`), and
+`IoValueContractTests` (`jsonOutput`).
+
 ### Deliberate divergences on `axoloty/1`
 
-Two `axoloty/1` behaviors differ from the `coaty/3` JSON profile by design.
-Both are locked by regression tests, and neither changes a `coaty/3` byte.
+One `axoloty/1` behavior differs from the `coaty/3` JSON profile by design.
+It is locked by regression tests and changes no `coaty/3` byte.
 
-- **Bare IO value gate.** `coaty/3` keeps a sealed first-byte sniff: a bare
-  IoValue that can only be JSON must be well-formed JSON, while bytes that
-  cannot be JSON are accepted as external raw input. `axoloty/1` has no
-  first-byte sniff, because every byte value opens a legal CBOR item and
-  external IO routes carry application-defined bytes. The `axoloty/1` gate
-  therefore accepts any payload, and the bounded DTO decode at the handler
-  remains the validation gate. Regression: `WireCodecTests`
-  (`wireCodecAppliesTheProfilesBareValueGate`) and `WireCodecParityTests`.
 - **Zenoh `Encoding` is advisory.** The binding admits every inbound sample
   whatever its `Encoding` label and decodes it by route. A label other than
   `application/cbor` is delivered. The C façade counts it and reports it once
@@ -102,10 +122,10 @@ Both are locked by regression tests, and neither changes a `coaty/3` byte.
   structured rejection. Regression: `ZenohBindingTests`,
   `ZenohBindingReceivePumpTests`, and the `CAxolotyZenoh` contract suite.
 
-These are the wire-visible consequences of
-[ADR 0011](./adr/0011-codec-format-seam.md): the format conditionals live
-behind the codec facade, and the bare IO gate and external routes are the only
-deliberate profile divergences. `coaty/3` keeps its stricter gate.
+This is the wire-visible consequence of
+[ADR 0011](./adr/0011-codec-format-seam.md) alongside external IO routes:
+format conditionals live behind the codec facade, while both profiles share
+the same nonempty bare IO value gate.
 
 ### Query response matching
 

@@ -264,6 +264,8 @@ public struct IoJSONOutput: ~Copyable, Sendable {
     /// - Parameter bytes: Complete validated or unvalidated JSON value bytes.
     /// - Throws: ``IoValueError`` when the bytes are invalid or exceed capacity.
     public mutating func writeRaw(_ bytes: ByteSlice) throws(IoValueError) {
+        guard bytes.length <= 2048 else { throw .capacityExceeded }
+        try validateJSONIoBytes(bytes)
         do throws(ProtocolError) { value = try BoundedJSONValue(copying: bytes) }
         catch { throw error.code == .capacityExceeded ? .capacityExceeded : .invalidValue }
     }
@@ -349,11 +351,24 @@ public enum DynamicIoValue: IoEndpointValue, Equatable {
         _ body: (borrowing ByteSlice) throws -> R
     ) throws -> R {
         switch (copy self, representation) {
-        case (.json(let value), .json), (.binary(let value), .binary):
+        case (.json(let value), .json):
+            return try value.withBytes { bytes in
+                try validateJSONIoBytes(bytes)
+                return try body(bytes)
+            }
+        case (.binary(let value), .binary):
             return try value.withBytes(body)
         default:
             throw IoValueError.invalidValue
         }
+    }
+}
+
+private func validateJSONIoBytes(_ bytes: borrowing ByteSlice) throws(IoValueError) {
+    do throws(ObjectError) {
+        try JSONValueView.withValidatedRaw(bytes) { _ in }
+    } catch {
+        throw .invalidValue
     }
 }
 

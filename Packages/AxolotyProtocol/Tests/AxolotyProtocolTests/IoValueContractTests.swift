@@ -23,12 +23,24 @@ struct IoValueContractTests {
         #expect(value.representation == .json)
     }
 
-    @Test("JSON output copies bounded payloads")
+    @Test("JSON output copies bounded payloads and rejects malformed JSON")
     func jsonOutput() throws {
         var output = IoJSONOutput()
         try output.write("{\"celsius\":23.4}")
         let value = output.finish()
         value.withBytes { bytes in #expect(bytes.equals("{\"celsius\":23.4}")) }
+
+        var invalidOutput = IoJSONOutput()
+        #expect(throws: IoValueError.invalidValue) {
+            try invalidOutput.write("{bad")
+        }
+        let invalidDynamic = DynamicIoValue.json(try BoundedJSONValue<2048>(copying: ByteSlice(
+            bytes: StaticString("{bad").utf8Start,
+            length: StaticString("{bad").utf8CodeUnitCount
+        )))
+        #expect(throws: IoValueError.invalidValue) {
+            try invalidDynamic.withEncodedIoPayload(representation: .json) { _ in }
+        }
     }
 
     @Test("portable JSON scalars use canonical bounded encodings")

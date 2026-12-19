@@ -2,8 +2,8 @@
 
 import Testing
 import AxolotyObjectModel
-import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
+@testable import AxolotyStaticRuntime
 import AxolotyWire
 
 private func typedIoID(_ literal: StaticString) -> ObjectID {
@@ -58,6 +58,8 @@ private enum TypedBoolHandler {
     }
 }
 
+nonisolated(unsafe) private var dynamicIoPayloads: [(UInt32, IoRouteKind, [UInt8])] = []
+
 @StaticIoActor(DynamicIoValue.self)
 private enum TypedDynamicHandler {
     static func receive(
@@ -65,9 +67,13 @@ private enum TypedDynamicHandler {
         value: borrowing DynamicIoValue,
         delivery: borrowing IoDeliveryContext
     ) {
-        _ = context
-        _ = value
-        _ = delivery
+        let routeKind = delivery.routeKind
+        switch copy value {
+        case .json(let bytes), .binary(let bytes):
+            bytes.withBytes { slice in
+                dynamicIoPayloads.append((context, routeKind, slice.ownedBytes()))
+            }
+        }
     }
 }
 
@@ -316,5 +322,150 @@ struct StaticTypedIoTests {
         #expect(tiny < embedded)
         #expect(embedded < host)
         #expect(StaticRuntimeESP32C6.maximumPayloadBytes == 2 * 1024)
+    }
+
+    @Test("static raw actor receives all 17 JSON-start non-JSON payloads while JSON actor rejects malformed JSON and empty payloads reject")
+    func staticRawVsJsonAndEmptyAdmission() throws {
+        let profileSourceIDString = "00000000-0000-4000-8000-000000000091"
+        let externalSourceIDString = "00000000-0000-4000-8000-000000000094"
+        let rawActorIDString = "00000000-0000-4000-8000-000000000092"
+        let jsonActorIDString = "00000000-0000-4000-8000-000000000093"
+        let externalRoute = "external/wire-compat-v1/io-external-1"
+        var runtime = try StaticRuntimeESP32C6(
+            registryID: typedIoID("00000000-0000-4000-8000-000000000090")
+        )
+        _ = try runtime.registerDynamicIoActor(
+            metadata: typedActorMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000092","objectType":"coaty.IoActor","coreType":"IoActor","name":"raw-actor","valueType":"com.example.raw"}"#),
+            representation: .binary,
+            handler: StaticIoHandler(TypedDynamicHandler.self, context: 31)
+        )
+        _ = runtime.drain { _ in }
+        _ = try runtime.registerIoActor(
+            metadata: typedActorMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000093","objectType":"coaty.IoActor","coreType":"IoActor","name":"json-actor","valueType":"com.example.bool"}"#),
+            handler: StaticIoHandler(TypedBoolHandler.self, context: 32)
+        )
+        _ = runtime.drain { _ in }
+
+        for (sourceID, actorID, route) in [
+            (profileSourceIDString, rawActorIDString, "coaty/io-raw"),
+            (profileSourceIDString, jsonActorIDString, "coaty/io-json"),
+            (externalSourceIDString, rawActorIDString, externalRoute),
+        ] {
+            let associatePayload = #"{"ioSourceId":"\#(sourceID)","ioActorId":"\#(actorID)","associatingRoute":"\#(route)"}"#
+            let associateOutcome = withStaticInbound(
+                topic: "coaty/3/test/ASC:test-context/\(sourceID)",
+                payload: associatePayload
+            ) { topic, payload in
+                runtime.receive(topic: topic, payload: payload, nowMS: 1)
+            }
+            #expect(associateOutcome == .accepted)
+            _ = runtime.drain { _ in }
+        }
+
+        let jsonStartPayloads: [[UInt8]] = [
+            [0x22, 0x61, 0x62, 0x63],
+            [0x2D, 0x00, 0x01, 0x02],
+        ] + (UInt8(0x30)...UInt8(0x39)).map { digit in
+            [digit, 0x33, 0x2E, 0x35, 0x20, 0x43]
+        } + [
+            [0x5B, 0x00, 0x01],
+            [0x66, 0x61, 0x6C, 0x73],
+            [0x6E, 0x75, 0x6C, 0x21],
+            [0x74, 0x72, 0x75, 0x21],
+            [0x7B, 0x00, 0x00, 0x00],
+        ]
+        #expect(jsonStartPayloads.count == 17)
+
+        dynamicIoPayloads.removeAll()
+        typedIoReceipt = nil
+        let profileTopic = Array("coaty/3/test/IOV/\(profileSourceIDString)".utf8)
+        let externalBytes = Array(externalRoute.utf8)
+        var nowMS: UInt32 = 10
+
+        for raw in jsonStartPayloads {
+            let profileOutcome = profileTopic.withUnsafeBufferPointer { topicBuffer in
+                raw.withUnsafeBufferPointer { payloadBuffer in
+                    runtime.receive(
+                        topic: ByteSlice(bytes: topicBuffer.baseAddress!, length: topicBuffer.count),
+                        payload: ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count),
+                        nowMS: nowMS
+                    )
+                }
+            }
+            #expect(profileOutcome == .accepted)
+            _ = runtime.drain { _ in }
+            #expect(dynamicIoPayloads.last?.0 == 31)
+            #expect(dynamicIoPayloads.last?.1 == .coaty)
+            #expect(dynamicIoPayloads.last?.2 == raw)
+            #expect(typedIoReceipt == nil)
+
+            let externalOutcome: ProtocolProcessOutcome = externalBytes.withUnsafeBufferPointer { routeBuffer in
+                raw.withUnsafeBufferPointer { payloadBuffer in
+                    let routeSlice = ByteSlice(bytes: routeBuffer.baseAddress!, length: routeBuffer.count)
+                    let payloadSlice = ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
+                    runtime.sink.removeAll()
+                    let outcome = runtime.processor.processInbound(
+                        .externalIo(route: routeSlice, payload: payloadSlice),
+                        nowMS: nowMS &+ 1,
+                        classifier: runtime.routeClassifier,
+                        sink: &runtime.sink
+                    )
+                    if case .accepted = outcome {
+                        runtime.receiveContext = StaticIoReceiveContext(
+                            receivedAtMS: nowMS &+ 1,
+                            associationGeneration: runtime.processor.state.generation
+                        )
+                    }
+                    return outcome
+                }
+            }
+            #expect(externalOutcome == .accepted)
+            _ = runtime.drain { _ in }
+            #expect(dynamicIoPayloads.last?.0 == 31)
+            #expect(dynamicIoPayloads.last?.1 == .external)
+            #expect(dynamicIoPayloads.last?.2 == raw)
+            #expect(typedIoReceipt == nil)
+            nowMS &+= 2
+        }
+
+        // Valid JSON still reaches the JSON actor.
+        let validJsonOutcome = withStaticInbound(
+            topic: "coaty/3/test/IOV/\(profileSourceIDString)",
+            payload: "true"
+        ) { topic, payload in
+            runtime.receive(topic: topic, payload: payload, nowMS: nowMS)
+        }
+        #expect(validJsonOutcome == .accepted)
+        _ = runtime.drain { _ in }
+        #expect(typedIoReceipt?.0 == 32)
+        #expect(typedIoReceipt?.1 == true)
+
+        // Zero-length raw payloads reject consistently across profile and external routes.
+        typedIoReceipt = nil
+        let beforeEmptyCount = dynamicIoPayloads.count
+        let emptyProfileOutcome = profileTopic.withUnsafeBufferPointer { topicBuffer in
+            runtime.receive(
+                topic: ByteSlice(bytes: topicBuffer.baseAddress!, length: topicBuffer.count),
+                payload: .empty,
+                nowMS: nowMS &+ 1
+            )
+        }
+        #expect(emptyProfileOutcome == .rejected(.malformedPayload))
+        #expect(runtime.actionCount == 0)
+
+        let emptyExternalOutcome: ProtocolProcessOutcome = externalBytes.withUnsafeBufferPointer { routeBuffer in
+            let routeSlice = ByteSlice(bytes: routeBuffer.baseAddress!, length: routeBuffer.count)
+            runtime.sink.removeAll()
+            return runtime.processor.processInbound(
+                .externalIo(route: routeSlice, payload: .empty),
+                nowMS: nowMS &+ 2,
+                classifier: runtime.routeClassifier,
+                sink: &runtime.sink
+            )
+        }
+        #expect(emptyExternalOutcome == .rejected(.malformedPayload))
+        #expect(runtime.actionCount == 0)
+        #expect(dynamicIoPayloads.count == beforeEmptyCount)
+        #expect(typedIoReceipt == nil)
     }
 }
