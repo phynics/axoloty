@@ -9,10 +9,12 @@
 
 #include <zenoh.h>
 
-// The façade owns a fixed registry of session slots. Session lifecycle is
-// serialized by its caller (the host runtime's single owner), so the registry
-// carries no locks: the embedded backend has no threading machinery, and a
-// lock here would be host policy rather than façade behavior.
+// The façade owns a fixed registry of session slots. Slot reservation and
+// release use C11 atomics on `g_sessions` (`reserved` claimed before `z_open`,
+// `open` cleared before `reserved` after `z_session_drop`), so concurrent opens
+// and closes across distinct sessions cannot race while avoiding OS mutexes to
+// stay aligned with the lock-free single-owner embedded façade. Per-session
+// operations are serialized by each host binding's per-instance lock.
 struct axoloty_zenoh_receive_frame {
     atomic_uint sequence;
     bool valid;
@@ -43,16 +45,20 @@ struct axoloty_zenoh_subscription {
 
 struct axoloty_zenoh_session {
     z_owned_session_t zenoh_session;
-    bool open;
+    atomic_bool reserved;
+    atomic_bool open;
     struct axoloty_zenoh_subscription subscribers[AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
 };
 
 static struct axoloty_zenoh_session g_sessions[AXOLOTY_ZENOH_MAX_SESSIONS];
 
-// `z_open()` is synchronous and the host binding serializes it with a
-// process-wide lock. Keep each unicast link open bounded so a stalled endpoint
-// cannot hold that lock indefinitely. Router-link recovery uses the existing
-// session and does not call `z_open()` again.
+// `z_open()` is synchronous and safe to run concurrently across distinct
+// `zenoh-c` sessions; each host binding holds only its per-instance lock across
+// `z_open()` after atomic slot reservation in `g_sessions`. Keep each unicast
+// link open bounded so a stalled endpoint cannot block that binding's own
+// lifecycle indefinitely without blocking other bindings in the process.
+// Router-link recovery uses the existing session and does not call `z_open()`
+// again.
 #define AXOLOTY_ZENOH_LINK_OPEN_TIMEOUT_MS "5000"
 
 _Static_assert(AXOLOTY_ZENOH_MAX_SESSIONS == 4,
@@ -259,7 +265,12 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
 
     struct axoloty_zenoh_session *slot = NULL;
     for (size_t index = 0; index < AXOLOTY_ZENOH_MAX_SESSIONS; index++) {
-        if (!g_sessions[index].open) {
+        bool expected = false;
+        if (atomic_compare_exchange_strong_explicit(&g_sessions[index].reserved,
+                                                    &expected,
+                                                    true,
+                                                    memory_order_acq_rel,
+                                                    memory_order_acquire)) {
             slot = &g_sessions[index];
             break;
         }
@@ -269,6 +280,7 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
     }
 
     if (axoloty_zenoh_open_zenoh_session(slot, config) != Z_OK) {
+        atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     for (unsigned index = 0; index < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; index++) {
@@ -278,7 +290,7 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
         axoloty_zenoh_reset_receive_queue(subscription);
         axoloty_zenoh_reset_receive_counters(subscription);
     }
-    slot->open = true;
+    atomic_store_explicit(&slot->open, true, memory_order_release);
     *out_session = slot;
     return AXOLOTY_ZENOH_OK;
 }
@@ -288,7 +300,7 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
     if (slot == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (!slot->open) {
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
 
@@ -313,7 +325,8 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
     z_close_options_default(&options);
     z_result_t result = z_close(z_session_loan_mut(&slot->zenoh_session), &options);
     z_session_drop(z_session_move(&slot->zenoh_session));
-    slot->open = false;
+    atomic_store_explicit(&slot->open, false, memory_order_release);
+    atomic_store_explicit(&slot->reserved, false, memory_order_release);
     return result == Z_OK ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
 }
 
@@ -327,7 +340,9 @@ axoloty_zenoh_result_t axoloty_zenoh_state(const axoloty_zenoh_session_t *sessio
     if (slot == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    *out_state = slot->open ? AXOLOTY_ZENOH_SESSION_OPEN : AXOLOTY_ZENOH_SESSION_CLOSED;
+    *out_state = atomic_load_explicit(&slot->open, memory_order_acquire)
+        ? AXOLOTY_ZENOH_SESSION_OPEN
+        : AXOLOTY_ZENOH_SESSION_CLOSED;
     return AXOLOTY_ZENOH_OK;
 }
 
@@ -347,7 +362,7 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
     if (slot == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (!slot->open) {
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
 
@@ -373,7 +388,7 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     if (slot == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (!slot->open) {
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
     if (key == NULL || key_length == 0 || key_length > AXOLOTY_ZENOH_MAX_KEY_BYTES) {
@@ -520,7 +535,7 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
     if (slot == NULL || key == NULL || key_length == 0 || key_length > AXOLOTY_ZENOH_MAX_KEY_BYTES) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (!slot->open) {
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
     struct axoloty_zenoh_subscription *subscription = NULL;
@@ -601,7 +616,7 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
     if (slot == NULL || handle == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (!slot->open) {
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
     struct axoloty_zenoh_subscription *subscription = axoloty_zenoh_subscription_slot(session, handle);
@@ -623,7 +638,7 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     }
     *out_key_length = 0;
     *out_payload_length = 0;
-    if (!slot->open) {
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
     struct axoloty_zenoh_subscription *subscription = axoloty_zenoh_subscription_slot(session, handle);
@@ -673,7 +688,7 @@ axoloty_zenoh_result_t axoloty_zenoh_queue_depth(const axoloty_zenoh_session_t *
                                                  uint32_t *out_depth) {
     struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
     if (slot == NULL || out_depth == NULL) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-    if (!slot->open) { *out_depth = 0; return AXOLOTY_ZENOH_NOT_OPEN; }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) { *out_depth = 0; return AXOLOTY_ZENOH_NOT_OPEN; }
     struct axoloty_zenoh_subscription *subscription = axoloty_zenoh_subscription_slot(session, handle);
     if (subscription == NULL) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     unsigned tail = atomic_load_explicit(&subscription->receive_dequeue_position, memory_order_acquire);
@@ -696,7 +711,7 @@ static axoloty_zenoh_result_t axoloty_zenoh_counter(const axoloty_zenoh_session_
                                                     int kind) {
     struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
     if (slot == NULL || out_count == NULL) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-    if (!slot->open) { *out_count = 0; return AXOLOTY_ZENOH_NOT_OPEN; }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) { *out_count = 0; return AXOLOTY_ZENOH_NOT_OPEN; }
     struct axoloty_zenoh_subscription *subscription = axoloty_zenoh_subscription_slot(session, handle);
     if (subscription == NULL) return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     atomic_uint *counter = kind == 0 ? &subscription->dropped_frames

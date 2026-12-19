@@ -237,6 +237,50 @@ struct AxolotyZenohCoreTests {
         #expect(replacement.close() == .success)
     }
 
+    @Test("concurrent session opens and closes protect registry slots")
+    func concurrentSessionOpenAndCloseProtectRegistrySlots() async {
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<6 {
+                group.addTask {
+                    var session = ZenohSession()
+                    let openResult = session.open(
+                        configuration: ZenohConfiguration(mode: .peer, multicastScoutingEnabled: false)
+                    )
+                    guard openResult == .success else {
+                        return openResult == .capacityExceeded
+                    }
+                    let published = withSlice("axoloty/core/concurrent") { key in
+                        withSlice("ok") { payload in
+                            session.publish(key: key, payload: payload)
+                        }
+                    }
+                    let closed = session.close()
+                    return published == .success && closed == .success
+                }
+            }
+            for await ok in group {
+                #expect(ok)
+            }
+        }
+
+        // All four registry slots remain reusable after concurrent churn.
+        var s0 = ZenohSession()
+        var s1 = ZenohSession()
+        var s2 = ZenohSession()
+        var s3 = ZenohSession()
+        var overflow = ZenohSession()
+        let config = ZenohConfiguration(mode: .peer, multicastScoutingEnabled: false)
+        #expect(s0.open(configuration: config) == .success)
+        #expect(s1.open(configuration: config) == .success)
+        #expect(s2.open(configuration: config) == .success)
+        #expect(s3.open(configuration: config) == .success)
+        #expect(overflow.open(configuration: config) == .capacityExceeded)
+        #expect(s0.close() == .success)
+        #expect(s1.close() == .success)
+        #expect(s2.close() == .success)
+        #expect(s3.close() == .success)
+    }
+
     private func withSlice<R>(_ value: StaticString, _ body: (ByteSlice) -> R) -> R {
         body(ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount))
     }

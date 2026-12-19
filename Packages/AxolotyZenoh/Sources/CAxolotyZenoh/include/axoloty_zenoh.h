@@ -130,8 +130,8 @@ typedef struct axoloty_zenoh_subscription axoloty_zenoh_subscription_t;
 /// ``axoloty_zenoh_close``. On every failure ``out_session`` is set to `NULL`
 /// and all partially created state has already been released.
 /// Unicast link opens use a fixed five-second timeout. This bounds an
-/// individual synchronous link attempt while the host binding holds its
-/// process-wide façade lock. An unavailable client endpoint still fails fast.
+/// individual synchronous link attempt while a host binding holds its
+/// per-instance session lock. An unavailable client endpoint still fails fast.
 ///
 /// - Parameters:
 ///   - config: Borrowed configuration. Must not be `NULL`.

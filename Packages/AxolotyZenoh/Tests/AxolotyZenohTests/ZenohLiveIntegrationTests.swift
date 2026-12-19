@@ -455,14 +455,14 @@ struct ZenohLiveIntegrationTests {
     }
 
     private func bindingRouterCount(_ binding: ZenohBinding) -> UInt32 {
-        ZenohBinding.sessionRegistryLock.withLock {
+        binding.stateLock.withLock {
             if case let .count(count) = binding.session.connectedRouterCount() { return count }
             return 0
         }
     }
 
     private func bindingObservedRouter(_ binding: ZenohBinding) -> Bool {
-        ZenohBinding.sessionRegistryLock.withLock { binding.hasObservedRouter }
+        binding.stateLock.withLock { binding.hasObservedRouter }
     }
 
     private func makeCPeer(mode: String, route: String) throws -> (Process, Pipe) {

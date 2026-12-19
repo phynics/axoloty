@@ -17,7 +17,7 @@ extension ZenohBinding {
     /// - Parameter route: A borrowed route valid only for this call.
     /// - Returns: `.coaty`, `.external`, or `.unrelated` for this binding.
     public func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification {
-        let namespace = Self.sessionRegistryLock.withLock { activeNamespace }
+        let namespace = stateLock.withLock { activeNamespace }
         return ZenohBindingSupport.classify(
             route,
             activeNamespace: namespace,
