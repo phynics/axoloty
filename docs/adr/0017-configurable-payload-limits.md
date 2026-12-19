@@ -181,8 +181,8 @@ namespace are outside the initial qualification. Separate namespaces are the
 first deployment to qualify. [#1124](https://github.com/phynics/axoloty/issues/1124)
 compares that composition with shared-namespace rejection, carrier-selective
 delivery, and common discovery with selective hosted routes. Measure receiver
-memory and discovery completeness for each candidate. Application event
-selectors run after carrier delivery. Capacity declarations therefore need
+memory and discovery completeness for each candidate. For inbound traffic,
+application event selectors run after carrier delivery. Capacity declarations need
 separate evidence that the carrier restricts the intended audience.
 
 Peer declarations are optional future work in #1092. A demonstrated need for
