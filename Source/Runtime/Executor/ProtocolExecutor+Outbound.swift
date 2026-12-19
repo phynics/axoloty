@@ -7,26 +7,19 @@ extension ProtocolExecutor {
     /// Emits one locally generated lifecycle publication through the bounded
     /// event registrations before it is handed to transport.
     func emitRegisteredEvents(for publication: OwnedProtocolPublication, nowMS: UInt32) {
-        guard case .profile(let filter, _) = publication.target else { return }
+        guard case .profile(let filter, let filterKind) = publication.target else { return }
         publication.payload.withUnsafeBufferPointer { payloadBuffer in
-            guard let payloadBase = payloadBuffer.baseAddress else { return }
-            let payload = ByteSlice(bytes: payloadBase, length: payloadBuffer.count)
-            let deliver = { (filterBytes: ByteSlice?) in
-                let key: BorrowedProtocolDeliveryKey
-                switch publication.routingKey.capability {
-                case .advertise:
-                    key = filterBytes.map { .advertiseFilter($0) } ?? .capability(.advertise)
-                case .channel:
-                    key = filterBytes.map { .channel($0) } ?? .capability(.channel)
-                default:
-                    key = .capability(publication.routingKey.capability)
-                }
-                let delivery = BorrowedProtocolDelivery(
+            let payload = payloadBuffer.baseAddress.map {
+                ByteSlice(bytes: $0, length: payloadBuffer.count)
+            } ?? .empty
+            let emit = { (filterBytes: ByteSlice?) in
+                let borrowed = BorrowedProtocolPublication(
                     routingKey: publication.routingKey,
-                    deliveryKey: key,
-                    routeClassification: .coaty,
-                    payload: payload
+                    target: .profile(eventTypeFilter: filterBytes, filterKind: filterKind),
+                    payload: payload,
+                    isApplicationDelivery: publication.isApplicationDelivery
                 )
+                guard let delivery = self.syntheticDelivery(for: borrowed) else { return }
                 self.emitRegisteredEvents(for: delivery, owned: .publish(publication), nowMS: nowMS)
             }
             if let filter {
@@ -34,10 +27,10 @@ extension ProtocolExecutor {
                     let bytes = buffer.baseAddress.map {
                         ByteSlice(bytes: $0, length: buffer.count)
                     }
-                    deliver(bytes)
+                    emit(bytes)
                 }
             } else {
-                deliver(nil)
+                emit(nil)
             }
         }
     }
@@ -82,7 +75,9 @@ extension ProtocolExecutor {
         }
 
         for effect in effects {
-            if emitApplicationEvents, case .publish(let publication) = effect {
+            if emitApplicationEvents,
+               case .publish(let publication) = effect,
+               publication.isApplicationDelivery {
                 emitRegisteredEvents(for: publication, nowMS: nowMS)
             }
             try await transport.perform(effect.transportEffect(namespace: definition.namespace, profile: wireProfile))

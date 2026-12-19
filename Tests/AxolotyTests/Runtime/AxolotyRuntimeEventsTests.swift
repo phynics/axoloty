@@ -119,4 +119,149 @@ extension AxolotyRuntimeTests {
         #expect(String(decoding: event.value, as: UTF8.self).contains("com.coaty.test.WireFixture"))
         await runtime.stop()
     }
+
+    @Test("advertise(objectType:) receives local ordinary and peer Advertise events exactly once")
+    func advertiseObjectTypeStreamReceivesLocalOrdinaryAndInboundOnce() async throws {
+        let identity = try RuntimeIdentity(
+            id: try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111")),
+            name: "local-advertise-selector"
+        )
+        var builder = try RuntimeBuilder(identity: identity, namespace: "test")
+        let thermometerStream = try builder.events(
+            matching: .advertise(objectType: "com.example.Thermometer"),
+            buffering: .dropOldest(capacity: 8)
+        )
+        let canonicalStream = try builder.events(
+            matching: .advertise(objectType: "coaty.CoatyObject"),
+            buffering: .dropOldest(capacity: 8)
+        )
+        let unrelatedStream = try builder.events(
+            matching: .advertise(objectType: "com.example.Other"),
+            buffering: .dropOldest(capacity: 8)
+        )
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+
+        let thermometerPayload = Array(
+            #"{"object":{"objectId":"22222222-2222-4222-8222-222222222222","coreType":"IoSource","objectType":"com.example.Thermometer","name":"thermometer"}}"#.utf8
+        )
+        let canonicalPayload = Array(
+            #"{"object":{"objectId":"33333333-3333-4333-8333-333333333333","coreType":"CoatyObject","objectType":"coaty.CoatyObject","name":"canonical"}}"#.utf8
+        )
+        let peerPayload = Array(
+            #"{"object":{"objectId":"44444444-4444-4444-8444-444444444444","coreType":"IoSource","objectType":"com.example.Thermometer","name":"peer-thermometer"}}"#.utf8
+        )
+
+        #expect(await runtime.publish(.advertise(thermometerPayload)) == .accepted)
+        #expect(await runtime.publish(.advertise(canonicalPayload)) == .accepted)
+
+        // 1 (Identity lifecycle) + 2 (IoSource non-canonical) + 1 (CoatyObject canonical) = 4
+        try await waitUntil("all ordinary Advertise publications reach transport") {
+            await transport.sentCount() == 4
+        }
+        let routes = await transport.publications().map(\.route)
+        #expect(routes == [
+            "coaty/3/test/ADV:Identity/11111111-1111-4111-8111-111111111111",
+            "coaty/3/test/ADV:IoSource/11111111-1111-4111-8111-111111111111",
+            "coaty/3/test/ADV::com.example.Thermometer/11111111-1111-4111-8111-111111111111",
+            "coaty/3/test/ADV:CoatyObject/11111111-1111-4111-8111-111111111111"
+        ])
+
+        let inboundReceipt = await runtime.receive(.profile(
+            route: "coaty/3/test/ADV:IoSource/55555555-5555-4555-8555-555555555555",
+            payload: peerPayload,
+            nowMS: 10
+        ))
+        #expect(inboundReceipt == .accepted)
+
+        await runtime.close()
+
+        var thermometerEvents: [RuntimeEventValue] = []
+        for await event in thermometerStream { thermometerEvents.append(event) }
+        var canonicalEvents: [RuntimeEventValue] = []
+        for await event in canonicalStream { canonicalEvents.append(event) }
+        var unrelatedEvents: [RuntimeEventValue] = []
+        for await event in unrelatedStream { unrelatedEvents.append(event) }
+
+        try #require(thermometerEvents.count == 2)
+        #expect(thermometerEvents.map(\.context.provenance) == [.local, .transport])
+        #expect(thermometerEvents.map(\.value) == [thermometerPayload, peerPayload])
+        try #require(canonicalEvents.count == 1)
+        #expect(canonicalEvents[0].context.provenance == .local)
+        #expect(canonicalEvents[0].value == canonicalPayload)
+        #expect(unrelatedEvents.isEmpty)
+    }
+
+    @Test("advertise(objectType:) receives canonical and non-canonical lifecycle Advertise exactly once")
+    func advertiseObjectTypeStreamReceivesLifecycleAdvertiseExactlyOnce() async throws {
+        let identity = try RuntimeIdentity(
+            id: try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111")),
+            name: "lifecycle-advertise-selector"
+        )
+        var builder = try RuntimeBuilder(identity: identity, namespace: "test")
+        let sourceJSON: StaticString = #"{"objectId":"22222222-2222-4222-8222-222222222222","objectType":"coaty.IoSource","name":"thermometer","coreType":"IoSource","valueType":"com.example.Bool"}"#
+        _ = try builder.ioSource(
+            metadata: try Object<IoSourceMetadata>(decoding: ByteSlice(
+                bytes: sourceJSON.utf8Start,
+                length: sourceJSON.utf8CodeUnitCount
+            )),
+            as: Bool.self
+        )
+        let ioStream = try builder.events(
+            matching: .advertise(objectType: "coaty.IoSource"),
+            buffering: .dropOldest(capacity: 8)
+        )
+        let identityStream = try builder.events(
+            matching: .advertise(objectType: "coaty.Identity"),
+            buffering: .dropOldest(capacity: 8)
+        )
+        let nonCanonicalStream = try builder.events(
+            matching: .advertise(objectType: "com.example.Thermometer"),
+            buffering: .dropOldest(capacity: 8)
+        )
+        let transport = TestTransport()
+        let executor = ProtocolExecutor(
+            definition: try builder.finish(),
+            transport: transport,
+            presence: RuntimePresenceEnvironment()
+        )
+        #expect(await executor.start() == nil)
+
+        let nonCanonicalSourceID = try #require(UUID16(parsing: "33333333-3333-4333-8333-333333333333"))
+        let nonCanonicalPayload = Array(
+            #"{"object":{"objectId":"33333333-3333-4333-8333-333333333333","coreType":"IoSource","objectType":"com.example.Thermometer","name":"custom-thermometer"}}"#.utf8
+        )
+        try await executor.publishLifecycle(
+            .advertise(sourceID: nonCanonicalSourceID, payload: nonCanonicalPayload),
+            nowMS: 10
+        )
+
+        let routes = await transport.publications().map(\.route)
+        #expect(routes == [
+            "coaty/3/test/ADV:Identity/11111111-1111-4111-8111-111111111111",
+            "coaty/3/test/ADV:IoSource/22222222-2222-4222-8222-222222222222",
+            "coaty/3/test/ADV:IoSource/33333333-3333-4333-8333-333333333333",
+            "coaty/3/test/ADV::com.example.Thermometer/33333333-3333-4333-8333-333333333333"
+        ])
+
+        await executor.close()
+
+        var ioEvents: [RuntimeEventValue] = []
+        for await event in ioStream { ioEvents.append(event) }
+        var identityEvents: [RuntimeEventValue] = []
+        for await event in identityStream { identityEvents.append(event) }
+        var nonCanonicalEvents: [RuntimeEventValue] = []
+        for await event in nonCanonicalStream { nonCanonicalEvents.append(event) }
+
+        try #require(ioEvents.count == 1)
+        #expect(ioEvents[0].context.provenance == .local)
+        #expect(String(decoding: ioEvents[0].value, as: UTF8.self).contains("coaty.IoSource"))
+        try #require(identityEvents.count == 1)
+        #expect(identityEvents[0].context.provenance == .local)
+        #expect(String(decoding: identityEvents[0].value, as: UTF8.self).contains("coaty.Identity"))
+        try #require(nonCanonicalEvents.count == 1)
+        #expect(nonCanonicalEvents[0].context.provenance == .local)
+        #expect(nonCanonicalEvents[0].value == nonCanonicalPayload)
+    }
 }

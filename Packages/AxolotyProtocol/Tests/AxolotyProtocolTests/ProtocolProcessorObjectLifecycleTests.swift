@@ -206,4 +206,173 @@ extension ProtocolProcessorTests {
         #expect(outboundAssociate == .accepted)
         #expect(inbound.state.activeAssociations == outbound.state.activeAssociations)
     }
+
+    private static let coatyJSCoreTypes: [String] = [
+        "CoatyObject",
+        "User",
+        "Annotation",
+        "Task",
+        "IoSource",
+        "IoActor",
+        "IoNode",
+        "IoContext",
+        "Identity",
+        "Log",
+        "Location",
+        "Snapshot"
+    ]
+
+    private static func advertiseTargets(
+        coreType: String,
+        objectType: String,
+        profile: WireProfile = .coaty3JSON
+    ) throws -> [(filter: [UInt8]?, kind: ProtocolEventTypeFilterKind, isApplicationDelivery: Bool)] {
+        let payload: [UInt8]
+        switch profile {
+        case .coaty3JSON:
+            payload = Array(
+                #"{"object":{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"\#(coreType)","objectType":"\#(objectType)"}}"#.utf8
+            )
+        case .axoloty1CBOR:
+            let objectStorage = UnsafeMutablePointer<UInt8>.allocate(capacity: 256)
+            defer { objectStorage.deallocate() }
+            var objectWriter = WireCodec(profile: .axoloty1CBOR).writer(buffer: objectStorage, capacity: 256)
+            try objectWriter.beginObject()
+            try objectWriter.writeUUIDField(
+                "objectId",
+                try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111"))
+            )
+            var mutableCoreType = coreType
+            try mutableCoreType.withUTF8 { bytes in
+                try objectWriter.writeStringField(
+                    "coreType",
+                    ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                )
+            }
+            var mutableObjectType = objectType
+            try mutableObjectType.withUTF8 { bytes in
+                try objectWriter.writeStringField(
+                    "objectType",
+                    ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                )
+            }
+            try objectWriter.endObject()
+
+            let payloadStorage = UnsafeMutablePointer<UInt8>.allocate(capacity: 320)
+            defer { payloadStorage.deallocate() }
+            var payloadWriter = WireCodec(profile: .axoloty1CBOR).writer(buffer: payloadStorage, capacity: 320)
+            try payloadWriter.beginObject()
+            try payloadWriter.writeRawField(
+                "object",
+                ByteSlice(bytes: UnsafePointer(objectStorage), length: objectWriter.position)
+            )
+            try payloadWriter.endObject()
+            payload = Array(UnsafeBufferPointer(start: payloadStorage, count: payloadWriter.position))
+        }
+        return try payload.withUnsafeBufferPointer { buffer in
+            var processor = ProtocolProcessor<2>(wireCodec: WireCodec(profile: profile))
+            var sink = InlineProtocolActionSink<2>()
+            let operation = try ProtocolLocalOperation(
+                capability: .advertise,
+                sourceID: Self.source,
+                payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+            )
+            #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
+            var targets: [(filter: [UInt8]?, kind: ProtocolEventTypeFilterKind, isApplicationDelivery: Bool)] = []
+            for index in 0..<sink.count {
+                let action = try #require(sink[index]).owned()
+                guard case .publish(let publication) = action,
+                      case .profile(let filter, let kind) = publication.target else {
+                    Issue.record("Advertise did not emit profile publication")
+                    return []
+                }
+                targets.append((filter, kind, publication.isApplicationDelivery))
+            }
+            return targets
+        }
+    }
+
+    @Test("canonical and non-canonical Advertise filters match CoatyJS per core type", arguments: coatyJSCoreTypes)
+    func advertiseObjectTypeFilterPerCoreType(coreType: String) throws {
+        let canonical = try Self.advertiseTargets(coreType: coreType, objectType: "coaty.\(coreType)")
+        try #require(canonical.count == 1)
+        #expect(canonical[0].filter == Array(coreType.utf8))
+        #expect(canonical[0].kind == .direct)
+        #expect(canonical[0].isApplicationDelivery)
+
+        let customObjectType = "com.example.\(coreType)Custom"
+        let nonCanonical = try Self.advertiseTargets(coreType: coreType, objectType: customObjectType)
+        try #require(nonCanonical.count == 2)
+        #expect(nonCanonical[0].filter == Array(coreType.utf8))
+        #expect(nonCanonical[0].kind == .direct)
+        #expect(nonCanonical[0].isApplicationDelivery)
+        #expect(nonCanonical[1].filter == Array(customObjectType.utf8))
+        #expect(nonCanonical[1].kind == .objectType)
+        #expect(!nonCanonical[1].isApplicationDelivery)
+    }
+
+    @Test("unknown core type always emits ADV::objectType")
+    func advertiseUnknownCoreTypeAlwaysEmitsObjectTypeFilter() throws {
+        for objectType in ["com.example.Custom", "coaty.CustomCore"] {
+            let targets = try Self.advertiseTargets(coreType: "CustomCore", objectType: objectType)
+            try #require(targets.count == 2)
+            #expect(targets[0].filter == Array("CustomCore".utf8))
+            #expect(targets[0].kind == .direct)
+            #expect(targets[0].isApplicationDelivery)
+            #expect(targets[1].filter == Array(objectType.utf8))
+            #expect(targets[1].kind == .objectType)
+            #expect(!targets[1].isApplicationDelivery)
+        }
+    }
+
+    @Test("JSON-escaped canonical objectType does not emit ADV::")
+    func advertiseEscapedCanonicalObjectTypeEmitsOnlyCoreTypeFilter() throws {
+        let targets = try Self.advertiseTargets(coreType: "IoSource", objectType: #"coaty.\u0049oSource"#)
+        try #require(targets.count == 1)
+        #expect(targets[0].filter == Array("IoSource".utf8))
+        #expect(targets[0].kind == .direct)
+        #expect(targets[0].isApplicationDelivery)
+    }
+
+    @Test("axoloty/1 CBOR matches CoatyJS canonical and non-canonical Advertise filters")
+    func cborAdvertiseFiltersMatchCanonicalAndNonCanonicalCoreTypes() throws {
+        let canonicalCoaty = try Self.advertiseTargets(
+            coreType: "CoatyObject",
+            objectType: "coaty.CoatyObject",
+            profile: .axoloty1CBOR
+        )
+        try #require(canonicalCoaty.count == 1)
+        #expect(canonicalCoaty[0].filter == Array("CoatyObject".utf8))
+        #expect(canonicalCoaty[0].kind == .direct)
+
+        let canonicalSource = try Self.advertiseTargets(
+            coreType: "IoSource",
+            objectType: "coaty.IoSource",
+            profile: .axoloty1CBOR
+        )
+        try #require(canonicalSource.count == 1)
+        #expect(canonicalSource[0].filter == Array("IoSource".utf8))
+        #expect(canonicalSource[0].kind == .direct)
+
+        let nonCanonicalSource = try Self.advertiseTargets(
+            coreType: "IoSource",
+            objectType: "com.example.Thermometer",
+            profile: .axoloty1CBOR
+        )
+        try #require(nonCanonicalSource.count == 2)
+        #expect(nonCanonicalSource[0].filter == Array("IoSource".utf8))
+        #expect(nonCanonicalSource[0].kind == .direct)
+        #expect(nonCanonicalSource[1].filter == Array("com.example.Thermometer".utf8))
+        #expect(nonCanonicalSource[1].kind == .objectType)
+
+        let unknownCore = try Self.advertiseTargets(
+            coreType: "CustomCore",
+            objectType: "coaty.CustomCore",
+            profile: .axoloty1CBOR
+        )
+        try #require(unknownCore.count == 2)
+        #expect(unknownCore[0].filter == Array("CustomCore".utf8))
+        #expect(unknownCore[1].filter == Array("coaty.CustomCore".utf8))
+        #expect(unknownCore[1].kind == .objectType)
+    }
 }

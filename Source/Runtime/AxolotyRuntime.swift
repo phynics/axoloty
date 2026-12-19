@@ -1785,6 +1785,16 @@ actor ProtocolExecutor {
             guard delivery.routingKey.capability == .advertise else { return false }
             guard let objectType else { return true }
             guard case let .advertiseFilter(filter) = delivery.deliveryKey else { return false }
+            if wireProfile == .coaty3JSON, filter.findByteIndex(0x5C) != nil {
+                var storage = InlineArray<128, UInt8>(repeating: 0)
+                guard let length = try? WireCodec(profile: .coaty3JSON).copyDecodedString(filter, into: &storage) else {
+                    return false
+                }
+                return withUnsafeBytes(of: storage) { bytes in
+                    ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length)
+                        .utf8Equals(objectType)
+                }
+            }
             return filter.utf8Equals(objectType)
         case let .channel(identifier):
             guard delivery.routingKey.capability == .channel,
@@ -1797,14 +1807,16 @@ actor ProtocolExecutor {
             return delivery.routingKey.capability == capability && delivery.routingKey.correlationID == correlationID
         }
     }
-    private func syntheticDelivery(for publication: BorrowedProtocolPublication) -> BorrowedProtocolDelivery? {
+    func syntheticDelivery(for publication: BorrowedProtocolPublication) -> BorrowedProtocolDelivery? {
         let deliveryKey: BorrowedProtocolDeliveryKey
         let routeClassification: ProtocolRouteClassification
         switch publication.target {
         case .profile(let filter, _):
             routeClassification = .coaty
             switch publication.routingKey.capability {
-            case .advertise: deliveryKey = filter.map { .advertiseFilter($0) } ?? .capability(.advertise)
+            case .advertise:
+                let objectType = advertisedObjectType(in: publication.payload)
+                deliveryKey = (objectType ?? filter).map { .advertiseFilter($0) } ?? .capability(.advertise)
             case .channel: deliveryKey = filter.map { .channel($0) } ?? .capability(.channel)
             default: deliveryKey = .capability(publication.routingKey.capability)
             }
@@ -1819,6 +1831,21 @@ actor ProtocolExecutor {
             topic: nil,
             payload: publication.payload
         )
+    }
+
+    private func advertisedObjectType(in payload: ByteSlice) -> ByteSlice? {
+        let codec = WireCodec(profile: wireProfile)
+        return payload.withBytes { pointer, length in
+            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
+            guard let object = reader.readField("object") else { return nil }
+            return object.withBytes { objectPointer, objectLength in
+                let objectReader = codec.reader(
+                    bytes: objectPointer.assumingMemoryBound(to: UInt8.self),
+                    length: objectLength
+                )
+                return objectReader.readString("objectType")
+            }
+        }
     }
     private func channelIdentifier(for delivery: BorrowedProtocolDelivery) -> String? {
         guard delivery.routingKey.capability == .channel,

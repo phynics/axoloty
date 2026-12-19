@@ -18,6 +18,7 @@ struct AxolotyAdvertiseProducerTests {
         do {
             try await runtime.start()
             #expect(await runtime.publish(.advertise(fixturePayload)) == .accepted)
+            #expect(await runtime.publish(.advertise(ioSourceFixturePayload)) == .accepted)
             let namespace = environment["WIRE_NAMESPACE"] ?? "wire-compat-v1"
             ModernConsumerSupport.emit(
                 "{\"state\":\"awaiting-peer-ack\",\"phase\":\"peer-ack\",\"scenario\":\"axoloty-advertise\",\"namespace\":\"\(namespace)\",\"sourceId\":\"\(Self.sourceID)\"}"
@@ -37,6 +38,10 @@ struct AxolotyAdvertiseProducerTests {
 
     private var fixturePayload: [UInt8] {
         Array(#"{"object":{"coreType":"CoatyObject","objectType":"com.coaty.test.WireFixture","objectId":"11111111-1111-4111-8111-111111111111","name":"wire-fixture"}}"#.utf8)
+    }
+
+    private var ioSourceFixturePayload: [UInt8] {
+        Array(#"{"object":{"coreType":"IoSource","objectType":"com.coaty.test.Thermometer","objectId":"11111111-1111-4111-8111-111111111112","name":"wire-io-source-fixture","valueType":"com.coaty.test.Temperature"}}"#.utf8)
     }
 
     private func makeRuntime(environment: [String: String]) throws -> AxolotyRuntime {

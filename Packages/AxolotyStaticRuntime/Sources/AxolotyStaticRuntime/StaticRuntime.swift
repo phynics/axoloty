@@ -466,6 +466,12 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
 
 /// The fixed profile used by the static device agent.
 /// A one-slot saturation and atomicity preset.
+///
+/// Because its retained action sink holds at most one action, a canonical
+/// Advertise (single `ADV:<coreType>` publication) fits, whereas a
+/// non-canonical Advertise (two publications: `ADV:<coreType>` and
+/// `ADV::<objectType>`) is rejected atomically with
+/// ``ProtocolError/Code/capacityExceeded`` before mutating protocol state.
 public typealias StaticRuntimeTiny = StaticRuntime<1, 2048>
 
 /// The fixed ESP32-C6 runtime preset.

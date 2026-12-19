@@ -571,6 +571,44 @@ struct StaticRuntimeTests {
         #expect(runtime.state.activeAssociations == 0)
         #expect(runtime.state.pendingCorrelations == 0)
     }
+
+    @Test("one-slot StaticRuntime<1, 2048> accepts canonical Advertise and rejects two-publication Advertise atomically")
+    func tinyPresetRejectsTwoPublicationAdvertiseAtomically() throws {
+        var runtime = try StaticRuntime<1, 2048>(registryID: staticRegistryID())
+        let source = staticUUID("00000000-0000-4000-8000-000000000001")
+
+        let nonCanonicalPayloads = [
+            Array(#"{"object":{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"IoSource","objectType":"com.example.Thermometer"}}"#.utf8),
+            Array(#"{"object":{"objectId":"22222222-2222-4222-8222-222222222222","coreType":"CoatyObject","objectType":"com.example.Device"}}"#.utf8)
+        ]
+        for payload in nonCanonicalPayloads {
+            let outcome = try payload.withUnsafeBufferPointer { buffer in
+                let operation = try ProtocolLocalOperation(
+                    capability: .advertise,
+                    sourceID: source,
+                    payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+                )
+                return runtime.send(operation)
+            }
+            #expect(outcome == .rejected(.capacityExceeded))
+            #expect(runtime.state.activeObjects == 0)
+            #expect(runtime.actionCount == 0)
+        }
+
+        let canonicalPayload = Array(#"{"object":{"objectId":"33333333-3333-4333-8333-333333333333","coreType":"CoatyObject","objectType":"coaty.CoatyObject"}}"#.utf8)
+        let canonicalOutcome = try canonicalPayload.withUnsafeBufferPointer { buffer in
+            let operation = try ProtocolLocalOperation(
+                capability: .advertise,
+                sourceID: source,
+                payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+            )
+            return runtime.send(operation)
+        }
+        #expect(canonicalOutcome == .accepted)
+        #expect(runtime.state.activeObjects == 1)
+        #expect(runtime.actionCount == 1)
+        #expect(runtime.drain { _ in } == 1)
+    }
 }
 
 // Build the payload with the production profile writer, then preserve those
