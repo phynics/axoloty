@@ -3,7 +3,7 @@
 
 // Replay the frames checked by AxolotyRuntimeIoTests through Mosquitto.
 // MQTT.js plays the captured publisher. CoatyJS decodes the broker's events.
-const assert = require("node:assert/strict");
+const assert = require("node:assert").strict;
 const { once } = require("node:events");
 const { ChannelEvent, Container } = require("@coaty/core");
 const mqtt = require("mqtt");
