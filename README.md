@@ -144,6 +144,20 @@ sender, encoded bytes and decoded count before both runtimes close.
 The sender checks its local admission receipt. The receiver supplies evidence
 of delivery for this run.
 
+With the same broker, run
+`swift run --package-path Examples HostRuntimeExample --operations`.
+The [thermometer example](./Examples/Sources/HostRuntimeExample/SensorExample.swift)
+advertises two objects and collects one Resolve per provider under a single
+five-second deadline. Both providers can handle the read-only Call. The reader
+selects the inside sensor's Return by source ID, cancels response tracking
+after each collection, then cancels a separate unanswered Call. Cancellation
+does not withdraw a publication or stop a peer.
+
+The example defines its own Swift values and encodes the `coaty/3` JSON
+envelopes. It uses three host runtimes. Run `swift test --package-path Examples`
+in the development container to exercise this workflow with an in-process
+MQTT broker on an ephemeral port.
+
 To wire a single runtime into your application, supply a deployment-specific
 source identity unique within the namespace. The compiled quick-start fixture
 uses this setup.
