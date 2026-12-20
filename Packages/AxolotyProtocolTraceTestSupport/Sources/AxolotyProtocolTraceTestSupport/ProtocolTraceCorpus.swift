@@ -175,41 +175,46 @@ enum ProtocolTraceCorpus {
         }
     }
 
+    // Only local registrations still reject both duplicates and saturation
+    // across profiles. Seed ownership through the production publish path.
     private static func saturationTrace(seed: FixtureSeed) -> ProtocolTrace {
-        let state = TraceState(activeObjectIDs: ["object-001"], generation: 1)
-        let input = TraceInput(
-            family: .advertise,
-            direction: .inbound,
-            fixtureID: fixtureID(.advertise, "valid"),
-            fixturePayload: seed.valid,
-            objectID: "object-002"
+        let first = localAdvertise(seed: seed, limits: TraceLimits(
+            maximumPayloadBytes: 512, maximumObjects: 1, maximumPendingCorrelations: 4
+        ))
+        let full = first.expected.nextState
+        let second = TraceStep(
+            sequence: 2,
+            timeMilliseconds: 200,
+            priorState: full,
+            capabilities: first.capabilities,
+            limits: first.limits,
+            input: TraceInput(
+                family: .advertise,
+                direction: .outbound,
+                fixtureID: fixtureID(.advertise, "valid+second-object"),
+                fixturePayload: #"{"object":{"coreType":"CoatyObject","objectId":"c319bf1d-0000-4000-8000-000000000001"}}"#,
+                objectID: "object-002"
+            ),
+            localOperation: .publishOutbound,
+            expected: rejected(.saturated, "object table is at capacity", state: full)
         )
-        return singleStep(
+        return ProtocolTrace(
             id: "negative-saturation",
-            description: "Exact object-table exhaustion has no partial mutation",
-            state: state,
-            input: input,
-            limits: TraceLimits(maximumPayloadBytes: 512, maximumObjects: 1, maximumPendingCorrelations: 4),
-            expected: rejected(.saturated, "object table is at capacity", state: state)
+            description: "A full local object table rejects a new local registration atomically",
+            initialState: TraceState(),
+            setup: [first],
+            steps: [second]
         )
     }
 
     private static func duplicateTrace(seed: FixtureSeed) -> ProtocolTrace {
-        let state = TraceState(activeObjectIDs: ["object-001"], generation: 1)
-        let input = TraceInput(
-            family: .advertise,
-            direction: .inbound,
-            fixtureID: fixtureID(.advertise, "valid"),
-            fixturePayload: seed.valid,
-            objectID: "object-001",
-            duplicate: true
-        )
-        return singleStep(
+        let first = localAdvertise(seed: seed)
+        return ProtocolTrace(
             id: "negative-duplicate",
-            description: "Duplicate registration is rejected",
-            state: state,
-            input: input,
-            expected: rejected(.duplicate, "object is already active", state: state)
+            description: "A duplicate local registration is rejected",
+            initialState: TraceState(),
+            setup: [first],
+            steps: [duplicateLocalAdvertise(after: first)]
         )
     }
 
@@ -348,32 +353,46 @@ enum ProtocolTraceCorpus {
     }
 
     private static func multiStepDuplicateTrace(seed: FixtureSeed) -> ProtocolTrace {
-        let first = TraceStep(
+        let first = localAdvertise(seed: seed)
+        return ProtocolTrace(
+            id: "multi-step-duplicate",
+            description: "A duplicate local Advertise is rejected after a prior accepted transition",
+            initialState: TraceState(),
+            steps: [first, duplicateLocalAdvertise(after: first)]
+        )
+    }
+
+    private static func localAdvertise(seed: FixtureSeed, limits: TraceLimits = .default) -> TraceStep {
+        let payload = seed.valid.replacingOccurrences(of: #""objectId""#, with: #""coreType":"CoatyObject","objectId""#)
+        return TraceStep(
             sequence: 1,
             timeMilliseconds: 100,
             priorState: TraceState(),
             capabilities: TraceCapabilities(),
-            limits: .default,
+            limits: limits,
             input: TraceInput(
                 family: .advertise,
-                direction: .inbound,
-                fixtureID: fixtureID(.advertise, "valid"),
-                fixturePayload: seed.valid,
+                direction: .outbound,
+                fixtureID: fixtureID(.advertise, "valid+core-type"),
+                fixturePayload: payload,
                 objectID: "object-001"
             ),
-            localOperation: .processInbound,
+            localOperation: .publishOutbound,
             expected: TraceObservation(
                 actions: [TraceAction(
-                    kind: "deliver",
+                    kind: "publish",
                     family: .advertise,
                     route: "profile",
-                    payload: Array(seed.valid.utf8)
+                    payload: Array(payload.utf8)
                 )],
                 rejection: nil,
                 nextState: TraceState(activeObjectIDs: ["object-001"], generation: 1)
             )
         )
-        let second = TraceStep(
+    }
+
+    private static func duplicateLocalAdvertise(after first: TraceStep) -> TraceStep {
+        TraceStep(
             sequence: 2,
             timeMilliseconds: 200,
             priorState: first.expected.nextState,
@@ -381,24 +400,18 @@ enum ProtocolTraceCorpus {
             limits: first.limits,
             input: TraceInput(
                 family: .advertise,
-                direction: .inbound,
-                fixtureID: fixtureID(.advertise, "valid"),
-                fixturePayload: seed.valid,
+                direction: .outbound,
+                fixtureID: fixtureID(.advertise, "valid+core-type"),
+                fixturePayload: first.input.fixturePayload,
                 objectID: "object-001",
                 duplicate: true
             ),
-            localOperation: .processInbound,
+            localOperation: .publishOutbound,
             expected: TraceObservation(
                 actions: [],
                 rejection: TraceRejection(code: .duplicate, reason: "object is already active"),
                 nextState: first.expected.nextState
             )
-        )
-        return ProtocolTrace(
-            id: "multi-step-duplicate",
-            description: "A duplicate operation is rejected after a prior accepted transition",
-            initialState: TraceState(),
-            steps: [first, second]
         )
     }
 

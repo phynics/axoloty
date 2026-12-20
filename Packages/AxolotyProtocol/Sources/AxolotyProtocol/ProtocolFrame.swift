@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyWire
+@_spi(AxolotyProtocol) import AxolotyWire
 
 /// A profile routing key derived from a validated Coaty topic.
 public struct ProtocolRoutingKey: Sendable, Equatable, Hashable {
@@ -61,6 +61,7 @@ public struct BorrowedProtocolFrame: ~Sendable {
     /// The borrowed payload view.
     public let payload: ByteSlice
     let profile: WireProfile
+    let filterKind: ProtocolEventTypeFilterKind
 
     /// Parses a validated profile topic and borrows its payload.
     ///
@@ -97,6 +98,7 @@ public struct BorrowedProtocolFrame: ~Sendable {
         self.topic = topic.rawBytes
         self.profile = profile
         self.eventTypeFilter = topic.eventTypeFilter
+        self.filterKind = topic.usesObjectTypeFilter ? .objectType : .direct
         self.routingKey = try ProtocolRoutingKey(
             capability: capability,
             sourceID: sourceID,

@@ -283,13 +283,14 @@ extension ProtocolProcessorTests {
         processor.resumePresence(nowMS: 200_001)
     }
 
-    @Test("presence off keeps repeated Advertise duplicates and never expires")
+    @Test("axoloty/1 presence off rejects repeat Advertise and never expires")
     func presenceOffKeepsLegacyBehavior() throws {
         var processor = ProtocolProcessor<4>(wireCodec: WireCodec(profile: .axoloty1CBOR))
         let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
         #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
-        #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 200).0
-            == .rejected(.duplicate))
+        let repeatResult = try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 200)
+        #expect(repeatResult.0 == .rejected(.duplicate))
+        #expect(repeatResult.1 == 0)
         #expect(processor.expirePresence(nowMS: 1_000_000) == nil)
         #expect(processor.state.activeObjects == 1)
     }
@@ -392,7 +393,7 @@ extension ProtocolProcessorTests {
         #expect(processor.expirePresence(nowMS: 2_000) != nil)
     }
 
-    @Test("coaty/3 Advertise ignores presence fields and never expires")
+    @Test("coaty/3 delivers repeats despite presence fields and never expires")
     func presenceFieldsOnCoatyCoreAreIgnored() throws {
         var processor = ProtocolProcessor<4>()
         let payload = """
@@ -405,7 +406,8 @@ extension ProtocolProcessorTests {
         }
         try withBorrowedFrame(topic: "coaty/3/test/ADV:CoatyObject/\(Self.peer)", payload: payload) { frame in
             var sink = InlineProtocolActionSink<4>()
-            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &sink) == .rejected(.duplicate))
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &sink) == .accepted)
+            #expect(sink.count == 1)
         }
         #expect(processor.expirePresence(nowMS: 1_000_000) == nil)
         #expect(processor.state.activeObjects == 1)

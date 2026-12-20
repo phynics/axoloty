@@ -17,7 +17,8 @@ import AxolotyWire
 /// same object, correlation, and route decisions; only the bound route prefix
 /// (`coaty/3` vs `axoloty/1`) and the raw payload bytes differ. The suite drops
 /// action payload bytes before comparing, so any difference in operations,
-/// normalized state, or rejection codes fails the comparison.
+/// normalized state, or rejection codes fails the comparison. Repeated
+/// peer Advertise has a separate oracle for each profile.
 ///
 /// `ioState` is intentionally absent: it is not one of the thirteen
 /// ``TraceEventFamily`` wire families.
@@ -561,48 +562,56 @@ struct WireCBORTraceParityTests {
         #expect(cborRun.observations[0].nextState.activeObjectIDs == [Self.advertisedObjectID])
     }
 
-    @Test("Duplicate advertise is rejected identically")
-    func rejectionShapeAgrees() async throws {
-        let manifest = try Self.loadManifest()
-        let advertise = try Self.loadGolden(manifest, id: "advertise-object-uuid")
-        let trace = ProtocolTrace(
-            id: "wire-cbor-duplicate",
-            description: "Two advertises for the same object",
-            initialState: TraceState(),
-            steps: [
-                Self.step(
-                    sequence: 1,
-                    family: .advertise,
-                    direction: .inbound,
-                    payload: advertise.json,
-                    objectID: "object-001"
-                ),
-                Self.step(
-                    sequence: 2,
-                    family: .advertise,
-                    direction: .inbound,
-                    payload: advertise.json,
-                    objectID: "object-001",
-                    priorState: Self.afterAdvertise
-                )
-            ]
-        )
-        let item = ParityCase(
-            id: "sat",
-            families: [.advertise],
-            trace: trace,
-            cborBySequence: [1: advertise.cbor, 2: advertise.cbor],
-            rejections: [2: .duplicate]
-        )
-        let jsonRun = try await Self.replayHostJSON(item.trace)
-        let cborRun = try await Self.replayStaticCBOR(item)
-        #expect(Self.normalize(jsonRun) == Self.normalize(cborRun))
-        Self.assertOracle(jsonRun, item: item, leg: "JSON")
-        Self.assertOracle(cborRun, item: item, leg: "CBOR")
-        // The second advertise is the duplicate; both profiles must reject it
-        // with the same structured code and preserve the table.
-        #expect(cborRun.observations[1].rejection != nil)
-        #expect(cborRun.observations[1].nextState == Self.afterAdvertise)
+    @Test("Only axoloty/1 rejects an unleased peer Advertise repeat")
+    func peerAdvertiseRepeatByProfile() async {
+        do {
+            let manifest = try Self.loadManifest()
+            let advertise = try Self.loadGolden(manifest, id: "advertise-object-uuid")
+            let trace = ProtocolTrace(
+                id: "wire-cbor-duplicate",
+                description: "Two advertises for the same object",
+                initialState: TraceState(),
+                steps: [
+                    Self.step(
+                        sequence: 1,
+                        family: .advertise,
+                        direction: .inbound,
+                        payload: advertise.json,
+                        objectID: "object-001"
+                    ),
+                    Self.step(
+                        sequence: 2,
+                        family: .advertise,
+                        direction: .inbound,
+                        payload: advertise.json,
+                        objectID: "object-001",
+                        priorState: Self.afterAdvertise
+                    )
+                ]
+            )
+            let item = ParityCase(
+                id: "sat",
+                families: [.advertise],
+                trace: trace,
+                cborBySequence: [1: advertise.cbor, 2: advertise.cbor],
+                rejections: [2: .duplicate]
+            )
+            let jsonRun = try await Self.replayHostJSON(item.trace)
+            let cborRun = try await Self.replayStaticCBOR(item)
+            try #require(jsonRun.observations.count == 2)
+            try #require(cborRun.observations.count == 2)
+            var jsonItem = item
+            jsonItem.rejections = [:]
+            Self.assertOracle(jsonRun, item: jsonItem, leg: "JSON")
+            #expect(jsonRun.observations[0].actions.count == 1)
+            #expect(jsonRun.observations[1].actions == jsonRun.observations[0].actions)
+            #expect(jsonRun.observations[1].nextState.activeObjectIDs == [Self.advertisedObjectID])
+            Self.assertOracle(cborRun, item: item, leg: "CBOR")
+            #expect(cborRun.observations[1].rejection != nil)
+            #expect(cborRun.observations[1].nextState == Self.afterAdvertise)
+        } catch {
+            Issue.record(error)
+        }
     }
 
     // MARK: - Late-join identity deadvertise

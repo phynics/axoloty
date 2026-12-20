@@ -40,6 +40,44 @@ extension ProtocolProcessorTests {
         }
     }
 
+    @Test("A short sink cannot refresh or displace a tracked peer")
+    func peerTrackingRequiresActionCapacity() {
+        let peer = "11111111-1111-4111-8111-111111111111"
+        let payload = #"{"object":{"objectId":"\#(peer)","coreType":"Identity"}}"#
+        var processor = ProtocolProcessor<1>()
+        do {
+            try withBorrowedFrame(topic: "coaty/3/test/ADV:Identity/\(peer)", payload: payload) { frame in
+                var sink = InlineProtocolActionSink<1>()
+                #expect(processor.processInbound(.profile(frame), nowMS: 1, sink: &sink) == .accepted)
+                let full = processor.state
+                #expect(processor.processInbound(.profile(frame), nowMS: 2, sink: &sink) == .rejected(.capacityExceeded))
+                #expect(processor.state == full)
+                sink.removeAll()
+                let local = ProtocolLocalOperation.advertise(
+                    sourceID: Self.source,
+                    payload: protocolSlice(
+                        #"{"object":{"objectId":"22222222-2222-4222-8222-222222222222","coreType":"Identity","objectType":"example.Device"}}"#
+                    )
+                )
+                #expect(processor.processOutbound(local, sink: &sink) == .rejected(.capacityExceeded))
+                #expect(sink.count == 0)
+                #expect(processor.state == full)
+                var projection = ProtocolFixedStateSnapshot<1>()
+                processor.copyState(into: &projection)
+                #expect(projection.activeObjectIDs[0] == UUID16(parsing: peer))
+            }
+            try withBorrowedFrame(
+                topic: "coaty/3/test/ADV::example.Device/\(peer)", payload: #"{"object":{}}"#
+            ) { frame in
+                var sink = InlineProtocolActionSink<1>()
+                #expect(processor.processInbound(.profile(frame), nowMS: 3, sink: &sink) == .rejected(.malformedPayload))
+                #expect(sink.count == 0)
+            }
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @Test("Update retains the pinned single core-type publication")
     func updateUsesOnlyCoreTypeFilter() throws {
         let payload = Array(#"{"object":{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"CoatyObject","objectType":"com.coaty.test.WireFixture","name":"updated"}}"#.utf8)

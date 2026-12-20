@@ -71,7 +71,7 @@ struct ProtocolTraceTests {
             let observation = try #require(run.observations.first)
             #expect(observation.rejection?.code == code)
             #expect(observation.actions.isEmpty)
-            #expect(observation.nextState == corpus.first { $0.id == traceID }?.initialState)
+            #expect(observation.nextState == corpus.first { $0.id == traceID }?.steps.first?.priorState)
         }
     }
 

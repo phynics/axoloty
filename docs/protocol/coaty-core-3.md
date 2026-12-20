@@ -30,6 +30,21 @@ runtime capability set exposes only a subset. Payload semantics remain
 inherited from the pinned reference; the shared processor and trace replay
 cover all 13 family transitions without promoting a runtime API.
 
+Each valid peer `ADV:<coreType>` delivers one Advertise, including an unchanged
+repeat or a new payload for the same `(source, objectId)`. Selectors use the
+payload's `objectType` when present. A valid `ADV::<objectType>` is the
+alternate publication and is ignored even if it arrives first or alone.
+An echo matching a locally owned record cannot refresh it.
+
+The object table bounds tracking. A repeat refreshes the peer's role in
+place. At capacity a new peer still delivers without acquiring a slot. A
+new local Advertise can replace the first tracked peer in slot order. An
+all-local full table rejects another local registration with
+`capacityExceeded`. No failed publication displaces a peer.
+Untracked and displaced peers have no record for Deadvertise to remove,
+so their association rows cannot rely on this cleanup. See the
+[tracking limits and capture](../wire-compatibility.md#peer-advertise-delivery-and-tracking).
+
 An inbound Deadvertise is delivered when `objectIds` is an array of non-empty
 strings, as in CoatyJS, even when it names no object the receiver knows. It
 creates nothing and removes only entries its own source owns. When a removed

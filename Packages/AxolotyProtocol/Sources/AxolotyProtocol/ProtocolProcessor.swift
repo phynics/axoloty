@@ -101,7 +101,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private enum ObjectPlan {
         case none
-        case insert(Int, UUID16, UUID16, Bool, ObjectRole)
+        case upsert(Int, UUID16, UUID16, Bool, ObjectRole)
         case replay(Int)
         case remove(Int)
     }
@@ -484,6 +484,15 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         let valid = validatePayload(frame.payload, for: frame.routingKey.capability)
         guard valid else { return .rejected(.malformedPayload) }
+        // CoatyJS also publishes noncanonical objects on ADV::<objectType>.
+        // Only the core topic drives delivery, even if the alternate arrives first.
+        if frame.profile == .coaty3JSON, frame.routingKey.capability == .advertise,
+           frame.filterKind == .objectType {
+            guard case .identified = advertisedObjectIdentity(frame.payload) else {
+                return .rejected(.malformedPayload)
+            }
+            return .ignored
+        }
         if presenceState != .disabled, frame.routingKey.capability == .advertise {
             return processPresenceAdvertise(frame, nowMS: nowMS, sink: &sink)
         }
@@ -1653,27 +1662,32 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             let role = advertisedObjectRole(payload)
             var activeCount = 0
             var freeIndex: Int?
-            var replayIndex: Int?
+            var peerIndex: Int?
             for index in 0..<capacity {
-                if objects[index].active {
-                    activeCount += 1
-                    guard objects[index].sourceID == sourceID, objects[index].id == objectID else { continue }
-                    if local && objects[index].local && !objects[index].announced {
-                        replayIndex = index
-                    } else {
-                        return .rejected(.duplicate)
-                    }
-                } else if freeIndex == nil {
-                    freeIndex = index
+                guard objects[index].active else {
+                    if freeIndex == nil { freeIndex = index }
+                    continue
                 }
+                activeCount += 1
+                if !objects[index].local, peerIndex == nil { peerIndex = index }
+                guard objects[index].sourceID == sourceID, objects[index].id == objectID else { continue }
+                if local && objects[index].local && !objects[index].announced {
+                    return .accepted(.replay(index), deadvertiseMask)
+                }
+                guard codec.profile == .coaty3JSON, !local, !objects[index].local else {
+                    return .rejected(.duplicate)
+                }
+                return .accepted(.upsert(index, sourceID, objectID, false, role), deadvertiseMask)
             }
-            if let replayIndex {
-                return .accepted(.replay(replayIndex), deadvertiseMask)
+            if activeCount < maximumObjects, let freeIndex {
+                return .accepted(.upsert(freeIndex, sourceID, objectID, local, role), deadvertiseMask)
             }
-            guard activeCount < maximumObjects, let freeIndex else {
-                return .rejected(.capacityExceeded)
-            }
-            return .accepted(.insert(freeIndex, sourceID, objectID, local, role), deadvertiseMask)
+            guard codec.profile == .coaty3JSON else { return .rejected(.capacityExceeded) }
+            // Peer tracking is best effort. Local ownership needs a slot and
+            // may displace the first peer only after publication preflight.
+            if !local { return .accepted(.none, deadvertiseMask) }
+            guard let peerIndex else { return .rejected(.capacityExceeded) }
+            return .accepted(.upsert(peerIndex, sourceID, objectID, true, role), deadvertiseMask)
         case .deadvertise:
             guard markDeadvertisedObjects(payload, sourceID: sourceID, local: local, into: &deadvertiseMask) else {
                 return .rejected(.malformedFrame)
@@ -1720,7 +1734,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private mutating func apply(_ plan: ObjectPlan) {
         switch plan {
         case .none: return
-        case .insert(let index, let sourceID, let objectID, let local, let role):
+        case .upsert(let index, let sourceID, let objectID, let local, let role):
             objects[index] = ObjectRecord(id: objectID, sourceID: sourceID, active: true, local: local, announced: true, role: role)
         case .replay(let index):
             objects[index].announced = true

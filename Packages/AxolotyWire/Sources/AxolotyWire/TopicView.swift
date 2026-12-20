@@ -122,6 +122,12 @@ public struct TopicView: ~Sendable {
         return eventLevel.subSlice(from: start, length: eventLevel.length - start)
     }
 
+    /// Whether the validated event level uses the double-colon object-type marker.
+    @_spi(AxolotyProtocol)
+    public var usesObjectTypeFilter: Bool {
+        level(3)?.byte(at: 4) == 0x3A
+    }
+
     /// The namespace level (topic level 2), or nil if absent.
     public var namespaceLevel: ByteSlice? {
         level(2)
@@ -209,9 +215,9 @@ public struct TopicView: ~Sendable {
         guard let namespace = level(2), namespace.length > 0 else {
             throw WireDecodeError(.malformedTopic)
         }
-        guard let eventType = self.eventType, let eventLevel = level(3),
+        guard let eventType = self.eventType,
               eventType.validatesFilter(
-                  eventTypeFilter, isObjectType: eventLevel.byte(at: 4) == 0x3A
+                  eventTypeFilter, isObjectType: usesObjectTypeFilter
               ) else {
             throw WireDecodeError(.malformedTopic)
         }

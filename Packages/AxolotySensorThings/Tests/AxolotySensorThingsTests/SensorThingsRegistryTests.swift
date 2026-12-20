@@ -55,15 +55,21 @@ func registryTracksRelationshipsAndSensorChannel() async throws {
 
     let sender = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     try #require(await runtime.receive(.profile(
-        route: "coaty/3/registry-tests/ADV::coaty.sensorThings.Thing/\(sender)",
+        route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
         payload: advertisePayload(try fixtureThing(id: registryThingID)),
         nowMS: 1
     )) == .accepted)
     try #require(await runtime.receive(.profile(
-        route: "coaty/3/registry-tests/ADV::coaty.sensorThings.Sensor/\(sender)",
+        route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
         payload: advertisePayload(try fixtureSensor(id: registrySensorID, parentID: registryThingID)),
         nowMS: 2
     )) == .accepted)
+
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/registry-tests/ADV::coaty.sensorThings.Sensor/\(sender)",
+        payload: advertisePayload(try fixtureSensor(id: registrySensorID, parentID: registryThingID)),
+        nowMS: 2
+    )) == .ignored)
 
     var catalogue = streams.catalogueChanges.makeAsyncIterator()
     let change = try #require(await catalogue.next())
@@ -99,17 +105,17 @@ func registryThingDeadvertisementRemovesSensorsAtomically() async throws {
     var catalogue = streams.catalogueChanges.makeAsyncIterator()
     let sender = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     try #require(await runtime.receive(.profile(
-        route: "coaty/3/registry-tests/ADV::coaty.sensorThings.Thing/\(sender)",
+        route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
         payload: advertisePayload(try fixtureThing(id: registryThingID)),
         nowMS: 1
     )) == .accepted)
     try #require(await runtime.receive(.profile(
-        route: "coaty/3/registry-tests/ADV::coaty.sensorThings.Sensor/\(sender)",
+        route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
         payload: advertisePayload(try fixtureSensor(id: registrySensorID, parentID: registryThingID)),
         nowMS: 2
     )) == .accepted)
     try #require(await runtime.receive(.profile(
-        route: "coaty/3/registry-tests/ADV::coaty.sensorThings.Sensor/\(sender)",
+        route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
         payload: advertisePayload(try fixtureSensor(id: registrySecondSensorID, parentID: registryThingID)),
         nowMS: 3
     )) == .accepted)
