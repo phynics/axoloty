@@ -49,6 +49,17 @@ for configurable communication environments.
 
 **Status: Complete.**
 
+| JSON reader bound | Value |
+|---|---|
+| Nesting, including the root | 32 levels |
+| Indexed root object | 24 keys |
+| Nested objects | No separate key count limit within the frame |
+
+The root object is level 1. Each object or array adds one level, even
+when empty. Scalars add none. Entering level 33 fails with `invalidNesting`.
+Axoloty applies the [same limits to CBOR](./axoloty-1.md#bounds).
+These limits [deliberately differ from CoatyJS](../wire-compatibility.md#reader-structure-limits).
+
 Axoloty matches the pinned CoatyJS reference where possible. A captured discrepancy is a defect unless matching is impossible or more harmful than an intentional break. Any unavoidable divergence requires regression coverage, evidence, and an update to [`docs/wire-compatibility.md`](../wire-compatibility.md).
 
 New Axoloty primitives must not add proprietary event codes to `coaty/3`; they belong to separately versioned Axoloty extension profiles.

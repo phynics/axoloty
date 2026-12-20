@@ -419,7 +419,7 @@ struct MalformedInputTests {
 
     @Test("Nesting and field index bounds are enforced")
     func structuralBounds() {
-        let tooDeep = #"{"payload":[[[[[[[[[]]]]]]]]]}"#
+        let tooDeep = #"{"payload":"# + String(repeating: "[", count: 32) + String(repeating: "]", count: 32) + "}"
         let fields = (0...24).map { #""k\#($0)":\#($0)"# }.joined(separator: ",")
         let tooManyFields = "{\(fields)}"
 

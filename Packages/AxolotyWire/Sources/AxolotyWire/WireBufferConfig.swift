@@ -8,6 +8,8 @@
 @usableFromInline
 internal typealias TopicLevelStorage = InlineArray<7, Int>
 
+internal typealias WireNestingStorage<Element> = InlineArray<32, Element>
+
 public enum WireBufferConfig {
     /// Maximum topic string length (bytes).
     public static let maxTopicLength: Int = 256
@@ -15,16 +17,14 @@ public enum WireBufferConfig {
     /// Maximum payload size (bytes) for a single MQTT PUBLISH.
     public static let maxPayloadSize: Int = 2_048
 
-    /// Maximum top-level fields retained by the borrowed JSON index.
+    /// Maximum top-level fields retained by the borrowed JSON or CBOR index.
     public static let maxIndexedFields: Int = 24
 
     /// Maximum topic levels in a Coaty topic (protocol, version, namespace,
     /// event, sourceId, correlationId, postfix = 7).
     public static let maxTopicLevels: Int = TopicLevelStorage.count
 
-    /// Maximum CBOR container nesting accepted by ``CBORReader``.
-    ///
-    /// Bounds recursive descent for arrays, maps, and tagged items so a
-    /// hostile payload cannot exhaust the stack.
-    public static let maxCBORNestingDepth: Int = 32
+    /// Maximum nesting for both profiles, including the root. Each array,
+    /// object, map or CBOR tag consumes one level. Scalars consume none.
+    public static let maxCBORNestingDepth: Int = WireNestingStorage<UInt8>.count
 }

@@ -59,6 +59,21 @@ gate replays one corpus through the host `coaty/3` leg and the static
 `coaty/3` binding and the Zenoh `axoloty/1` binding. Both gates are part of epic
 #977. No `coaty/3` field presence or wire bytes change in this corpus.
 
+### Reader structure limits
+
+CoatyJS imposes neither Axoloty's 32-level nesting limit nor its 24-key
+root index limit. Axoloty deliberately bounds both to keep parser storage
+finite ([decision #1106](https://github.com/phynics/axoloty/issues/1106)).
+Both profiles count the root as level 1, include empty containers and
+exclude scalars. Each CBOR tag adds one level. Nested maps and objects
+have no separate key count limit within the frame.
+
+The JSON reader now accepts levels 9 through 32. The CBOR reader rejects
+level 33 even for an empty container and accepts more than 24 nested keys
+while still rejecting duplicates. `NestingDepthTests` covers both
+limits. `WireCBORTraceParityTests` checks host and static Channel delivery
+at level 32 and rejection at 33.
+
 ### Event DTO field-kind validation
 
 The borrowed DTOs now reject a present field whose lexical kind does not match

@@ -106,8 +106,16 @@ reader rejects other tags as `cborUnsupportedTag`.
 |---|---|---|
 | Route length | 256 bytes | ``WireBufferConfig.maxTopicLength`` |
 | Current implementation frame capacity | 2,048 bytes | ``WireBufferConfig.maxPayloadSize`` |
-| Container nesting | 32 | ``WireBufferConfig.maxCBORNestingDepth`` |
-| Indexed top-level fields | 24 | ``WireBufferConfig.maxIndexedFields`` |
+| Nesting, including the root | 32 levels | ``WireBufferConfig.maxCBORNestingDepth`` |
+| Indexed root map | 24 keys | ``WireBufferConfig.maxIndexedFields`` |
+| Nested maps | No separate key count limit | Frame capacity |
+
+The root map is level 1. Each array, map or semantic tag (1 or 37) adds
+one level, including empty containers. Scalars add none. A UUID tag at
+level 32 can wrap its byte string. Entering level 33 fails with
+`cborNestingTooDeep`. Duplicate key checks apply at every map level.
+The [JSON profile](./coaty-core-3.md#compatibility-rule) shares the
+nesting and field limits.
 
 Frame capacity covers the encoded envelope and excludes route bytes.
 [ADR 0017](../adr/0017-configurable-payload-limits.md) proposes configurable

@@ -42,9 +42,8 @@ import _JSONCore
         // Contiguous storage; valid entries are 0..<count. The capacity must
         // equal WireBufferConfig.maxIndexedFields (24); a static property is not
         // accepted as an InlineArray value argument. `append` bounds against both
-        // the configuration constant and the actual storage count, mirroring
-        // `CBORReader.skipMapItems`, so a future drift rejects the field
-        // instead of indexing past the array. The previous 24-tuple of optionals
+        // the configuration constant and the storage count to reject overflow
+        // before indexing the array. The previous 24-tuple of optionals
         // plus its switch-tree accessors copied and zero-initialized roughly
         // 0.8 KB on every reader construction.
         var slots = InlineArray<24, WireFieldSlot>(repeating: .empty)
@@ -109,13 +108,11 @@ import _JSONCore
         var depth = 0
         var pendingKey: Range<Int>?
         var expectingKey = false
-        var containerCount = 0
-        var containers = (UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0))
+        var containers = WireNestingStorage<UInt8>(repeating: 0)
 
         mutating func objectStartFound(_ token: JSONToken.ObjectStart) -> WireTokenContext {
             if depth == 0 { index.pointee.rootObject = true; expectingKey = true }
-            if depth >= 8 { record(.init(.invalidNesting, byteOffset: token.start.byteOffset)) }
-            pushContainer(0x7B)
+            pushContainer(0x7B, at: token.start.byteOffset)
             let context = WireTokenContext(start: token.start.byteOffset, key: depth == 1 ? pendingKey : nil)
             pendingKey = nil
             depth += 1
@@ -124,7 +121,6 @@ import _JSONCore
 
         mutating func objectEndFound(_ token: JSONToken.ObjectEnd, context: consuming WireTokenContext) {
             depth -= 1
-            popContainer()
             if depth == 1, let key = context.key {
                 index.pointee.append(WireFieldSlot(key: key, value: context.start..<token.end.byteOffset, content: context.start..<token.end.byteOffset, kind: .object), bytes: bytes)
                 expectingKey = true
@@ -133,8 +129,7 @@ import _JSONCore
         }
 
         mutating func arrayStartFound(_ token: JSONToken.ArrayStart) -> WireTokenContext {
-            if depth >= 8 { record(.init(.invalidNesting, byteOffset: token.start.byteOffset)) }
-            pushContainer(0x5B)
+            pushContainer(0x5B, at: token.start.byteOffset)
             let context = WireTokenContext(start: token.start.byteOffset, key: depth == 1 ? pendingKey : nil)
             pendingKey = nil
             depth += 1
@@ -143,7 +138,6 @@ import _JSONCore
 
         mutating func arrayEndFound(_ token: JSONToken.ArrayEnd, context: consuming WireTokenContext) {
             depth -= 1
-            popContainer()
             if depth == 1, let key = context.key {
                 index.pointee.append(WireFieldSlot(key: key, value: context.start..<token.end.byteOffset, content: context.start..<token.end.byteOffset, kind: .array), bytes: bytes)
                 expectingKey = true
@@ -182,37 +176,17 @@ import _JSONCore
             if index.pointee.failure == nil { index.pointee.failure = error }
         }
 
-        mutating func pushContainer(_ kind: UInt8) {
-            switch containerCount {
-            case 0: containers.0 = kind
-            case 1: containers.1 = kind
-            case 2: containers.2 = kind
-            case 3: containers.3 = kind
-            case 4: containers.4 = kind
-            case 5: containers.5 = kind
-            case 6: containers.6 = kind
-            case 7: containers.7 = kind
-            default: break
+        mutating func pushContainer(_ kind: UInt8, at offset: Int) {
+            guard depth < containers.count else {
+                record(.init(.invalidNesting, byteOffset: offset))
+                return
             }
-            containerCount += 1
-        }
-
-        mutating func popContainer() {
-            if containerCount > 0 { containerCount -= 1 }
+            containers[depth] = kind
         }
 
         var topContainer: UInt8? {
-            switch containerCount {
-            case 1: containers.0
-            case 2: containers.1
-            case 3: containers.2
-            case 4: containers.3
-            case 5: containers.4
-            case 6: containers.5
-            case 7: containers.6
-            case 8: containers.7
-            default: nil
-            }
+            guard depth > 0, depth <= containers.count else { return nil }
+            return containers[depth - 1]
         }
 
     func validateString(_ range: Range<Int>) -> WireDecodeError? {
