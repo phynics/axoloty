@@ -28,10 +28,9 @@ public struct StaticRuntimeDefinition<let payloadCapacity: Int>: ~Copyable {
     public let maximumPendingCorrelations: Int?
     /// The wire profile the consuming runtime reads and writes.
     ///
-    /// The binding chooses exactly one profile at composition time; the static
-    /// runtime selects it through the shared ``WireCodec`` seam and never
-    /// branches on the format. The default keeps the sealed `coaty/3` JSON
-    /// byte contract.
+    /// The binding chooses one profile at composition time. The shared
+    /// ``WireCodec`` handles encoding and decoding. Static IO registration
+    /// requires the default `coaty/3` profile.
     public let wireCodec: WireCodec
     /// Opt-in soft-state presence policy.
     ///
@@ -129,6 +128,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     var sink: InlineOwnedProtocolActionSink<capacity, payloadCapacity>
     let routeClassifier: ExactProtocolRouteClassifier
     let presencePolicy: ProtocolPresencePolicy
+    let wireProfile: WireProfile
     var ioRegistry: StaticIoEndpointRegistry<capacity, payloadCapacity>
     var receiveContext: StaticIoReceiveContext?
 
@@ -176,6 +176,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
             externalRoute: "external/wire-compat-v1/io-external-1"
         )
         self.presencePolicy = .disabled
+        self.wireProfile = wireCodec.profile
         self.processor = ProtocolProcessor<capacity>(
             capabilities: capabilities,
             wireCodec: wireCodec,
@@ -201,6 +202,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         self.registryID = definition.registryID
         self.routeClassifier = routeClassifier
         self.presencePolicy = definition.presencePolicy
+        self.wireProfile = definition.wireCodec.profile
         do {
             self.processor = try ProtocolProcessor<capacity>(
                 capabilities: definition.capabilities,
