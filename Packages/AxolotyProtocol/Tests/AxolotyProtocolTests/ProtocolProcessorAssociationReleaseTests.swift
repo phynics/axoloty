@@ -311,6 +311,74 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 0)
     }
 
+    @Test("a duplicate ID keeps the row until the last owner withdraws", arguments: [false, true])
+    func deadvertiseWithSurvivingOwner(localFirst: Bool) {
+        var processor = ProtocolProcessor<3>()
+        Self.advertiseLocal(Self.liveSource, coreType: "IoSource", into: &processor)
+        Self.advertiseLocal(Self.liveActor, coreType: "IoActor", into: &processor)
+        Self.associateExternal(Self.liveActor, into: &processor)
+        try! withBorrowedFrame(
+            topic: "coaty/3/test/ADV:CoatyObject/\(Self.freshSource)",
+            payload: Self.advertises(Self.liveSource)
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 3, sink: &sink) == .accepted)
+        }
+        #expect(processor.state.activeObjects == 3)
+        for local in [localFirst, !localFirst] {
+            let owner = local ? Self.liveSource : Self.freshSource
+            try! withBorrowedFrame(
+                topic: "coaty/3/test/DAD/\(owner)",
+                payload: "{\"objectIds\":[\"\(Self.liveSource)\"]}"
+            ) { frame in
+                var sink = InlineProtocolActionSink<3>()
+                let outcome = local
+                    ? processor.processOutbound(.deadvertise(sourceID: UUID16(parsing: owner)!, payload: frame.payload), sink: &sink)
+                    : processor.processInbound(.profile(frame), nowMS: 4, sink: &sink)
+                #expect(outcome == .accepted)
+                #expect(sink.count == (local == localFirst ? 1 : 3))
+            }
+            #expect(processor.state.activeObjects == (local == localFirst ? 2 : 1))
+            #expect(processor.state.activeAssociations == (local == localFirst ? 1 : 0))
+        }
+    }
+
+    @Test("a surviving peer actor keeps the row but cannot hold a local subscription")
+    func localActorWithdrawalWithPeerOwner() {
+        var processor = ProtocolProcessor<3>()
+        Self.advertiseLocal(Self.liveSource, coreType: "IoSource", into: &processor)
+        Self.advertiseLocal(Self.liveActor, coreType: "IoActor", into: &processor)
+        Self.associateExternal(Self.liveActor, into: &processor)
+        try! withBorrowedFrame(
+            topic: "coaty/3/test/ADV:IoActor/\(Self.freshSource)",
+            payload: Self.advertises(Self.liveActor, coreType: "IoActor")
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 3, sink: &sink) == .accepted)
+        }
+        try! withBorrowedFrame(
+            topic: "coaty/3/test/DAD/\(Self.freshSource)",
+            payload: "{\"objectIds\":[\"\(Self.liveActor)\"]}"
+        ) { frame in
+            let local = ProtocolLocalOperation.deadvertise(sourceID: UUID16(parsing: Self.liveActor)!, payload: frame.payload)
+            var sink = InlineProtocolActionSink<2>()
+            #expect(processor.processOutbound(local, sink: &sink) == .accepted)
+            #expect(processor.state.activeAssociations == 1)
+            guard case .publish = sink[0], case .externalRouteDeactivated = sink[1] else {
+                Issue.record("expected withdrawal and transport cleanup only")
+                return
+            }
+            sink.removeAll()
+            #expect(processor.processInbound(.profile(frame), nowMS: 4, sink: &sink) == .accepted)
+            #expect(processor.state.activeAssociations == 0)
+            guard case .deliver = sink[0], case .associationChanged(let release) = sink[1] else {
+                Issue.record("expected final removal without a second deactivation")
+                return
+            }
+            #expect(release.change == .removed)
+        }
+    }
+
     @Test("a sink that cannot hold the release leaves state unchanged")
     func deadvertiseReleaseRejectsWithoutMutation() throws {
         var processor = ProtocolProcessor<2>()

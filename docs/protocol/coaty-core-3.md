@@ -54,11 +54,13 @@ withdraw it or release its IO associations. In a mixed batch, matching peer
 records are still removed. A local outbound Deadvertise can withdraw the
 local record.
 
-When a peer endpoint is withdrawn, the processor releases the Associate
-rows that named it as source or actor and reports each release against the
-Deadvertise frame. A local record with the same source and object ID keeps
-its rows. Runtimes must not re-dispatch synthesized changes as Associate
-events. See [wire compatibility](../wire-compatibility.md#inbound-deadvertise-delivery-matches-coatyjs).
+When a local or peer endpoint is withdrawn, its Associate rows survive if
+another active record still names that object ID, even under a different
+source. Otherwise, after the Deadvertise publication or delivery, the
+processor reports each removed row in slot order. An external route is
+deactivated immediately before its removal report only if the actor was
+local. Withdrawing the last local actor also drops its subscription when a
+peer with the same ID keeps the row alive. Runtimes must not re-dispatch these reports as Associate events. See [wire compatibility](../wire-compatibility.md#inbound-deadvertise-delivery-matches-coatyjs).
 
 Repeating an Associate for the same IO source and actor with an unchanged
 route and update rate returns `.ignored`. Removing an absent row also returns

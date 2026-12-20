@@ -133,7 +133,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     /// Mark each row once, even when both endpoints are withdrawn.
     private struct AssociationReleasePlan {
-        var mask = InlineArray<capacity, Bool>(repeating: false)
+        var remove = InlineArray<capacity, Bool>(repeating: false)
+        var deactivate = InlineArray<capacity, Bool>(repeating: false)
         var actionCount = 0
     }
 
@@ -660,7 +661,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             associationPlan: plan,
             objectPlan: objectPlan,
             deadvertiseMask: deadvertiseMask,
-            releaseMask: releases.mask
+            releaseMask: releases.remove
         )
         return .accepted
     }
@@ -946,7 +947,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             if presence == nil, objects[index].leaseMS == 0 { return .rejected(.duplicate) }
             return reannouncePresence(
                 index: index,
-                objectID: objectID,
                 role: role,
                 presence: presence,
                 frame: frame,
@@ -1000,7 +1000,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     @inline(never)
     private mutating func reannouncePresence<S: ~Copyable & ProtocolActionSink>(
         index: Int,
-        objectID: UUID16,
         role: ObjectRole,
         presence: PresenceLease?,
         frame: BorrowedProtocolFrame,
@@ -1009,8 +1008,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ) -> ProtocolProcessOutcome {
         let deliveryKey = deliveryKey(for: frame)
         guard Self.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
-        var releasePlan = AssociationReleasePlan()
-        markAssociationReleases(for: objectID, into: &releasePlan)
+        // The old incarnation ends here. Other records with the same ID survive.
+        var replaced = InlineArray<capacity, Bool>(repeating: false)
+        replaced[index] = true
+        let releasePlan = planAssociationReleases(removing: replaced)
         guard sink.preflight(actionCount: 1 + releasePlan.actionCount) else {
             return .rejected(.capacityExceeded)
         }
@@ -1025,7 +1026,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         guard emitAssociationReleases(releasePlan, delivery: delivery, sink: &sink) else {
             return .rejected(.capacityExceeded)
         }
-        for row in 0..<capacity where releasePlan.mask[row] {
+        for row in 0..<capacity where releasePlan.remove[row] {
             associations[row] = Association()
         }
         objects[index].role = role
@@ -1042,21 +1043,32 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         var plan = AssociationReleasePlan()
         for index in 0..<capacity where objectsToRemove[index] {
             let object = objects[index]
-            if presenceState != .disabled, !object.local,
-               localObjectIndex(sourceID: object.sourceID, objectID: object.id) != nil {
-                continue
+            // Rows carry endpoint IDs only. Keep them while any owner of
+            // this ID survives the complete withdrawal or epoch change.
+            var survives = false
+            var localActorSurvives = false
+            for other in 0..<capacity where !objectsToRemove[other]
+                && objects[other].active && objects[other].id == object.id {
+                survives = true
+                if objects[other].local && objects[other].role == .ioActor { localActorSurvives = true }
             }
-            markAssociationReleases(for: object.id, into: &plan)
+            // A peer can keep the row alive, but only a surviving local
+            // actor can keep a transport subscription on its behalf.
+            let losesActor = object.local && object.role == .ioActor && !localActorSurvives
+            for row in 0..<capacity where associations[row].active {
+                let actor = associations[row].actorID == object.id
+                if !survives && (actor || associations[row].sourceID == object.id) {
+                    plan.remove[row] = true
+                }
+                if losesActor && actor { plan.deactivate[row] = true }
+            }
+        }
+        for row in 0..<capacity where plan.remove[row] || plan.deactivate[row] {
+            plan.deactivate[row] = deactivatesExternalRoute(at: row)
+            if plan.remove[row] { plan.actionCount += 1 }
+            if plan.deactivate[row] { plan.actionCount += 1 }
         }
         return plan
-    }
-
-    private borrowing func markAssociationReleases(for objectID: UUID16, into plan: inout AssociationReleasePlan) {
-        for index in 0..<capacity where !plan.mask[index] && associations[index].active
-            && (associations[index].sourceID == objectID || associations[index].actorID == objectID) {
-            plan.mask[index] = true
-            plan.actionCount += deactivatesExternalRoute(at: index) ? 2 : 1
-        }
     }
 
     /// Only a local actor acquired a transport reference when the row was established.
@@ -1077,8 +1089,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         sink: inout S
     ) -> Bool {
         guard plan.actionCount > 0 else { return true }
-        for index in 0..<capacity where plan.mask[index] {
-            guard emitAssociationRelease(at: index, delivery: delivery, sink: &sink) else {
+        for index in 0..<capacity {
+            if !plan.remove[index], !plan.deactivate[index] { continue }
+            guard emitAssociationRelease(at: index, plan: plan, delivery: delivery, sink: &sink) else {
                 return false
             }
         }
@@ -1087,12 +1100,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private func emitAssociationRelease<S: ~Copyable & ProtocolActionSink>(
         at index: Int,
+        plan: borrowing AssociationReleasePlan,
         delivery: borrowing BorrowedProtocolDelivery,
         sink: inout S
     ) -> Bool {
         let association = associations[index]
         let route = associationRouteSnapshot(association)
-        if deactivatesExternalRoute(at: index), let route {
+        if plan.deactivate[index], let route {
             guard emitExternalRouteDeactivated(
                 sourceID: association.sourceID,
                 actorID: association.actorID,
@@ -1100,6 +1114,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 sink: &sink
             ) else { return false }
         }
+        guard plan.remove[index] else { return true }
         return emitAssociationTransition(
             delivery: delivery,
             sourceID: association.sourceID,
@@ -1482,7 +1497,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             associationPlan: plan,
             objectPlan: objectPlan,
             deadvertiseMask: deadvertiseMask,
-            releaseMask: releases.mask
+            releaseMask: releases.remove
         )
         return .accepted
     }
