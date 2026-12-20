@@ -24,9 +24,19 @@ struct ProfileAdmissionParityTests {
         let foreign = profile == .coaty3JSON ? "axoloty/1" : "coaty/3"
         let source = "00000000-0000-4000-8000-000000000001"
         let sourceID = try #require(UUID16(parsing: source))
+        let actor: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000002","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor","valueType":"com.example.Bool"}"#
+        let actorID = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000002"))
+        let object = try BoundedIoBytes<2048>(copying: ByteSlice(bytes: actor.utf8Start, length: actor.utf8CodeUnitCount))
+        let advertisement = try runtimeAdvertisePayload(objectBytes: object, profile: profile)
+        #expect(await host.publish(.advertise(advertisement)) == .accepted)
+        let sent = advertisement.withUnsafeBufferPointer { bytes in
+            staticRuntime.send(.advertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+        }
+        #expect(sent == .accepted)
+        staticRuntime.drain { _ in }
         let ioRoute = "coaty/3/admission/IOV/\(source)"
         let associate = try OwnedAssociateWireData(
-            profile: profile, ioSourceId: sourceID, ioActorId: .zero,
+            profile: profile, ioSourceId: sourceID, ioActorId: actorID,
             associatingRoute: Array(ioRoute.utf8), isExternalRoute: false, updateRate: nil
         )
         let associationRoute = "\(matching)/admission/ASC:context/\(source)"

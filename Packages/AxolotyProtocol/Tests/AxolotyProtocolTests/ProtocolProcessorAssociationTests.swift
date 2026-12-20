@@ -34,6 +34,7 @@ extension ProtocolProcessorTests {
         let topic = Array("coaty/3/test/ASC:test-context/00000000-0000-0000-0000-000000000001".utf8)
         let payload = Array("{\"ioSourceId\":\"00000000-0000-0000-0000-000000000001\",\"ioActorId\":\"00000000-0000-0000-0000-000000000002\",\"associatingRoute\":\"external/wire-compat-v1/io-external-1\"}".utf8)
         var processor = ProtocolProcessor<1>()
+        advertiseLocalEndpoint("00000000-0000-0000-0000-000000000001", coreType: "IoSource", into: &processor)
         var sink = InlineProtocolActionSink<1>()
         let result = try topic.withUnsafeBufferPointer { topicBuffer in
             try payload.withUnsafeBufferPointer { payloadBuffer in
@@ -65,6 +66,7 @@ extension ProtocolProcessorTests {
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"external\\/wire-compat-v1\\/io-external-1\"}"
         ) { frame in
             var processor = ProtocolProcessor<1>()
+            advertiseLocalEndpoint(source, coreType: "IoSource", into: &processor)
             var sink = InlineProtocolActionSink<1>()
             let result = processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink)
             #expect(result == .accepted)
@@ -146,6 +148,67 @@ extension ProtocolProcessorTests {
         #expect(external.deliveryKey == .ioActor(UUID16(parsing: actor)!))
     }
 
+    @Test("foreign Associate events never consume the 16 local association slots")
+    func foreignAssociationStorage() {
+        do {
+            let source = "00000000-0000-4000-8000-000000000001"
+            let actor = "00000000-0000-4000-8000-000000000002"
+            let topic = "coaty/3/test/ASC:test-context/\(source)"
+            let classifier = MultiExternalRouteClassifier()
+            var processor = ProtocolProcessor<16>()
+            advertiseLocalEndpoint(actor, into: &processor)
+            // A non-IO object and a peer advertisement do not confer local ownership.
+            advertiseLocalEndpoint(source, coreType: "Identity", into: &processor)
+            let peer = "00000000-0000-4000-8000-000000000100"
+            try withBorrowedFrame(
+                topic: "coaty/3/test/ADV:IoActor/\(peer)",
+                payload: #"{"object":{"objectId":"\#(peer)","coreType":"IoActor","objectType":"coaty.IoActor"}}"#
+            ) { frame in
+                var sink = InlineProtocolActionSink<1>()
+                #expect(processor.processInbound(.profile(frame), nowMS: 0, sink: &sink) == .accepted)
+            }
+
+            for number in 100...116 {
+                let foreign = "00000000-0000-4000-8000-000000000\(number)"
+                let payload = #"{"ioSourceId":"\#(source)","ioActorId":"\#(foreign)","associatingRoute":"external/io-a"}"#
+                try withBorrowedFrame(topic: topic, payload: payload) { frame in
+                    var sink = InlineProtocolActionSink<1>()
+                    #expect(processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink) == .accepted)
+                    guard case .deliver(let delivery) = sink[0] else {
+                        Issue.record("Foreign Associate must emit just the original event")
+                        return
+                    }
+                    #expect(delivery.routingKey.capability == .associate)
+                    #expect(delivery.routeClassification == .external)
+                    #expect(delivery.payload.ownedBytes() == Array(payload.utf8))
+                }
+            }
+            #expect(processor.state.activeAssociations == 0)
+
+            let detach = #"{"ioSourceId":"\#(source)","ioActorId":"\#(peer)"}"#
+            try withBorrowedFrame(topic: topic, payload: detach) { frame in
+                var sink = InlineProtocolActionSink<1>()
+                #expect(processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink) == .accepted)
+                guard case .deliver = sink[0] else {
+                    Issue.record("Foreign detach must deliver without a local change")
+                    return
+                }
+            }
+            let local = #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","associatingRoute":"coaty/io"}"#
+            try withBorrowedFrame(topic: topic, payload: local) { frame in
+                var sink = InlineProtocolActionSink<1>()
+                #expect(processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink) == .accepted)
+                guard case .associationChanged = sink[0] else {
+                    Issue.record("Local actor did not receive an association transition")
+                    return
+                }
+            }
+            #expect(processor.state.activeAssociations == 1)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @Test("external disassociation flags reject before state mutation")
     func externalDisassociationFlagRejects() throws {
         var processor = ProtocolProcessor<1>()
@@ -172,6 +235,7 @@ extension ProtocolProcessorTests {
         let sourceTwo = "00000000-0000-4000-8000-000000000003"
         let actor = "00000000-0000-4000-8000-000000000002"
         var processor = ProtocolProcessor<4>()
+        advertiseLocalEndpoint(actor, into: &processor)
         let classifier = ExactProtocolRouteClassifier(externalRoute: "external/wire-compat-v1/io-external-1")
         let first = try withBorrowedFrame(
             topic: "coaty/3/test/ASC:test-context/\(sourceOne)",
@@ -220,6 +284,7 @@ extension ProtocolProcessorTests {
         let route = "coaty/source-preserved"
         let classifier = ExactProtocolRouteClassifier(externalRoute: "external/unused")
         var processor = ProtocolProcessor<1>()
+        advertiseLocalEndpoint(actor, into: &processor)
         var sink = InlineProtocolActionSink<1>()
 
         let established = try withBorrowedFrame(
@@ -528,6 +593,7 @@ extension ProtocolProcessorTests {
         let sourceTwo = "00000000-0000-4000-8000-000000000003"
         let actor = "00000000-0000-4000-8000-000000000002"
         var processor = ProtocolProcessor<4>()
+        advertiseLocalEndpoint(actor, into: &processor)
         let classifier = MultiExternalRouteClassifier()
         let payload = "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"coaty/io-a\",\"updateRate\":500}"
         var sink = InlineProtocolActionSink<2>()
@@ -560,6 +626,7 @@ extension ProtocolProcessorTests {
         let source = "00000000-0000-4000-8000-000000000001"
         let actor = "00000000-0000-4000-8000-000000000002"
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(source, coreType: "IoSource", into: &processor)
         let classifier = MultiExternalRouteClassifier()
 
         let zeroRate = try withBorrowedFrame(
@@ -649,6 +716,7 @@ extension ProtocolProcessorTests {
         let actorOne = "00000000-0000-4000-8000-000000000002"
         let actorTwo = "00000000-0000-4000-8000-000000000003"
         var processor = ProtocolProcessor<4>()
+        advertiseLocalEndpoint(source, coreType: "IoSource", into: &processor)
         let classifier = MultiExternalRouteClassifier()
         for (actor, route) in [(actorOne, "coaty/shared"), (actorTwo, "coaty/shared"), ("00000000-0000-4000-8000-000000000004", "coaty/distinct")] {
             let payload = "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"

@@ -270,6 +270,8 @@ extension ProtocolProcessorTests {
         #expect(outboundDeadvertise == .accepted)
         #expect(inbound.state.activeObjects == outbound.state.activeObjects)
 
+        advertiseLocalEndpoint(sourceText, coreType: "IoSource", into: &inbound)
+        advertiseLocalEndpoint(sourceText, coreType: "IoSource", into: &outbound)
         let inboundAssociate = try withBorrowedFrame(
             topic: "coaty/3/test/ASC:test-context/\(sourceText)", payload: associate
         ) { frame in
@@ -291,6 +293,7 @@ extension ProtocolProcessorTests {
         }
         #expect(inboundAssociate == .accepted)
         #expect(outboundAssociate == .accepted)
+        #expect(inbound.state.activeAssociations == 1)
         #expect(inbound.state.activeAssociations == outbound.state.activeAssociations)
     }
 

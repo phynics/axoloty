@@ -838,6 +838,24 @@ extension WireCBORTraceParityTests {
             let profileActor = try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111"))
             let externalActor = try #require(UUID16(parsing: "22222222-2222-4222-8222-222222222222"))
             let topic = "\(prefix)/IOV/\(CoatyRoute.uuidString(source))"
+            // Identities alone never establish locality, even for a pair that will become local.
+            let foreign = try OwnedAssociateWireData(
+                profile: profile, ioSourceId: source, ioActorId: externalActor,
+                associatingRoute: Array(String(describing: external).utf8), isExternalRoute: true, updateRate: nil
+            )
+            let observed = await receiveBoth(
+                host, &runtime, topic: "\(prefix)/ASC:context/\(CoatyRoute.uuidString(.zero))",
+                payload: try OwnedWireEvent.associate(foreign).encodedBytes(capacity: 512)
+            )
+            #expect(observed.state.associationSourceIDs.isEmpty)
+            #expect(observed.actions.count == 1)
+            guard case .deliver(let event) = observed.actions.first else {
+                Issue.record("Expected only a foreign Associate event")
+                return
+            }
+            #expect(event.routingKey.capability == .associate)
+            #expect(event.deliveryKey == .capability(.associate))
+            #expect(event.routeClassification == .external)
             for actor in [externalActor, profileActor] {
                 let json = #"{"objectId":"\#(CoatyRoute.uuidString(actor))","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor","valueType":"com.example.Bool"}"#
                 let metadata = try Array(json.utf8).withUnsafeBufferPointer { bytes in

@@ -774,22 +774,23 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         guard let event = try? AssociateWireData(from: reader) else { return .rejected(.malformedPayload) }
         let oldAssociation: Association?
         let proposedAssociation: Association?
+        let change: ProtocolIoAssociationChange
         switch plan {
         case .remove(let index):
             oldAssociation = associations[index]
             proposedAssociation = nil
+            change = .removed
         case .upsert(let index, let association):
             oldAssociation = associations[index].active ? associations[index] : nil
             proposedAssociation = association
+            change = oldAssociation == nil ? .established : .updated
         case .none:
-            oldAssociation = nil
-            proposedAssociation = nil
-        }
-        let change: ProtocolIoAssociationChange
-        switch plan {
-        case .remove: change = .removed
-        case .upsert(let index, _): change = associations[index].active ? .updated : .established
-        case .none: change = .established
+            // A foreign pair is observable without a local transition or subscription.
+            let delivery = BorrowedProtocolDelivery(
+                routingKey: frame.routingKey, deliveryKey: .capability(.associate),
+                routeClassification: routeClassification, topic: frame.topic, payload: frame.payload
+            )
+            return sink.append(.deliver(delivery)) ? nil : .rejected(.capacityExceeded)
         }
         let transitionClassification = proposedAssociation?.routeKind.classification
             ?? oldAssociation?.routeKind.classification
@@ -1639,12 +1640,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         } else {
             updateRateMS = nil
         }
+        let local = hasLocalIoEndpoint(source: event.ioSourceId, actor: event.ioActorId)
         guard let route = event.associatingRoute else {
             if event.isExternalRoute == true { return .rejected(.externalRouteMismatch) }
             for index in 0..<capacity where associations[index].active && associations[index].sourceID == event.ioSourceId && associations[index].actorID == event.ioActorId {
                 return .accepted(.remove(index), associations[index].routeKind.classification)
             }
-            return .ignored
+            return local ? .ignored : .accepted(.none, .coaty)
         }
         var semanticStorage = ProtocolRouteStorage(repeating: 0)
         let semanticLength: Int
@@ -1667,6 +1669,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 return .rejected(.externalRouteMismatch)
             }
             if classification == .unrelated { return .ignored }
+            guard local else { return .accepted(.none, classification) }
             let routeKind: StoredAssociationRouteKind = classification == .external ? .external : .coaty
             for index in 0..<capacity where associations[index].active && associations[index].sourceID == event.ioSourceId && associations[index].actorID == event.ioActorId {
                 var association = associations[index]
@@ -1852,6 +1855,16 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// two cannot drift.
     private borrowing func matchesIoValue(_ index: Int, source: UUID16) -> Bool {
         associations[index].active && associations[index].sourceID == source && associations[index].routeKind == .coaty
+    }
+
+    private borrowing func hasLocalIoEndpoint(source: UUID16, actor: UUID16) -> Bool {
+        for index in 0..<capacity {
+            let object = objects[index]
+            guard object.active, object.local, object.announced else { continue }
+            if object.role == .ioSource && object.id == source { return true }
+            if object.role == .ioActor && object.id == actor { return true }
+        }
+        return false
     }
 
     private borrowing func isLocalIoActor(_ id: UUID16) -> Bool {

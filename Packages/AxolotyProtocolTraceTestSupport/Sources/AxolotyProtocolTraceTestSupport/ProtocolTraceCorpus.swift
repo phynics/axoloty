@@ -163,7 +163,7 @@ enum ProtocolTraceCorpus {
         case .deadvertise:
             return (.inbound, .processInbound, "object-001", nil, nil, TraceState(activeObjectIDs: ["object-001"], generation: 1), TraceState(generation: 2))
         case .associate:
-            return (.inbound, .processInbound, "route-001", nil, "external/wire-compat-v1/io-external-1", TraceState(), TraceState(associationIDs: ["route-001"], generation: 1))
+            return (.inbound, .processInbound, "route-001", nil, "external/wire-compat-v1/io-external-1", TraceState(), TraceState(generation: 1))
         case .discover, .query, .update, .call:
             return (.outbound, .publishOutbound, nil, "correlation-001", nil, TraceState(), TraceState(pendingCorrelationIDs: ["correlation-001"], generation: 1))
         case .resolve, .retrieve, .complete, .return:
@@ -316,7 +316,7 @@ enum ProtocolTraceCorpus {
                     payload: Array(seed.externalRoute.utf8)
                 )],
                 rejection: nil,
-                nextState: TraceState(associationIDs: ["external-route-001"], generation: 1)
+                nextState: TraceState(generation: 1)
             )
         )
     }

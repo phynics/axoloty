@@ -232,6 +232,9 @@ struct StaticRuntimeTests {
         ]
         var runtime = try StaticRuntime<16, 2048>(registryID: staticRegistryID())
 
+        let metadata = staticPayload(#"{"object":{"objectId":"00000000-0000-4000-8000-000000000001","coreType":"IoSource","objectType":"coaty.IoSource","name":"source"}}"#)
+        #expect(runtime.send(.advertise(sourceID: source, payload: metadata)) == .accepted)
+        runtime.drain { _ in }
         for (index, actorLiteral) in actors.enumerated() {
             let route = "coaty/" + String(repeating: "r", count: 240) + String(index)
             let payload = Array("{\"ioSourceId\":\"00000000-0000-4000-8000-000000000001\",\"ioActorId\":\"\(actorLiteral)\",\"associatingRoute\":\"\(route)\"}".utf8)

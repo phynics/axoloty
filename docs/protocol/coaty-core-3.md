@@ -60,9 +60,11 @@ Deadvertise frame. A local record with the same source and object ID keeps
 its rows. Runtimes must not re-dispatch synthesized changes as Associate
 events. See [wire compatibility](../wire-compatibility.md#inbound-deadvertise-delivery-matches-coatyjs).
 
-Repeating an Associate for the same IO source and actor with an unchanged
-route and update rate returns `.ignored`. Removing an absent row also returns
-`.ignored`. Neither operation delivers an event or changes association state.
+The processor stores a pair only if the runtime advertised its `IoSource`
+or `IoActor` locally. A valid Associate for two foreign endpoints reaches
+observers as an event without consuming a row or changing subscriptions.
+For a local pair, repeating the same route and update rate or removing an
+absent row returns `.ignored` without an event or state change.
 
 The host uses `RuntimeDefinition.sourceID` for every lifecycle Advertise and
 Deadvertise, including IO sources and actors. Endpoint IDs stay in the

@@ -32,25 +32,36 @@ extension AxolotyRuntimeIoTests {
             var peer = try StaticRuntimeESP32C6(registryID: ObjectID(uuid: .zero))
             let sourceID = "00000000-0000-4000-8000-0000000000b2"
             let actorID = "00000000-0000-4000-8000-0000000000b3"
-            let other = "00000000-0000-4000-8000-0000000000b4"
+            let localActor = "00000000-0000-4000-8000-0000000000b4"
+            let localSource = "00000000-0000-4000-8000-0000000000b5"
+            for (id, type) in [(localActor, "IoActor"), (localSource, "IoSource")] {
+                let payload = Array(#"{"object":{"objectId":"\#(id)","coreType":"\#(type)","objectType":"coaty.\#(type)","name":"local"}}"#.utf8)
+                #expect(await host.publish(.advertise(payload)) == .accepted)
+                let sent = payload.withUnsafeBufferPointer { bytes in
+                    peer.send(.advertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+                }
+                #expect(sent == .accepted)
+                peer.drain { _ in }
+            }
+            _ = await host.conformanceObservation()
             for frame in replay.advertisements {
                 await deliver(frame, to: host, and: &peer)
             }
-            #expect(peer.state.activeObjects == 3)
-            for (source, actor) in [(sourceID, other), (other, actorID)] {
+            #expect(peer.state.activeObjects == 5)
+            for (source, actor) in [(sourceID, localActor), (localSource, actorID)] {
                 await deliver(.init(
-                    topic: "coaty/3/host-io-wire/ASC:test-context/\(other)",
+                    topic: "coaty/3/host-io-wire/ASC:test-context/\(localActor)",
                     payload: #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","associatingRoute":"coaty/io-replay"}"#
                 ), to: host, and: &peer)
             }
             #expect(peer.state.activeAssociations == 2)
             await deliver(replay.will, to: host, and: &peer)
-            #expect(peer.state.activeObjects == 0)
+            #expect(peer.state.activeObjects == 2)
             #expect(peer.state.activeAssociations == 0)
             for frame in replay.advertisements {
                 await deliver(frame, to: host, and: &peer)
             }
-            #expect(peer.state.activeObjects == 3)
+            #expect(peer.state.activeObjects == 5)
             #expect(peer.state.activeAssociations == 0)
         } catch {
             Issue.record(error)

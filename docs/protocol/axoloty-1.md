@@ -207,6 +207,10 @@ as source or actor, and each release is reported against the Deadvertise frame
 rather than a forged Associate frame. See
 [`docs/wire-compatibility.md`](../wire-compatibility.md).
 
+A valid Associate for two foreign endpoints reaches observers without
+changing route subscriptions. Only pairs with a locally advertised
+`IoSource` or `IoActor` occupy association rows.
+
 A profile `IoValue` matches the IO source ID and the binding's profile route
 classification (`.coaty` in the shared processor). External ingress requires
 an exact external route and a local IO actor. Static bindings use
