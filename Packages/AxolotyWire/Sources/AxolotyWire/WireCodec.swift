@@ -18,7 +18,8 @@ public struct WireCodec: Sendable, Equatable {
 
     private let configuredLimit: Int?
 
-    /// Largest complete encoded payload, excluding the route and packet overhead.
+    /// Frame limit for reading and validation, excluding route and packet overhead.
+    /// Only an explicit limit also caps caller-owned output buffers and bare IO values.
     public var maximumPayloadBytes: Int { configuredLimit ?? WireBufferConfig.maxPayloadSize }
 
     /// Creates a codec for one wire profile.
@@ -129,9 +130,11 @@ public struct WireCodec: Sendable, Equatable {
     /// - Parameters:
     ///   - buffer: A caller-owned byte buffer the writer encodes into.
     ///   - capacity: The number of bytes available at `buffer`.
-    /// - Returns: A writer bounded by both the physical buffer and the configured frame limit.
+    /// - Returns: A writer limited by the physical buffer and any explicit frame cap.
+    ///   A profile-only codec retains the caller's full output capacity and
+    ///   the legacy validation limit for raw fragments.
     public func writer(buffer: UnsafeMutablePointer<UInt8>, capacity: Int) -> WireWriter {
-        WireWriter(buffer: buffer, capacity: min(capacity, maximumPayloadBytes), profile: profile)
+        WireWriter(buffer: buffer, capacity: capacity, profile: profile, configuredLimit: configuredLimit)
     }
 
     /// Returns whether a payload is acceptable as a bare IO value.
@@ -139,13 +142,15 @@ public struct WireCodec: Sendable, Equatable {
     /// Both `coaty/3` and `axoloty/1` admit any nonempty bare IO value payload
     /// without guessing JSON from its leading byte; payloads that must be JSON
     /// are validated at the boundary that explicitly claims JSON. Empty
-    /// payloads are rejected. In a build without `_JSONCore`, `.coaty3JSON` has
+    /// payloads and values exceeding an explicit frame cap are rejected.
+    /// In a build without `_JSONCore`, `.coaty3JSON` has
     /// no parser and rejects every payload.
     ///
     /// - Parameter payload: The borrowed bare-value payload to accept.
     /// - Returns: Whether the payload passes the profile's bare-value gate.
     public func isValidBareValue(_ payload: ByteSlice) -> Bool {
-        guard payload.length > 0, payload.length <= maximumPayloadBytes else { return false }
+        guard payload.length > 0 else { return false }
+        if let configuredLimit, payload.length > configuredLimit { return false }
         switch profile {
         case .coaty3JSON:
             #if canImport(_JSONCore)

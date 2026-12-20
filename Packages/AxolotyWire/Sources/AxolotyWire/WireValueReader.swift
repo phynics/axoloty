@@ -140,13 +140,14 @@ public struct WireValueReader: ~Copyable, ~Sendable {
     private let bytes: UnsafeRawPointer
     /// The number of bytes in the value.
     public let length: Int
-    private let maximumPayloadBytes: Int
+    private let configuredLimit: Int?
+    private var maximumPayloadBytes: Int { configuredLimit ?? WireBufferConfig.maxPayloadSize }
 
     /// Creates a reader over one borrowed complete JSON value.
     ///
     /// - Parameter value: The complete borrowed JSON value to inspect.
     public init(_ value: ByteSlice) {
-        self.init(value, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+        self.init(bytes: value.pointer, length: value.length)
     }
 
     /// Creates a bounded JSON visitor for a borrowed value.
@@ -155,14 +156,14 @@ public struct WireValueReader: ~Copyable, ~Sendable {
     ///   - value: The complete JSON value.
     ///   - maximumPayloadBytes: Frame bound inherited by nested visits.
     public init(_ value: ByteSlice, maximumPayloadBytes: Int) {
-        self.maximumPayloadBytes = max(0, maximumPayloadBytes)
+        self.configuredLimit = max(0, maximumPayloadBytes)
         self.bytes = value.pointer
         self.length = value.length
     }
 
     @usableFromInline
-    init(bytes: UnsafeRawPointer, length: Int, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize) {
-        self.maximumPayloadBytes = maximumPayloadBytes
+    init(bytes: UnsafeRawPointer, length: Int, maximumPayloadBytes: Int? = nil) {
+        self.configuredLimit = maximumPayloadBytes
         self.bytes = bytes
         self.length = length
     }
@@ -222,7 +223,9 @@ public struct WireValueReader: ~Copyable, ~Sendable {
 
     /// Visits decoded Unicode scalar values in a JSON string.
     public borrowing func withStringScalars(_ body: (UInt32) -> Void) throws(WireDecodeError) {
-        guard length <= maximumPayloadBytes else { throw WireDecodeError(.payloadExceedsLimit, byteOffset: length) }
+        if let configuredLimit, length > configuredLimit {
+            throw WireDecodeError(.payloadExceedsLimit, byteOffset: length)
+        }
         guard kind == .string, length >= 2, byte(at: length - 1) == 0x22 else {
             throw WireDecodeError(.typeMismatch(expected: "string"))
         }

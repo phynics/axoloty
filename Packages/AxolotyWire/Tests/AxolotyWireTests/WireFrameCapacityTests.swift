@@ -5,6 +5,62 @@ import Testing
 
 struct WireFrameCapacityTests {
     @Test
+    func legacyWriterUsesCallerCapacityAndKeepsRawValidationLimits() {
+        let text = [UInt8](repeating: 0x61, count: 3_000)
+        var output = [UInt8](repeating: 0, count: 4_096)
+        text.withUnsafeBufferPointer { input in
+            let value = ByteSlice(bytes: input.baseAddress!, length: input.count)
+            output.withUnsafeMutableBufferPointer { buffer in
+                let base = buffer.baseAddress!
+                for profile in WireProfile.allCases {
+                    let legacy = WireCodec(profile: profile)
+                    var writer = legacy.writer(buffer: base, capacity: buffer.count)
+                    #expect(writer.capacity == buffer.count)
+                    do {
+                        try writer.writeEncodedStringValue(value)
+                        #expect(writer.position == input.count + (profile == .coaty3JSON ? 2 : 3))
+                    } catch { Issue.record(error) }
+                    let bounded = WireCodec(profile: profile, maximumPayloadBytes: 2_048)
+                    #expect(legacy.isValidBareValue(value))
+                    #expect(!bounded.isValidBareValue(value))
+                    var capped = bounded.writer(buffer: base, capacity: buffer.count)
+                    #expect(capped.capacity == 2_048)
+                    #expect(throws: WireEncodeError.bufferOverflow) { try capped.writeEncodedStringValue(value) }
+                    let raw = (profile == .coaty3JSON ? [0x22] + text + [0x22] : [0x79, 0x0B, 0xB8] + text)
+                    raw.withUnsafeBufferPointer { bytes in
+                        writer.rewind(to: 0)
+                        let fragment = ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                        #expect(throws: WireEncodeError.invalidValue) { try writer.writeRawValue(fragment) }
+                    }
+                }
+                var direct = WireWriter(buffer: base, capacity: buffer.count)
+                #expect(direct.capacity == buffer.count)
+                do {
+                    try direct.writeEncodedStringValue(value)
+                    #expect(direct.position == 3_002)
+                } catch { Issue.record(error) }
+            }
+        }
+    }
+
+    @Test
+    func legacyStringVisitorKeepsItsCallerBound() {
+        let json: [UInt8] = [0x22] + Array(repeating: 0x61, count: 3_000) + [0x22]
+        json.withUnsafeBufferPointer { bytes in
+            let value = ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+            var count = 0
+            do {
+                try value.withStringScalars { _ in count += 1 }
+                #expect(count == 3_000)
+            } catch { Issue.record(error) }
+            #expect(throws: WireDecodeError.self) {
+                try WireValueReader(value, maximumPayloadBytes: 2_048).withStringScalars { _ in count += 1 }
+            }
+            #expect(count == 3_000)
+        }
+    }
+
+    @Test
     func callerWorkspaceIsIndependentOfFrameCapacity() {
         let bytes = Array(#"{"k":true}"#.utf8)
         let codec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: .max)

@@ -25,6 +25,10 @@ public struct WireWriter {
     public private(set) var position: Int
     /// Whether this writer emits deterministic CBOR instead of JSON.
     @usableFromInline var isCBOR: Bool
+    private let hasExplicitLimit: Bool
+
+    // Legacy writers validate raw fragments independently of output storage.
+    private var rawValueLimit: Int { hasExplicitLimit ? capacity : WireBufferConfig.maxPayloadSize }
 
     /// The open CBOR container, if any.
     @usableFromInline var cborContainer: CBORContainer = .none
@@ -66,12 +70,13 @@ public struct WireWriter {
     ///   - buffer: A caller-owned byte buffer the writer encodes into.
     ///   - capacity: The number of bytes available at `buffer`.
     public init(buffer: UnsafeMutablePointer<UInt8>, capacity: Int) {
-        self.init(buffer: buffer, capacity: min(capacity, WireBufferConfig.maxPayloadSize), profile: .coaty3JSON)
+        self.init(buffer: buffer, capacity: capacity, profile: .coaty3JSON, configuredLimit: nil)
     }
 
-    init(buffer: UnsafeMutablePointer<UInt8>, capacity: Int, profile: WireProfile) {
+    init(buffer: UnsafeMutablePointer<UInt8>, capacity: Int, profile: WireProfile, configuredLimit: Int?) {
         self.buffer = buffer
-        self.capacity = max(0, capacity)
+        self.capacity = max(0, min(capacity, configuredLimit ?? capacity))
+        self.hasExplicitLimit = configuredLimit != nil
         self.position = 0
         self.isCBOR = profile == .axoloty1CBOR
     }
@@ -216,7 +221,7 @@ extension WireWriter {
             return
         }
         #if canImport(_JSONCore)
-        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: capacity) else { throw .invalidValue }
+        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: rawValueLimit) else { throw .invalidValue }
         try writeByteSlice(value)
         #else
         throw WireEncodeError.invalidValue
@@ -270,7 +275,7 @@ extension WireWriter {
             return
         }
         #if canImport(_JSONCore)
-        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: capacity) else { throw .invalidValue }
+        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: rawValueLimit) else { throw .invalidValue }
         try writeKey(key)
         try writeByteSlice(value)
         #else
@@ -797,7 +802,7 @@ extension WireWriter {
     /// Validates that a borrowed fragment is one complete deterministic CBOR item.
     private mutating func cborValidateCompleteItem(_ value: ByteSlice) throws(WireEncodeError) {
         let complete = value.withBytes { pointer, count in
-            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: capacity)
+            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: rawValueLimit)
             guard (try? reader.skipItem()) != nil else { return false }
             return reader.isAtEnd
         }

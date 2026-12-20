@@ -26,7 +26,11 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
     /// - Throws: ``ProtocolError`` with ``ProtocolError/Code/malformedPayload``
     ///   when the filter is not a valid bounded Coaty predicate.
     public init(decoding objectFilter: ByteSlice) throws(ProtocolError) {
-        try self.init(decoding: objectFilter, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+        do throws(ObjectError) {
+            predicate = try ObjectPredicate(decoding: objectFilter)
+        } catch {
+            throw ProtocolError(.malformedPayload, detail: UInt16(error.reason.rawValue))
+        }
     }
 
     /// Decodes a borrowed filter under the enclosing frame bound.
@@ -39,7 +43,8 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
         do throws(ObjectError) {
             predicate = try ObjectPredicate(decoding: objectFilter, maximumPayloadBytes: maximumPayloadBytes)
         } catch {
-            throw ProtocolError(.malformedPayload, detail: UInt16(error.reason.rawValue))
+            let code: ProtocolError.Code = error.reason == .capacityExceeded ? .capacityExceeded : .malformedPayload
+            throw ProtocolError(code, detail: UInt16(error.reason.rawValue))
         }
     }
 
@@ -49,7 +54,11 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
     /// The query DTO retains only a borrowed view, while this adapter owns its
     /// decoded predicate and therefore does not retain the query buffer.
     public init(query: borrowing QueryWireData) throws(ProtocolError) {
-        try self.init(query: query, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+        guard let objectFilter = query.objectFilter else {
+            self.init()
+            return
+        }
+        try self.init(decoding: objectFilter)
     }
 
     /// Creates a bounded adapter for a decoded query.

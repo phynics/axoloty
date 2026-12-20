@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyObjectModel
 import AxolotyProtocol
 import AxolotyWire
 import Testing
@@ -94,7 +95,8 @@ struct ProtocolFrameCapacityTests {
             let event = try BorrowedWireEvent(eventType: .advertise, from: reader)
             var buffer = [UInt8](repeating: 0xFF, count: payload.length + 1)
             try buffer.withUnsafeMutableBufferPointer { output throws(WireEncodeError) in
-                var writer = codec.writer(buffer: output.baseAddress!, capacity: output.count)
+                let bounded = WireCodec(profile: codec.profile, maximumPayloadBytes: codec.maximumPayloadBytes)
+                var writer = bounded.writer(buffer: output.baseAddress!, capacity: output.count)
                 try event.encode(to: &writer)
                 #expect(writer.position == payload.length)
                 #expect(writer.remaining == 0)
@@ -161,6 +163,42 @@ extension ProtocolFrameCapacityTests {
     }
 
     @Test
+    func configuredFilterMatchesLargeOperands() {
+        let text = String(repeating: "a", count: 3_000)
+        let padding = String(repeating: " ", count: 2_100)
+        let escaped = String(repeating: #"\u0061"#, count: 400)
+        let tooMany = String(repeating: "0,", count: 512) + "0"
+        let cases = [
+            (#"7,"\#(text)""#, #""""#, false),
+            (#"11,"\#(text)""#, #""a""#, false),
+            (#"7,"\#(escaped)""#, #""\#(String(repeating: "a", count: 400))""#, true),
+            ("7,[\(padding)\(tooMany)]", "[]", false),
+            ("13,[1,\(padding)2]", "1", true),
+            ("7,[1,\(padding)2]", "[1,2]", true),
+            (#"7,{"a":\#(padding)1}"#, #"{"a":1}"#, true)
+        ]
+        for (expression, value, expected) in cases {
+            let bytes = Array(#"{"conditions":["v",[\#(expression)]]}"#.utf8)
+            let objectBytes = Array(#"{"v":\#(value)}"#.utf8)
+            do {
+                let matched = try bytes.withUnsafeBufferPointer { filter in
+                    let adapter = try CoatyFilterAdapter<4, 4, 4, 4096>(
+                        decoding: ByteSlice(bytes: filter.baseAddress!, length: filter.count),
+                        maximumPayloadBytes: filter.count
+                    )
+                    return try objectBytes.withUnsafeBufferPointer { object in
+                        let candidate = try BoundedDynamicObject<512, 4>(
+                            decoding: ByteSlice(bytes: object.baseAddress!, length: object.count)
+                        )
+                        return adapter.matches(object: candidate)
+                    }
+                }
+                #expect(matched == expected)
+            } catch { Issue.record(error) }
+        }
+    }
+
+    @Test
     func filterStorageRemainsSeparateFromFrameAdmission() {
         let text = String(repeating: "a", count: 3_000)
         let bytes = Array(#"{"conditions":["v",[7,"\#(text)"]]}"#.utf8)
@@ -168,13 +206,24 @@ extension ProtocolFrameCapacityTests {
             let filter = ByteSlice(bytes: input.baseAddress!, length: input.count)
             typealias Large = CoatyFilterAdapter<4, 4, 4, 4096>
             typealias Small = CoatyFilterAdapter<4, 4, 4, 128>
-            do {
+            do throws(ProtocolError) {
                 _ = try Large(decoding: filter, maximumPayloadBytes: input.count)
             } catch { Issue.record(error) }
-            #expect(throws: ProtocolError.self) { _ = try Large(decoding: filter) }
-            #expect(throws: ProtocolError.self) {
-                _ = try Small(decoding: filter, maximumPayloadBytes: input.count)
+            do throws(ProtocolError) {
+                _ = try Large(decoding: filter)
+                Issue.record("Legacy adapter accepted oversized input")
+            } catch {
+                #expect(error.code == .malformedPayload)
+                #expect(error.detail == UInt16(ObjectError.Reason.invalidPredicate.rawValue))
             }
+            do throws(ProtocolError) {
+                _ = try Large(decoding: filter, maximumPayloadBytes: input.count - 1)
+                Issue.record("Configured adapter accepted oversized input")
+            } catch { #expect(error.code == .capacityExceeded) }
+            do throws(ProtocolError) {
+                _ = try Small(decoding: filter, maximumPayloadBytes: input.count)
+                Issue.record("Small adapter exceeded predicate storage")
+            } catch { #expect(error.code == .capacityExceeded) }
         }
     }
 }

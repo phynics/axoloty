@@ -33,6 +33,8 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
 
     /// Decodes a Coaty `objectFilter` object using ``AxolotyWire`` tokenization.
     public init(decoding bytes: ByteSlice) throws(ObjectError) {
+        // Preserve the original reader failure category for 1.x callers.
+        guard bytes.length <= WireBufferConfig.maxPayloadSize else { throw ObjectError(.invalidPredicate) }
         try self.init(decoding: bytes, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
     }
 
