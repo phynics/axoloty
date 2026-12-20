@@ -107,6 +107,35 @@ extension AxolotyRuntimeIoTests {
         }
     }
 
+    @Test("explicit IO withdrawal leaves the remaining endpoint and identity for graceful stop")
+    func stopAfterEndpointWithdrawal() async {
+        do {
+            let identity = try RuntimeIdentity(id: .zero, name: "owner")
+            var builder = try RuntimeBuilder(identity: identity, namespace: "io")
+            let first = try builder.ioSource(
+                metadata: runtimeIoSourceMetadata("00000000-0000-4000-8000-000000000001"), as: Bool.self
+            )
+            let second = try builder.ioSource(
+                metadata: runtimeIoSourceMetadata("00000000-0000-4000-8000-000000000002"), as: Bool.self
+            )
+            let transport = TestTransport()
+            let host = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            try await host.start()
+            let withdrawal = try RuntimeLifecyclePayload.deadvertise(objectID: first.id)
+            #expect(await host.publish(.deadvertise(withdrawal)) == .accepted)
+            await host.stop()
+            let sent = await transport.publications().filter { $0.route.contains("/DAD/") }
+            let expected = try [
+                withdrawal,
+                RuntimeLifecyclePayload.deadvertise(objectID: second.id),
+                RuntimeLifecyclePayload.deadvertise(identity)
+            ]
+            #expect(sent.map(\.payload) == expected)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @Test("lifecycle configuration rejects collisions and insufficient bounds before connecting")
     func invalidEndpointLifecycle() async {
         do {

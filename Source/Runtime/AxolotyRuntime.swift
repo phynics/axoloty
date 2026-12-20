@@ -806,10 +806,6 @@ actor ProtocolExecutor {
     private func withdrawIoEndpoints() async throws(AxolotyError) {
         let nowMS = monotonicNowMS()
         for endpoint in definition.registrations.ioEndpointRegistrations {
-            // An explicit owner withdrawal already retired this lease. A
-            // second withdrawal would reject and prevent the remaining sends.
-            if presencePolicy == .enabled,
-               !localPresence.contains(where: { $0.objectID == endpoint.id.uuid }) { continue }
             try await publishDeadvertisement(objectID: endpoint.id.uuid, nowMS: nowMS)
         }
     }

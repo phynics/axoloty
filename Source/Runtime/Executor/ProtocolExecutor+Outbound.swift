@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
 extension ProtocolExecutor {
@@ -125,6 +125,9 @@ extension ProtocolExecutor {
     }
 
     func publishDeadvertisement(objectID: UUID16, nowMS: UInt32) async throws(AxolotyError) {
+        // An explicit withdrawal may have retired this object already.
+        // Retrying it would reject and abort the rest of graceful shutdown.
+        guard processor.hasLocalObject(sourceID: definition.sourceID, objectID: objectID) else { return }
         let payload: [UInt8]
         do {
             payload = try RuntimeWirePayload.deadvertise(uuid: objectID, profile: wireProfile)

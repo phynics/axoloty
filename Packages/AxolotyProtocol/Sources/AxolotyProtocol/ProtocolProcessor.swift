@@ -254,6 +254,17 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         associationState(matchingSource: nil, actor: id)
     }
 
+    /// Checks whether the runtime still owns a record before sending a withdrawal.
+    ///
+    /// - Parameters:
+    ///   - sourceID: Source that advertised the object.
+    ///   - objectID: Object named in the advertisement.
+    /// - Returns: Whether an active local record matches both identifiers.
+    @_spi(AxolotyRuntimeAdapter)
+    public borrowing func hasLocalObject(sourceID: UUID16, objectID: UUID16) -> Bool {
+        localObjectIndex(sourceID: sourceID, objectID: objectID) != nil
+    }
+
     /// Copies identities into a caller-owned fixed-inline projection.
     ///
     /// - Parameter projection: Caller-owned storage to clear and fill.
@@ -1142,13 +1153,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         let role = advertisedObjectRole(operation.payload)
 
-        var heldIndex: Int?
-        for index in 0..<capacity where objects[index].active && objects[index].local {
-            guard objects[index].sourceID == operation.sourceID, objects[index].id == objectID else { continue }
-            heldIndex = index
-            break
-        }
-        if let index = heldIndex {
+        if let index = localObjectIndex(sourceID: operation.sourceID, objectID: objectID) {
             let isRenew = presence != nil
                 && objects[index].leaseMS > 0
                 && objects[index].ownerEpoch == presence?.ownerEpoch
@@ -1852,6 +1857,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         guard lhs.routeKind == rhs.routeKind, lhs.routeLength == rhs.routeLength else { return false }
         for index in 0..<lhs.routeLength where lhs.route[index] != rhs.route[index] { return false }
         return true
+    }
+
+    private borrowing func localObjectIndex(sourceID: UUID16, objectID: UUID16) -> Int? {
+        for index in 0..<capacity where objects[index].active && objects[index].local {
+            if objects[index].sourceID == sourceID, objects[index].id == objectID { return index }
+        }
+        return nil
     }
 
     /// Marks the objects an inbound or local Deadvertise removes and reports
