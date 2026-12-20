@@ -240,7 +240,7 @@ extension AxolotyRuntimeTests {
         let routes = await transport.publications().map(\.route)
         #expect(routes == [
             "coaty/3/test/ADV:Identity/11111111-1111-4111-8111-111111111111",
-            "coaty/3/test/ADV:IoSource/22222222-2222-4222-8222-222222222222",
+            "coaty/3/test/ADV:IoSource/11111111-1111-4111-8111-111111111111",
             "coaty/3/test/ADV:IoSource/33333333-3333-4333-8333-333333333333",
             "coaty/3/test/ADV::com.example.Thermometer/33333333-3333-4333-8333-333333333333"
         ])
@@ -256,6 +256,7 @@ extension AxolotyRuntimeTests {
 
         try #require(ioEvents.count == 1)
         #expect(ioEvents[0].context.provenance == .local)
+        #expect(ioEvents[0].context.sourceID == identity.id)
         #expect(String(decoding: ioEvents[0].value, as: UTF8.self).contains("coaty.IoSource"))
         try #require(identityEvents.count == 1)
         #expect(identityEvents[0].context.provenance == .local)
