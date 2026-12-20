@@ -152,16 +152,15 @@ extension ProtocolExecutor {
 
     func clearIoTransportState() { typedIoState.clearTransportState() }
 
-    func publishIoAdvertisements(nowMS: UInt32) async throws {
+    func publishIoAdvertisements(nowMS: UInt32) async throws(AxolotyError) {
         for endpoint in typedIoState.endpointRegistrations {
-            let payload = try runtimeAdvertisePayload(objectBytes: endpoint.objectBytes, profile: wireProfile)
-            try await publishLifecycle(.advertise(sourceID: endpoint.id.uuid, payload: payload), nowMS: nowMS)
-        }
-    }
-
-    func publishIoDeadvertisements(nowMS: UInt32) async throws(AxolotyError) {
-        for endpoint in typedIoState.endpointRegistrations {
-            try await publishDeadvertisement(objectID: endpoint.id.uuid, sourceID: endpoint.id.uuid, nowMS: nowMS)
+            let payload: [UInt8]
+            do {
+                payload = try runtimeAdvertisePayload(objectBytes: endpoint.objectBytes, profile: wireProfile)
+            } catch {
+                throw .caught(error)
+            }
+            try await publishLifecycle(.advertise(sourceID: definition.sourceID, payload: payload), nowMS: nowMS)
         }
     }
 

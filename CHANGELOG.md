@@ -11,6 +11,13 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Changed
 
+- IO endpoint Advertise and Deadvertise now use the runtime source. Update
+  topic filters and use the payload's object ID to identify each endpoint.
+  `IoValue` keeps the source endpoint ID. Configure `RuntimeIdentity` for
+  MQTT will cleanup of the identity and endpoints. Reconnect peers during
+  migration to clear records from older publishers. See the
+  [mixed-fleet guidance](docs/wire-compatibility.md#io-lifecycle-ownership-and-migration)
+  (#1103).
 - `MQTTBindingConfiguration.maximumProfileTopicBytes` now defaults to
   `WireBufferConfig.maxTopicLength` (256) instead of 512, and its accepted range
   is narrowed from `1...65536` to `1...256`. Passing a value above 256 now

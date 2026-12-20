@@ -90,3 +90,9 @@ cat "$CONSUMER_LOG"
 grep -q '"state":"ack"' "$CONSUMER_LOG"
 test -s "$ACK_FILE"
 echo "PASS: Axoloty Advertise decoded by CoatyJS 2.4.0"
+
+# Keep the replay separate from the live producer's passive capture.
+runtime_bounded run --rm --network "$NETWORK" --entrypoint node \
+    -v "$REVERSE_DIR/replay-io-will.js:/agent/replay-io-will.js:ro,Z" \
+    -v "$ROOT_DIR/Tests/AxolotyTests/WireCompatibility/Fixtures/axoloty-io-lifecycle.json:/agent/axoloty-io-lifecycle.json:ro,Z" \
+    -e BROKER_URL="mqtt://$BROKER:1883" "$JS_IMAGE" /agent/replay-io-will.js

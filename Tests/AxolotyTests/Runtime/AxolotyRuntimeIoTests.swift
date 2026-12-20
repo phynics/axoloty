@@ -4,6 +4,7 @@ import AxolotyObjectModel
 import AxolotyProtocol
 import AxolotyTestSupport
 import AxolotyWire
+import Foundation
 import Testing
 @testable import Axoloty
 
@@ -78,7 +79,7 @@ struct AxolotyRuntimeIoTests {
             id: ObjectID(bytes: ByteSlice(bytes: "00000000-0000-4000-8000-0000000000b1", length: 36))!.uuid,
             name: "host-io-wire"
         )
-    var builder = try RuntimeBuilder(identity: identity, namespace: "host-io-wire")
+        var builder = try RuntimeBuilder(identity: identity, namespace: "host-io-wire")
         let sourceID = "00000000-0000-4000-8000-0000000000b2"
         let actorID = "00000000-0000-4000-8000-0000000000b3"
         let sourceJSON: StaticString = "{\"objectId\":\"00000000-0000-4000-8000-0000000000b2\",\"objectType\":\"coaty.IoSource\",\"name\":\"source\",\"coreType\":\"IoSource\",\"valueType\":\"com.example.Bool\"}"
@@ -98,23 +99,29 @@ struct AxolotyRuntimeIoTests {
             )),
             as: Bool.self
         ) { _, _ in }
-        let transport = IoWireRecordingTransport()
+        let transport = TestTransport()
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
 
         try await runtime.start()
         let startup = await transport.publications()
-        #expect(startup.contains { isAdvertiseRoute($0.route) })
-        #expect(startup.contains { String(decoding: $0.payload, as: UTF8.self).contains(sourceID) })
-        #expect(startup.contains { String(decoding: $0.payload, as: UTF8.self).contains(actorID) })
-        #expect(startup.contains {
-            String(decoding: $0.payload, as: UTF8.self)
-                .contains(#""externalRoute":"plant/line-7/temperature""#)
-        })
-
+        let owner = CoatyRoute.uuidString(identity.id)
+        let url = try #require(Bundle.module.url(forResource: "axoloty-io-lifecycle", withExtension: "json"))
+        let replay = try JSONDecoder().decode(IoLifecycleReplay.self, from: Data(contentsOf: url))
+        #expect(startup.map(\.route) == replay.advertisements.map(\.topic))
+        #expect(startup.map { String(decoding: $0.payload, as: UTF8.self) } == replay.advertisements.map(\.payload))
+        let will = try #require(await transport.lastWills.first ?? nil)
+        #expect(will.topic == replay.will.topic)
+        #expect(will.payload == Array(replay.will.payload.utf8))
+        await runtime.reconnect()
+        #expect(await transport.lastWills == [will, will])
+        #expect(await transport.publications() == startup + startup)
         await runtime.stop()
         let shutdown = await transport.publications()
-        #expect(shutdown.count > startup.count)
-        #expect(shutdown.contains { isDeadvertiseRoute($0.route) })
+        let withdrawals = shutdown.dropFirst(startup.count * 2)
+        #expect(withdrawals.map(\.payload) == [sourceID, actorID, owner].map {
+            Array(#"{"objectIds":["\#($0)"]}"#.utf8)
+        })
+        #expect(withdrawals.allSatisfy { $0.route == "coaty/3/host-io-wire/DAD/\(owner)" })
         #expect(sourceHandle.id != actorHandle.id)
     }
 
@@ -302,25 +309,4 @@ private actor HostIoDeliveryCollector {
     func recordDynamicJSON(routeKind: IoRouteKind, payload: [UInt8]) {
         dynamicJsonDeliveries.append((routeKind, payload))
     }
-}
-
-private actor IoWireRecordingTransport: AxolotyRuntimeTransport {
-    nonisolated var capabilities: RuntimeTransportCapabilities { [] }
-    private var sent: [RuntimeOutboundMessage] = []
-
-    func start(
-        receive: @escaping @Sendable (RuntimeInboundFrame) -> Void,
-        lastWill: RuntimeTransportLastWill?
-    ) async throws(AxolotyError) { _ = (receive, lastWill) }
-    func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async {}
-    func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
-        switch effect {
-        case .publish(let message): sent.append(message)
-        default: break
-        }
-    }
-    func stop() async {}
-    func activateProfileInterest(namespace: String) async throws(AxolotyError) { _ = namespace }
-    func deactivateProfileInterest(namespace: String) async throws(AxolotyError) { _ = namespace }
-    func publications() -> [RuntimeOutboundMessage] { sent }
 }

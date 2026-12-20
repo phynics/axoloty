@@ -17,7 +17,7 @@ import AxolotyWire
 /// `coaty/3` JSON is the sealed MQTT byte contract, so
 /// ``RuntimeLifecyclePayload`` keeps its existing JSON byte order. The
 /// profile-aware ``advertiseEnvelope(object:profile:)`` and
-/// ``deadvertise(uuid:profile:)`` serve both profiles, and the JSON forms are
+/// `deadvertise` serve both profiles, and the JSON forms are
 /// byte-identical to the previous literals. The remaining builders produce
 /// the `axoloty/1` form directly.
 enum RuntimeWirePayload {
@@ -80,19 +80,29 @@ enum RuntimeWirePayload {
 
     /// Builds the deadvertise payload for `profile`.
     ///
-    /// The single-element identifier array is written through ``WireWriter``,
-    /// so the JSON form stays byte-identical to the sealed `coaty/3` literal
-    /// and the CBOR form carries a canonical tag-37 byte string.
+    /// ``WireWriter`` emits each UUID as a JSON string or a canonical
+    /// tag-37 CBOR byte string.
     ///
     /// - Parameters:
-    ///   - uuid: The object identifier to deadvertise.
+    ///   - uuid: The first object identifier to deadvertise.
+    ///   - additionalIDs: Additional objects withdrawn by the same owner.
+    ///   - capacity: The byte limit for the complete envelope.
     ///   - profile: The bound transport profile.
     /// - Returns: The deadvertise payload bytes.
     /// - Throws: ``ProtocolError`` when the value cannot be encoded.
-    static func deadvertise(uuid: UUID16, profile: WireProfile) throws(ProtocolError) -> [UInt8] {
-        let objectIds = try encode(profile: profile, capacity: 64) { writer in
+    static func deadvertise(
+        uuid: UUID16,
+        additionalIDs: [UUID16] = [],
+        capacity: Int = 128,
+        profile: WireProfile
+    ) throws(ProtocolError) -> [UInt8] {
+        let objectIds = try encode(profile: profile, capacity: capacity) { writer in
             try writer.beginArray()
             try writer.writeUUIDValue(uuid)
+            for id in additionalIDs {
+                try writer.writeComma()
+                try writer.writeUUIDValue(id)
+            }
             try writer.endArray()
         }
         let fields: OwnedDeadvertiseWireData
@@ -102,7 +112,7 @@ enum RuntimeWirePayload {
             throw ProtocolError(.malformedPayload)
         }
         do throws(WireEncodeError) {
-            return try OwnedWireEvent.deadvertise(fields).encodedBytes(capacity: 128)
+            return try OwnedWireEvent.deadvertise(fields).encodedBytes(capacity: capacity)
         } catch {
             throw protocolError(error)
         }

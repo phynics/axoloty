@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
 extension ProtocolExecutor {
@@ -94,24 +94,40 @@ extension ProtocolExecutor {
         lifecycleAdvertisementActive = true
     }
 
-    func makeTransportLastWill() throws -> RuntimeTransportLastWill? {
+    func makeTransportLastWill() throws(AxolotyError) -> RuntimeTransportLastWill? {
         guard let identity = definition.identity else { return nil }
-        let routingKey = try ProtocolRoutingKey(
-            capability: .deadvertise,
-            sourceID: identity.id
-        )
+        let endpoints = definition.registrations.ioEndpointRegistrations
+        guard !endpoints.contains(where: { $0.id.uuid == identity.id }) else {
+            throw .invalidConfiguration(option: "identity", reason: "an IO endpoint cannot reuse the identity object ID")
+        }
+        let routingKey: ProtocolRoutingKey
+        let payload: [UInt8]
+        do {
+            routingKey = try ProtocolRoutingKey(capability: .deadvertise, sourceID: definition.sourceID)
+            payload = try RuntimeLifecyclePayload.deadvertise(
+                identity,
+                endpoints: endpoints,
+                capacity: definition.capacities.protocolMaximumPayloadBytes,
+                profile: wireProfile
+            )
+        } catch {
+            throw .invalidConfiguration(
+                option: "lastWill",
+                reason: "cannot encode the identity and every IO endpoint in one bounded Deadvertise"
+            )
+        }
         let topic = try CoatyRoute.route(
             for: routingKey,
             namespace: definition.namespace,
             profile: wireProfile
         )
-        return try RuntimeTransportLastWill(
-            topic: topic,
-            payload: try RuntimeLifecyclePayload.deadvertise(identity, profile: wireProfile)
-        )
+        return try RuntimeTransportLastWill(topic: topic, payload: payload)
     }
 
-    func publishDeadvertisement(objectID: UUID16, sourceID: UUID16, nowMS: UInt32) async throws(AxolotyError) {
+    func publishDeadvertisement(objectID: UUID16, nowMS: UInt32) async throws(AxolotyError) {
+        // An explicit withdrawal may have retired this object already.
+        // Retrying it would reject and abort the rest of graceful shutdown.
+        guard processor.hasLocalObject(sourceID: definition.sourceID, objectID: objectID) else { return }
         let payload: [UInt8]
         do {
             payload = try RuntimeWirePayload.deadvertise(uuid: objectID, profile: wireProfile)
@@ -119,7 +135,7 @@ extension ProtocolExecutor {
             throw .caught(error)
         }
         try await publishLifecycle(
-            .deadvertise(sourceID: sourceID, payload: payload),
+            .deadvertise(sourceID: definition.sourceID, payload: payload),
             nowMS: nowMS,
             emitApplicationEvents: false
         )
@@ -127,7 +143,7 @@ extension ProtocolExecutor {
 
     func publishLifecycleDeadvertisement(nowMS: UInt32) async throws(AxolotyError) {
         guard lifecycleAdvertisementActive, let identity = definition.identity else { return }
-        try await publishDeadvertisement(objectID: identity.id, sourceID: identity.id, nowMS: nowMS)
+        try await publishDeadvertisement(objectID: identity.id, nowMS: nowMS)
         lifecycleAdvertisementActive = false
     }
 

@@ -207,6 +207,15 @@ as source or actor, and each release is reported against the Deadvertise frame
 rather than a forged Associate frame. See
 [`docs/wire-compatibility.md`](../wire-compatibility.md).
 
+Host lifecycle Advertise, lease refresh and Deadvertise use
+`RuntimeDefinition.sourceID` for both the identity and IO endpoints.
+`IoValue` keeps the IO source ID. With a `RuntimeIdentity`, the host supplies
+one Deadvertise will under that source with the identity UUID followed by
+every lifecycle IO endpoint UUID in registration order, all encoded with
+tag 37. Without identity metadata there is no will. Zenoh ignores wills.
+On that binding a peer can use lease expiry for unclean loss when presence
+is enabled. See [IO lifecycle ownership and migration](../wire-compatibility.md#io-lifecycle-ownership-and-migration).
+
 An Advertise may carry the optional `leaseMs` and `ownerEpoch` presence fields.
 Senders emit both together or neither; a receiver with presence on rejects a
 partial pair as malformed, while the wire DTO itself carries whatever fields are

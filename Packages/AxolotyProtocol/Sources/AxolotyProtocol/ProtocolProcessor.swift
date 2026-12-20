@@ -254,6 +254,17 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         associationState(matchingSource: nil, actor: id)
     }
 
+    /// Checks whether the runtime still owns a record before sending a withdrawal.
+    ///
+    /// - Parameters:
+    ///   - sourceID: Source that advertised the object.
+    ///   - objectID: Object named in the advertisement.
+    /// - Returns: Whether an active local record matches both identifiers.
+    @_spi(AxolotyRuntimeAdapter)
+    public borrowing func hasLocalObject(sourceID: UUID16, objectID: UUID16) -> Bool {
+        localObjectIndex(sourceID: sourceID, objectID: objectID) != nil
+    }
+
     /// Copies identities into a caller-owned fixed-inline projection.
     ///
     /// - Parameter projection: Caller-owned storage to clear and fill.

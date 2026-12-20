@@ -64,6 +64,16 @@ Repeating an Associate for the same IO source and actor with an unchanged
 route and update rate returns `.ignored`. Removing an absent row also returns
 `.ignored`. Neither operation delivers an event or changes association state.
 
+The host uses `RuntimeDefinition.sourceID` for every lifecycle Advertise and
+Deadvertise, including IO sources and actors. Endpoint IDs stay in the
+payload. `IoValue` still uses the IO source ID on its topic. With a
+`RuntimeIdentity`, the MQTT will is a single `DAD/<sourceID>` listing the
+identity first and all lifecycle IO endpoints in registration order.
+Without identity metadata, the host sends no will. Static registration and
+replay use `registryID` as the Advertise source. The caller owns static
+withdrawals and any transport will. See
+[IO lifecycle ownership and migration](../wire-compatibility.md#io-lifecycle-ownership-and-migration).
+
 ## Compatibility rule
 
 Current Axoloty compositions impose a 2,048-byte encoded payload limit.
