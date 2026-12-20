@@ -345,7 +345,7 @@ extension StaticRuntime {
         let endpointID = definition.id
         let representation = definition.representation
         let publication = definition.publication
-        try submitAdvertise(endpointID: endpointID, payload: advertise)
+        try submitAdvertise(payload: advertise)
         ioRegistry.commitSource(
             at: slot,
             id: endpointID,
@@ -377,7 +377,7 @@ extension StaticRuntime {
         let representation = definition.representation
         let context = handler.context
         let entry = handler.entry
-        try submitAdvertise(endpointID: endpointID, payload: advertise)
+        try submitAdvertise(payload: advertise)
         ioRegistry.commitActor(
             at: slot,
             id: endpointID,
@@ -391,13 +391,10 @@ extension StaticRuntime {
     }
 
     private mutating func submitAdvertise(
-        endpointID: ObjectID,
         payload: BoundedIoBytes<payloadCapacity>
     ) throws(ProtocolError) {
         let outcome = payload.withBytes { bytes in
-            send(
-                .advertise(sourceID: endpointID.uuid, payload: bytes)
-            )
+            send(.advertise(sourceID: registryID.uuid, payload: bytes))
         }
         guard case .accepted = outcome else {
             switch outcome {
@@ -419,7 +416,7 @@ extension StaticRuntime {
         guard let slot = ioRegistry.sourceSlot(for: source, registryID: registryID),
               let record = ioRegistry.endpoint(at: slot) else { throw ProtocolError(.invalidEndpoint) }
         let advertise = try makeAdvertisePayload(copying: record.objectBytes)
-        try submitAdvertise(endpointID: record.id, payload: advertise)
+        try submitAdvertise(payload: advertise)
     }
 
     /// Replays a retained actor Advertise operation through the ordinary path.
@@ -433,7 +430,7 @@ extension StaticRuntime {
         guard let slot = ioRegistry.actorSlot(for: actor, registryID: registryID),
               let record = ioRegistry.endpoint(at: slot) else { throw ProtocolError(.invalidEndpoint) }
         let advertise = try makeAdvertisePayload(copying: record.objectBytes)
-        try submitAdvertise(endpointID: record.id, payload: advertise)
+        try submitAdvertise(payload: advertise)
     }
 }
 

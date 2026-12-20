@@ -59,7 +59,9 @@ Deadvertise, including IO sources and actors. Endpoint IDs stay in the
 payload. `IoValue` still uses the IO source ID on its topic. With a
 `RuntimeIdentity`, the MQTT will is a single `DAD/<sourceID>` listing the
 identity first and all lifecycle IO endpoints in registration order.
-Without identity metadata, the host sends no will. See
+Without identity metadata, the host sends no will. Static registration and
+replay use `registryID` as the Advertise source. The caller owns static
+withdrawals and any transport will. See
 [IO lifecycle ownership and migration](../wire-compatibility.md#io-lifecycle-ownership-and-migration).
 
 ## Compatibility rule

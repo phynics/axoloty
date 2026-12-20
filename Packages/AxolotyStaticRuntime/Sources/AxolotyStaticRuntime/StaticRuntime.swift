@@ -14,7 +14,7 @@ public enum StaticRuntimeDefinitionError: Error, Sendable {
 
 /// Fixed configuration consumed exactly once by a static runtime.
 public struct StaticRuntimeDefinition<let payloadCapacity: Int>: ~Copyable {
-    /// Opaque identity used to reject handles from another runtime registry.
+    /// Source for IO advertisements and registry identity for handle validation.
     public let registryID: ObjectID
     /// Families enabled for this firmware image.
     public let capabilities: ProtocolCapabilities
@@ -44,7 +44,7 @@ public struct StaticRuntimeDefinition<let payloadCapacity: Int>: ~Copyable {
     /// Creates a bounded static definition.
     ///
     /// - Parameters:
-    ///   - registryID: Opaque identity used to reject handles from another runtime registry.
+    ///   - registryID: Source for IO advertisements and registry identity for handle validation.
     ///   - capabilities: Families accepted by this binding.
     ///   - maximumObjects: Optional maximum number of simultaneously advertised objects.
     ///   - maximumPendingCorrelations: Optional maximum number of outstanding request correlations.
@@ -79,7 +79,7 @@ public struct StaticRuntimeDefinition<let payloadCapacity: Int>: ~Copyable {
     /// definition exists.
     ///
     /// - Parameters:
-    ///   - registryID: Opaque identity used to reject handles from another runtime registry.
+    ///   - registryID: Source for IO advertisements and registry identity for handle validation.
     ///   - capabilities: Families accepted by this binding.
     ///   - maximumObjects: Optional maximum number of simultaneously advertised objects.
     ///   - maximumPendingCorrelations: Optional maximum number of outstanding request correlations.
@@ -138,7 +138,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     /// ``StaticRuntimeDefinition`` with an enabled presence policy to opt in.
     ///
     /// - Parameters:
-    ///   - registryID: Opaque identity used to reject foreign object handles.
+    ///   - registryID: Source for IO advertisements and registry identity for handle validation.
     ///   - capabilities: Families accepted by this binding.
     ///   - maximumObjects: Maximum simultaneous advertised objects.
     ///   - maximumPendingCorrelations: Maximum outstanding request correlations.

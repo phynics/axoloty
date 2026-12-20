@@ -207,6 +207,12 @@ after an unclean disconnect requires both an identity and a will-capable
 binding. A peer removes tracked objects owned by the will source and releases
 the associations naming them, subject to the [tracking limits](#peer-advertise-delivery-and-tracking).
 
+Static `coaty/3` registration and replay use `registryID` as the Advertise
+source. Set it to the owner's source ID and use the same source for explicit
+Deadvertise. The static runtime owns no transport will. Firmware integration
+remains in `phynics/axoloty-embedded`. Static typed IO on `axoloty/1` still
+rejects registration with `unsupportedCapability`.
+
 During a rolling upgrade, older publishers still use endpoint sources.
 A new identity-sourced will cannot withdraw those older records. Reconnect
 receivers or reset their transport state to clear them. Axoloty sends no

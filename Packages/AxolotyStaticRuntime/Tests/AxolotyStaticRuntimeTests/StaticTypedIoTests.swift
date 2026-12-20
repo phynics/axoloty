@@ -89,6 +89,7 @@ struct StaticTypedIoTests {
         }
         #expect(count == 1)
         #expect(publication?.routingKey.capability == .advertise)
+        #expect(publication?.routingKey.sourceID == runtime.registryID.uuid)
         #expect(publication?.payload == Array(golden.utf8))
     }
 
@@ -317,6 +318,7 @@ struct StaticTypedIoTests {
         var payload: [UInt8]?
         _ = runtime.drain { action in
             guard case .publish(let publication) = action.owned() else { return }
+            #expect(publication.routingKey.sourceID == source.id.uuid)
             payload = publication.payload
         }
         #expect(payload == Array("true".utf8))
@@ -372,7 +374,14 @@ struct StaticTypedIoTests {
         #expect(runtime.state.activeObjects == 1)
         try runtime.replayIoAdvertisement(for: source)
         #expect(runtime.actionCount == 1)
-        _ = runtime.drain { _ in }
+        let owner = runtime.registryID.uuid
+        _ = runtime.drain { action in
+            guard case .publish(let publication) = action.owned() else {
+                Issue.record("missing replayed source advertisement")
+                return
+            }
+            #expect(publication.routingKey.sourceID == owner)
+        }
         #expect(runtime.state.activeObjects == 1)
     }
 
