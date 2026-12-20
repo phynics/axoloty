@@ -36,9 +36,9 @@ public struct StaticRuntimeDefinition<let payloadCapacity: Int>: ~Copyable {
     ///
     /// Presence requires `axoloty/1`; the default keeps legacy behavior.
     public let presencePolicy: ProtocolPresencePolicy
-    /// Maximum accepted wire payload size, fixed by the type specialization.
+    /// Payload storage ceiling. An explicit codec limit can lower admission.
     public var maximumPayloadBytes: Int { payloadCapacity }
-    /// Maximum accepted wire payload size for this definition specialization.
+    /// Payload storage ceiling for this definition specialization.
     public static var maximumPayloadBytes: Int { payloadCapacity }
 
     /// Creates a bounded static definition.
@@ -234,7 +234,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         processor.copyState(into: &projection)
     }
 
-    /// Maximum payload accepted by this runtime's fixed storage.
+    /// Payload storage ceiling. An explicit codec limit can lower admission.
     public var maximumPayloadBytes: Int { payloadCapacity }
     /// Maximum payload accepted by this runtime specialization.
     public static var maximumPayloadBytes: Int { payloadCapacity }

@@ -63,14 +63,34 @@ public struct OwnedAdvertiseWireData: Sendable, Equatable {
         leaseMS: Int? = nil,
         ownerEpoch: Int? = nil
     ) throws(WireDecodeError) {
-        try validateOwnedValue(object, profile: profile, field: "object", shape: .object)
-        try validateOptionalOwnedValue(privateData, profile: profile, field: "privateData", shape: .object)
+        try self.init(codec: WireCodec(profile: profile), object: object, privateData: privateData, leaseMS: leaseMS, ownerEpoch: ownerEpoch)
+    }
+
+    /// Creates owned Advertise payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - object: The complete encoded object.
+    ///   - privateData: Optional complete encoded private data.
+    ///   - leaseMS: Optional presence lease.
+    ///   - ownerEpoch: Optional owner incarnation.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong
+    ///   shape for `profile`.
+    public init(
+        codec: WireCodec,
+        object: [UInt8],
+        privateData: [UInt8]?,
+        leaseMS: Int? = nil,
+        ownerEpoch: Int? = nil
+    ) throws(WireDecodeError) {
+        try validateOwnedValue(object, codec: codec, field: "object", shape: .object)
+        try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
         self.init(
             unchecked: object,
             privateData: privateData,
             leaseMS: leaseMS,
             ownerEpoch: ownerEpoch,
-            profile: profile
+            profile: codec.profile
         )
     }
 }
@@ -100,8 +120,18 @@ public struct OwnedDeadvertiseWireData: Sendable, Equatable {
     ///   - objectIds: The complete encoded array.
     /// - Throws: ``WireDecodeError`` if `objectIds` is malformed or not an array.
     public init(profile: WireProfile, objectIds: [UInt8]) throws(WireDecodeError) {
-        try validateOwnedValue(objectIds, profile: profile, field: "objectIds", shape: .array)
-        self.init(unchecked: objectIds, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), objectIds: objectIds)
+    }
+
+    /// Creates owned Deadvertise payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - objectIds: The complete encoded array.
+    /// - Throws: ``WireDecodeError`` if `objectIds` is malformed or not an array.
+    public init(codec: WireCodec, objectIds: [UInt8]) throws(WireDecodeError) {
+        try validateOwnedValue(objectIds, codec: codec, field: "objectIds", shape: .array)
+        self.init(unchecked: objectIds, profile: codec.profile)
     }
 }
 
@@ -138,10 +168,22 @@ public struct OwnedChannelWireData: Sendable, Equatable {
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, object: [UInt8]?, objects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(object, profile: profile, field: "object", shape: .object)
-        try validateOptionalOwnedValue(objects, profile: profile, field: "objects", shape: .array)
-        try validateOptionalOwnedValue(privateData, profile: profile, field: "privateData", shape: .object)
-        self.init(unchecked: object, objects: objects, privateData: privateData, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), object: object, objects: objects, privateData: privateData)
+    }
+
+    /// Creates owned Channel payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - object: Optional complete encoded object.
+    ///   - objects: Optional complete encoded array.
+    ///   - privateData: Optional complete encoded private data.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, object: [UInt8]?, objects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(object, codec: codec, field: "object", shape: .object)
+        try validateOptionalOwnedValue(objects, codec: codec, field: "objects", shape: .array)
+        try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
+        self.init(unchecked: object, objects: objects, privateData: privateData, profile: codec.profile)
     }
 }
 
@@ -186,8 +228,22 @@ public struct OwnedAssociateWireData: Sendable, Equatable {
     ///   - updateRate: The optional update rate.
     /// - Throws: ``WireDecodeError`` if the route has malformed string content.
     public init(profile: WireProfile, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(associatingRoute, profile: profile, field: "associatingRoute", shape: .textContent)
-        self.init(unchecked: ioSourceId, ioActorId: ioActorId, associatingRoute: associatingRoute, isExternalRoute: isExternalRoute, updateRate: updateRate, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), ioSourceId: ioSourceId, ioActorId: ioActorId, associatingRoute: associatingRoute, isExternalRoute: isExternalRoute, updateRate: updateRate)
+    }
+
+    /// Creates owned Associate payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - ioSourceId: The I/O source identifier.
+    ///   - ioActorId: The I/O actor identifier.
+    ///   - associatingRoute: Optional encoded string content.
+    ///   - isExternalRoute: Whether the association uses an external route.
+    ///   - updateRate: The optional update rate.
+    /// - Throws: ``WireDecodeError`` if the route has malformed string content.
+    public init(codec: WireCodec, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(associatingRoute, codec: codec, field: "associatingRoute", shape: .textContent)
+        self.init(unchecked: ioSourceId, ioActorId: ioActorId, associatingRoute: associatingRoute, isExternalRoute: isExternalRoute, updateRate: updateRate, profile: codec.profile)
     }
 }
 
@@ -216,8 +272,18 @@ public struct OwnedIoValueWireData: Sendable, Equatable {
     ///   - payload: One complete encoded value.
     /// - Throws: ``WireDecodeError`` if `payload` is malformed.
     public init(profile: WireProfile, payload: [UInt8]) throws(WireDecodeError) {
-        try validateOwnedValue(payload, profile: profile, field: "payload")
-        self.init(unchecked: payload, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), payload: payload)
+    }
+
+    /// Creates owned IoValue payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - payload: One complete encoded value.
+    /// - Throws: ``WireDecodeError`` if `payload` is malformed.
+    public init(codec: WireCodec, payload: [UInt8]) throws(WireDecodeError) {
+        try validateOwnedValue(payload, codec: codec, field: "payload")
+        self.init(unchecked: payload, profile: codec.profile)
     }
 }
 
@@ -286,7 +352,7 @@ extension OwnedIoValueWireData {
             }
         }
         do throws(WireDecodeError) {
-            try validateOwnedValue(encoded, profile: .axoloty1CBOR, field: "payload")
+            try validateOwnedValue(encoded, codec: WireCodec(profile: .axoloty1CBOR), field: "payload")
         } catch {
             throw .invalidValue
         }
@@ -355,11 +421,24 @@ public struct OwnedDiscoverWireData: Sendable, Equatable {
     ///   - coreTypes: Optional complete encoded array.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, externalId: [UInt8]?, objectId: [UInt8]?, objectTypes: [UInt8]?, coreTypes: [UInt8]?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(externalId, profile: profile, field: "externalId", shape: .textContent)
-        try validateOptionalOwnedValue(objectId, profile: profile, field: "objectId", shape: .textContent)
-        try validateOptionalOwnedValue(objectTypes, profile: profile, field: "objectTypes", shape: .array)
-        try validateOptionalOwnedValue(coreTypes, profile: profile, field: "coreTypes", shape: .array)
-        self.init(unchecked: externalId, objectId: objectId, objectTypes: objectTypes, coreTypes: coreTypes, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), externalId: externalId, objectId: objectId, objectTypes: objectTypes, coreTypes: coreTypes)
+    }
+
+    /// Creates owned Discover payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - externalId: Optional encoded string content.
+    ///   - objectId: Optional encoded string content.
+    ///   - objectTypes: Optional complete encoded array.
+    ///   - coreTypes: Optional complete encoded array.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, externalId: [UInt8]?, objectId: [UInt8]?, objectTypes: [UInt8]?, coreTypes: [UInt8]?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(externalId, codec: codec, field: "externalId", shape: .textContent)
+        try validateOptionalOwnedValue(objectId, codec: codec, field: "objectId", shape: .textContent)
+        try validateOptionalOwnedValue(objectTypes, codec: codec, field: "objectTypes", shape: .array)
+        try validateOptionalOwnedValue(coreTypes, codec: codec, field: "coreTypes", shape: .array)
+        self.init(unchecked: externalId, objectId: objectId, objectTypes: objectTypes, coreTypes: coreTypes, profile: codec.profile)
     }
 }
 
@@ -396,10 +475,22 @@ public struct OwnedResolveWireData: Sendable, Equatable {
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, object: [UInt8], relatedObjects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
-        try validateOwnedValue(object, profile: profile, field: "object", shape: .object)
-        try validateOptionalOwnedValue(relatedObjects, profile: profile, field: "relatedObjects", shape: .array)
-        try validateOptionalOwnedValue(privateData, profile: profile, field: "privateData", shape: .object)
-        self.init(unchecked: object, relatedObjects: relatedObjects, privateData: privateData, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), object: object, relatedObjects: relatedObjects, privateData: privateData)
+    }
+
+    /// Creates owned Resolve payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - object: The complete encoded object.
+    ///   - relatedObjects: Optional complete encoded array.
+    ///   - privateData: Optional complete encoded private data.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, object: [UInt8], relatedObjects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
+        try validateOwnedValue(object, codec: codec, field: "object", shape: .object)
+        try validateOptionalOwnedValue(relatedObjects, codec: codec, field: "relatedObjects", shape: .array)
+        try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
+        self.init(unchecked: object, relatedObjects: relatedObjects, privateData: privateData, profile: codec.profile)
     }
 }
 
@@ -440,11 +531,24 @@ public struct OwnedQueryWireData: Sendable, Equatable {
     ///   - objectJoinConditions: Optional complete encoded object or array.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, objectTypes: [UInt8]?, coreTypes: [UInt8]?, objectFilter: [UInt8]?, objectJoinConditions: [UInt8]?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(objectTypes, profile: profile, field: "objectTypes", shape: .array)
-        try validateOptionalOwnedValue(coreTypes, profile: profile, field: "coreTypes", shape: .array)
-        try validateOptionalOwnedValue(objectFilter, profile: profile, field: "objectFilter", shape: .object)
-        try validateOptionalOwnedValue(objectJoinConditions, profile: profile, field: "objectJoinConditions", shape: .objectOrArray)
-        self.init(unchecked: objectTypes, coreTypes: coreTypes, objectFilter: objectFilter, objectJoinConditions: objectJoinConditions, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), objectTypes: objectTypes, coreTypes: coreTypes, objectFilter: objectFilter, objectJoinConditions: objectJoinConditions)
+    }
+
+    /// Creates owned Query payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - objectTypes: Optional complete encoded array.
+    ///   - coreTypes: Optional complete encoded array.
+    ///   - objectFilter: Optional complete encoded object.
+    ///   - objectJoinConditions: Optional complete encoded object or array.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, objectTypes: [UInt8]?, coreTypes: [UInt8]?, objectFilter: [UInt8]?, objectJoinConditions: [UInt8]?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(objectTypes, codec: codec, field: "objectTypes", shape: .array)
+        try validateOptionalOwnedValue(coreTypes, codec: codec, field: "coreTypes", shape: .array)
+        try validateOptionalOwnedValue(objectFilter, codec: codec, field: "objectFilter", shape: .object)
+        try validateOptionalOwnedValue(objectJoinConditions, codec: codec, field: "objectJoinConditions", shape: .objectOrArray)
+        self.init(unchecked: objectTypes, coreTypes: coreTypes, objectFilter: objectFilter, objectJoinConditions: objectJoinConditions, profile: codec.profile)
     }
 }
 
@@ -478,9 +582,20 @@ public struct OwnedRetrieveWireData: Sendable, Equatable {
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, objects: [UInt8], privateData: [UInt8]?) throws(WireDecodeError) {
-        try validateOwnedValue(objects, profile: profile, field: "objects", shape: .objectOrArray)
-        try validateOptionalOwnedValue(privateData, profile: profile, field: "privateData", shape: .object)
-        self.init(unchecked: objects, privateData: privateData, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), objects: objects, privateData: privateData)
+    }
+
+    /// Creates owned Retrieve payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - objects: The complete encoded array or legacy single object.
+    ///   - privateData: Optional complete encoded private data.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, objects: [UInt8], privateData: [UInt8]?) throws(WireDecodeError) {
+        try validateOwnedValue(objects, codec: codec, field: "objects", shape: .objectOrArray)
+        try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
+        self.init(unchecked: objects, privateData: privateData, profile: codec.profile)
     }
 }
 
@@ -509,8 +624,18 @@ public struct OwnedUpdateWireData: Sendable, Equatable {
     ///   - object: The complete encoded object.
     /// - Throws: ``WireDecodeError`` if `object` is malformed or not an object.
     public init(profile: WireProfile, object: [UInt8]) throws(WireDecodeError) {
-        try validateOwnedValue(object, profile: profile, field: "object", shape: .object)
-        self.init(unchecked: object, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), object: object)
+    }
+
+    /// Creates owned Update payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - object: The complete encoded object.
+    /// - Throws: ``WireDecodeError`` if `object` is malformed or not an object.
+    public init(codec: WireCodec, object: [UInt8]) throws(WireDecodeError) {
+        try validateOwnedValue(object, codec: codec, field: "object", shape: .object)
+        self.init(unchecked: object, profile: codec.profile)
     }
 }
 
@@ -543,9 +668,20 @@ public struct OwnedCompleteWireData: Sendable, Equatable {
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, object: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(object, profile: profile, field: "object", shape: .object)
-        try validateOptionalOwnedValue(privateData, profile: profile, field: "privateData", shape: .object)
-        self.init(unchecked: object, privateData: privateData, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), object: object, privateData: privateData)
+    }
+
+    /// Creates owned Complete payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - object: Optional complete encoded object.
+    ///   - privateData: Optional complete encoded private data.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, object: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(object, codec: codec, field: "object", shape: .object)
+        try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
+        self.init(unchecked: object, privateData: privateData, profile: codec.profile)
     }
 }
 
@@ -578,9 +714,20 @@ public struct OwnedCallWireData: Sendable, Equatable {
     ///   - filter: Optional complete encoded object.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, parameters: [UInt8]?, filter: [UInt8]?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(parameters, profile: profile, field: "parameters", shape: .objectOrArray)
-        try validateOptionalOwnedValue(filter, profile: profile, field: "filter", shape: .object)
-        self.init(unchecked: parameters, filter: filter, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), parameters: parameters, filter: filter)
+    }
+
+    /// Creates owned Call payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - parameters: Optional complete encoded object or array.
+    ///   - filter: Optional complete encoded object.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, parameters: [UInt8]?, filter: [UInt8]?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(parameters, codec: codec, field: "parameters", shape: .objectOrArray)
+        try validateOptionalOwnedValue(filter, codec: codec, field: "filter", shape: .object)
+        self.init(unchecked: parameters, filter: filter, profile: codec.profile)
     }
 }
 
@@ -617,9 +764,21 @@ public struct OwnedReturnWireData: Sendable, Equatable {
     ///   - error: Optional complete encoded remote error.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
     public init(profile: WireProfile, result: [UInt8]?, executionInfo: [UInt8]?, error: [UInt8]?) throws(WireDecodeError) {
-        try validateOptionalOwnedValue(result, profile: profile, field: "result")
-        try validateOptionalOwnedValue(executionInfo, profile: profile, field: "executionInfo")
-        try validateOptionalOwnedValue(error, profile: profile, field: "error", shape: .object)
-        self.init(unchecked: result, executionInfo: executionInfo, error: error, profile: profile)
+        try self.init(codec: WireCodec(profile: profile), result: result, executionInfo: executionInfo, error: error)
+    }
+
+    /// Creates owned Return payload fields for a configured codec.
+    ///
+    /// - Parameters:
+    ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
+    ///   - result: Optional complete encoded result.
+    ///   - executionInfo: Optional complete encoded execution information.
+    ///   - error: Optional complete encoded remote error.
+    /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
+    public init(codec: WireCodec, result: [UInt8]?, executionInfo: [UInt8]?, error: [UInt8]?) throws(WireDecodeError) {
+        try validateOptionalOwnedValue(result, codec: codec, field: "result")
+        try validateOptionalOwnedValue(executionInfo, codec: codec, field: "executionInfo")
+        try validateOptionalOwnedValue(error, codec: codec, field: "error", shape: .object)
+        self.init(unchecked: result, executionInfo: executionInfo, error: error, profile: codec.profile)
     }
 }

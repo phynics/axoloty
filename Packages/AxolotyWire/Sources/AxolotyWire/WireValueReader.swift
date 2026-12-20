@@ -1,7 +1,5 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-// Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
-
 #if canImport(_JSONCore)
 import _JSONCore
 
@@ -25,13 +23,6 @@ public enum WireValueKind: UInt8, Sendable, Equatable {
     case invalid
 }
 
-enum WireValueReaderLimits {
-    // Direct-element indexing has its own measured semantic bound. It is not
-    // multiplied with the payload limit because the destination is copied by
-    // value by the embedded tokenizer.
-    static let directArrayElementCapacity = 512
-}
-
 /// A synchronous, noncopyable view of one complete borrowed JSON value.
 ///
 /// The view can only be borrowed by the visitor that receives it. It has no
@@ -40,9 +31,11 @@ public struct WireValueView: ~Copyable, ~Sendable {
     @usableFromInline let bytes: UnsafeRawPointer
     /// The encoded value length.
     public let length: Int
+    private let maximumPayloadBytes: Int
 
     @usableFromInline
-    init(bytes: UnsafeRawPointer, length: Int) {
+    init(bytes: UnsafeRawPointer, length: Int, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize) {
+        self.maximumPayloadBytes = maximumPayloadBytes
         self.bytes = bytes
         self.length = length
     }
@@ -103,7 +96,7 @@ public struct WireValueView: ~Copyable, ~Sendable {
 
     /// Visits direct elements without exposing a copyable byte slice.
     public borrowing func withBorrowedArrayElements(_ body: (borrowing WireValueView) -> Void) throws(WireDecodeError) {
-        try WireValueReader(bytes: bytes, length: length).withBorrowedArrayElements(body)
+        try WireValueReader(bytes: bytes, length: length, maximumPayloadBytes: maximumPayloadBytes).withBorrowedArrayElements(body)
     }
 
     /// Visits decoded Unicode scalars in an encoded string-content range.
@@ -121,7 +114,7 @@ public struct WireValueView: ~Copyable, ~Sendable {
 
     /// Visits direct object fields while this value remains borrowed.
     public borrowing func withObjectFields(_ body: (borrowing WireObjectField) -> Void) throws(WireDecodeError) {
-        let reader = WireReader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length)
+        let reader = WireReader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length, maximumPayloadBytes: maximumPayloadBytes)
         try reader.withObjectFields(body)
     }
 
@@ -135,7 +128,7 @@ public struct WireValueView: ~Copyable, ~Sendable {
             body(WireValueView(bytes: bytes, length: 0))
             return
         }
-        body(WireValueView(bytes: bytes.advanced(by: start), length: count))
+        body(WireValueView(bytes: bytes.advanced(by: start), length: count, maximumPayloadBytes: maximumPayloadBytes))
     }
 }
 
@@ -147,17 +140,30 @@ public struct WireValueReader: ~Copyable, ~Sendable {
     private let bytes: UnsafeRawPointer
     /// The number of bytes in the value.
     public let length: Int
+    private let configuredLimit: Int?
+    private var maximumPayloadBytes: Int { configuredLimit ?? WireBufferConfig.maxPayloadSize }
 
     /// Creates a reader over one borrowed complete JSON value.
     ///
     /// - Parameter value: The complete borrowed JSON value to inspect.
     public init(_ value: ByteSlice) {
-        self.bytes = value.withBytes { pointer, _ in pointer }
+        self.init(bytes: value.pointer, length: value.length)
+    }
+
+    /// Creates a bounded JSON visitor for a borrowed value.
+    ///
+    /// - Parameters:
+    ///   - value: The complete JSON value.
+    ///   - maximumPayloadBytes: Frame bound inherited by nested visits.
+    public init(_ value: ByteSlice, maximumPayloadBytes: Int) {
+        self.configuredLimit = max(0, maximumPayloadBytes)
+        self.bytes = value.pointer
         self.length = value.length
     }
 
     @usableFromInline
-    init(bytes: UnsafeRawPointer, length: Int) {
+    init(bytes: UnsafeRawPointer, length: Int, maximumPayloadBytes: Int? = nil) {
+        self.configuredLimit = maximumPayloadBytes
         self.bytes = bytes
         self.length = length
     }
@@ -179,91 +185,47 @@ public struct WireValueReader: ~Copyable, ~Sendable {
 
     /// Borrows this complete value as a noncopyable scoped view.
     public borrowing func withBorrowedValue(_ body: (borrowing WireValueView) -> Void) {
-        body(WireValueView(bytes: bytes, length: length))
+        body(WireValueView(bytes: bytes, length: length, maximumPayloadBytes: maximumPayloadBytes))
     }
 
     /// Borrows each direct field of an object value.
     public borrowing func withObjectFields(_ body: (borrowing WireObjectField) -> Void) throws(WireDecodeError) {
+        guard length <= maximumPayloadBytes else { throw WireDecodeError(.payloadExceedsLimit, byteOffset: length) }
         guard kind == .object else { throw WireDecodeError(.typeMismatch(expected: "object")) }
-        let reader = WireReader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length)
+        let reader = WireReader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length, maximumPayloadBytes: maximumPayloadBytes)
         try reader.withObjectFields(body)
     }
 
     /// Borrows each direct element of an array value.
     public borrowing func withArrayElements(_ body: (ByteSlice) -> Void) throws(WireDecodeError) {
-        guard kind == .array else { throw WireDecodeError(.typeMismatch(expected: "array")) }
-        guard length <= WireBufferConfig.maxPayloadSize else {
+        guard length <= maximumPayloadBytes else {
             throw WireDecodeError(.payloadExceedsLimit, byteOffset: length)
         }
-
-        let value = ByteSlice(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length)
-        guard WireReader.isValidJSONValue(value) else {
-            throw WireDecodeError(.unexpectedToken(expected: "valid JSON array", actual: byte(at: 0)))
+        guard kind == .array else { throw WireDecodeError(.typeMismatch(expected: "array")) }
+        var elements = WireArrayElements()
+        let failure = withUnsafeMutablePointer(to: &elements) { destination in
+            WireReader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length,
+                       maximumPayloadBytes: maximumPayloadBytes, elements: destination).index.failure
         }
-
-        let source = unsafe RawSpan(
-            _unsafeBytes: UnsafeRawBufferPointer(start: bytes, count: length)
-        )
-        var destination = WireArrayElementDestination(
-            bytes: UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self), count: length)
-        )
-        withTemporaryAllocation(of: UInt8.self, capacity: length + 8) { padded in
-            for offset in 0..<length { padded.append(source[offset]) }
-            for _ in 0..<8 { padded.append(0x5D) }
-            padded.span.withUnsafeBufferPointer { buffer in
-                var tokenizer = JSONTokenizer(bytes: buffer, destination: destination)
-                _ = tokenizer.scanValueResult()
-                destination = tokenizer.destination
-            }
-        }
-        guard destination.rootArray, destination.failure == nil else {
-            throw destination.failure ?? WireDecodeError(.unexpectedToken(expected: "valid JSON array", actual: byte(at: 0)))
-        }
-        for index in 0..<destination.count {
-            let range = destination.elements[index]
-            body(ByteSlice(bytes: bytes.advanced(by: range.lowerBound).assumingMemoryBound(to: UInt8.self), length: range.count))
+        if let failure { throw failure }
+        for position in 0..<elements.count {
+            let range = elements.ranges[position]
+            body(ByteSlice(pointer: bytes.advanced(by: range.lowerBound), length: range.count))
         }
     }
 
     /// Borrows each direct array element as a noncopyable scoped view.
     public borrowing func withBorrowedArrayElements(_ body: (borrowing WireValueView) -> Void) throws(WireDecodeError) {
-        guard kind == .array else { throw WireDecodeError(.typeMismatch(expected: "array")) }
-        guard length <= WireBufferConfig.maxPayloadSize else {
-            throw WireDecodeError(.payloadExceedsLimit, byteOffset: length)
-        }
-        let value = ByteSlice(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length)
-        guard WireReader.isValidJSONValue(value) else {
-            throw WireDecodeError(.unexpectedToken(expected: "valid JSON array", actual: byte(at: 0)))
-        }
-        let source = unsafe RawSpan(
-            _unsafeBytes: UnsafeRawBufferPointer(start: bytes, count: length)
-        )
-        var destination = WireArrayElementDestination(
-            bytes: UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self), count: length)
-        )
-        withTemporaryAllocation(of: UInt8.self, capacity: length + 8) { padded in
-            for offset in 0..<length { padded.append(source[offset]) }
-            for _ in 0..<8 { padded.append(0x5D) }
-            padded.span.withUnsafeBufferPointer { buffer in
-                var tokenizer = JSONTokenizer(bytes: buffer, destination: destination)
-                _ = tokenizer.scanValueResult()
-                destination = tokenizer.destination
-            }
-        }
-        guard destination.rootArray, destination.failure == nil else {
-            throw destination.failure ?? WireDecodeError(.unexpectedToken(expected: "valid JSON array", actual: byte(at: 0)))
-        }
-        for index in 0..<destination.count {
-            let range = destination.elements[index]
-            body(WireValueView(
-                bytes: bytes.advanced(by: range.lowerBound),
-                length: range.count
-            ))
+        try withArrayElements { element in
+            body(WireValueView(bytes: element.pointer, length: element.length, maximumPayloadBytes: maximumPayloadBytes))
         }
     }
 
     /// Visits decoded Unicode scalar values in a JSON string.
     public borrowing func withStringScalars(_ body: (UInt32) -> Void) throws(WireDecodeError) {
+        if let configuredLimit, length > configuredLimit {
+            throw WireDecodeError(.payloadExceedsLimit, byteOffset: length)
+        }
         guard kind == .string, length >= 2, byte(at: length - 1) == 0x22 else {
             throw WireDecodeError(.typeMismatch(expected: "string"))
         }
@@ -286,79 +248,18 @@ public struct WireValueReader: ~Copyable, ~Sendable {
     }
 }
 
-struct WireArrayElementDestination: JSONTokenizerDestination {
-    typealias ArrayStartContext = WireArrayContext
-    typealias ObjectStartContext = WireArrayContext
-
-    let bytes: UnsafeBufferPointer<UInt8>
-    var depth = 0
-    var rootArray = false
-    var failure: WireDecodeError?
+// Collect before invoking a visitor so a malformed suffix or the 513th
+// direct element never exposes a partially validated array.
+struct WireArrayElements {
     var count = 0
-    // A direct array cannot contain more elements than its byte payload.
-    // Keep this inline capacity equal to `directArrayElementCapacity`; the
-    // generic argument is repeated as a literal because it is a const generic.
-    var elements = InlineArray<512, Range<Int>>(repeating: 0..<0)
+    var ranges = InlineArray<512, Range<Int>>(repeating: 0..<0)
 
-    mutating func arrayStartFound(_ token: JSONToken.ArrayStart) -> WireArrayContext {
-        if depth == 0 { rootArray = true }
-        let context = WireArrayContext(start: token.start.byteOffset, isRoot: depth == 0)
-        depth += 1
-        return context
-    }
-
-    mutating func arrayEndFound(_ token: JSONToken.ArrayEnd, context: consuming WireArrayContext) {
-        depth -= 1
-        if depth == 1 { append(context.start..<token.end.byteOffset) }
-    }
-
-    mutating func objectStartFound(_ token: JSONToken.ObjectStart) -> WireArrayContext {
-        let context = WireArrayContext(start: token.start.byteOffset, isRoot: false)
-        depth += 1
-        return context
-    }
-
-    mutating func objectEndFound(_ token: JSONToken.ObjectEnd, context: consuming WireArrayContext) {
-        depth -= 1
-        if depth == 1 { append(context.start..<token.end.byteOffset) }
-    }
-
-    mutating func stringFound(_ token: JSONToken.String) {
-        if depth == 1 { append(token.start.byteOffset..<token.end.byteOffset) }
-    }
-
-    mutating func numberFound(_ token: JSONToken.Number) {
-        if depth == 1 { append(token.start.byteOffset..<token.end.byteOffset) }
-    }
-
-    mutating func booleanTrueFound(_ token: JSONToken.BooleanTrue) {
-        if depth == 1 { append(token.start.byteOffset - 4..<token.start.byteOffset) }
-    }
-
-    mutating func booleanFalseFound(_ token: JSONToken.BooleanFalse) {
-        if depth == 1 { append(token.start.byteOffset - 5..<token.start.byteOffset) }
-    }
-
-    mutating func nullFound(_ token: JSONToken.Null) {
-        if depth == 1 { append(token.start.byteOffset - 4..<token.start.byteOffset) }
-    }
-
-    mutating func append(_ range: Range<Int>) {
-        guard count < WireValueReaderLimits.directArrayElementCapacity else {
-            if failure == nil { failure = WireDecodeError(.fieldIndexOverflow, byteOffset: range.lowerBound) }
-            return
+    mutating func append(_ range: Range<Int>) throws(WireDecodeError) {
+        guard count < ranges.count else {
+            throw WireDecodeError(.fieldIndexOverflow, byteOffset: range.lowerBound)
         }
-        guard range.lowerBound >= 0, range.upperBound <= bytes.count else {
-            if failure == nil { failure = WireDecodeError(.unexpectedEndOfInput, byteOffset: range.lowerBound) }
-            return
-        }
-        elements[count] = range
+        ranges[count] = range
         count += 1
     }
-}
-
-struct WireArrayContext {
-    let start: Int
-    let isRoot: Bool
 }
 #endif

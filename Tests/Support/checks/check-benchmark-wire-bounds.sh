@@ -31,14 +31,20 @@ do
     fi
 done
 
-grep -Fq 'guard buffer.count <= WireBufferConfig.maxPayloadSize else' "$wire_reader" \
-    || fail "payload bound must precede tokenizer workspace allocation"
-grep -Fq 'capacity: buffer.count + 8' "$wire_reader" \
-    || fail "input-sized bounded tokenizer workspace is missing"
-[ "$(grep -Fo 'JSONTokenizer(bytes:' "$wire_reader" | wc -l)" -eq 1 ] \
-    || fail "WireReader must construct one tokenizer"
-grep -Fq '.scanValueResult()' "$wire_reader" \
-    || fail "WireReader must perform one tokenizer scan"
+scanner="$root/Packages/AxolotyWire/Sources/AxolotyWire/WireReader+Tokenizer.swift"
+grep -Fq 'guard length >= 0, length <= maximumPayloadBytes else' "$wire_reader" \
+    || fail "configured payload bound is missing"
+grep -Fq 'guard storage.count >= required else' "$wire_reader" \
+    || fail "physical caller workspace check is missing"
+grep -Fq 'guard depth < WireBufferConfig.maxCBORNestingDepth else' "$scanner" \
+    || fail "bounded container walk is missing"
+if grep -Eq 'with(Unsafe)?TemporaryAllocation|\.allocate\(' "$wire_reader" "$scanner"; then
+    fail "reader must borrow the input without temporary allocations"
+fi
+[ "$(grep -Fo 'JSONTokenizer(bytes:' "$scanner" | wc -l)" -eq 1 ] \
+    || fail "WireReader must use one scalar tokenizer"
+grep -Fq '.scanValueResult()' "$scanner" \
+    || fail "WireReader must perform one scalar scan"
 tokenizer_result="$root/Packages/AxolotyWire/Sources/AxolotyWire/JSONTokenizerResult.swift"
 grep -Fq 'try scanValue()' "$tokenizer_result" \
     || fail "shared tokenizer result must perform one tokenizer scan"

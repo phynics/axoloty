@@ -9,6 +9,13 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- The portable codec, processor and nested validators can share an explicit
+  frame bound (#1089). Existing compositions keep their 2,048-byte default.
+  See [API migration guidance](docs/API.md#configuring-a-portable-frame-bound).
+  Runtime and transport limits remain unchanged.
+
 ### Changed
 
 - IO endpoint Advertise and Deadvertise now use the runtime source. Update

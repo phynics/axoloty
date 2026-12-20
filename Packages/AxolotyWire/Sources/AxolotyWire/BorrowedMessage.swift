@@ -23,6 +23,8 @@
 /// and materialize topic metadata into `String` values before yielding an
 /// `AsyncStream` closure, creating a task, or sending into an actor.
 public struct BorrowedMessage: ~Sendable {
+    private var maximumPayloadBytes = WireBufferConfig.maxPayloadSize
+
     /// The parsed topic view borrowing the topic bytes.
     public let topic: TopicView
     /// The message payload as a borrowed byte slice.
@@ -78,6 +80,24 @@ public struct BorrowedMessage: ~Sendable {
         payloadBytes: UnsafePointer<UInt8>,
         payloadLength: Int
     ) throws(WireDecodeError) -> BorrowedMessage {
+        try validated(topicBytes: topicBytes, topicLength: topicLength, payloadBytes: payloadBytes,
+                      payloadLength: payloadLength, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    /// Validates a borrowed message with a configured frame bound.
+    ///
+    /// - Parameters:
+    ///   - topicBytes: Borrowed topic bytes.
+    ///   - topicLength: Topic length, at most 256 bytes.
+    ///   - payloadBytes: Borrowed encoded frame.
+    ///   - payloadLength: Number of valid frame bytes.
+    ///   - maximumPayloadBytes: Frame bound used for validation and decoding.
+    /// - Returns: A message borrowing both inputs.
+    /// - Throws: ``WireDecodeError`` on negative or oversized lengths.
+    public static func validated(
+        topicBytes: UnsafePointer<UInt8>, topicLength: Int,
+        payloadBytes: UnsafePointer<UInt8>, payloadLength: Int, maximumPayloadBytes: Int
+    ) throws(WireDecodeError) -> BorrowedMessage {
         if topicLength < 0 {
             throw WireDecodeError(.malformedTopic)
         }
@@ -87,13 +107,15 @@ public struct BorrowedMessage: ~Sendable {
         if topicLength > WireBufferConfig.maxTopicLength {
             throw WireDecodeError(.topicExceedsLimit, byteOffset: topicLength)
         }
-        if payloadLength > WireBufferConfig.maxPayloadSize {
+        if payloadLength > maximumPayloadBytes {
             throw WireDecodeError(.payloadExceedsLimit, byteOffset: payloadLength)
         }
-        return BorrowedMessage(
+        var message = BorrowedMessage(
             topicBytes: topicBytes, topicLength: topicLength,
             payloadBytes: payloadBytes, payloadLength: payloadLength
         )
+        message.maximumPayloadBytes = maximumPayloadBytes
+        return message
     }
 
     /// Validates borrowed MQTT bytes and passes their view to a synchronous body.
@@ -129,6 +151,10 @@ public struct BorrowedMessage: ~Sendable {
         ))
     }
 
+    private var codec: WireCodec {
+        WireCodec(profile: profile ?? .coaty3JSON, maximumPayloadBytes: maximumPayloadBytes)
+    }
+
     /// Creates a WireReader for the payload, enabling typed field access
     /// without allocating a String or intermediate JSON tree.
     ///
@@ -141,7 +167,6 @@ public struct BorrowedMessage: ~Sendable {
     ///   Other routes produce a reader whose validation throws
     ///   `WireDecodeError(.invalidValue)`, matching ``WireCodec/reader(bytes:length:)``.
     public func reader() -> WireReader {
-        let codec = WireCodec(profile: profile ?? .coaty3JSON)
         return payload.withBytes { ptr, len in
             codec.reader(
                 bytes: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self),
@@ -163,18 +188,9 @@ public struct BorrowedMessage: ~Sendable {
     public func reader<Workspace: WireParserWorkspace & ~Copyable>(
         workspace: inout Workspace
     ) -> WireReader {
-        #if canImport(_JSONCore)
-        guard profile != .axoloty1CBOR else { return reader() }
-        return payload.withBytes { ptr, len in
-            WireReader(
-                bytes: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self),
-                length: len,
-                workspace: &workspace
-            )
+        payload.withBytes { pointer, length in
+            codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length, workspace: &workspace)
         }
-        #else
-        return reader()
-        #endif
     }
 
     /// The wire profile selected by the route prefix, or nil for a raw topic.
@@ -197,7 +213,7 @@ public struct BorrowedMessage: ~Sendable {
     ///   JSON route throws `WireDecodeError(.invalidValue)`. A raw or
     ///   unrecognized route throws `WireDecodeError(.malformedTopic)`.
     public func ownedEvent() throws(WireDecodeError) -> OwnedWireEvent {
-        try BorrowedWireEvent(message: self).owned(profile: profile ?? .coaty3JSON)
+        try BorrowedWireEvent(message: self).owned(codec: codec)
     }
 
     /// Whether this message is a raw (non-Coaty) topic.

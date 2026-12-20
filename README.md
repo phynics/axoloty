@@ -196,12 +196,13 @@ registration) with bounded capacities:
   limit, so longer topics are an intentional compatibility divergence.
 - Advertised external IO routes also reject control characters, quotation
   marks, and backslashes to keep their encoded metadata statically bounded.
-- Current Core frame limit: 2,048 bytes, including the protocol envelope.
+- Default Core frame limit: 2,048 bytes, including the protocol envelope.
   Coaty wire syntax defines no such bound.
 - Static runtimes may select a smaller compile-time frame capacity, for
   example `StaticRuntime<16, 128>`. The legacy capacity remains the default.
   [ADR 0017](docs/adr/0017-configurable-payload-limits.md) defines a
-  64 MiB hosted target. Current releases reject frames above 2,048 bytes.
+  64 MiB hosted target. The [portable codec and processor](docs/API.md#configuring-a-portable-frame-bound)
+  accept an explicit bound. Current runtimes still reject frames above 2,048 bytes.
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.

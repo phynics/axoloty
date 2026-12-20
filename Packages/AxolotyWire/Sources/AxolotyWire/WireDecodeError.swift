@@ -33,10 +33,9 @@ public struct WireDecodeError: Error, Sendable {
         case integerOverflow
         /// The topic length exceeded ``WireBufferConfig.maxTopicLength``.
         case topicExceedsLimit
-        /// The payload length exceeded ``WireBufferConfig.maxPayloadSize``.
+        /// The payload length exceeded the active frame bound.
         case payloadExceedsLimit
-        /// The caller-provided parser workspace is too small for the payload
-        /// limit and tokenizer guard bytes.
+        /// The caller-provided parser workspace is too small for the container stack.
         case workspaceExceedsLimit
         /// The bounded top-level field index could not accept another field.
         case fieldIndexOverflow

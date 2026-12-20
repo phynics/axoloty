@@ -33,6 +33,21 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
         }
     }
 
+    /// Decodes a borrowed filter under the enclosing frame bound.
+    ///
+    /// - Parameters:
+    ///   - objectFilter: Complete borrowed JSON filter.
+    ///   - maximumPayloadBytes: Frame capacity independent of predicate storage.
+    /// - Throws: ``ProtocolError`` on malformed input or insufficient capacity.
+    public init(decoding objectFilter: ByteSlice, maximumPayloadBytes: Int) throws(ProtocolError) {
+        do throws(ObjectError) {
+            predicate = try ObjectPredicate(decoding: objectFilter, maximumPayloadBytes: maximumPayloadBytes)
+        } catch {
+            let code: ProtocolError.Code = error.reason == .capacityExceeded ? .capacityExceeded : .malformedPayload
+            throw ProtocolError(code, detail: UInt16(error.reason.rawValue))
+        }
+    }
+
     /// Creates an adapter from a decoded query event.
     ///
     /// A query without `objectFilter` is the protocol's match-all form.
@@ -44,6 +59,20 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
             return
         }
         try self.init(decoding: objectFilter)
+    }
+
+    /// Creates a bounded adapter for a decoded query.
+    ///
+    /// - Parameters:
+    ///   - query: Query containing an optional JSON filter.
+    ///   - maximumPayloadBytes: Frame capacity used to validate the filter.
+    /// - Throws: ``ProtocolError`` on malformed input or insufficient capacity.
+    public init(query: borrowing QueryWireData, maximumPayloadBytes: Int) throws(ProtocolError) {
+        guard let objectFilter = query.objectFilter else {
+            self.init()
+            return
+        }
+        try self.init(decoding: objectFilter, maximumPayloadBytes: maximumPayloadBytes)
     }
 
     /// Tests a bounded dynamic object without copying its fields.

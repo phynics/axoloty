@@ -105,7 +105,7 @@ reader rejects other tags as `cborUnsupportedTag`.
 | Bound | Value | Source |
 |---|---|---|
 | Route length | 256 bytes | ``WireBufferConfig.maxTopicLength`` |
-| Current implementation frame capacity | 2,048 bytes | ``WireBufferConfig.maxPayloadSize`` |
+| Default frame capacity | 2,048 bytes | ``WireBufferConfig.maxPayloadSize`` |
 | Nesting, including the root | 32 levels | ``WireBufferConfig.maxCBORNestingDepth`` |
 | Indexed root map | 24 keys | ``WireBufferConfig.maxIndexedFields`` |
 | Nested maps | No separate key count limit | Frame capacity |

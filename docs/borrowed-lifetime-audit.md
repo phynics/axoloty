@@ -60,8 +60,8 @@ still valid*. Representative examples audited and confirmed safe:
 | Site | Why safe |
 |---|---|
 | `Packages/AxolotyWire/Sources/AxolotyWire/WireEvents.swift` (`ownedString`, `ownedRaw`) | `ByteSlice` built inside the closure is written to `writer` (which copies) synchronously, before the closure returns. |
-| `Packages/AxolotyWire/Sources/AxolotyWire/WireReader.swift` (`init(bytes:length:)`, `isValidJSONValue`) | `WireFieldIndex`/`WireFieldSlot` store `UInt16` offsets and lengths, never pointers (`WireReader+Tokenizer.swift:7`, `:34`); `self.bytes` is set once, directly, to the caller's original buffer — not to the temporary padded tokenizer workspace. Indexed reads later re-derive pointers from `self.bytes`, which the *caller* (not this initializer) guarantees stays alive. |
-| `Packages/AxolotyWire/Sources/AxolotyWire/WireValueReader.swift` (`withArrayElements`, `withBorrowedArrayElements`) | `WireArrayElementDestination` stores element `Range<Int>`s (`WireValueReader.swift:289`, `:300`) computed inside a `withTemporaryAllocation` scope (`:210`, `:244`), not pointers; the temporary padded buffer never escapes. |
+| `Packages/AxolotyWire/Sources/AxolotyWire/WireReader.swift` (`init(bytes:length:)`, `isValidJSONValue`) | The field index stores native ranges into the caller’s pinned input. Only container delimiters enter the JSON workspace. |
+| `Packages/AxolotyWire/Sources/AxolotyWire/WireValueReader.swift` (`withArrayElements`, `withBorrowedArrayElements`) | `WireArrayElements` stores validated element ranges. Visits borrow the original input after the scan succeeds. |
 | `Packages/AxolotyWire/Sources/AxolotyWire/UUID16.swift`, `OwnedWireDataValidation.swift` | Return `Bool`/`WireDecodeError?`/`(Bool, Int)`, all consumed inside the closure. |
 | `Packages/AxolotyObjectModel/Sources/AxolotyObjectModel/BoundedDynamicObject.swift` (`edit`, `editEncodedFields`) | `ObjectEditor.init(source:)` copies every byte into its own `InlineArray` storage inside the initializer call, so the `editor` returned from `withUnsafeBytesOfRaw` is a fully owned value despite the visual shape resembling the bug. |
 | `Packages/AxolotyObjectModel/Sources/AxolotyObjectModel/ObjectPredicate.swift` (`withSegment`, `literalSlice`) | Explicitly documented: "The callback result is deliberately non-generic so a `ByteSlice` cannot be returned accidentally." |
@@ -213,8 +213,7 @@ not enable an experimental feature host-wide as part of the Span migration.
 **Consequence for #872.** Adopt the safe Span APIs inside the current
 escapable views instead: derive a local `RawSpan` through a narrowly-scoped
 `unsafe RawSpan(_unsafeBytes:)` bridge, use checked `RawSpan` subscripts or
-`RawSpan.load(fromByteOffset:as:)` for byte reads, and use
-`withTemporaryAllocation` for temporary padding buffers. Keep `RawSpan` local:
+`RawSpan.load(fromByteOffset:as:)` for byte reads, and keep `RawSpan` local:
 it cannot be returned from an ordinary computed property or stored in the
 current escapable cursor without lifetime annotations. This path needs no
 experimental feature flag and no public API break.
@@ -222,13 +221,10 @@ experimental feature flag and no public API break.
 ### #872 migration status
 
 The production wire reader now uses checked `RawSpan` byte access in
-`ByteSlice`, `TopicView`, `WireValueView`, and `WireKeyCursor`. The default
-tokenizer scratch buffers in `WireReader` and `WireValueReader` now use
-`withTemporaryAllocation` and a `Span` over the padded buffer (`padded.span`); conversion to
-`UnsafeBufferPointer` is kept inside the scoped `Span.withUnsafeBufferPointer`
-interop call because `_JSONCore.JSONTokenizer` still accepts that pointer
-type. The pointer-to-`RawSpan` bridges are localized at these borrowed-view
-boundaries. No public wire signatures changed.
+`ByteSlice`, `TopicView`, `WireValueView`, and `WireKeyCursor`. The JSON container stack uses 32 bytes of inline
+or caller-provided scratch. Strings are read directly with bounded byte
+access and unaligned loads. Numbers and literal tokens use the pinned
+`_JSONCore` tokenizer over the remaining borrowed bytes.
 
 Pointer-based uses remaining in `Packages/AxolotyWire/Sources/AxolotyWire/`
 are retained for these reasons:
@@ -240,7 +236,6 @@ are retained for these reasons:
 | `WireReader` tokenizer `UnsafeBufferPointer` parameters and `WireParserWorkspace.withStorage` | `_JSONCore.JSONTokenizer` and its destination protocol use pointer-based buffer parameters. A future `_JSONCore` Span interface would remove this boundary. |
 | `WireParserWorkspace` inline storage and `UUID16` tuple mutation | These expose or mutate storage owned by an `InlineArray` or tuple. Their existing pointer access is scoped and there is no equivalent Span-based mutation interface for these container shapes. |
 | `WireEvents` array encoding and `OwnedWireDataValidation` array validation | These use scoped Array pointer access to provide storage to existing synchronous wire APIs and tokenizer entry points. |
-| `WireReader` aligned staging in `isValidJSONValue` | The staging buffer is a local `SIMD64` value; `withUnsafeMutableBytes` is the current way to initialize its bytes before an aligned tokenizer call. |
 
 `TopicView.levelOffsets`/`levelLengths` and `TopicLevelStorage` (file-level typealias in `WireBufferConfig.swift:9`)
 already expose fixed `InlineArray` storage directly; no intermediate collection
