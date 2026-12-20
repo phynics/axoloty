@@ -297,6 +297,14 @@ aliases `StaticRuntimeESP32C6`. Static handlers are noncapturing thin functions
 with caller-owned numeric context handles; no task, actor, Foundation value, or
 growable collection is part of the static runtime.
 
+A static withdrawal or presence re-announce can retain one triggering
+action and up to two actions per association row. The presets therefore
+hold up to 3, 33 and 129 lifecycle actions respectively. They share a
+single payload arena. The 2,048-byte topic and route arena is supplemented
+for lifecycle actions by 256 bytes per row, so distinct maximum-length
+routes fit alongside the triggering topic. Ordinary publication limits
+and the standalone `InlineOwnedProtocolActionSink` bounds are unchanged.
+
 ## Borrowed-value lifetime rules
 
 Wire views such as `ByteSlice` and `TopicView` borrow externally owned bytes for

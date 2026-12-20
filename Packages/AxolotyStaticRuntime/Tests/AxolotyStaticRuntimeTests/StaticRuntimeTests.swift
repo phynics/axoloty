@@ -707,3 +707,155 @@ private func cborTestReceive(
     }
     return deliveries
 }
+
+private struct ReleaseRouteClassifier: ProtocolRouteClassifier {
+    func classify(_ route: ByteSlice) -> ProtocolRouteClassification { .external }
+}
+
+extension StaticRuntimeTests {
+    @Test("every preset drains a full table of distinct maximum-length external releases")
+    func fullTableExternalReleases() throws(ProtocolCapacityError) {
+        try exerciseRelease(StaticRuntimeTiny(registryID: staticRegistryID()))
+        try exerciseRelease(StaticRuntimeESP32C6(registryID: staticRegistryID()))
+        try exerciseRelease(StaticRuntimeHostTest(registryID: staticRegistryID()))
+    }
+
+    @Test("inbound withdrawal shares the maximum topic and payload across distinct route releases")
+    func inboundExternalReleaseArenas() throws(ProtocolCapacityError) {
+        var runtime = try StaticRuntimeESP32C6(registryID: staticRegistryID())
+        let owner = "00000000-0000-4000-8000-000000000099"
+        let actor = "00000000-0000-4000-8000-000000000002"
+        let advertisement: StaticString = """
+        {"object":{"objectId":"00000000-0000-4000-8000-000000000002","coreType":"IoActor","objectType":"coaty.IoActor"}}
+        """
+        let local = ProtocolLocalOperation.advertise(sourceID: staticRegistryID().uuid, payload: staticPayload(advertisement))
+        #expect(runtime.send(local) == .accepted)
+        runtime.drain { _ in }
+        let sources = (0..<15).map { "11111111-1111-4111-8111-\(100_000_000_000 + $0)" }
+        let routes = sources.map { String(repeating: "r", count: ProtocolBufferConfig.maxRouteBytes - $0.utf8.count) + $0 }
+        for (source, route) in zip(sources, routes) {
+            let peer = """
+            {"object":{"objectId":"\(source)","coreType":"IoSource","objectType":"coaty.IoSource"}}
+            """
+            let association = """
+            {"ioSourceId":"\(source)","ioActorId":"\(actor)","associatingRoute":"\(route)"}
+            """
+            #expect(receive("coaty/3/test/ADV:IoSource/\(owner)", peer, into: &runtime) == .accepted)
+            runtime.drain { _ in }
+            #expect(receive("coaty/3/test/ASC:ctx/\(owner)", association, into: &runtime) == .accepted)
+            runtime.drain { _ in }
+        }
+        let prefix = "coaty/3/"
+        let suffix = "/DAD/\(owner)"
+        let namespace = String(repeating: "n", count: WireBufferConfig.maxTopicLength - prefix.utf8.count - suffix.utf8.count)
+        let topic = prefix + namespace + suffix
+        let withdrawal = "{\"objectIds\":[\"" + sources.joined(separator: "\",\"") + "\"]}"
+        let payload = withdrawal + String(repeating: " ", count: 2048 - withdrawal.utf8.count)
+        #expect(receive(topic, payload, into: &runtime) == .accepted)
+        #expect(runtime.state.activeAssociations == 0)
+        #expect(runtime.state.activeObjects == 1)
+        let before = runtime.state
+        #expect(receive(topic, payload, into: &runtime) == .rejected(.capacityExceeded))
+        #expect(runtime.state == before)
+        var actions: [OwnedProtocolAction] = []
+        runtime.drain { actions.append($0.owned()) }
+        guard actions.count == 31, case .deliver(let delivered) = actions[0] else {
+            Issue.record("expected one delivery and 15 deactivation/removal pairs")
+            return
+        }
+        #expect(delivered.payload == Array(payload.utf8))
+        #expect(delivered.topic == Array(topic.utf8))
+        for index in routes.indices {
+            guard case .externalRouteDeactivated(let route) = actions[1 + 2 * index],
+                  case .associationChanged(let release) = actions[2 + 2 * index] else {
+                Issue.record("expected deactivation then removal for row \(index)")
+                return
+            }
+            #expect(route.route == Array(routes[index].utf8))
+            #expect(release.route == route.route)
+            #expect(release.routeClassification == .external)
+            #expect(release.delivery == delivered)
+        }
+    }
+
+    private func receive<let capacity: Int>(
+        _ route: String, _ payload: String, into runtime: inout StaticRuntime<capacity, 2048>
+    ) -> ProtocolProcessOutcome {
+        Array(route.utf8).withUnsafeBufferPointer { topic in
+            Array(payload.utf8).withUnsafeBufferPointer { bytes in
+                let frame = try! BorrowedProtocolFrame(
+                    topic: TopicView(topicBytes: topic.baseAddress!, length: topic.count),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                )
+                return runtime.receive(frame, nowMS: 1, classifier: ReleaseRouteClassifier())
+            }
+        }
+    }
+
+    private func exerciseRelease<let capacity: Int>(_ runtime: consuming StaticRuntime<capacity, 2048>) {
+        let owner = staticRegistryID().uuid
+        let actor = "00000000-0000-4000-8000-000000000002"
+        let advertisement = """
+        {"object":{"objectId":"\(actor)","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor"}}
+        """
+        let withdrawal = "{\"objectIds\":[\"\(actor)\"]}"
+        let payload = withdrawal + String(repeating: " ", count: 2048 - withdrawal.utf8.count)
+        let sources = (0..<capacity).map { "11111111-1111-4111-8111-\(100_000_000_000 + $0)" }
+        let routes = sources.map { source in
+            String(repeating: "r", count: ProtocolBufferConfig.maxRouteBytes - source.utf8.count) + source
+        }
+        // Refilling the entire table proves every slot is immediately reusable.
+        for _ in 0..<2 {
+            let advertised = Array(advertisement.utf8).withUnsafeBufferPointer { bytes in
+                runtime.send(.advertise(sourceID: owner, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+            }
+            #expect(advertised == .accepted)
+            runtime.drain { _ in }
+            for index in 0..<capacity {
+                let source = sources[index]
+                let association = """
+                {"ioSourceId":"\(source)","ioActorId":"\(actor)","associatingRoute":"\(routes[index])"}
+                """
+                let outcome = receive("coaty/3/test/ASC:ctx/\(source)", association, into: &runtime)
+                guard outcome == .accepted else { Issue.record("row \(index) rejected: \(outcome)"); return }
+                #expect(runtime.drain { _ in } == 2)
+            }
+            #expect(runtime.state.activeAssociations == capacity)
+            let outcome = Array(payload.utf8).withUnsafeBufferPointer { bytes in
+                let operation = ProtocolLocalOperation.deadvertise(
+                    sourceID: owner, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                )
+                return runtime.send(operation)
+            }
+            guard outcome == .accepted else { Issue.record("release rejected at \(capacity): \(outcome)"); return }
+            #expect(runtime.state.activeObjects == 0)
+            #expect(runtime.state.activeAssociations == 0)
+            #expect(runtime.actionCount == 1 + 2 * capacity)
+            var actions: [OwnedProtocolAction] = []
+            runtime.drain { actions.append($0.owned()) }
+            guard actions.count == 1 + 2 * capacity, case .publish(let published) = actions[0] else {
+                Issue.record("expected withdrawal followed by two actions per row")
+                return
+            }
+            #expect(published.payload == Array(payload.utf8))
+            for index in 0..<capacity {
+                guard case .externalRouteDeactivated(let route) = actions[1 + 2 * index],
+                      case .associationChanged(let release) = actions[2 + 2 * index] else {
+                    Issue.record("expected deactivation then removal for row \(index)")
+                    return
+                }
+                #expect(route.sourceID == UUID16(parsing: sources[index]))
+                #expect(route.actorID == UUID16(parsing: actor))
+                #expect(route.route == Array(routes[index].utf8))
+                #expect(release.sourceID == route.sourceID)
+                #expect(release.actorID == route.actorID)
+                #expect(release.route == route.route)
+                #expect(release.routeClassification == .external)
+                #expect(release.delivery.routeClassification == .coaty)
+                #expect(release.change == .removed)
+                #expect(release.delivery.payload == published.payload)
+                #expect(release.delivery.routingKey == published.routingKey)
+            }
+        }
+    }
+}

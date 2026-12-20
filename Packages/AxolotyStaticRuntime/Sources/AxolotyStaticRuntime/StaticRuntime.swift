@@ -125,7 +125,8 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     let registryID: ObjectID
     var processor: ProtocolProcessor<capacity>
     var subscriptions: ProtocolSubscriptionRegistry<capacity>
-    var sink: InlineOwnedProtocolActionSink<capacity, payloadCapacity>
+    // One triggering frame plus a removal and possible deactivation per row.
+    var sink: InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>
     let routeClassifier: ExactProtocolRouteClassifier
     let presencePolicy: ProtocolPresencePolicy
     let wireProfile: WireProfile
@@ -185,7 +186,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
             maximumPendingCorrelations: maximumPendingCorrelations
         )
         self.subscriptions = ProtocolSubscriptionRegistry<capacity>()
-        self.sink = InlineOwnedProtocolActionSink<capacity, payloadCapacity>()
+        self.sink = InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>()
         self.ioRegistry = StaticIoEndpointRegistry()
         self.receiveContext = nil
     }
@@ -218,7 +219,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
             preconditionFailure("unreachable: invalid presence composition (\(error))")
         }
         self.subscriptions = ProtocolSubscriptionRegistry<capacity>()
-        self.sink = InlineOwnedProtocolActionSink<capacity, payloadCapacity>()
+        self.sink = InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>()
         self.ioRegistry = StaticIoEndpointRegistry()
         self.receiveContext = nil
     }
@@ -466,10 +467,10 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
 
 }
 
-/// The fixed profile used by the static device agent.
-/// A one-slot saturation and atomicity preset.
+/// A one-object saturation and atomicity preset.
 ///
-/// Because its retained action sink holds at most one action, a canonical
+/// Lifecycle batches can retain three actions. Ordinary publication fan-out
+/// remains limited to one slot, so a canonical
 /// Advertise (single `ADV:<coreType>` publication) fits, whereas a
 /// non-canonical Advertise (two publications: `ADV:<coreType>` and
 /// `ADV::<objectType>`) is rejected atomically with
