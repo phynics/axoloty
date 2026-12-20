@@ -45,14 +45,24 @@ Untracked and displaced peers have no record for Deadvertise to remove,
 so their association rows cannot rely on this cleanup. See the
 [tracking limits and capture](../wire-compatibility.md#peer-advertise-delivery-and-tracking).
 
-An inbound Deadvertise is delivered when `objectIds` is an array of non-empty
-strings, as in CoatyJS, even when it names no object the receiver knows. It
-creates nothing and removes only entries its own source owns. When a removed
-object is an association endpoint, the processor also releases the Associate
-rows that named it as source or actor and reports each release as an
-association change delivered against the Deadvertise frame. Runtimes must not
-re-dispatch those synthesized changes as Associate events. See
-[`docs/wire-compatibility.md`](../wire-compatibility.md).
+An inbound Deadvertise is delivered once when `objectIds` is an array of
+non-empty strings, as in CoatyJS, even when it names no known object. On both
+`coaty/3` and `axoloty/1`, the host and static runtimes remove only peer records
+matching the frame source and a listed object ID. A broker echo or late last
+will on a local source still reaches observers. Naming a local record cannot
+withdraw it or release its IO associations. In a mixed batch, matching peer
+records are still removed. A local outbound Deadvertise can withdraw the
+local record.
+
+When a peer endpoint is withdrawn, the processor releases the Associate
+rows that named it as source or actor and reports each release against the
+Deadvertise frame. A local record with the same source and object ID keeps
+its rows. Runtimes must not re-dispatch synthesized changes as Associate
+events. See [wire compatibility](../wire-compatibility.md#inbound-deadvertise-delivery-matches-coatyjs).
+
+Repeating an Associate for the same IO source and actor with an unchanged
+route and update rate returns `.ignored`. Removing an absent row also returns
+`.ignored`. Neither operation delivers an event or changes association state.
 
 ## Compatibility rule
 

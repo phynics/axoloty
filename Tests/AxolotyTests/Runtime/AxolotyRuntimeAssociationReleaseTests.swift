@@ -23,7 +23,8 @@ extension AxolotyRuntimeTests {
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "release")
         let actor = try builder.ioActor(metadata: actorObject, as: Bool.self) { _, _ in }
         let events = try builder.events(matching: .family(.deadvertise), buffering: .dropOldest(capacity: 4))
-        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
         try await runtime.start()
         let associations = try await runtime.io.associations(of: actor, buffering: .dropOldest(capacity: 4))
         var associationIterator = associations.makeAsyncIterator()
@@ -49,11 +50,26 @@ extension AxolotyRuntimeTests {
         #expect(try await runtime.io.state(of: actor).hasAssociations)
         #expect(try await nextValue(&associationIterator).hasAssociations)
 
+        // Echo the actual lifecycle source so this always targets the local record.
+        let announcements = await transport.publications()
+        let actorRoute = try #require(announcements.first { $0.route.hasPrefix("coaty/3/release/ADV:IoActor/") })
+        let localSource = try #require(actorRoute.route.split(separator: "/").last)
+        let sourceID = try #require(UUID16(parsing: String(localSource)))
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/release/DAD/\(localSource)",
+            payload: Array("{\"objectIds\":[\"\(localActorID)\"]}".utf8),
+            nowMS: 3
+        )) == .accepted)
+        #expect(try await runtime.io.state(of: actor).hasAssociations)
+        #expect(await runtime.conformanceObservation().state.activeObjectIDs.contains(actor.id.uuid))
+        var eventIterator = events.makeAsyncIterator()
+        #expect(try await nextValue(&eventIterator).context.sourceID == sourceID)
+
         let deadvertise = Array("{\"objectIds\":[\"\(peerSourceID)\"]}".utf8)
         #expect(await runtime.receive(.profile(
             route: "coaty/3/release/DAD/\(peerSourceID)",
             payload: deadvertise,
-            nowMS: 3
+            nowMS: 4
         )) == .accepted)
 
         // The released slot is gone, so the local actor's IoState is false.
@@ -64,7 +80,6 @@ extension AxolotyRuntimeTests {
 
         // The Deadvertise frame reaches the event stream exactly once; the
         // synthesized release must not be dispatched as a second event.
-        var eventIterator = events.makeAsyncIterator()
         let event = try await nextValue(&eventIterator)
         #expect(event.context.sourceID == peer)
         #expect(event.value == deadvertise)
