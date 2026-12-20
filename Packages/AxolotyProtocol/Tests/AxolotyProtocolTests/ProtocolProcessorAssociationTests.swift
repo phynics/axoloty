@@ -5,6 +5,26 @@ import AxolotyProtocol
 import AxolotyWire
 
 extension ProtocolProcessorTests {
+    @Test("A larger topic budget cannot extend external route storage")
+    func externalIoRouteStorageLimit() {
+        var processor = ProtocolProcessor<1>()
+        var sink = InlineProtocolActionSink<1>()
+        let before = processor.state
+        let route = Array(repeating: UInt8(ascii: "a"), count: ProtocolBufferConfig.maxRouteBytes + 1)
+        let outcome = route.withUnsafeBufferPointer { bytes in
+            processor.processInbound(
+                .externalIo(
+                    route: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count),
+                    payload: protocolSlice("true")
+                ),
+                nowMS: 1, maximumTopicLength: bytes.count, sink: &sink
+            )
+        }
+        #expect(outcome == .rejected(.capacityExceeded))
+        #expect(processor.state == before)
+        #expect(sink.count == 0)
+    }
+
     @Test("binding classifier accepts the exact external route and omits the flag")
     func externalRouteClassification() throws {
         let classifier = ExactProtocolRouteClassifier(

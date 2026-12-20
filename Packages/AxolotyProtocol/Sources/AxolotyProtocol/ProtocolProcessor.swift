@@ -409,8 +409,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// - Parameters:
     ///   - input: Profile frame or exact external IO input valid for this call.
     ///   - nowMS: Caller-supplied monotonic time in milliseconds.
-    ///   - maximumTopicLength: Maximum profile topic length accepted by this
-    ///     binding. The default is the bounded wire limit.
+    ///   - maximumTopicLength: Maximum byte count for an inbound profile topic
+    ///     or external IO route. The default is the bounded wire limit.
     ///   - sink: Caller-owned action destination.
     /// - Returns: The atomic transition result.
     public mutating func processInbound<S: ~Copyable & ProtocolActionSink>(
@@ -434,8 +434,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ///   - input: Profile frame or exact external IO input valid for this call.
     ///   - nowMS: Caller-supplied monotonic time in milliseconds.
     ///   - classifier: Binding-owned association-route classifier.
-    ///   - maximumTopicLength: Maximum profile topic length accepted by this
-    ///     binding. The default is the bounded wire limit.
+    ///   - maximumTopicLength: Maximum byte count for an inbound profile topic
+    ///     or external IO route. The default is the bounded wire limit.
     ///   - sink: Caller-owned action destination.
     /// - Returns: The atomic transition result.
     public mutating func processInbound<Classifier: ProtocolRouteClassifier, S: ~Copyable & ProtocolActionSink>(
@@ -455,7 +455,14 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 sink: &sink
             )
         case .externalIo(let route, let payload):
-            return processExternalInbound(route: route, payload: payload, nowMS: nowMS, classifier: classifier, sink: &sink)
+            return processExternalInbound(
+                route: route,
+                payload: payload,
+                nowMS: nowMS,
+                classifier: classifier,
+                maximumTopicLength: maximumTopicLength,
+                sink: &sink
+            )
         }
     }
 
@@ -1209,10 +1216,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         payload: ByteSlice,
         nowMS: UInt32,
         classifier: Classifier,
+        maximumTopicLength: Int,
         sink: inout S
     ) -> ProtocolProcessOutcome {
-        guard route.length > 0, route.length <= ProtocolBufferConfig.maxRouteBytes,
-              classifier.classify(route) == .external else { return .ignored }
+        guard route.length <= min(maximumTopicLength, ProtocolBufferConfig.maxRouteBytes) else {
+            return .rejected(.capacityExceeded)
+        }
+        guard route.length > 0, classifier.classify(route) == .external else { return .ignored }
         guard payload.length > 0 else { return .rejected(.malformedPayload) }
         guard payload.length <= maximumPayloadBytes,
               payload.length <= sink.maximumPayloadBytes else {

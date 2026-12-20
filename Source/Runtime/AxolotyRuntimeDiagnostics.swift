@@ -180,7 +180,7 @@ public struct RuntimeDiagnostic: Sendable, Equatable {
     ///   ``capacityExceeded``), so treat it as a semver surface -- add new
     ///   cases rather than repurposing or removing existing ones.
     public enum Kind: String, Sendable {
-        /// A bounded queue could not accept more work.
+        /// A bounded queue was full or an external IO route exceeded the topic byte limit.
         case capacityExceeded
         /// A handler task returned an error.
         case handlerFailed

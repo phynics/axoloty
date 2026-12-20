@@ -61,7 +61,7 @@ public struct RuntimeCapacities: Sendable, Equatable {
     public let ioCatalogue: Int
     /// Largest protocol payload accepted by the shared processor.
     public let protocolMaximumPayloadBytes: Int
-    /// Largest host profile topic accepted by the shared processor.
+    /// Maximum byte count for an inbound profile topic or external IO route.
     public let protocolMaximumTopicBytes: Int
     /// Maximum active protocol objects accepted by the shared processor.
     public let protocolMaximumObjects: Int
