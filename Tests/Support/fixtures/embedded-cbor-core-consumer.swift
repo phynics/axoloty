@@ -70,6 +70,16 @@ struct EmbeddedCBORCoreConsumerProbe {
         precondition(runtime.state.activeObjects == 1)
         precondition(runtime.actionCount == 2)
         _ = runtime.drain { _ in }
+        let route = probeBytes("external/probe")
+        let classifier = ExactProtocolRouteClassifier(externalRoute: "external/probe")
+        let before = runtime.state
+        precondition(runtime.receive(
+            externalRoute: route, payload: probeBytes("1"), nowMS: 1, classifier: classifier
+        ) == .ignored)
+        precondition(runtime.receive(
+            externalRoute: route, payload: probeBytes("1"), nowMS: 2, maximumTopicLength: route.length - 1
+        ) == .rejected(.capacityExceeded))
+        precondition(runtime.state == before && runtime.actionCount == 0)
         checkFamilyExchanges(operationPayload, source: source)
         checkJSONOnlyFailures()
     }

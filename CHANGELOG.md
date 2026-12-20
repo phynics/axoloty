@@ -11,6 +11,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Added
 
+- Static bindings can pass external IO values to
+  `StaticRuntime.receive(externalRoute:payload:nowMS:)` with an optional
+  binding classifier and route byte budget (#1104).
+
 - The portable codec, processor and nested validators can share an explicit
   frame bound (#1089). Existing compositions keep their 2,048-byte default.
   See [API migration guidance](docs/API.md#configuring-a-portable-frame-bound).

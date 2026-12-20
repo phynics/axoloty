@@ -788,12 +788,12 @@ extension WireCBORTraceParityTests {
 
             let value: [UInt8] = profile == .coaty3JSON ? Array("true".utf8) : [0xf5]
             #expect(await host.receive(.externalIo(route: String(describing: route), payload: value, nowMS: 3)) == .accepted)
-            // Static external ingress uses the binding's processor and owning sink.
             let outcome = value.withUnsafeBufferPointer { bytes in
-                runtime.processor.processInbound(.externalIo(
-                    route: ByteSlice(bytes: route.utf8Start, length: route.utf8CodeUnitCount),
-                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
-                ), nowMS: 3, classifier: runtime.routeClassifier, sink: &runtime.sink)
+                runtime.receive(
+                    externalRoute: ByteSlice(bytes: route.utf8Start, length: route.utf8CodeUnitCount),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count),
+                    nowMS: 3
+                )
             }
             #expect(outcome == .accepted)
             let delivered = await compareActionsAndState(host, &runtime)

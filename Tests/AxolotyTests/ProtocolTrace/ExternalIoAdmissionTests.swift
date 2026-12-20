@@ -2,7 +2,7 @@
 
 import AxolotyObjectModel
 import AxolotyProtocol
-@testable import AxolotyStaticRuntime
+import AxolotyStaticRuntime
 import AxolotyWire
 import Testing
 @testable import Axoloty
@@ -57,13 +57,10 @@ extension ProtocolTraceTests {
             let staticBefore = runtime.state
 
             let receipt = await host.receive(.externalIo(route: route, payload: Array("true".utf8), nowMS: 2))
-            // Static external ingress currently goes through the binding's processor and owning sink.
-            let outcome = runtime.processor.processInbound(
-                .externalIo(
-                    route: ByteSlice(bytes: literal.utf8Start, length: literal.utf8CodeUnitCount),
-                    payload: ByteSlice(bytes: "true", length: 4)
-                ),
-                nowMS: 2, classifier: runtime.routeClassifier, maximumTopicLength: budget, sink: &runtime.sink
+            let outcome = runtime.receive(
+                externalRoute: ByteSlice(bytes: literal.utf8Start, length: literal.utf8CodeUnitCount),
+                payload: ByteSlice(bytes: "true", length: 4),
+                nowMS: 2, maximumTopicLength: budget
             )
             let hostAfter = await host.conformanceObservation()
             await host.close()
