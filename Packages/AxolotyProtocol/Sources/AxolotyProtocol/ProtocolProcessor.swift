@@ -1498,10 +1498,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             if let associate = try? AssociateWireData(from: reader) {
                 return .ioActor(associate.ioActorId)
             }
-        case .ioValue:
-            for index in 0..<capacity where associations[index].active && associations[index].sourceID == frame.routingKey.sourceID {
-                return .ioActor(associations[index].actorID)
-            }
         default: break
         }
         return .capability(frame.routingKey.capability)
@@ -1855,7 +1851,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// One predicate for the preflight count and the IoValue fan-out so the
     /// two cannot drift.
     private borrowing func matchesIoValue(_ index: Int, source: UUID16) -> Bool {
-        associations[index].active && associations[index].sourceID == source
+        associations[index].active && associations[index].sourceID == source && associations[index].routeKind == .coaty
     }
 
     private borrowing func isLocalIoActor(_ id: UUID16) -> Bool {

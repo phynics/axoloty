@@ -168,6 +168,12 @@ are bounded and atomic.
 **Status: Complete for G2 semantics, the G4 transport/runtime boundary, and
 typed IO endpoint registration.**
 
+A profile `IoValue` matches the IO source ID and the binding's profile route
+classification (`.coaty`). A second actor associated with that same source on
+an external route receives values only on its exact external route. The
+binding owns namespace and topic admission. A static binding must forward
+external values through `receive(externalRoute:payload:nowMS:)`.
+
 External IO routes are transport-binding-specific exact non-Coaty routes associated through Coaty IO semantics. Canonical outbound Associate objects omit `isExternalRoute`. Inbound processing accepts the optional field only when it agrees with the binding-supplied classification; unrelated routes are ignored without inventing a global grammar.
 
 ## Evidence

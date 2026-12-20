@@ -78,19 +78,22 @@ extension ProtocolProcessorTests {
         }
     }
 
-    @Test("external association fanout retains external route classification")
+    @Test("profile and external IO on one source reach only the corresponding actor")
     func externalAssociationDeliveryClassification() throws {
         let source = "00000000-0000-4000-8000-000000000001"
         let actor = "00000000-0000-4000-8000-000000000002"
+        let profileActor = "00000000-0000-4000-8000-000000000003"
         let route = "external/wire-compat-v1/io-external-1"
         let classifier = ExactProtocolRouteClassifier(externalRoute: "external/wire-compat-v1/io-external-1")
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(actor, into: &processor)
+        advertiseLocalEndpoint(profileActor, into: &processor)
 
         let establishedAction: OwnedProtocolAction = try withBorrowedFrame(
             topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: "{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}"
         ) { frame in
-            var sink = InlineProtocolActionSink<1>()
+            var sink = InlineProtocolActionSink<2>()
             let result = processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink)
             #expect(result == .accepted)
             return try #require(sink[0]).owned()
@@ -106,21 +109,41 @@ extension ProtocolProcessorTests {
         #expect(transition.routeClassification == .external)
         #expect(transition.delivery.routeClassification == .external)
 
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ASC:test-context/\(source)",
+            payload: #"{"ioSourceId":"\#(source)","ioActorId":"\#(profileActor)","associatingRoute":"coaty/io"}"#
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink) == .accepted)
+        }
+        // A single slot is sufficient only if preflight and fan-out both exclude the external actor.
         let delivered: OwnedProtocolAction = try withBorrowedFrame(
             topic: "coaty/3/test/IOV/\(source)",
             payload: "{\"value\":1}"
         ) { frame in
             var sink = InlineProtocolActionSink<1>()
-            let result = processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink)
+            let result = processor.processInbound(.profile(frame), nowMS: 3, classifier: classifier, sink: &sink)
             #expect(result == .accepted)
             return try #require(sink[0]).owned()
         }
         guard case .deliver(let delivery) = delivered else {
+            Issue.record("profile IoValue did not emit a delivery")
+            return
+        }
+        #expect(delivery.routeClassification == .coaty)
+        #expect(delivery.deliveryKey == .ioActor(UUID16(parsing: profileActor)!))
+
+        var sink = InlineProtocolActionSink<1>()
+        let input = BorrowedProtocolInput.externalIo(
+            route: protocolSlice("external/wire-compat-v1/io-external-1"), payload: protocolSlice("true")
+        )
+        #expect(processor.processInbound(input, nowMS: 4, classifier: classifier, sink: &sink) == .accepted)
+        guard case .deliver(let external) = try #require(sink[0]).owned() else {
             Issue.record("external IoValue did not emit a delivery")
             return
         }
-        #expect(delivery.routeClassification == .external)
-        #expect(delivery.deliveryKey == .ioActor(UUID16(parsing: actor)!))
+        #expect(external.routeClassification == .external)
+        #expect(external.deliveryKey == .ioActor(UUID16(parsing: actor)!))
     }
 
     @Test("external disassociation flags reject before state mutation")
@@ -319,6 +342,16 @@ extension ProtocolProcessorTests {
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
             #expect(processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink) == .accepted)
+        }
+
+        let profileActor = "00000000-0000-4000-8000-000000000003"
+        advertiseLocalEndpoint(profileActor, into: &processor)
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ASC:test-context/\(source)",
+            payload: #"{"ioSourceId":"\#(source)","ioActorId":"\#(profileActor)","associatingRoute":"coaty/io"}"#
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 2, classifier: classifier, sink: &sink) == .accepted)
         }
 
         let jsonStartPayloads: [[UInt8]] = [

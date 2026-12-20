@@ -73,3 +73,16 @@ func withBorrowedFrame<R>(
         }
     }
 }
+
+/// Installs a local endpoint through the production advertisement path.
+func advertiseLocalEndpoint<let capacity: Int>(
+    _ id: String, coreType: String = "IoActor", into processor: inout ProtocolProcessor<capacity>
+) {
+    let json = #"{"object":{"objectId":"\#(id)","coreType":"\#(coreType)","objectType":"coaty.\#(coreType)","name":"local"}}"#
+    Array(json.utf8).withUnsafeBufferPointer { bytes in
+        var sink = InlineProtocolActionSink<1>()
+        let payload = ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+        let operation = ProtocolLocalOperation.advertise(sourceID: ProtocolProcessorTests.source, payload: payload)
+        #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
+    }
+}
