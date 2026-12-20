@@ -47,6 +47,7 @@ test and a row here:
 | Optional Advertise presence fields (`leaseMs`, `ownerEpoch`) | `WireCodecParityTests` covers decoding in both profiles and byte-identical encoding through the owned CBOR event. `WireGoldenCorpusTests` freezes `advertise-lease` and `advertise-refresh` as CBOR-only goldens with explicit JSON surrogates. `AxolotyRuntimePresenceTests` covers host refresh and expiry. | The owned JSON encoder preserves the `coaty/3` field set. The host emits these fields only for leased `axoloty/1` advertisements ([ADR 0015](./adr/0015-axoloty-1-soft-state-presence.md)). |
 | Present-but-wrong-kind event fields | `WireDTOFieldKindTests`, `ProtocolProcessorFieldKindTests`, and `PresenceTraceParityTests` cover both profiles, unchanged state, borrowed/owned parity, and tag-37 shape checks. | No bytes change. Borrowed DTOs now reject wrong-kind fields instead of treating them as absent; malformed Advertise identity is rejected before state mutation. |
 | Object-type Advertise filter (`ADV::<objectType>`) | `ProtocolProcessorObjectLifecycleTests`, `StaticRuntimeTests`, `PresenceTraceParityTests`, `AxolotyRuntimeEventsTests`, and `run-axoloty-advertise.sh` | [#1097](https://github.com/phynics/axoloty/issues/1097) aligns emitted Advertise topics with CoatyJS across all twelve core types and unknown core types: `ADV::<objectType>` is emitted whenever `objectType` differs from `coaty.<coreType>`, and canonical objects (including `coaty.CoatyObject`) no longer emit `ADV::`. |
+| Peer Advertise delivery on `coaty/3` | `ProtocolTraceTests.capturedPeerAdvertise`, `peerAdvertiseAtCapacity`, and `WireCBORTraceParityTests` | [Decision 1A](https://github.com/phynics/axoloty/issues/1119) changes [delivery cardinality and tracking](#peer-advertise-delivery-and-tracking) without changing wire bytes. |
 
 Owned raw fields retain the exact bytes of the profile that produced them and
 are tagged with that profile; a cross-profile re-encode is rejected as
@@ -166,6 +167,38 @@ through `ProtocolProcessor.processOutbound`. The MQTT binding only selects the
 normalized topic and publishes the owned action. This preserves the canonical
 Coaty/3 Deadvertise envelope (`{"objectIds":["..."]}`) and keeps lifecycle
 state updates on the same bounded processor path as application publications.
+
+### Peer Advertise delivery and tracking
+
+[Decision 1A](https://github.com/phynics/axoloty/issues/1119) resolves
+[#1096](https://github.com/phynics/axoloty/issues/1096). Like CoatyJS 2.4.0,
+Axoloty delivers repeated peer advertisements, including renamed objects
+and restarts. The [offline CoatyJS capture](../Tests/AxolotyTests/WireCompatibility/Fixtures/coatyjs-2.4.0/coatyjs-advertise.jsonl)
+shows the same object on `ADV:CoatyObject` (sequence 2) and
+`ADV::com.coaty.test.WireFixture` (sequence 3). Axoloty deliberately
+delivers one event per core publication. Object-type subscribers match
+the payload on that event. A valid double-colon copy returns `ignored`
+even when it arrives first or alone. There is no time window or payload
+comparison. A core-topic echo for a local `(source, objectId)` remains
+`duplicate` and leaves the local record intact.
+
+The host tracks up to 64 objects by default. The static tiny and ESP32-C6
+presets track 1 and 16 respectively. Repeats refresh a tracked peer's role
+in place. When full, the table skips new peers until a later Advertise finds
+space. A local publication can reclaim the first peer slot in table order.
+An all-local table still rejects a new local registration. Payload and action
+sink limits still apply atomically.
+
+An Advertise delivery guarantees no IO association. The association table
+has its own bound. Skipping or displacing a peer neither creates nor releases
+rows. A Deadvertise still delivers, but only a tracked object removed by its
+owner triggers endpoint cleanup. Rows for an untracked endpoint can persist
+until explicit disassociation or transport reset.
+
+This correction applies only to `coaty/3`. [ADR 0015](./adr/0015-axoloty-1-soft-state-presence.md)
+still governs `axoloty/1`. With presence off, repeats remain duplicates.
+With presence enabled, unleased repeats remain duplicates, same-epoch
+renewals are silent, and a changed epoch re-announces.
 
 ### Inbound Deadvertise delivery matches CoatyJS
 

@@ -17,7 +17,8 @@ import AxolotyWire
 /// same object, correlation, and route decisions; only the bound route prefix
 /// (`coaty/3` vs `axoloty/1`) and the raw payload bytes differ. The suite drops
 /// action payload bytes before comparing, so any difference in operations,
-/// normalized state, or rejection codes fails the comparison.
+/// normalized state, or rejection codes fails the comparison. Repeated
+/// peer Advertise has a separate oracle for each profile.
 ///
 /// `ioState` is intentionally absent: it is not one of the thirteen
 /// ``TraceEventFamily`` wire families.
@@ -535,8 +536,8 @@ struct WireCBORTraceParityTests {
         #expect(cborRun.observations[0].nextState.activeObjectIDs == [Self.advertisedObjectID])
     }
 
-    @Test("Duplicate advertise is rejected identically")
-    func rejectionShapeAgrees() async throws {
+    @Test("Only axoloty/1 rejects an unleased peer Advertise repeat")
+    func peerAdvertiseRepeatByProfile() async throws {
         let manifest = try Self.loadManifest()
         let advertise = try Self.loadGolden(manifest, id: "advertise-object-uuid")
         let trace = ProtocolTrace(
@@ -570,11 +571,12 @@ struct WireCBORTraceParityTests {
         )
         let jsonRun = try await Self.replayHostJSON(item.trace)
         let cborRun = try await Self.replayStaticCBOR(item)
-        #expect(Self.normalize(jsonRun) == Self.normalize(cborRun))
-        Self.assertOracle(jsonRun, item: item, leg: "JSON")
+        var jsonItem = item
+        jsonItem.rejections = [:]
+        Self.assertOracle(jsonRun, item: jsonItem, leg: "JSON")
+        #expect(jsonRun.observations[1].actions == jsonRun.observations[0].actions)
+        #expect(jsonRun.observations[1].nextState.activeObjectIDs == [Self.advertisedObjectID])
         Self.assertOracle(cborRun, item: item, leg: "CBOR")
-        // The second advertise is the duplicate; both profiles must reject it
-        // with the same structured code and preserve the table.
         #expect(cborRun.observations[1].rejection != nil)
         #expect(cborRun.observations[1].nextState == Self.afterAdvertise)
     }

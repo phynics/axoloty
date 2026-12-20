@@ -35,14 +35,16 @@ extension ProtocolProcessorTests {
         #expect(renewed == .accepted)
         #expect(processor.state.activeObjects == 1)
 
-        let duplicate = try withBorrowedFrame(
+        let refresh = try withBorrowedFrame(
             topic: "coaty/3/test/ADV:CoatyObject/\(sourceText)",
             payload: payload
         ) { frame in
             var sink = InlineProtocolActionSink<2>()
-            return processor.processInbound(.profile(frame), nowMS: 3, sink: &sink)
+            let result = processor.processInbound(.profile(frame), nowMS: 3, sink: &sink)
+            #expect(sink.count == 1)
+            return result
         }
-        #expect(duplicate == .rejected(.duplicate))
+        #expect(refresh == .accepted)
         #expect(processor.state.activeObjects == 1)
     }
 

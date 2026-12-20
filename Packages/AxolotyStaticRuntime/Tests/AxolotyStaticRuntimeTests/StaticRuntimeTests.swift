@@ -419,8 +419,12 @@ struct StaticRuntimeTests {
             topic: staticPayload("coaty/3/ns/ADV:CoatyObject/22222222-2222-4222-8222-222222222222"),
             payload: staticPayload(secondPayload),
             nowMS: 4
-        ) == .rejected(.capacityExceeded))
+        ) == .accepted)
+        #expect(runtime.drain { _ in } == 1)
         #expect(runtime.state.activeObjects == 1)
+        var projection = ProtocolFixedStateSnapshot<4>()
+        runtime.copyState(into: &projection)
+        #expect(projection.activeObjectIDs[0] == staticUUID("11111111-1111-4111-8111-111111111111"))
     }
 
     @Test("one shared fixed processor sends and drains synchronously")
