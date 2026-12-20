@@ -268,6 +268,49 @@ extension ProtocolProcessorTests {
         #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.liveActor)!).hasAssociations)
     }
 
+    @Test("local withdrawal publishes then deactivates and releases exactly once", arguments: [false, true])
+    func localDeadvertiseRelease(loopback: Bool) {
+        var processor = ProtocolProcessor<3>()
+        Self.advertiseLocal(Self.liveActor, coreType: "IoActor", into: &processor)
+        Self.associateExternal(Self.liveActor, into: &processor)
+        let before = processor.state
+        let actor = UUID16(parsing: Self.liveActor)!
+        try! withBorrowedFrame(
+            topic: "coaty/3/test/DAD/\(Self.liveActor)",
+            payload: "{\"objectIds\":[\"\(Self.liveActor)\"]}"
+        ) { frame in
+            let operation = ProtocolLocalOperation.deadvertise(sourceID: actor, payload: frame.payload)
+            var small = InlineProtocolActionSink<2>()
+            #expect(processor.processOutbound(operation, sink: &small) == .rejected(.capacityExceeded))
+            #expect(small.count == 0)
+            #expect(processor.state == before)
+            var sink = InlineProtocolActionSink<3>()
+            #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
+            #expect(sink.count == 3)
+            guard case .publish(let publication) = sink[0],
+                  case .externalRouteDeactivated(let route) = sink[1],
+                  case .associationChanged(let release) = sink[2] else {
+                Issue.record("expected publication, deactivation, then release")
+                return
+            }
+            #expect(route.actorID == actor)
+            #expect(route.route.owned() == Array("external/io-a".utf8))
+            #expect(release.change == .removed)
+            #expect(release.actorID == actor)
+            #expect(release.delivery.routingKey == publication.routingKey)
+            #expect(release.delivery.topic == nil)
+            #expect(release.delivery.payload.ownedBytes() == publication.payload.ownedBytes())
+            if loopback {
+                sink.removeAll()
+                #expect(processor.processInbound(.profile(frame), nowMS: 4, sink: &sink) == .accepted)
+                #expect(sink.count == 1)
+                guard case .deliver = sink[0] else { Issue.record("expected delivery only"); return }
+            }
+        }
+        #expect(processor.state.activeObjects == 0)
+        #expect(processor.state.activeAssociations == 0)
+    }
+
     @Test("a sink that cannot hold the release leaves state unchanged")
     func deadvertiseReleaseRejectsWithoutMutation() throws {
         var processor = ProtocolProcessor<2>()

@@ -131,10 +131,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         var ownerEpoch: UInt32
     }
 
-    /// Packed association indices and exact action count for one re-announce.
+    /// Mark each row once, even when both endpoints are withdrawn.
     private struct AssociationReleasePlan {
-        var indices = InlineArray<capacity, Int>(repeating: -1)
-        var count = 0
+        var mask = InlineArray<capacity, Bool>(repeating: false)
         var actionCount = 0
     }
 
@@ -609,27 +608,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case .rejected(let code):
             return .rejected(code)
         }
-        var releaseMask = InlineArray<capacity, Bool>(repeating: false)
-        var releaseCount = 0
-        var externalReleaseCount = 0
-        if frame.routingKey.capability == .deadvertise {
-            for objectIndex in 0..<capacity where deadvertiseMask[objectIndex] {
-                let removedID = objects[objectIndex].id
-                // Presence can track a peer before a local announcement of
-                // the same key. Removing that peer must keep the local rows.
-                if presenceState != .disabled,
-                   localObjectIndex(sourceID: frame.routingKey.sourceID, objectID: removedID) != nil {
-                    continue
-                }
-                for index in 0..<capacity where !releaseMask[index]
-                    && associations[index].active
-                    && (associations[index].sourceID == removedID || associations[index].actorID == removedID) {
-                    releaseMask[index] = true
-                    releaseCount += 1
-                    if deactivatesExternalRoute(at: index) { externalReleaseCount += 1 }
-                }
-            }
-        }
+        let releases = frame.routingKey.capability == .deadvertise
+            ? planAssociationReleases(removing: deadvertiseMask)
+            : AssociationReleasePlan()
         let associationLifecycleCount: Int
         if frame.routingKey.capability == .associate {
             associationLifecycleCount = lifecycleEffectCount(for: plan)
@@ -638,7 +619,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         let actionCount = frame.routingKey.capability == .associate
             ? 1 + associationLifecycleCount
-            : max(1, ioActorActionCount) + releaseCount + externalReleaseCount
+            : max(1, ioActorActionCount) + releases.actionCount
         let frameDeliveryKey = responseRequestID.map {
             BorrowedProtocolDeliveryKey.correlated(frame.routingKey.capability, $0)
         } ?? deliveryKey(for: frame)
@@ -669,7 +650,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 frame: frame,
                 frameDeliveryKey: frameDeliveryKey,
                 routeClassification: routeClassification,
-                releaseMask: releaseMask,
+                releases: releases,
                 sink: &sink
             ) {
                 return rejection
@@ -679,7 +660,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             associationPlan: plan,
             objectPlan: objectPlan,
             deadvertiseMask: deadvertiseMask,
-            releaseMask: releaseMask
+            releaseMask: releases.mask
         )
         return .accepted
     }
@@ -722,7 +703,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         frame: borrowing BorrowedProtocolFrame,
         frameDeliveryKey: BorrowedProtocolDeliveryKey,
         routeClassification: ProtocolRouteClassification,
-        releaseMask: borrowing InlineArray<capacity, Bool>,
+        releases: borrowing AssociationReleasePlan,
         sink: inout S
     ) -> ProtocolProcessOutcome? {
         let delivery = BorrowedProtocolDelivery(
@@ -739,10 +720,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         // reported against the Deadvertise frame that caused it, never as a
         // forged Associate delivery, so runtimes must not dispatch these
         // transitions as wire Associate events.
-        for index in 0..<capacity where releaseMask[index] {
-            guard emitAssociationRelease(at: index, delivery: delivery, sink: &sink) else {
-                return .rejected(.capacityExceeded)
-            }
+        guard emitAssociationReleases(releases, delivery: delivery, sink: &sink) else {
+            return .rejected(.capacityExceeded)
         }
         return nil
     }
@@ -1030,7 +1009,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ) -> ProtocolProcessOutcome {
         let deliveryKey = deliveryKey(for: frame)
         guard Self.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
-        let releasePlan = planAssociationReleases(for: objectID)
+        var releasePlan = AssociationReleasePlan()
+        markAssociationReleases(for: objectID, into: &releasePlan)
         guard sink.preflight(actionCount: 1 + releasePlan.actionCount) else {
             return .rejected(.capacityExceeded)
         }
@@ -1045,8 +1025,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         guard emitAssociationReleases(releasePlan, delivery: delivery, sink: &sink) else {
             return .rejected(.capacityExceeded)
         }
-        for offset in 0..<releasePlan.count {
-            associations[releasePlan.indices[offset]] = Association()
+        for row in 0..<capacity where releasePlan.mask[row] {
+            associations[row] = Association()
         }
         objects[index].role = role
         objects[index].leaseMS = presence?.leaseMS ?? 0
@@ -1056,15 +1036,27 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return .accepted
     }
 
-    private borrowing func planAssociationReleases(for objectID: UUID16) -> AssociationReleasePlan {
+    private borrowing func planAssociationReleases(
+        removing objectsToRemove: borrowing InlineArray<capacity, Bool>
+    ) -> AssociationReleasePlan {
         var plan = AssociationReleasePlan()
-        for index in 0..<capacity where associations[index].active
-            && (associations[index].sourceID == objectID || associations[index].actorID == objectID) {
-            plan.indices[plan.count] = index
-            plan.count += 1
-            plan.actionCount += deactivatesExternalRoute(at: index) ? 2 : 1
+        for index in 0..<capacity where objectsToRemove[index] {
+            let object = objects[index]
+            if presenceState != .disabled, !object.local,
+               localObjectIndex(sourceID: object.sourceID, objectID: object.id) != nil {
+                continue
+            }
+            markAssociationReleases(for: object.id, into: &plan)
         }
         return plan
+    }
+
+    private borrowing func markAssociationReleases(for objectID: UUID16, into plan: inout AssociationReleasePlan) {
+        for index in 0..<capacity where !plan.mask[index] && associations[index].active
+            && (associations[index].sourceID == objectID || associations[index].actorID == objectID) {
+            plan.mask[index] = true
+            plan.actionCount += deactivatesExternalRoute(at: index) ? 2 : 1
+        }
     }
 
     /// Only a local actor acquired a transport reference when the row was established.
@@ -1074,7 +1066,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             && isLocalIoActor(association.actorID)
     }
 
-    /// Emits the packed release batch after the caller admits its preflight.
+    /// Emits releases in slot order after the caller admits its preflight.
     ///
     /// Kept out of line so the route snapshot and action temporaries do not
     /// inflate the inbound or re-announce frame.
@@ -1084,8 +1076,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         delivery: borrowing BorrowedProtocolDelivery,
         sink: inout S
     ) -> Bool {
-        for offset in 0..<plan.count {
-            guard emitAssociationRelease(at: plan.indices[offset], delivery: delivery, sink: &sink) else {
+        guard plan.actionCount > 0 else { return true }
+        for index in 0..<capacity where plan.mask[index] {
+            guard emitAssociationRelease(at: index, delivery: delivery, sink: &sink) else {
                 return false
             }
         }
@@ -1127,6 +1120,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         key: ProtocolRoutingKey,
         filters: PublicationFilters,
         secondaryKey: ProtocolRoutingKey? = nil,
+        releaseActionCount: Int = 0,
         sink: inout S
     ) -> ProtocolError.Code? {
         let decodesJSON = codec.profile == .coaty3JSON
@@ -1139,7 +1133,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
            let code = validatePublicationFilter(
                secondary.value, kind: secondary.kind, eventType: eventType, decodesJSON: decodesJSON
            ) { return code }
-        let actionCount = filters.secondary == nil ? 1 : 2
+        let actionCount = (filters.secondary == nil ? 1 : 2) + releaseActionCount
         guard sink.preflight(actionCount: actionCount) else { return .capacityExceeded }
         guard sink.append(.publish(BorrowedProtocolPublication(
             routingKey: key,
@@ -1422,6 +1416,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         } else {
             plan = .none
         }
+        let releases = operation.capability == .deadvertise
+            ? planAssociationReleases(removing: deadvertiseMask)
+            : AssociationReleasePlan()
         if operation.capability == .ioValue {
             var routeIndices = InlineArray<capacity, Int>(repeating: -1)
             var routeCount = 0
@@ -1467,9 +1464,16 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             }
         } else {
             if let rejection = emitProfilePublications(
-                operation, key: key, filters: filters, secondaryKey: alternate?.key, sink: &sink
+                operation, key: key, filters: filters, secondaryKey: alternate?.key,
+                releaseActionCount: releases.actionCount, sink: &sink
             ) {
                 return .rejected(rejection)
+            }
+            if releases.actionCount > 0 {
+                let delivery = BorrowedProtocolDelivery(routingKey: key, payload: operation.payload)
+                guard emitAssociationReleases(releases, delivery: delivery, sink: &sink) else {
+                    return .rejected(.capacityExceeded)
+                }
             }
         }
         if let requestPlan { pending[requestPlan.index] = requestPlan.record }
@@ -1478,7 +1482,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             associationPlan: plan,
             objectPlan: objectPlan,
             deadvertiseMask: deadvertiseMask,
-            releaseMask: InlineArray(repeating: false)
+            releaseMask: releases.mask
         )
         return .accepted
     }
