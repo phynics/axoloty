@@ -403,23 +403,79 @@ extension CBORReader {
 
     /// Skips one complete CBOR item, validating its structure.
     ///
-    /// Enforces the deterministic rules and the nesting bound, including for
-    /// nested containers.
+    /// Counts arrays, maps and tags from the root. Scalars cost no levels.
+    /// A standalone root map retains the field limit. Nested maps are
+    /// checked for duplicate keys without a separate key count limit.
     ///
     /// - Throws: ``WireDecodeError`` when the item is malformed or exceeds the
     ///   nesting bound.
     public mutating func skipItem() throws(WireDecodeError) {
-        let start = offset
-        let (major, additional, _) = try readInitial()
-        try skipItemBody(major: major, additional: additional, start: start, depth: 0)
+        try skipItem(depth: 0)
     }
 
-    private mutating func skipItemBody(
-        major: UInt8, additional: UInt8, start: Int, depth: Int
-    ) throws(WireDecodeError) {
-        guard depth <= maximumDepth else {
-            throw WireDecodeError(.cborNestingTooDeep, byteOffset: start)
-        }
+    private struct Container {
+        var remaining: UInt = 0
+        // Offset of the first pair. Zero is reserved for arrays and tags,
+        // since even an empty map has a one-byte head.
+        var mapStart = 0
+
+        var expectsKey: Bool { mapStart != 0 && remaining.isMultiple(of: 2) }
+    }
+
+    private mutating func skipItem(depth: Int) throws(WireDecodeError) {
+        var keys = MapKeyStarts(base: offset)
+        try walkItem(depth: depth, keys: &keys)
+    }
+
+    private mutating func walkItem(depth: Int, keys: inout MapKeyStarts) throws(WireDecodeError) {
+        var stack = WireNestingStorage(repeating: Container())
+        var open = 0
+        var rootKeyCount = 0
+        repeat {
+            let (major, additional, start) = try readInitial()
+            if major >= 4 && major <= 6 && depth + open >= maximumDepth {
+                throw WireDecodeError(.cborNestingTooDeep, byteOffset: start)
+            }
+            let children = try skipHead(major: major, additional: additional, start: start)
+            if open > 0 {
+                if stack[open - 1].expectsKey && major <= 3 {
+                    let first = stack[open - 1].mapStart
+                    try checkKey(start: start, first: first, keys: &keys)
+                    if depth == 0 && open == 1 {
+                        guard rootKeyCount < WireBufferConfig.maxIndexedFields else {
+                            throw WireDecodeError(.fieldIndexOverflow, byteOffset: start)
+                        }
+                        rootKeyCount += 1
+                    }
+                }
+                stack[open - 1].remaining -= 1
+            }
+            if children > 0 {
+                if open == stack.count {
+                    // Only a standalone reader with an explicitly larger
+                    // maximumDepth can exceed the profile's inline stack.
+                    offset = start
+                    try walkItem(depth: depth + open, keys: &keys)
+                } else {
+                    stack[open] = Container(remaining: children, mapStart: major == 5 ? offset : 0)
+                    open += 1
+                }
+            }
+            while open > 0 && stack[open - 1].remaining == 0 {
+                open -= 1
+                if stack[open].mapStart != 0 {
+                    keys.clear(from: stack[open].mapStart, to: offset)
+                }
+            }
+        } while open > 0
+    }
+
+    // Consume a scalar or a container head and report how many immediate
+    // children follow. A map has two children per pair, which fits in UInt
+    // for every representable Int pair count.
+    private mutating func skipHead(
+        major: UInt8, additional: UInt8, start: Int
+    ) throws(WireDecodeError) -> UInt {
         switch major {
         case 0, 1:
             _ = try readArgument(major: major, additional: additional, start: start)
@@ -439,20 +495,12 @@ extension CBORReader {
                 }
             }
             offset += count
-        case 4:
+        case 4, 5:
             let count = try readArgument(major: major, additional: additional, start: start)
             guard count <= UInt64(Int.max) else {
                 throw WireDecodeError(.integerOverflow, byteOffset: start)
             }
-            for _ in 0..<Int(count) {
-                try skipItemNested(depth: depth + 1)
-            }
-        case 5:
-            let count = try readArgument(major: major, additional: additional, start: start)
-            guard count <= UInt64(Int.max) else {
-                throw WireDecodeError(.integerOverflow, byteOffset: start)
-            }
-            try skipMapItems(Int(count), depth: depth + 1)
+            return major == 5 ? UInt(count) * 2 : UInt(count)
         case 6:
             let tag = try readArgument(major: major, additional: additional, start: start)
             guard tagPolicy.allows(tag) else {
@@ -476,19 +524,14 @@ extension CBORReader {
                 }
                 offset += Int(length)
             } else {
-                try skipItemNested(depth: depth + 1)
+                return 1
             }
         case 7:
             try skipSimpleOrFloat(additional: additional, start: start)
         default:
             throw WireDecodeError(.cborUnexpectedMajorType(expected: 0), byteOffset: start)
         }
-    }
-
-    private mutating func skipItemNested(depth: Int) throws(WireDecodeError) {
-        let start = offset
-        let (major, additional, _) = try readInitial()
-        try skipItemBody(major: major, additional: additional, start: start, depth: depth)
+        return 0
     }
 
     private mutating func skipSimpleOrFloat(additional: UInt8, start: Int) throws(WireDecodeError) {
@@ -525,83 +568,71 @@ extension CBORReader {
 
     // MARK: - Map duplicate detection
 
-    private struct CBORKeyRecord {
-        var major: UInt8 = 0
-        var start: Int = 0
-        var length: Int = 0
-        var integerValue: UInt64 = 0
+    // One bit per input byte for the entire walk. At a key boundary all
+    // child maps have closed, so the marks since this map began belong
+    // exactly to its earlier keys. No value needs parsing a second time.
+    private struct MapKeyStarts {
+        let base: Int
+        var words = InlineArray<64, UInt32>(repeating: 0)
 
-        func matches(_ other: CBORKeyRecord, bytes: UnsafePointer<UInt8>) -> Bool {
-            guard major == other.major else { return false }
-            switch major {
-            case 0, 1:
-                return integerValue == other.integerValue
-            case 2, 3:
-                guard length == other.length else { return false }
-                for index in 0..<length where bytes[start + index] != bytes[other.start + index] {
-                    return false
+        var capacity: Int { words.count * 32 }
+
+        mutating func clear(from first: Int, to end: Int) {
+            let lower = first - base
+            let upper = min(end - base, capacity)
+            guard lower < upper else { return }
+            // Bytes after end have not yet been visited.
+            words[lower / 32] &= (UInt32(1) << (lower % 32)) - 1
+            for index in (lower / 32 + 1)..<((upper + 31) / 32) { words[index] = 0 }
+        }
+
+        mutating func insert(
+            _ key: Range<Int>, since first: Int, bytes: UnsafePointer<UInt8>
+        ) throws(WireDecodeError) {
+            let lower = first - base
+            let upper = key.lowerBound - base
+            for index in (lower / 32)...(upper / 32) {
+                var bits = words[index]
+                if index == lower / 32 { bits &= UInt32.max << (lower % 32) }
+                while bits != 0 {
+                    let previous = base + index * 32 + bits.trailingZeroBitCount
+                    try CBORReader.rejectDuplicate(bytes, previous: previous, key: key)
+                    bits &= bits - 1
                 }
-                return true
-            default:
-                return false
             }
+            words[upper / 32] |= UInt32(1) << (upper % 32)
         }
     }
 
-    /// The inline duplicate-key index.
-    ///
-    /// `InlineArray` requires a literal count, so this mirrors
-    /// ``WireBufferConfig/maxIndexedFields``. ``skipMapItems`` enforces the
-    /// configuration constant and never indexes past this storage.
-    private typealias CBORKeyStorage = InlineArray<24, CBORKeyRecord>
-
-    private mutating func skipMapItems(_ count: Int, depth: Int) throws(WireDecodeError) {
-        var keys = CBORKeyStorage(repeating: CBORKeyRecord())
-        var keyCount = 0
-        for _ in 0..<count {
-            let record = try readMapKeyRecord(depth: depth)
-            if record.major == 2 || record.major == 3 || record.major == 0 || record.major == 1 {
-                for index in 0..<keyCount where keys[index].matches(record, bytes: bytes) {
-                    throw WireDecodeError(.cborDuplicateMapKey, byteOffset: record.start)
-                }
-                guard keyCount < WireBufferConfig.maxIndexedFields,
-                      keyCount < CBORKeyStorage.count else {
-                    throw WireDecodeError(.fieldIndexOverflow, byteOffset: record.start)
-                }
-                keys[keyCount] = record
-                keyCount += 1
-            }
-            try skipItemNested(depth: depth)
+    // Minimal integer and string encodings are prefix-free. Equality of
+    // their encoded bytes includes the major type and length.
+    private static func rejectDuplicate(
+        _ bytes: UnsafePointer<UInt8>, previous: Int, key: Range<Int>
+    ) throws(WireDecodeError) {
+        for index in 0..<key.count where bytes[previous + index] != bytes[key.lowerBound + index] {
+            return
         }
+        throw WireDecodeError(.cborDuplicateMapKey, byteOffset: key.lowerBound)
     }
 
-    private mutating func readMapKeyRecord(depth: Int) throws(WireDecodeError) -> CBORKeyRecord {
-        let start = offset
-        let (major, additional, _) = try readInitial()
-        switch major {
-        case 0, 1:
-            let value = try readArgument(major: major, additional: additional, start: start)
-            return CBORKeyRecord(major: major, start: start, length: offset - start, integerValue: value)
-        case 2, 3:
-            let length = try readArgument(major: major, additional: additional, start: start)
-            guard length <= UInt64(maximumStringLength) else {
-                throw WireDecodeError(.payloadExceedsLimit, byteOffset: start)
+    private func checkKey(start: Int, first: Int, keys: inout MapKeyStarts) throws(WireDecodeError) {
+        if start - keys.base < keys.capacity {
+            try keys.insert(start..<offset, since: first, bytes: bytes)
+            return
+        }
+        // Standalone readers can borrow buffers larger than a wire frame.
+        // Walk only the already-validated prefix with a flat item counter.
+        // Never launch duplicate checks while stepping over earlier values.
+        var cursor = self
+        cursor.offset = first
+        while cursor.offset < start {
+            try Self.rejectDuplicate(bytes, previous: cursor.offset, key: start..<offset)
+            var pending: UInt = 2
+            while pending > 0 {
+                let head = try cursor.readInitial()
+                pending -= 1
+                pending += try cursor.skipHead(major: head.major, additional: head.additional, start: head.start)
             }
-            guard length <= UInt64(remaining) else {
-                throw WireDecodeError(.unexpectedEndOfInput, byteOffset: start)
-            }
-            let count = Int(length)
-            if major == 3 {
-                let slice = ByteSlice(pointer: bytes.advanced(by: offset), length: count)
-                guard Self.isValidUTF8(slice) else {
-                    throw WireDecodeError(.invalidUTF8, byteOffset: offset)
-                }
-            }
-            offset += count
-            return CBORKeyRecord(major: major, start: start, length: offset - start, integerValue: 0)
-        default:
-            try skipItemBody(major: major, additional: additional, start: start, depth: depth)
-            return CBORKeyRecord(major: 0xFF, start: start, length: offset - start, integerValue: 0)
         }
     }
 
@@ -773,7 +804,9 @@ extension CBORReader {
             let kind: WireTokenKind = major == 3 ? .string : .byteString
             return (kind, start..<offset, contentStart..<offset)
         case 4, 5, 6:
-            try skipItemBody(major: major, additional: additional, start: argumentStart, depth: 0)
+            // The indexed envelope map is already open.
+            offset = start
+            try skipItem(depth: 1)
             let kind: WireTokenKind = major == 4 ? .array : (major == 5 ? .object : .tag)
             return (kind, start..<offset, start..<offset)
         case 7:

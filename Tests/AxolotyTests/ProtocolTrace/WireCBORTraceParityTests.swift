@@ -483,6 +483,32 @@ struct WireCBORTraceParityTests {
         #expect(rejected > 0)
     }
 
+    @Test("Channel nesting has the same host and static boundary", arguments: [32, 33])
+    func channelNesting(levels: Int) async {
+        let arrays = levels - 2 // root and privateData are maps
+        let value = String(repeating: "[", count: arrays) + "0" + String(repeating: "]", count: arrays)
+        var cbor: [UInt8] = [0xA1, 0x6B]
+        cbor += "privateData".utf8
+        cbor += [0xA1, 0x61, 0x78]
+        cbor += Array(repeating: 0x81, count: arrays)
+        cbor.append(0)
+        let golden = GoldenCase(
+            id: "channel-depth-\(levels)", family: "CHN",
+            json: #"{"privateData":{"x":\#(value)}}"#, cbor: cbor
+        )
+        var item = Self.familyCase(id: golden.id, family: .channel, direction: .inbound, golden: golden)
+        if levels == 33 { item.rejections[1] = .malformed }
+        do {
+            let host = try await Self.replayHostJSON(item.trace)
+            let device = try await Self.replayStaticCBOR(item)
+            #expect(Self.normalize(host) == Self.normalize(device))
+            Self.assertOracle(host, item: item, leg: "JSON")
+            Self.assertOracle(device, item: item, leg: "CBOR")
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @Test("Static CBOR leg consumes CBOR bytes, not JSON text")
     func staticLegConsumesCBORBytes() async throws {
         for item in try Self.buildCases() {

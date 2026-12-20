@@ -20,6 +20,7 @@ private enum ReasonTag: Equatable {
     case cborUnsupportedTag
     case cborDuplicateMapKey
     case cborNestingTooDeep
+    case invalidNesting
     case cborUnsupportedSimpleValue
     case invalidUTF8
     case integerOverflow
@@ -39,6 +40,7 @@ private func tag(_ reason: WireDecodeError.Reason) -> ReasonTag {
     case .cborUnsupportedTag: return .cborUnsupportedTag
     case .cborDuplicateMapKey: return .cborDuplicateMapKey
     case .cborNestingTooDeep: return .cborNestingTooDeep
+    case .invalidNesting: return .invalidNesting
     case .cborUnsupportedSimpleValue: return .cborUnsupportedSimpleValue
     case .invalidUTF8: return .invalidUTF8
     case .integerOverflow: return .integerOverflow
@@ -51,12 +53,14 @@ private func tag(_ reason: WireDecodeError.Reason) -> ReasonTag {
 
 private func skipReason(
     _ bytes: [UInt8],
+    maximumDepth: Int = WireBufferConfig.maxCBORNestingDepth,
     maximumStringLength: Int = WireBufferConfig.maxPayloadSize
 ) -> ReasonTag? {
     bytes.withUnsafeBufferPointer { buffer in
         var reader = CBORReader(
             bytes: buffer.baseAddress!,
             length: buffer.count,
+            maximumDepth: maximumDepth,
             maximumStringLength: maximumStringLength
         )
         do {
@@ -266,5 +270,105 @@ struct CBORBoundsTests {
                 try reader.skipItem()
             }
         }
+    }
+}
+
+extension NestingDepthTests {
+    private func failure(_ bytes: [UInt8], _ profile: WireProfile) -> ReasonTag? {
+        bytes.withUnsafeBufferPointer { buffer in
+            let reader = WireCodec(profile: profile).reader(bytes: buffer.baseAddress!, length: buffer.count)
+            do throws(WireDecodeError) {
+                try reader.validate()
+                return nil
+            } catch {
+                return tag(error.reason)
+            }
+        }
+    }
+
+    @Test(arguments: [32, 33])
+    func rootInclusiveNesting(levels: Int) {
+        for arrays in [true, false] {
+            for empty in [true, false] {
+                let count = levels - 1
+                let start = arrays ? "[" : #"{"a":"#
+                let end = arrays ? "]" : "}"
+                let leaf = empty ? (arrays ? "[]" : "{}") : "0"
+                let wrappers = empty ? count - 1 : count
+                let value = String(repeating: start, count: wrappers) + leaf + String(repeating: end, count: wrappers)
+                let json = Array("{\"a\":\(value)}".utf8)
+                let head: [UInt8] = arrays ? [0x81] : [0xA1, 0x61, 0x61]
+                var cbor: [UInt8] = [0xA1, 0x61, 0x61]
+                for _ in 0..<wrappers { cbor += head }
+                cbor.append(empty ? (arrays ? 0x80 : 0xA0) : 0)
+                #expect(failure(json, .coaty3JSON) == (levels == 32 ? nil : .invalidNesting))
+                #expect(failure(cbor, .axoloty1CBOR) == (levels == 32 ? nil : .cborNestingTooDeep))
+                #expect(skipReason(cbor) == (levels == 32 ? nil : .cborNestingTooDeep))
+            }
+        }
+    }
+
+    @Test(arguments: [24, 25])
+    func onlyRootFieldsAreIndexed(count: Int) {
+        let fields = (0..<count).map { "\"\(UnicodeScalar(97 + $0)!)\":0" }.joined(separator: ",")
+        let cbor = singleKeyMapBytes(pairCount: count)
+        let expected: ReasonTag? = count == 24 ? nil : .fieldIndexOverflow
+        #expect(failure(Array("{\(fields)}".utf8), .coaty3JSON) == expected)
+        #expect(failure(cbor, .axoloty1CBOR) == expected)
+        #expect(failure(Array("{\"a\":{\(fields)}}".utf8), .coaty3JSON) == nil)
+        #expect(failure([0xA1, 0x61, 0x61] + cbor, .axoloty1CBOR) == nil)
+    }
+
+    @Test(arguments: [32, 33])
+    func tagsConsumeOneLevel(levels: Int) {
+        let prefix: [UInt8] = [0xA1, 0x61, 0x61] + Array(repeating: 0x81, count: levels - 2)
+        let uuid: [UInt8] = [0xD8, 37, 0x50] + Array(repeating: 0, count: 16)
+        let expected: ReasonTag? = levels == 32 ? nil : .cborNestingTooDeep
+        for tagged in [[0xC1, 0], uuid] {
+            #expect(failure(prefix + tagged, .axoloty1CBOR) == expected)
+            #expect(skipReason(prefix + tagged) == expected)
+        }
+    }
+
+    @Test
+    func scalarsNeedNoRemainingLevels() {
+        #expect(skipReason([0], maximumDepth: 0) == nil)
+        for item: [UInt8] in [[0x80], [0xA0], [0xC1, 0]] {
+            #expect(skipReason(item, maximumDepth: 0) == .cborNestingTooDeep)
+        }
+        #expect(skipReason([0xA1, 0, 0xF6], maximumDepth: 1) == nil)
+        #expect(skipReason([0xA1, 0x80, 0], maximumDepth: 1) == .cborNestingTooDeep)
+        #expect(skipReason([0xC1, 0x80], maximumDepth: 1) == .cborNestingTooDeep)
+    }
+
+    @Test
+    func standaloneReaderKeepsCustomDepthAndLargeBuffers() {
+        let deep: [UInt8] = Array(repeating: 0x81, count: 32) + [0xA1, 0, 0]
+        #expect(skipReason(deep, maximumDepth: 33) == nil)
+        #expect(skipReason(deep, maximumDepth: 32) == .cborNestingTooDeep)
+
+        // Place the second key just inside and just beyond the bitmap.
+        for size in [2_042, 2_043] {
+            let prefix: [UInt8] = [0xA2, 1, 0x59, 0x07, UInt8(size - 0x700)]
+            let firstPair = prefix + Array(repeating: UInt8(0), count: size)
+            #expect(skipReason(firstPair + [2, 0]) == nil)
+            #expect(skipReason(firstPair + [1, 0]) == .cborDuplicateMapKey)
+        }
+    }
+
+    @Test
+    func duplicateDetectionIsLocalToEachMap() {
+        // Each first value is another map. Rechecking it recursively for the
+        // second key would double the work at every level.
+        var value: [UInt8] = [0]
+        for _ in 0..<31 { value = [0xA2, 1] + value + [0, 0] }
+        #expect(skipReason([0xA2, 1] + value + [0, 0]) == nil)
+        #expect(skipReason([0xA2, 1] + value + [1, 0]) == .cborDuplicateMapKey)
+        #expect(skipReason([0xA2, 0x41, 1, 0, 0x41, 1, 0]) == .cborDuplicateMapKey)
+        #expect(skipReason([0xA2, 0x41, 1, 0, 0x61, 1, 0]) == nil)
+
+        var wide = singleKeyMapBytes(pairCount: 25)
+        wide[wide.count - 2] = 0x61
+        #expect(failure([0xA1, 0x61, 0x61] + wide, .axoloty1CBOR) == .cborDuplicateMapKey)
     }
 }
