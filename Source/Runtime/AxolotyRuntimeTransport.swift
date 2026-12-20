@@ -74,7 +74,13 @@ public struct RuntimeTransportLastWill: Sendable, Equatable {
     /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` when a
     ///   value exceeds the wire bounds or the topic is empty.
     public init(topic: String, payload: [UInt8]) throws(AxolotyError) {
-        try validateRuntimeTransportMessage(route: topic, payload: payload, routeArgument: "topic")
+        try self.init(topic: topic, payload: payload, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    init(topic: String, payload: [UInt8], maximumPayloadBytes: Int) throws(AxolotyError) {
+        try validateRuntimeTransportMessage(
+            route: topic, payload: payload, routeArgument: "topic", maximumPayloadBytes: maximumPayloadBytes
+        )
         self.topic = topic
         self.payload = payload
     }

@@ -204,6 +204,15 @@ actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
     func lastSent() -> RuntimeOutboundMessage? { sent.last }
     func deliveredMessages() -> [RuntimeOutboundMessage] { delivered }
 
+    /// Drop the fixture's own references between mixed-load rounds.
+    func takePublicationSizes() -> [Int] {
+        defer {
+            sent.removeAll()
+            delivered.removeAll()
+        }
+        return delivered.map(\.payload.count)
+    }
+
     func failNextPublication() { shouldFailNextPublication = true }
     func blockNextPublication() { shouldBlockNextPublication = true }
     func waitingForPublication() -> Bool { publicationWaiter != nil }

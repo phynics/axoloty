@@ -6,6 +6,9 @@ import AxolotyWire
 
 /// Coalesced supervision counters for a runtime instance.
 public struct RuntimeDiagnostics: Sendable, Equatable {
+    // Trial-only counters, pending review of the additive diagnostics API.
+    var ingressRetention: RuntimeFrameUsage?
+    var outboundRetention: RuntimeFrameUsage?
     public var ingressSaturation = 0
     public var dispatchSaturation = 0
     public var handlerSaturation = 0

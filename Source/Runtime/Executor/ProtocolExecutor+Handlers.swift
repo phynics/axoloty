@@ -6,7 +6,7 @@ import AxolotyWire
 // The executor owns handler supervision: registration matching, bounded
 // concurrency, invocation lifecycle, and response publication.
 extension ProtocolExecutor {
-    func dispatchToHandler(_ action: OwnedProtocolAction, operation: String?) {
+    func dispatchToHandler(_ action: OwnedProtocolAction, operation: String?, lease: RuntimeFrameLease?) {
         guard let match = definition.registrations.handlers.enumerated().first(where: {
             guard $0.element.capability == action.capability else { return false }
             return $0.element.operation == nil || $0.element.operation == operation
@@ -43,15 +43,18 @@ extension ProtocolExecutor {
             registrationIndex: registrationIndex,
             handlerID: handlerID
         )
-        eventContinuation.yield(.invocation(invocation))
-        let task = Task { [weak self] in
+        eventContinuation.yield(.invocation(invocation), lease: lease)
+        let task = Task { [weak self, outboundBudget] in
+            defer { withExtendedLifetime(lease) {} }
             do {
                 let result = try await registration.handler(invocation)
-                guard !Task.isCancelled else {
+                if Task.isCancelled {
                     await self?.handlerCancelled(invocation)
-                    return
+                } else if let retained = result.retained(in: outboundBudget) {
+                    await self?.complete(invocation: invocation, result: retained)
+                } else {
+                    await self?.handlerResponseRejected(invocation)
                 }
-                await self?.complete(invocation: invocation, result: result)
             } catch is CancellationError {
                 await self?.handlerCancelled(invocation)
             } catch {
@@ -64,7 +67,14 @@ extension ProtocolExecutor {
         }
         handlerTasks[handlerID] = task
     }
-    func complete(invocation: RuntimeInvocation, result: RuntimeHandlerResult) {
+    private func handlerResponseRejected(_ invocation: RuntimeInvocation) {
+        handlerCancelled(invocation)
+        diagnosticsSnapshotValue.dispatchSaturation += 1
+        emitAdmission(.dispatch, capacity: definition.capacities.dispatch, detail: "handler response exceeds retention budget")
+    }
+
+    func complete(invocation: RuntimeInvocation, result held: RuntimeHeld<RuntimeHandlerResult>) {
+        let result = held.value
         activeHandlers = max(0, activeHandlers - 1)
         decrementHandler(registrationIndex: invocation.registrationIndex)
         let routingKey: ProtocolRoutingKey
@@ -114,7 +124,7 @@ extension ProtocolExecutor {
                 correlationID: correlation,
                 payload: payload
             ),
-            nowMS: monotonicNowMS()
+            nowMS: monotonicNowMS(), reservation: held.lease
         )
     }
     func handlerFailed(_ detail: String, registrationIndex: Int = -1) {
@@ -147,6 +157,24 @@ extension ProtocolExecutor {
             handlerInFlight.removeValue(forKey: registrationIndex)
         } else {
             handlerInFlight[registrationIndex] = remaining
+        }
+    }
+}
+
+private extension RuntimeHandlerResult {
+    // Validate and acquire the response before handing it back to the actor.
+    // The existing generated remote-error envelope has its own 1 KiB limit.
+    func retained(in budget: RuntimeFrameBudget?) -> RuntimeHeld<Self>? {
+        guard let budget else { return RuntimeHeld(value: self, lease: nil) }
+        switch self {
+        case .response(let payload):
+            guard let lease = budget.reserve(payload.count) else { return nil }
+            let bytes = payload.withUnsafeBufferPointer { Array($0) }
+            return RuntimeHeld(value: .response(bytes), lease: lease)
+        case .remoteError(_, let message) where message.utf8.count > 1024:
+            return nil
+        case .noResponse, .remoteError:
+            return RuntimeHeld(value: self, lease: nil)
         }
     }
 }

@@ -80,7 +80,10 @@ extension ProtocolExecutor {
                publication.isApplicationDelivery {
                 emitRegisteredEvents(for: publication, nowMS: nowMS)
             }
-            try await transport.perform(effect.transportEffect(namespace: definition.namespace, profile: wireProfile))
+            try await transport.perform(effect.transportEffect(
+                namespace: definition.namespace, profile: wireProfile,
+                maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes
+            ))
         }
     }
 
@@ -121,7 +124,7 @@ extension ProtocolExecutor {
             namespace: definition.namespace,
             profile: wireProfile
         )
-        return try RuntimeTransportLastWill(topic: topic, payload: payload)
+        return try RuntimeTransportLastWill(topic: topic, payload: payload, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
     }
 
     func publishDeadvertisement(objectID: UUID16, nowMS: UInt32) async throws(AxolotyError) {

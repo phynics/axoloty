@@ -1,0 +1,138 @@
+// Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
+
+import Testing
+@testable import Axoloty
+import AxolotyProtocol
+import AxolotyTestSupport
+import AxolotyWire
+import Foundation
+
+extension AxolotyRuntimeTests {
+    @Test("Mixed hosted traffic at the 8 MiB increment")
+    func retentionIntermediateFrames() async {
+        await exerciseMixedFrames(limit: 8 * 1024 * 1024, rounds: 4)
+    }
+
+    @Test("Mixed hosted traffic at the 64 MiB reference")
+    func retentionReferenceFrames() async {
+        await exerciseMixedFrames(limit: RuntimeHostedLimits.reference, rounds: 2)
+    }
+
+    private func exerciseMixedFrames(limit: Int, rounds: Int) async {
+        for profile in WireProfile.allCases {
+            do {
+                var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: runtimeRetentionTrial(limit: limit))
+                let inbound = try builder.events(matching: .channel(identifier: "probe"))
+                var iterator = inbound.makeAsyncIterator()
+                let transport = TestTransport(wireProfile: profile)
+                let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+                try await runtime.start()
+                let route = profile == .coaty3JSON ? retentionRoute
+                    : "axoloty/1/test/CHN:probe/00000000-0000-4000-8000-000000000001"
+                let empty: [UInt8] = profile == .coaty3JSON ? Array("{}".utf8) : [0xA0]
+                let response: [UInt8] = profile == .coaty3JSON
+                    ? Array(#"{"result":1}"#.utf8) : [0xA1, 0x66] + Array("result".utf8) + [1]
+                reportMemory(profile, size: limit, phase: "start")
+                let start = ContinuousClock.now
+                let encoded = try channelFrame(profile, count: limit)
+                #expect(encoded.count == limit)
+                let encoding = start.duration(to: .now)
+                do {
+                    let over = try channelFrame(profile, count: limit + 1)
+                    #expect(await runtime.publish(.channel(identifier: "outbound", payload: over)) == .rejected(.capacityExceeded))
+                    #expect(await runtime.receive(.profile(route: route, payload: over, nowMS: 0)) == .rejected(.capacityExceeded))
+                }
+                var slowestControl = Duration.zero
+                for round in 0..<rounds {
+                    // A canceled correlation cannot safely identify later work.
+                    let correlation = try #require(UUID16(parsing: "00000000-0000-4000-8000-00000000004\(round)"))
+                    await transport.blockNextPublication()
+                    #expect(await runtime.publish(.channel(identifier: "outbound", payload: encoded)) == .accepted)
+                    try await waitUntil("large transport handoff") { await transport.waitingForPublication() }
+                    let controlStart = ContinuousClock.now
+                    await transport.deliver(.profile(route: route, payload: encoded, nowMS: 1))
+                    #expect(await runtime.request(.discover(correlationID: correlation, payload: empty, timeoutMS: nil)) == .accepted)
+                    #expect(await runtime.cancel(correlationID: correlation))
+                    #expect(await runtime.respond(.returnEvent(correlationID: correlation, payload: response)) == .accepted)
+                    slowestControl = max(slowestControl, controlStart.duration(to: .now))
+                    let received = try await nextValue(&iterator, timeout: .seconds(60))
+                    #expect(received.context.provenance == .transport)
+                    #expect(received.value.count == limit)
+                    let held = await runtime.diagnosticsSnapshot()
+                    #expect(held.outboundRetention?.frames == 3)
+                    #expect(held.outboundRetention?.bytes == limit + empty.count + response.count)
+                    #expect(held.pendingRequests == 0)
+                    if limit == RuntimeHostedLimits.reference {
+                        let tooMuch = await runtime.publish(.channel(identifier: "pressure", payload: encoded))
+                        #expect(tooMuch == .rejected(.capacityExceeded))
+                        #expect(await runtime.diagnosticsSnapshot().outboundRetention?.bytes == held.outboundRetention?.bytes)
+                    }
+                    await transport.releasePublication()
+                    try await waitUntil("mixed traffic drains", timeout: .seconds(60)) {
+                        let usage = await runtime.diagnosticsSnapshot()
+                        return usage.ingressRetention?.frames == 0 && usage.outboundRetention?.frames == 0
+                    }
+                    let lengths = await transport.takePublicationSizes()
+                    #expect(lengths == [limit, empty.count, response.count])
+                    if round == 0 {
+                        reportMemory(profile, size: limit, phase: "first")
+                        await runtime.reconnect()
+                        #expect(await runtime.state() == .running)
+                    }
+                }
+                let usage = await runtime.diagnosticsSnapshot()
+                #expect(usage.ingressRetention?.peakBytes == limit)
+                #expect(usage.outboundRetention?.peakBytes == limit + empty.count + response.count)
+                #expect(usage.ingressSaturation == 0)
+                #expect(usage.malformedFrames == 0)
+                await transport.blockNextPublication()
+                #expect(await runtime.publish(.channel(identifier: "shutdown", payload: encoded)) == .accepted)
+                try await waitUntil("shutdown handoff") { await transport.waitingForPublication() }
+                let shutdown = Task { await runtime.close() }
+                do {
+                    try await waitUntil("shutdown to join pending send") { await runtime.state() == .stopping }
+                    #expect(await runtime.diagnosticsSnapshot().outboundRetention?.bytes == limit)
+                } catch { Issue.record(error) }
+                await transport.releasePublication()
+                await shutdown.value
+                #expect(await runtime.diagnosticsSnapshot().outboundRetention?.bytes == 0)
+                #expect(await runtime.diagnosticsSnapshot().ingressRetention?.bytes == 0)
+                reportMemory(profile, size: limit, phase: "closed")
+                print("mixed \(profile) size=\(limit) rounds=\(rounds) encode=\(encoding) maxControl=\(slowestControl) elapsed=\(start.duration(to: .now))")
+            } catch { Issue.record(error) }
+        }
+    }
+}
+
+private func channelFrame(_ profile: WireProfile, count: Int) throws(AxolotyError) -> [UInt8] {
+    let codec = WireCodec(profile: profile, maximumPayloadBytes: count)
+    let prefix: [UInt8]
+    let suffix: [UInt8]
+    if profile == .coaty3JSON {
+        prefix = Array(#"{"blob":""#.utf8)
+        suffix = Array(#""}"#.utf8)
+    } else {
+        // map(1), "blob", bstr(32-bit length). The enclosing one-field
+        // "privateData" map occupies thirteen additional bytes.
+        let content = count - 13 - 11
+        prefix = [0xA1, 0x64] + Array("blob".utf8) + [0x5A] +
+            [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: content >> $0) }
+        suffix = []
+    }
+    let overhead = profile == .coaty3JSON ? Array(#"{"privateData":}"#.utf8).count : 13
+    var field = [UInt8](repeating: 0x61, count: count - overhead)
+    field.replaceSubrange(0..<prefix.count, with: prefix)
+    field.replaceSubrange((field.count - suffix.count)..<field.count, with: suffix)
+    do {
+        let data = try OwnedChannelWireData(codec: codec, object: nil, objects: nil, privateData: field)
+        return try OwnedWireEvent.channel(data).encodedBytes(capacity: count)
+    } catch { throw .caught(error) }
+}
+
+private func reportMemory(_ profile: WireProfile, size: Int, phase: String) {
+    #if os(Linux)
+    guard let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) else { return }
+    let memory = status.split(separator: "\n").filter { $0.hasPrefix("VmRSS:") || $0.hasPrefix("VmHWM:") }
+    print("mixed \(profile) size=\(size) \(phase) \(memory.joined(separator: " "))")
+    #endif
+}

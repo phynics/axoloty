@@ -18,6 +18,14 @@ enum RuntimeQueuedTransportEffect: Sendable {
     case externalRouteActivated(OwnedExternalRouteTransition)
     case externalRouteDeactivated(OwnedExternalRouteTransition)
 
+    var isReplayable: Bool {
+        switch self {
+        case .publish(let publication): return publication.routingKey.capability.isOneWay
+        case .presencePublication: return false
+        case .typedIoPublication, .externalRouteActivated, .externalRouteDeactivated: return true
+        }
+    }
+
     var isPublication: Bool {
         switch self {
         case .publish, .typedIoPublication, .presencePublication: return true
@@ -29,10 +37,10 @@ enum RuntimeQueuedTransportEffect: Sendable {
     ///
     /// Publications carry a routing key and a target until this point; the
     /// route is synthesized here so every transport receives finished bytes.
-    func transportEffect(namespace: String, profile: WireProfile) throws(AxolotyError) -> RuntimeTransportEffect {
+    func transportEffect(namespace: String, profile: WireProfile, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize) throws(AxolotyError) -> RuntimeTransportEffect {
         switch self {
         case let .publish(publication), let .typedIoPublication(publication, _), let .presencePublication(publication, _, _):
-            return .publish(try RuntimeOutboundMessage(publication, namespace: namespace, profile: profile))
+            return .publish(try RuntimeOutboundMessage(publication, namespace: namespace, profile: profile, maximumPayloadBytes: maximumPayloadBytes))
         case let .externalRouteActivated(transition): return .externalRouteActivated(transition)
         case let .externalRouteDeactivated(transition): return .externalRouteDeactivated(transition)
         }
@@ -41,7 +49,7 @@ enum RuntimeQueuedTransportEffect: Sendable {
 
 extension RuntimeOutboundMessage {
     /// Resolves a publication's target into a finished route.
-    init(_ publication: OwnedProtocolPublication, namespace: String, profile: WireProfile) throws(AxolotyError) {
+    init(_ publication: OwnedProtocolPublication, namespace: String, profile: WireProfile, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize) throws(AxolotyError) {
         switch publication.target {
         case let .profile(eventTypeFilter, filterKind):
             try self.init(
@@ -52,7 +60,7 @@ extension RuntimeOutboundMessage {
                     eventTypeFilterKind: filterKind,
                     profile: profile
                 ),
-                payload: publication.payload
+                payload: publication.payload, maximumPayloadBytes: maximumPayloadBytes
             )
         case let .associationRoute(route, kind):
             guard kind != .unrelated else {
@@ -61,15 +69,9 @@ extension RuntimeOutboundMessage {
                     reason: "unrelated routes cannot be published"
                 )
             }
-            try self.init(route: String(decoding: route, as: UTF8.self), payload: publication.payload)
+            try self.init(route: String(decoding: route, as: UTF8.self), payload: publication.payload, maximumPayloadBytes: maximumPayloadBytes)
         }
     }
-}
-
-struct RuntimeTransportEffectBatch: Sendable {
-    let effects: [RuntimeQueuedTransportEffect]
-
-    var count: Int { effects.count }
 }
 
 /// Host runtime facade backed by one private protocol executor.
