@@ -626,7 +626,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                     && (associations[index].sourceID == removedID || associations[index].actorID == removedID) {
                     releaseMask[index] = true
                     releaseCount += 1
-                    if associations[index].routeKind == .external { externalReleaseCount += 1 }
+                    if deactivatesExternalRoute(at: index) { externalReleaseCount += 1 }
                 }
             }
         }
@@ -1062,15 +1062,16 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             && (associations[index].sourceID == objectID || associations[index].actorID == objectID) {
             plan.indices[plan.count] = index
             plan.count += 1
-            plan.actionCount += associationReleaseActionCount(at: index)
+            plan.actionCount += deactivatesExternalRoute(at: index) ? 2 : 1
         }
         return plan
     }
 
-    /// One release action plus an optional external-route deactivation.
-    private borrowing func associationReleaseActionCount(at index: Int) -> Int {
+    /// Only a local actor acquired a transport reference when the row was established.
+    private borrowing func deactivatesExternalRoute(at index: Int) -> Bool {
         let association = associations[index]
-        return 1 + (association.routeKind == .external && association.routeLength > 0 ? 1 : 0)
+        return association.routeKind == .external && association.routeLength > 0
+            && isLocalIoActor(association.actorID)
     }
 
     /// Emits the packed release batch after the caller admits its preflight.
@@ -1098,7 +1099,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ) -> Bool {
         let association = associations[index]
         let route = associationRouteSnapshot(association)
-        if association.routeKind == .external, let route {
+        if deactivatesExternalRoute(at: index), let route {
             guard emitExternalRouteDeactivated(
                 sourceID: association.sourceID,
                 actorID: association.actorID,

@@ -209,44 +209,63 @@ extension ProtocolProcessorTests {
         #expect(processor.ioAssociationState(forSource: UUID16(parsing: Self.liveSource)!).hasAssociations == true)
     }
 
-    @Test("an external association is deactivated before the release is reported")
-    func deadvertiseReleaseOrderForExternalRoute() throws {
-        let externalRoute = "external/io-a"
-        var processor = ProtocolProcessor<2>()
-        try Self.advertise(Self.releasedSource, into: &processor)
+    private static func advertiseLocal(
+        _ id: String, coreType: String, into processor: inout ProtocolProcessor<3>
+    ) {
+        try! withBorrowedBytes(advertises(id, coreType: coreType)) { bytes in
+            var sink = InlineProtocolActionSink<2>()
+            let operation = ProtocolLocalOperation.advertise(sourceID: UUID16(parsing: id)!, payload: bytes)
+            #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
+        }
+    }
 
-        try withBorrowedFrame(
-            topic: "coaty/3/test/ASC:test-context/\(Self.releasedSource)",
+    private static func associateExternal(_ actor: String, into processor: inout ProtocolProcessor<3>) {
+        try! withBorrowedFrame(
+            topic: "coaty/3/test/ASC:test-context/\(liveSource)",
             payload: """
-            {"ioSourceId":"\(Self.releasedSource)","ioActorId":"\(Self.releasedActor)","associatingRoute":"\(externalRoute)"}
+            {"ioSourceId":"\(liveSource)","ioActorId":"\(actor)","associatingRoute":"external/io-a"}
             """
         ) { frame in
-            var sink = InlineProtocolActionSink<4>()
+            var sink = InlineProtocolActionSink<2>()
             #expect(processor.processInbound(
-                .profile(frame),
-                nowMS: 2,
-                classifier: MultiExternalRouteClassifier(),
-                sink: &sink
+                .profile(frame), nowMS: 2, classifier: MultiExternalRouteClassifier(), sink: &sink
             ) == .accepted)
+            #expect(sink.count == (actor == liveActor ? 2 : 1))
         }
+    }
 
-        try Self.deadvertise(Self.releasedSource, from: Self.releasedSource, into: &processor) { outcome, sink in
-            #expect(outcome == .accepted)
-            #expect(sink.count == 3)
-            guard case .externalRouteDeactivated(let deactivated) = sink[1] else {
-                Issue.record("external route was not deactivated before release")
-                return
-            }
-            #expect(deactivated.sourceID == UUID16(parsing: Self.releasedSource))
-            #expect(deactivated.route.owned() == Array(externalRoute.utf8))
-            guard case .associationChanged(let transition) = sink[2] else {
-                Issue.record("released external association was not reported")
+    @Test("removing a peer actor keeps the local actor's external subscription")
+    func deadvertiseReleaseOrderForExternalRoute() throws {
+        var processor = ProtocolProcessor<3>()
+        Self.advertiseLocal(Self.liveSource, coreType: "IoSource", into: &processor)
+        Self.advertiseLocal(Self.liveActor, coreType: "IoActor", into: &processor)
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ADV:CoatyObject/\(Self.releasedActor)",
+            payload: Self.advertises(Self.releasedActor, coreType: "IoActor")
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 1, sink: &sink) == .accepted)
+        }
+        Self.associateExternal(Self.liveActor, into: &processor)
+        Self.associateExternal(Self.releasedActor, into: &processor)
+        try withBorrowedFrame(
+            topic: "coaty/3/test/DAD/\(Self.releasedActor)",
+            payload: "{\"objectIds\":[\"\(Self.releasedActor)\"]}"
+        ) { frame in
+            var sink = InlineProtocolActionSink<2>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 3, sink: &sink) == .accepted)
+            #expect(sink.count == 2)
+            guard case .deliver = sink[0], case .associationChanged(let transition) = sink[1] else {
+                Issue.record("expected delivery and peer release only")
                 return
             }
             #expect(transition.change == .removed)
-            #expect(transition.route?.owned() == Array(externalRoute.utf8))
+            #expect(transition.actorID == UUID16(parsing: Self.releasedActor))
+            #expect(transition.route?.owned() == Array("external/io-a".utf8))
             #expect(transition.routeClassification == .external)
         }
+        #expect(processor.state.activeAssociations == 1)
+        #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.liveActor)!).hasAssociations)
     }
 
     @Test("a sink that cannot hold the release leaves state unchanged")

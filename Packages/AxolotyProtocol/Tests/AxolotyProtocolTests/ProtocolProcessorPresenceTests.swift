@@ -423,40 +423,41 @@ extension ProtocolProcessorTests {
         #expect(processor.expirePresence(nowMS: 499) != nil)
     }
 
-    @Test("an external row makes a re-announce release three actions")
+    @Test("a peer actor re-announce releases only its row on a shared external route")
     func presenceReannounceExternalRow() throws {
         var processor = try Self.makePresenceProcessor()
-        let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
+        for (id, role) in [(Self.other, "IoSource"), (Self.actor, "IoActor")] {
+            let local = try Self.advertisePayload(objectID: id, leaseMS: 1_000, ownerEpoch: 1, coreType: role)
+            #expect(Self.sendAdvertise(local, from: id, into: &processor, nowMS: 99).0 == .accepted)
+        }
+        let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1, coreType: "IoActor")
         #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
-        let association = try Self.associatePayload(
-            sourceID: Self.peer,
-            actorID: Self.actor,
-            route: "external/io-a",
-            external: true
-        )
-        #expect(try Self.associateExternal(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
-        let reannounce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 2)
-        let generation = processor.state.generation
-
+        for actor in [Self.actor, Self.peer] {
+            let association = try Self.associatePayload(
+                sourceID: Self.other, actorID: actor, route: "external/io-a", external: true
+            )
+            #expect(try Self.associateExternal(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
+        }
+        let reannounce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 2, coreType: "IoActor")
+        let before = processor.state
         try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
+            var small = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &small) == .rejected(.capacityExceeded))
+            #expect(small.count == 0)
+            #expect(processor.state == before)
+
             var sink = InlineProtocolActionSink<2>()
-            let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
-            #expect(outcome == .rejected(.capacityExceeded))
-            #expect(sink.count == 0)
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &sink) == .accepted)
+            #expect(sink.count == 2)
+            guard case .deliver = sink[0], case .associationChanged(let release) = sink[1] else {
+                Issue.record("expected delivery and peer release only")
+                return
+            }
+            #expect(release.actorID == UUID16(parsing: Self.peer))
+            #expect(release.change == .removed)
         }
         #expect(processor.state.activeAssociations == 1)
-        #expect(processor.state.generation == generation)
-
-        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
-            var sink = InlineProtocolActionSink<3>()
-            let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
-            #expect(outcome == .accepted)
-            #expect(sink.count == 3)
-            guard case .deliver(_) = sink[0] else { Issue.record("expected delivery first"); return }
-            guard case .externalRouteDeactivated(_) = sink[1] else { Issue.record("expected deactivation second"); return }
-            guard case .associationChanged(_) = sink[2] else { Issue.record("expected release third"); return }
-        }
-        #expect(processor.state.activeAssociations == 0)
+        #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.actor)!).hasAssociations)
     }
 
     @Test("a local Advertise into a full suspended all-local table is rejected")
