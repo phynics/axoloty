@@ -111,6 +111,14 @@ extension ProtocolProcessorTests {
         #expect(transition.routeClassification == .external)
         #expect(transition.delivery.routeClassification == .external)
 
+        let externalOnly = processor.state
+        try withBorrowedFrame(topic: "coaty/3/test/IOV/\(source)", payload: "true") { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 1, classifier: classifier, sink: &sink) == .ignored)
+            #expect(sink.count == 0)
+            #expect(processor.state == externalOnly)
+        }
+
         try withBorrowedFrame(
             topic: "coaty/3/test/ASC:test-context/\(source)",
             payload: #"{"ioSourceId":"\#(source)","ioActorId":"\#(profileActor)","associatingRoute":"coaty/io"}"#
@@ -363,6 +371,15 @@ extension ProtocolProcessorTests {
         let topic = Array("coaty/3/test/IOV/00000000-0000-4000-8000-000000000001".utf8)
         let binary: [UInt8] = [0x00, 0xA5, 0xFF]
         var processor = ProtocolProcessor<2>()
+        let actor = "00000000-0000-4000-8000-000000000002"
+        advertiseLocalEndpoint(actor, into: &processor)
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ASC:test-context/00000000-0000-4000-8000-000000000001",
+            payload: #"{"ioSourceId":"00000000-0000-4000-8000-000000000001","ioActorId":"\#(actor)","associatingRoute":"coaty/io"}"#
+        ) { frame in
+            var sink = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 0, sink: &sink) == .accepted)
+        }
         let binaryResult = try topic.withUnsafeBufferPointer { topicBuffer in
             try binary.withUnsafeBufferPointer { payloadBuffer in
                 let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)

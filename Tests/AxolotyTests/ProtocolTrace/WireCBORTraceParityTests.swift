@@ -226,19 +226,10 @@ struct WireCBORTraceParityTests {
         ))
 
         let ioValue = try loadGolden(manifest, id: "iovalue-array")
-        cases.append(ParityCase(
-            id: "iov",
-            families: [.ioValue],
-            trace: ProtocolTrace(
-                id: "wire-cbor-iov",
-                description: "IO value array payload",
-                initialState: TraceState(),
-                steps: [
-                    step(sequence: 1, family: .ioValue, direction: .inbound, payload: ioValue.json)
-                ]
-            ),
-            cborBySequence: [1: ioValue.cbor]
-        ))
+        let ioTrace = ProtocolTraceCorpus.ioValueTrace(id: "wire-cbor-iov", fixture: "iovalue-array", payload: ioValue.json)
+        var ioBytes = TracePayloadCBOR.overrides(for: ioTrace, profileRoutePrefix: "axoloty/1")
+        ioBytes[3] = ioValue.cbor
+        cases.append(ParityCase(id: "iov", families: [.ioValue], trace: ioTrace, cborBySequence: ioBytes))
 
         // An orphan response has no pending request. Both profiles must reject
         // it with a structured correlation mismatch and leave state unchanged.

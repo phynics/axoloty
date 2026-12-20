@@ -211,6 +211,8 @@ A valid Associate for two foreign endpoints reaches observers without
 changing route subscriptions. Only pairs with a locally advertised
 `IoSource` or `IoActor` occupy association rows.
 
+A valid inbound `IoValue` with no matching association returns `.ignored`
+without a delivery or state change, just like an unassociated publication.
 A profile `IoValue` matches the IO source ID and the binding's profile route
 classification (`.coaty` in the shared processor). External ingress requires
 an exact external route and a local IO actor. Static bindings use

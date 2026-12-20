@@ -49,6 +49,16 @@ struct ProfileAdmissionParityTests {
         #expect(hostBefore.associationSourceIDs == [sourceID])
         #expect(staticBefore.activeAssociations == 1)
 
+        let unmatched = "\(matching)/admission/IOV/00000000-0000-4000-8000-000000000003"
+        let value: [UInt8] = profile == .coaty3JSON ? Array("true".utf8) : [0xf5]
+        #expect(await host.receive(.profile(route: unmatched, payload: value, nowMS: 2)) == .ignored)
+        #expect(receive(&staticRuntime, route: unmatched, payload: value) == .ignored)
+        #expect(staticRuntime.state == staticBefore)
+        #expect(staticRuntime.actionCount == 0)
+        let ignored = await host.conformanceObservation()
+        #expect(ignored.state == hostBefore)
+        #expect(ignored.actions.isEmpty)
+
         let cases: [(route: String, payload: [UInt8], expected: ProtocolError.Code)] = [
             ("\(foreign)/admission/IOV/\(source)", [0], .malformedFrame),
             ("\(matching)/admission/IOV/\(source)", [], .malformedPayload),

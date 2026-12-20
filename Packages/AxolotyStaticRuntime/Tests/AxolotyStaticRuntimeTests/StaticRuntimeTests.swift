@@ -22,9 +22,10 @@ private func staticUUID(_ literal: StaticString) -> UUID16 {
 struct StaticRuntimeTests {
     @Test("selected payload capacity is enforced before sink mutation")
     func selectedPayloadCapacity() throws {
-        let topicBytes = Array("coaty/3/ns/IOV/00000000-0000-4000-8000-000000000001".utf8)
-        let acceptedPayload = [UInt8](repeating: 0x01, count: 64)
-        let rejectedPayload = [UInt8](repeating: 0x01, count: 65)
+        let topicBytes = Array("coaty/3/ns/CHN:capacity/00000000-0000-4000-8000-000000000001".utf8)
+        let envelope = Array(#"{"object":{}}"#.utf8)
+        let acceptedPayload = envelope + Array(repeating: UInt8(ascii: " "), count: 64 - envelope.count)
+        let rejectedPayload = acceptedPayload + [UInt8(ascii: " ")]
         var runtime = try StaticRuntime<1, 64>(registryID: staticRegistryID())
 
         topicBytes.withUnsafeBufferPointer { topic in

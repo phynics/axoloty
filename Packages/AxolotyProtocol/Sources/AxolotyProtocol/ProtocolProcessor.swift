@@ -545,6 +545,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             for index in 0..<capacity where matchesIoValue(index, source: frame.routingKey.sourceID) {
                 ioActorActionCount += 1
             }
+            guard ioActorActionCount > 0 else { return .ignored }
         }
         var deadvertiseMask = InlineArray<capacity, Bool>(repeating: false)
 

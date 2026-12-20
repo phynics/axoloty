@@ -170,6 +170,8 @@ are bounded and atomic.
 **Status: Complete for G2 semantics, the G4 transport/runtime boundary, and
 typed IO endpoint registration.**
 
+A valid inbound `IoValue` with no matching association returns `.ignored`
+without a delivery or state change, just like an unassociated publication.
 A profile `IoValue` matches the IO source ID and the binding's profile route
 classification (`.coaty`). A second actor associated with that same source on
 an external route receives values only on its exact external route. The

@@ -22,6 +22,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Changed
 
+- Profile IO values reach only profile associations. Forward external
+  values through the external ingress API. Unmatched values are ignored.
+  Observe Associate events for foreign pairs, which no longer occupy local
+  routing slots. See [IO routing and migration](docs/wire-compatibility.md#io-association-scope-and-routing)
+  (#1104).
+
 - IO endpoint Advertise and Deadvertise now use the runtime source. Update
   topic filters and use the payload's object ID to identify each endpoint.
   `IoValue` keeps the source endpoint ID. Configure `RuntimeIdentity` for
