@@ -4,7 +4,7 @@
 // (https://github.com/phynics/axoloty/issues/796), per the PR #956 review.
 // swiftlint:disable file_length
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyObjectModel
 @_spi(AxolotyProtocol) import AxolotyWire
 import Foundation
@@ -194,6 +194,7 @@ actor ProtocolExecutor {
                 maximumPendingCorrelations: definition.capacities.protocolMaximumPendingCorrelations
             )
         }
+        self.processor.localSourceID = definition.sourceID
         self.eventRegistrations = definition.registrations.eventRegistrations
         self.typedIoState = RuntimeTypedIoState(registrations: definition.registrations)
         self.actionSink = ReusableProtocolActionSink(capacity: definition.capacities.dispatch)
@@ -383,6 +384,8 @@ actor ProtocolExecutor {
         pendingOutboundEffects.removeAll()
         outboundQueued = 0
         localPresence.removeAll()
+        for id in pendingRequestCapabilities.keys { _ = processor.cancel(correlationID: id) }
+        recordPendingCancellations(detail: "request cancelled by shutdown")
         presenceExpiryContinuation.finish()
         transition(to: .stopped)
         signalTermination()
@@ -489,7 +492,7 @@ actor ProtocolExecutor {
             processor.resetTransport()
         }
         resetTransportPresence()
-        cancelPendingRequestsForTransportReset()
+        recordPendingCancellations(detail: "request cancelled by transport reset")
         clearIoTransportState()
         recordReconnectStart(cause)
         cancelIngressPump()
@@ -991,14 +994,14 @@ actor ProtocolExecutor {
         ))
     }
 
-    private func cancelPendingRequestsForTransportReset() {
+    private func recordPendingCancellations(detail: String) {
         let cancelled = pendingRequestCapabilities
         pendingRequestCapabilities.removeAll(keepingCapacity: true)
         for (correlationID, capability) in cancelled {
             diagnosticsSnapshotValue.cancelledRequests &+= 1
             emit(RuntimeDiagnostic(
                 kind: .requestCancelled,
-                detail: "request cancelled by transport reset",
+                detail: detail,
                 sequence: 0,
                 timestampMS: 0,
                 observation: .request(RuntimeRequestObservation(
@@ -1098,12 +1101,11 @@ actor ProtocolExecutor {
 
     func expire(nowMS: UInt32) -> Bool {
         guard state == .running else { return false }
-        let before = pendingCorrelationIDs()
         guard processor.expire(nowMS: nowMS) else { return false }
-        let after = pendingCorrelationIDs()
-        let afterSet = Set(after)
-        for correlationID in before where !afterSet.contains(correlationID) {
-            let capability = pendingRequestCapabilities.removeValue(forKey: correlationID)
+        let after = Set(pendingCorrelationIDs())
+        // Diagnostics count caller requests once even if they used two slots.
+        for (correlationID, capability) in pendingRequestCapabilities where !after.contains(correlationID) {
+            pendingRequestCapabilities.removeValue(forKey: correlationID)
             diagnosticsSnapshotValue.expiredRequests += 1
             emit(RuntimeDiagnostic(
                 kind: .requestExpired,
@@ -1123,7 +1125,7 @@ actor ProtocolExecutor {
 
     func cancel(correlationID: UUID16, duringModuleShutdown: Bool = false) -> Bool {
         guard admitsLocalWork(duringModuleShutdown: duringModuleShutdown) else { return false }
-        guard processor.cancel(correlationID: correlationID) else { return false }
+        guard let correlationID = processor.cancelRequest(correlationID: correlationID) else { return false }
         let capability = pendingRequestCapabilities.removeValue(forKey: correlationID)
         diagnosticsSnapshotValue.cancelledRequests &+= 1
         diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
@@ -1444,9 +1446,6 @@ actor ProtocolExecutor {
 
     private func recordResponseReceived(_ capability: ProtocolCapability, correlationID: UUID16) {
         diagnosticsSnapshotValue.responsesReceived &+= 1
-        if !processorHasPending(correlationID) {
-            pendingRequestCapabilities.removeValue(forKey: correlationID)
-        }
         diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
         emit(RuntimeDiagnostic(
             kind: .responseReceived,
@@ -1459,10 +1458,6 @@ actor ProtocolExecutor {
                 outcome: .responseReceived
             ))
         ))
-    }
-
-    private func processorHasPending(_ correlationID: UUID16) -> Bool {
-        pendingCorrelationIDs().contains(correlationID)
     }
 
     private func recordLocalPresence(_ operation: RuntimeOperation) {
@@ -1818,7 +1813,10 @@ actor ProtocolExecutor {
             guard case let .ioActor(value) = delivery.deliveryKey else { return false }
             return value == actorID
         case let .correlatedResponse(capability, correlationID):
-            return delivery.routingKey.capability == capability && delivery.routingKey.correlationID == correlationID
+            guard delivery.routingKey.capability == capability else { return false }
+            if delivery.routingKey.correlationID == correlationID { return true }
+            if case let .correlated(_, requestID) = delivery.deliveryKey { return requestID == correlationID }
+            return false
         }
     }
     func syntheticDelivery(for publication: BorrowedProtocolPublication) -> BorrowedProtocolDelivery? {

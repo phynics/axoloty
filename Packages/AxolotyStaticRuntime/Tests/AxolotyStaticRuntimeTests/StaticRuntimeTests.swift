@@ -155,16 +155,18 @@ struct StaticRuntimeTests {
             )
             #expect(caller.send(operation, nowMS: 1) == .accepted)
         }
-        #expect(caller.state.pendingCorrelations == 1)
+        let count = request == .update ? 2 : 1
+        #expect(caller.state.pendingCorrelations == count)
         let requests = cborTestPublications(&caller)
-        #expect(requests.count == 1)
+        #expect(requests.count == count)
+        #expect(Set(requests.compactMap { $0.routingKey.correlationID }).count == count)
         for publication in requests {
             #expect(publication.payload == requestPayload)
             let deliveries = cborTestReceive(publication, into: &peer)
             #expect(deliveries.count == 1)
             #expect(deliveries.first?.payload == requestPayload)
             #expect(deliveries.first?.routingKey.capability == request)
-            #expect(deliveries.first?.routingKey.correlationID == correlation)
+            #expect(deliveries.first?.routingKey.correlationID == publication.routingKey.correlationID)
         }
         let responsePayload = try cborTestPayload(response, object: object)
         // The peer emits a response with a wrong correlation first. The caller
@@ -192,25 +194,26 @@ struct StaticRuntimeTests {
                     #expect(deliveries.first?.deliveryKey == .correlated(response, correlation))
                 }
             }
-            #expect(caller.state.pendingCorrelations == (response == .complete && responseID == correlation ? 0 : 1))
+            #expect(caller.state.pendingCorrelations == count)
         }
-        if response == .complete {
-            // Complete is terminal: its tombstone rejects a replay as a
-            // duplicate, with no delivery.
+        for publication in requests {
+            let id = publication.routingKey.correlationID!
             responsePayload.withUnsafeBufferPointer { buffer in
-                #expect(peer.send(.complete(
-                    sourceID: staticRegistryID().uuid, correlationID: correlation,
-                    payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
-                )) == .accepted)
+                let bytes = ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+                let reply: ProtocolLocalOperation = response == .complete
+                    ? .complete(sourceID: staticRegistryID().uuid, correlationID: id, payload: bytes)
+                    : .resolve(sourceID: staticRegistryID().uuid, correlationID: id, payload: bytes)
+                #expect(peer.send(reply) == .accepted)
             }
-            for publication in cborTestPublications(&peer) {
-                #expect(cborTestReceive(publication, into: &caller, expected: .rejected(.duplicate)).isEmpty)
+            for reply in cborTestPublications(&peer) {
+                let deliveries = cborTestReceive(reply, into: &caller)
+                #expect(deliveries.first?.deliveryKey == .correlated(response, correlation))
+                #expect(deliveries.first?.routingKey.correlationID == id)
             }
-        } else {
-            let cancelled = caller.cancel(correlationID: correlation)
-            #expect(cancelled)
-            #expect(caller.state.pendingCorrelations == 0)
         }
+        let cancelled = caller.cancel(correlationID: correlation)
+        #expect(cancelled)
+        #expect(caller.state.pendingCorrelations == 0)
     }
 
     @Test("owning sink rolls back a partially appended action batch")

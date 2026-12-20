@@ -54,7 +54,10 @@ extension AxolotyRuntimeTests {
             route: topic,
             payload: duplicatePayload,
             nowMS: 3
-        )) == .rejected(.protocol(.duplicate)))
+        )) == .accepted)
+        let duplicate = try await nextValue(&iterator)
+        #expect(duplicate.value == duplicatePayload)
+        #expect(await runtime.cancel(correlationID: correlation))
 
         await runtime.stop()
     }

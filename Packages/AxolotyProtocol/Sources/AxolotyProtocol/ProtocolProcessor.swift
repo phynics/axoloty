@@ -64,14 +64,20 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private struct PendingRecord {
         var id = UUID16.zero
+        var sourceID = UUID16.zero
         var deadlineMS: UInt32?
         var state: PendingState = .free
+
+        // Both wire IDs belong to the request the caller submitted.
+        var requestID: UUID16 {
+            if case .active(.objectTypeUpdate) = state { return pairedID(id) }
+            return id
+        }
     }
 
     private enum PendingState {
         case free
         case active(PendingRequestKind)
-        case resolved
         case expired
         case cancelled
     }
@@ -80,6 +86,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case discover
         case query
         case update
+        case objectTypeUpdate
         case call
     }
 
@@ -141,6 +148,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private let maximumObjects: Int
     private let maximumPendingCorrelations: Int
     private var presenceState: PresenceState
+
+    /// Source owned by a binding even before it announces an identity.
+    @_spi(AxolotyRuntimeAdapter) public var localSourceID: UUID16?
 
     /// Creates a processor with caller-selected capabilities and fixed limits.
     ///
@@ -382,15 +392,27 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ///
     /// Cancellation is local policy: the peer may still publish a response,
     /// but the processor rejects it as a duplicate rather than delivering it.
-    /// The terminal slot remains reclaimable by a later request.
+    /// Either ID of a dual Update cancels both correlations. A later
+    /// request may reclaim the terminal slots.
     public mutating func cancel(correlationID: UUID16) -> Bool {
+        cancelRequest(correlationID: correlationID) != nil
+    }
+
+    /// Cancels the request and identifies it for binding diagnostics.
+    /// - Parameter correlationID: Either wire correlation of the request.
+    /// - Returns: The caller's original ID, or nil for an inactive correlation.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func cancelRequest(correlationID: UUID16) -> UUID16? {
         for index in 0..<capacity where pending[index].id == correlationID {
-            guard case .active = pending[index].state else { return false }
-            pending[index].state = .cancelled
+            guard case .active = pending[index].state else { continue }
+            let requestID = pending[index].requestID
+            for slot in 0..<capacity where pending[slot].requestID == requestID {
+                if case .active = pending[slot].state { pending[slot].state = .cancelled }
+            }
             generation &+= 1
-            return true
+            return requestID
         }
-        return false
+        return nil
     }
 
     /// Resets transport-local state while retaining the processor's static
@@ -477,6 +499,18 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
+    private func ownsSource(_ sourceID: UUID16) -> Bool {
+        if localSourceID == sourceID { return true }
+        for index in 0..<capacity {
+            if objects[index].active && objects[index].local && objects[index].sourceID == sourceID { return true }
+            // Static callers can send without advertising. Retain the source
+            // through cancellation and expiry while the record is resident.
+            if case .free = pending[index].state { continue }
+            if pending[index].sourceID == sourceID { return true }
+        }
+        return false
+    }
+
     private mutating func processProfileInbound<Classifier: ProtocolRouteClassifier, S: ~Copyable & ProtocolActionSink>(
         _ frame: BorrowedProtocolFrame,
         nowMS: UInt32,
@@ -515,8 +549,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         var deadvertiseMask = InlineArray<capacity, Bool>(repeating: false)
 
-        var responsePlan: (index: Int, correlationID: UUID16)?
+        var responseRequestID: UUID16?
         switch frame.routingKey.capability {
+        case .discover, .query, .update, .call:
+            if ownsSource(frame.routingKey.sourceID) { return .ignored }
         case .resolve, .retrieve, .complete, .returnEvent:
             guard let correlation = frame.routingKey.correlationID else { return .rejected(.correlationMismatch) }
             var matchingIndex: Int?
@@ -530,7 +566,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 return .rejected(.correlationMismatch)
             }
             switch pending[matchingIndex].state {
-            case .resolved, .cancelled: return .rejected(.duplicate)
+            case .cancelled: return .rejected(.duplicate)
             case .expired: return .rejected(.deadlineExpired)
             case .free: return .rejected(.correlationMismatch)
             case .active(let requestKind):
@@ -541,7 +577,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 guard Self.accepts(response: frame.routingKey.capability, for: requestKind) else {
                     return .rejected(.correlationMismatch)
                 }
-                responsePlan = (matchingIndex, correlation)
+                responseRequestID = pending[matchingIndex].requestID
             }
         default:
             break
@@ -604,7 +640,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let actionCount = frame.routingKey.capability == .associate
             ? 1 + associationLifecycleCount
             : max(1, ioActorActionCount) + releaseCount + externalReleaseCount
-        let frameDeliveryKey = deliveryKey(for: frame)
+        let frameDeliveryKey = responseRequestID.map {
+            BorrowedProtocolDeliveryKey.correlated(frame.routingKey.capability, $0)
+        } ?? deliveryKey(for: frame)
         guard Self.deliveryKeyFits(frameDeliveryKey) else { return .rejected(.capacityExceeded) }
         // Classification and all rejection-only validation precede sink
         // capacity so unrelated routes and contradictory flags retain their
@@ -636,11 +674,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 sink: &sink
             ) {
                 return rejection
-            }
-        }
-        if let responsePlan {
-            if Self.isTerminalResponse(frame.routingKey.capability) {
-                pending[responsePlan.index].state = .resolved
             }
         }
         commitTransition(
@@ -1092,9 +1125,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private func emitProfilePublications<S: ~Copyable & ProtocolActionSink>(
         _ operation: ProtocolLocalOperation,
         key: ProtocolRoutingKey,
+        filters: PublicationFilters,
+        secondaryKey: ProtocolRoutingKey? = nil,
         sink: inout S
     ) -> ProtocolError.Code? {
-        let filters = outboundEventTypeFilters(for: operation)
         let decodesJSON = codec.profile == .coaty3JSON
             && (operation.capability == .advertise || operation.capability == .update)
         let eventType = operation.capability.wireEventType
@@ -1119,7 +1153,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         ))) else { return .capacityExceeded }
         if let secondary = filters.secondary {
             guard sink.append(.publish(BorrowedProtocolPublication(
-                routingKey: key,
+                routingKey: secondaryKey ?? key,
                 target: .profile(
                     eventTypeFilter: secondary.value,
                     filterKind: secondary.kind
@@ -1163,7 +1197,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             let isRenew = presence != nil
                 && objects[index].leaseMS > 0
                 && objects[index].ownerEpoch == presence?.ownerEpoch
-            if let rejection = emitProfilePublications(operation, key: key, sink: &sink) {
+            if let rejection = emitProfilePublications(
+                operation, key: key, filters: outboundEventTypeFilters(for: operation), sink: &sink
+            ) {
                 return .rejected(rejection)
             }
             objects[index].announced = true
@@ -1197,7 +1233,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         } else {
             return .rejected(.capacityExceeded)
         }
-        if let rejection = emitProfilePublications(operation, key: key, sink: &sink) {
+        if let rejection = emitProfilePublications(
+            operation, key: key, filters: outboundEventTypeFilters(for: operation), sink: &sink
+        ) {
             return .rejected(rejection)
         }
         objects[slot] = ObjectRecord(
@@ -1315,7 +1353,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return processPresenceOutboundAdvertise(operation, nowMS: nowMS, sink: &sink)
         }
         guard let key = try? ProtocolRoutingKey(capability: operation.capability, sourceID: operation.sourceID, correlationID: operation.correlationID) else { return .rejected(.invalidCorrelation) }
-        var requestPlan: (index: Int, correlationID: UUID16, deadlineMS: UInt32?)?
+        let filters = outboundEventTypeFilters(for: operation)
+        var requestPlan: (index: Int, record: PendingRecord)?
+        var alternate: (index: Int, key: ProtocolRoutingKey, record: PendingRecord)?
         switch operation.capability {
         case .discover, .query, .update, .call:
             guard let correlation = operation.correlationID else { return .rejected(.invalidCorrelation) }
@@ -1331,7 +1371,22 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             } else {
                 deadlineMS = nil
             }
-            requestPlan = (index, correlation, deadlineMS)
+            var record = PendingRecord(
+                id: correlation, sourceID: operation.sourceID, deadlineMS: deadlineMS,
+                state: .active(Self.requestKind(for: operation.capability))
+            )
+            requestPlan = (index, record)
+            if operation.capability == .update, filters.secondary != nil {
+                record.id = pairedID(correlation)
+                record.state = .active(.objectTypeUpdate)
+                guard let key = try? ProtocolRoutingKey(
+                    capability: .update, sourceID: operation.sourceID, correlationID: record.id
+                ) else { return .rejected(.invalidCorrelation) }
+                switch pendingSlot(for: record.id, reserving: index) {
+                case .success(let slot): alternate = (slot, key, record)
+                case .failure(let error): return .rejected(error.code)
+                }
+            }
         default:
             break
         }
@@ -1411,17 +1466,14 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 guard appended else { return .rejected(.capacityExceeded) }
             }
         } else {
-            if let rejection = emitProfilePublications(operation, key: key, sink: &sink) {
+            if let rejection = emitProfilePublications(
+                operation, key: key, filters: filters, secondaryKey: alternate?.key, sink: &sink
+            ) {
                 return .rejected(rejection)
             }
         }
-        if let requestPlan {
-            pending[requestPlan.index] = PendingRecord(
-                id: requestPlan.correlationID,
-                deadlineMS: requestPlan.deadlineMS,
-                state: .active(Self.requestKind(for: operation.capability))
-            )
-        }
+        if let requestPlan { pending[requestPlan.index] = requestPlan.record }
+        if let alternate { pending[alternate.index] = alternate.record }
         commitTransition(
             associationPlan: plan,
             objectPlan: objectPlan,
@@ -1450,10 +1502,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case .ioValue:
             for index in 0..<capacity where associations[index].active && associations[index].sourceID == frame.routingKey.sourceID {
                 return .ioActor(associations[index].actorID)
-            }
-        case .resolve, .retrieve, .complete, .returnEvent:
-            if let correlation = frame.routingKey.correlationID {
-                return .correlated(frame.routingKey.capability, correlation)
             }
         default: break
         }
@@ -1522,14 +1570,14 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
-    private func outboundEventTypeFilters(
-        for operation: ProtocolLocalOperation
-    ) -> (
+    private typealias PublicationFilters = (
         primary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?,
         secondary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?
-    ) {
+    )
+
+    private func outboundEventTypeFilters(for operation: ProtocolLocalOperation) -> PublicationFilters {
         switch operation.capability {
-        case .advertise:
+        case .advertise, .update:
             guard let coreType = advertisedObjectField("coreType", payload: operation.payload) else {
                 return (nil, nil)
             }
@@ -1539,11 +1587,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 return ((coreType, .direct), nil)
             }
             return ((coreType, .direct), (objectType, .objectType))
-        case .update:
-            guard let coreType = advertisedObjectField("coreType", payload: operation.payload) else {
-                return (nil, nil)
-            }
-            return ((coreType, .direct), nil)
         case .channel, .call, .associate:
             return (operation.operationName.map { ($0, .direct) }, nil)
         default:
@@ -1914,21 +1957,21 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return valid && (!local || matched > 0)
     }
 
-    private func pendingSlot(for correlationID: UUID16) -> Result<Int, ProtocolError> {
-        var activeCount = 0
+    private func pendingSlot(for correlationID: UUID16, reserving reserved: Int? = nil) -> Result<Int, ProtocolError> {
+        var activeCount = reserved == nil ? 0 : 1
         var firstFree: Int?
         var firstTerminal: Int?
         for index in 0..<capacity {
             let record = pending[index]
             switch record.state {
             case .free:
-                if firstFree == nil { firstFree = index }
+                if index != reserved, firstFree == nil { firstFree = index }
             case .active:
                 if record.id == correlationID { return .failure(ProtocolError(.duplicate)) }
                 activeCount += 1
-            case .resolved, .expired, .cancelled:
+            case .expired, .cancelled:
                 if record.id == correlationID { return .failure(ProtocolError(.duplicate)) }
-                if firstTerminal == nil { firstTerminal = index }
+                if index != reserved, firstTerminal == nil { firstTerminal = index }
             }
         }
         guard activeCount < maximumPendingCorrelations, let slot = firstFree ?? firstTerminal else {
@@ -1950,15 +1993,11 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private static func accepts(response: ProtocolCapability, for request: PendingRequestKind) -> Bool {
         switch (request, response) {
         case (.discover, .resolve), (.query, .retrieve),
-             (.update, .complete), (.call, .returnEvent):
+             (.update, .complete), (.objectTypeUpdate, .complete), (.call, .returnEvent):
             return true
         default:
             return false
         }
-    }
-
-    private static func isTerminalResponse(_ response: ProtocolCapability) -> Bool {
-        response == .complete || response == .returnEvent
     }
 
     private func validatePayload(_ payload: ByteSlice, for capability: ProtocolCapability) -> Bool {
@@ -2007,4 +2046,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
 private struct AnyProtocolRouteClassifier: ProtocolRouteClassifier, Sendable {
     func classify(_ route: ByteSlice) -> ProtocolRouteClassification { route.length == 0 ? .unrelated : .coaty }
+}
+
+// A reversible mapping keeps the caller's UUID recoverable without another
+// table. The flipped bit is outside the UUID version and variant fields.
+// Admission checks both IDs against active and retained terminal records.
+private func pairedID(_ id: UUID16) -> UUID16 {
+    var bytes = id.bytes
+    bytes.0 ^= 0x80
+    return UUID16(bytes: bytes)
 }

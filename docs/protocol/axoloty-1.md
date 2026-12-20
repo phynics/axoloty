@@ -319,9 +319,12 @@ Advertise, Discover, Resolve, Deadvertise, Channel, Update, and Complete.
 `StaticRuntimeTests` sends these CBOR payloads through the owning action sink,
 builds `axoloty/1` topics, and receives the frames on a peer runtime. It checks
 lifecycle state and exact payload bytes, Discover/Resolve correlation, and
-Update/Complete correlation. A wrong correlation produces no delivery;
-Complete consumes its Update correlation and a replay is rejected. Resolve
-leaves Discover open until cancellation or timeout.
+Update/Complete correlation. A wrong correlation produces no delivery.
+The [shared request rules](./coaty-core-3.md#request-delivery) apply with
+the `axoloty/1` prefix and CBOR payloads. Noncanonical Updates use two
+correlations and both peer copies deliver. Local request echoes are ignored.
+Matching Complete and Return responses keep the request open just as Resolve
+and Retrieve do. Cancel the request or expire its deadline to release slots.
 
 Static IO endpoint registration requires `coaty/3`. On `axoloty/1`, even in a
 build that includes `_JSONCore`, `registerIoSource`, `registerDynamicIoSource`,

@@ -71,7 +71,8 @@ public struct RuntimeDiagnostics: Sendable, Equatable {
     public var cancelledRequests: UInt64 = 0
     /// Correlated responses delivered to the runtime.
     public var responsesReceived: UInt64 = 0
-    /// Requests still awaiting a response.
+    /// Active wire correlations, including both slots of a dual Update.
+    /// Receiving a response leaves the correlation active.
     public var pendingRequests: Int = 0
 
     /// Supported capabilities and finite capacities.

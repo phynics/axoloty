@@ -74,6 +74,21 @@ replay use `registryID` as the Advertise source. The caller owns static
 withdrawals and any transport will. See
 [IO lifecycle ownership and migration](../wire-compatibility.md#io-lifecycle-ownership-and-migration).
 
+## Request delivery
+
+An Update publishes on `UPD:<coreType>`. When the object has an explicit
+noncanonical type, it also publishes on `UPD::<objectType>` with a distinct
+correlation. Both filters, pending slots and actions must fit before either
+publication commits. Each peer copy delivers independently. Respond to each
+using the ID from its own topic.
+
+Discover, Query, Update and Call ignore inbound frames from a local source.
+Resolve, Retrieve, Complete and Return each deliver for their matching request
+until cancellation, deadline or transport reset. Both Update correlations
+share one deadline and cancellation. See the
+[wire evidence](../wire-compatibility.md#update-and-request-delivery) and
+[caller migration guidance](../API.md#request-delivery-and-migration).
+
 ## Compatibility rule
 
 Current Axoloty compositions impose a 2,048-byte encoded payload limit.

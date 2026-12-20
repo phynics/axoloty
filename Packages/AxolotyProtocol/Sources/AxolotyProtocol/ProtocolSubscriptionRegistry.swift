@@ -16,7 +16,8 @@ public enum ProtocolSubscriptionSelector: Sendable, Equatable {
     case channel
     /// Match an IoValue actor endpoint.
     case ioActor(UUID16)
-    /// Match a response capability and correlation identity.
+    /// Match the response family and wire ID. The caller's Update ID
+    /// also matches Completes for its object-type publication.
     case correlated(ProtocolCapability, UUID16)
 }
 
@@ -181,7 +182,8 @@ public struct ProtocolSubscriptionRegistry<let capacity: Int>: ~Copyable {
             return false
         case .correlated(let capability, let correlation):
             if case .correlated(let actionCapability, let actionCorrelation) = delivery.deliveryKey {
-                return capability == actionCapability && correlation == actionCorrelation
+                return capability == actionCapability
+                    && (correlation == actionCorrelation || correlation == delivery.routingKey.correlationID)
             }
             return false
         case .advertise:

@@ -183,7 +183,14 @@ public final class AxolotyRuntime: Sendable {
         await publish(RuntimeOperation(oneWay: operation, sourceID: await executor.sourceID()), nowMS: nowMS)
     }
 
-    /// Starts a bounded request correlation through the shared processor.
+    /// Starts a request that can receive multiple matching responses.
+    ///
+    /// A noncanonical Update reserves two wire correlations. Use the supplied
+    /// ID to select both sets of responses and cancel the request.
+    /// - Parameters:
+    ///   - request: The local request and its response timeout.
+    ///   - nowMS: Monotonic start time, defaulting to the runtime clock.
+    /// - Returns: The admission result for the entire request.
     public func request(_ request: RuntimeRequest, nowMS: UInt32? = nil) async -> RuntimeReceipt {
         await publish(RuntimeOperation(request: request, sourceID: await executor.sourceID()), nowMS: nowMS)
     }
@@ -199,7 +206,10 @@ public final class AxolotyRuntime: Sendable {
         await executor.expire(nowMS: nowMS)
     }
 
-    /// Cancels one request correlation before it reaches the wire.
+    /// Ends local response tracking without withdrawing published messages.
+    /// - Parameter correlationID: Either wire ID of an active request.
+    /// - Returns: Whether the request was active. Both IDs of a dual Update
+    ///   are cancelled together.
     @discardableResult
     public func cancel(correlationID: UUID16) async -> Bool {
         await executor.cancel(correlationID: correlationID)

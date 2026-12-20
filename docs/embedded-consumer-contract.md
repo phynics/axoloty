@@ -44,9 +44,10 @@ link a CBOR-only `AxolotyWire`.
 A CBOR-only build supports Advertise, Discover, Resolve, Deadvertise, Channel,
 Update, and Complete through `StaticRuntime`. `StaticRuntimeTests` sends encoded
 CBOR frames through a peer runtime, checks payload preservation and lifecycle
-state, and verifies Discover/Resolve and Update/Complete correlation. Complete
-closes its Update correlation; Resolve leaves Discover open for more responses.
-Wrong correlations and replayed terminal responses are rejected without delivery.
+state, and verifies Discover/Resolve and Update/Complete correlation. Both
+responses leave their requests open. A noncanonical Update reserves two
+correlations. Cancel either ID to release both, or drive deadline expiry.
+Wrong correlations are rejected without delivery.
 These claims apply to the seven families above, not every JSON object-model API.
 
 `ObjectPredicate`, its operator, literal, and expression contracts and aliases,

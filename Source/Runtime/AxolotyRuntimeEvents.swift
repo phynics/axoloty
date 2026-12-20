@@ -85,7 +85,8 @@ public enum RuntimeEventSelector: Sendable, Equatable {
     case channel(identifier: String)
     /// Matches IoValue actions addressed to one actor.
     case ioActor(UUID16)
-    /// Matches one correlated response family and identity.
+    /// Matches responses by wire ID. The caller's Update ID also matches
+    /// Completes for its object-type publication. The context keeps the wire ID.
     case correlatedResponse(capability: ProtocolCapability, correlationID: UUID16)
 }
 
