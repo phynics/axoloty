@@ -105,7 +105,7 @@ extension CBORReader {
 
     @inline(__always)
     private mutating func readBigEndian(_ count: Int) throws(WireDecodeError) -> UInt64 {
-        guard count >= 0, offset + count <= byteCount else {
+        guard count >= 0, count <= remaining else {
             throw WireDecodeError(.unexpectedEndOfInput, byteOffset: offset)
         }
         var value: UInt64 = 0
@@ -242,7 +242,7 @@ extension CBORReader {
             throw WireDecodeError(.payloadExceedsLimit, byteOffset: start)
         }
         let count = Int(length)
-        guard offset + count <= byteCount else {
+        guard count <= remaining else {
             throw WireDecodeError(.unexpectedEndOfInput, byteOffset: offset)
         }
         let slice = ByteSlice(pointer: bytes.advanced(by: offset), length: count)
@@ -413,11 +413,15 @@ extension CBORReader {
         try skipItem(depth: 0)
     }
 
-    private struct Container {
+    struct Container {
         var remaining: UInt = 0
         // Offset of the first pair. Zero is reserved for arrays and tags,
         // since even an empty map has a one-byte head.
         var mapStart = 0
+        // Minimal integer and string encodings are prefix-free. Keep the
+        // greatest comparable key so a deterministic map stays linear even
+        // after the fixed bitmap runs out. Zero cannot be a key offset.
+        var greatestKey = 0
 
         var expectsKey: Bool { mapStart != 0 && remaining.isMultiple(of: 2) }
     }
@@ -440,7 +444,7 @@ extension CBORReader {
             if open > 0 {
                 if stack[open - 1].expectsKey && major <= 3 {
                     let first = stack[open - 1].mapStart
-                    try checkKey(start: start, first: first, keys: &keys)
+                    try checkKey(start: start, first: first, greatest: &stack[open - 1].greatestKey, keys: &keys)
                     if depth == 0 && open == 1 {
                         guard rootKeyCount < WireBufferConfig.maxIndexedFields else {
                             throw WireDecodeError(.fieldIndexOverflow, byteOffset: start)
@@ -474,7 +478,7 @@ extension CBORReader {
     // children follow. A map has two children per pair, which fits in UInt
     // for every representable Int pair count.
     private mutating func skipHead(
-        major: UInt8, additional: UInt8, start: Int
+        major: UInt8, additional: UInt8, start: Int, validateText: Bool = true
     ) throws(WireDecodeError) -> UInt {
         switch major {
         case 0, 1:
@@ -488,7 +492,7 @@ extension CBORReader {
                 throw WireDecodeError(.unexpectedEndOfInput, byteOffset: start)
             }
             let count = Int(length)
-            if major == 3 {
+            if major == 3 && validateText {
                 let slice = ByteSlice(pointer: bytes.advanced(by: offset), length: count)
                 guard Self.isValidUTF8(slice) else {
                     throw WireDecodeError(.invalidUTF8, byteOffset: offset)
@@ -568,10 +572,10 @@ extension CBORReader {
 
     // MARK: - Map duplicate detection
 
-    // One bit per input byte for the entire walk. At a key boundary all
+    // One bit per input byte in the first 2,048 bytes. At a key boundary all
     // child maps have closed, so the marks since this map began belong
-    // exactly to its earlier keys. No value needs parsing a second time.
-    private struct MapKeyStarts {
+    // exactly to its earlier keys within that window.
+    struct MapKeyStarts {
         let base: Int
         var words = InlineArray<64, UInt32>(repeating: 0)
 
@@ -615,14 +619,19 @@ extension CBORReader {
         throw WireDecodeError(.cborDuplicateMapKey, byteOffset: key.lowerBound)
     }
 
-    private func checkKey(start: Int, first: Int, keys: inout MapKeyStarts) throws(WireDecodeError) {
+    private func checkKey(
+        start: Int, first: Int, greatest: inout Int, keys: inout MapKeyStarts
+    ) throws(WireDecodeError) {
+        let extendsOrder = greatest == 0 || keyPrecedes(greatest, start..<offset)
+        if extendsOrder { greatest = start }
         if start - keys.base < keys.capacity {
             try keys.insert(start..<offset, since: first, bytes: bytes)
             return
         }
-        // Standalone readers can borrow buffers larger than a wire frame.
-        // Walk only the already-validated prefix with a flat item counter.
-        // Never launch duplicate checks while stepping over earlier values.
+        guard !extendsOrder else { return }
+        // Readers also accept unordered maps. Beyond the bitmap compare the
+        // key with earlier keys, skipping validated strings by length. Do
+        // not rescan UTF-8 or launch nested duplicate checks on the prefix.
         var cursor = self
         cursor.offset = first
         while cursor.offset < start {
@@ -631,9 +640,24 @@ extension CBORReader {
             while pending > 0 {
                 let head = try cursor.readInitial()
                 pending -= 1
-                pending += try cursor.skipHead(major: head.major, additional: head.additional, start: head.start)
+                let children = try cursor.skipHead(
+                    major: head.major, additional: head.additional, start: head.start, validateText: false
+                )
+                guard children <= UInt.max - pending else {
+                    throw WireDecodeError(.integerOverflow, byteOffset: head.start)
+                }
+                pending += children
             }
         }
+    }
+
+    private func keyPrecedes(_ previous: Int, _ key: Range<Int>) -> Bool {
+        for index in 0..<key.count {
+            let left = bytes[previous + index]
+            let right = bytes[key.lowerBound + index]
+            if left != right { return left < right }
+        }
+        return false
     }
 
     // MARK: - Helpers
@@ -645,6 +669,11 @@ extension CBORReader {
             while index < length {
                 let first = bytes[index]
                 if first < 0x80 {
+                    if length - index >= 8,
+                       pointer.loadUnaligned(fromByteOffset: index, as: UInt64.self) & 0x8080_8080_8080_8080 == 0 {
+                        index += 8
+                        continue
+                    }
                     index += 1
                     continue
                 }
@@ -662,7 +691,7 @@ extension CBORReader {
                 } else {
                     return false
                 }
-                guard index + continuationCount < length else { return false }
+                guard continuationCount < length - index else { return false }
                 for offset in 1...continuationCount {
                     let next = bytes[index + offset]
                     guard next & 0xC0 == 0x80 else { return false }
@@ -834,7 +863,7 @@ extension CBORReader {
             throw WireDecodeError(.payloadExceedsLimit, byteOffset: start)
         }
         let count = Int(length)
-        guard offset + count <= byteCount else {
+        guard count <= remaining else {
             throw WireDecodeError(.unexpectedEndOfInput, byteOffset: offset)
         }
         let contentStart = offset

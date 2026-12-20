@@ -151,8 +151,11 @@ owns its own evidence, and the 2,048-byte/24-field convenience aliases are
 fixed object storage bounds. Static runtime
 specializations spell both dimensions (`StaticRuntime<capacity,
 payloadCapacity>`); the payload dimension may be reduced below 2,048 bytes but
-cannot exceed the current 2,048-byte codec and storage ceiling. The bound
-is a Core implementation policy. Coaty does not define that limit.
+cannot exceed the 2,048-byte static storage bound. The portable codec and
+processor accept a configured frame bound independently of the runtime.
+JSON and CBOR validate borrowed input in place. JSON uses a bounded
+container stack and the pinned `_JSONCore` tokenizer for numbers and
+literals. The wire layer validates strings directly at any byte alignment.
 
 [ADR 0017](./docs/adr/0017-configurable-payload-limits.md) retains the
 2,048-byte common default and defines an opt-in hosted environment.

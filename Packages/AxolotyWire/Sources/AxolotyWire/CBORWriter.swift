@@ -296,8 +296,8 @@ extension CBORWriter {
 
     private mutating func append(_ slice: ByteSlice) throws(WireEncodeError) {
         guard slice.length >= 0, remaining >= slice.length else { throw .bufferOverflow }
-        for index in 0..<slice.length {
-            buffer[position + index] = slice.byte(at: index) ?? 0
+        if slice.length > 0 {
+            buffer.advanced(by: position).update(from: slice.pointer.assumingMemoryBound(to: UInt8.self), count: slice.length)
         }
         position += slice.length
     }

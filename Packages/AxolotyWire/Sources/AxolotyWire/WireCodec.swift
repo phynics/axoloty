@@ -16,6 +16,11 @@ public struct WireCodec: Sendable, Equatable {
     /// The wire profile whose encoding this codec selects.
     public let profile: WireProfile
 
+    private let configuredLimit: Int?
+
+    /// Largest complete encoded payload, excluding the route and packet overhead.
+    public var maximumPayloadBytes: Int { configuredLimit ?? WireBufferConfig.maxPayloadSize }
+
     /// Creates a codec for one wire profile.
     ///
     /// - Parameter profile: The profile whose payloads this codec reads and
@@ -23,6 +28,27 @@ public struct WireCodec: Sendable, Equatable {
     ///   time; there is no per-message negotiation.
     public init(profile: WireProfile) {
         self.profile = profile
+        self.configuredLimit = nil
+    }
+
+    /// Creates a codec with a finite frame bound. This does not allocate
+    /// storage or change structural, route, runtime or transport limits.
+    ///
+    /// - Parameters:
+    ///   - profile: The encoding selected by the binding.
+    ///   - maximumPayloadBytes: Largest complete encoded frame. Nonpositive
+    ///     values admit no nonempty frame.
+    public init(profile: WireProfile, maximumPayloadBytes: Int) {
+        self.profile = profile
+        self.configuredLimit = max(0, maximumPayloadBytes)
+    }
+
+    /// Applies the processor's frame bound, respecting any explicit codec cap.
+    ///
+    /// - Parameter limit: Maximum payload admitted by the composition.
+    /// - Returns: A codec bound to the effective capacity.
+    @_spi(AxolotyProtocol) public func constrained(to limit: Int) -> WireCodec {
+        WireCodec(profile: profile, maximumPayloadBytes: min(limit, configuredLimit ?? limit))
     }
 
     /// Creates a format-neutral reader over borrowed payload bytes.
@@ -45,7 +71,7 @@ public struct WireCodec: Sendable, Equatable {
         switch profile {
         case .coaty3JSON:
             #if canImport(_JSONCore)
-            return WireReader(bytes: bytes, length: length)
+            return WireReader(bytes: bytes, length: length, maximumPayloadBytes: maximumPayloadBytes)
             #else
             return WireReader(
                 bytes: bytes,
@@ -54,8 +80,27 @@ public struct WireCodec: Sendable, Equatable {
             )
             #endif
         case .axoloty1CBOR:
-            return WireReader(cborBytes: bytes, length: length)
+            return WireReader(cborBytes: bytes, length: length, maximumPayloadBytes: maximumPayloadBytes)
         }
+    }
+
+    /// Indexes a borrowed frame using caller-owned scratch for JSON.
+    ///
+    /// - Parameters:
+    ///   - bytes: Input kept alive through the last read.
+    ///   - length: Number of valid payload bytes.
+    ///   - workspace: At least 32 bytes for JSON. CBOR uses no external scratch.
+    /// - Returns: A reader whose validation reports capacity or syntax errors.
+    public func reader<Workspace: WireParserWorkspace & ~Copyable>(
+        bytes: UnsafePointer<UInt8>, length: Int, workspace: inout Workspace
+    ) -> WireReader {
+        #if canImport(_JSONCore)
+        if profile == .coaty3JSON {
+            return WireReader(bytes: bytes, length: length, maximumPayloadBytes: maximumPayloadBytes,
+                              workspace: &workspace)
+        }
+        #endif
+        return reader(bytes: bytes, length: length)
     }
 
     /// Reports whether `bytes` contains one complete JSON value.
@@ -70,7 +115,7 @@ public struct WireCodec: Sendable, Equatable {
     @_spi(AxolotyObjectModel) public func isValidJSONValue(_ bytes: ByteSlice) -> Bool {
         guard profile == .coaty3JSON else { return false }
         #if canImport(_JSONCore)
-        return WireReader.isValidJSONValue(bytes)
+        return WireReader.isValidJSONValue(bytes, maximumPayloadBytes: maximumPayloadBytes)
         #else
         return false
         #endif
@@ -84,14 +129,9 @@ public struct WireCodec: Sendable, Equatable {
     /// - Parameters:
     ///   - buffer: A caller-owned byte buffer the writer encodes into.
     ///   - capacity: The number of bytes available at `buffer`.
-    /// - Returns: A writer into the buffer in this codec's format.
+    /// - Returns: A writer bounded by both the physical buffer and the configured frame limit.
     public func writer(buffer: UnsafeMutablePointer<UInt8>, capacity: Int) -> WireWriter {
-        switch profile {
-        case .coaty3JSON:
-            return WireWriter(buffer: buffer, capacity: capacity)
-        case .axoloty1CBOR:
-            return WireWriter(cborBuffer: buffer, capacity: capacity)
-        }
+        WireWriter(buffer: buffer, capacity: min(capacity, maximumPayloadBytes), profile: profile)
     }
 
     /// Returns whether a payload is acceptable as a bare IO value.
@@ -105,7 +145,7 @@ public struct WireCodec: Sendable, Equatable {
     /// - Parameter payload: The borrowed bare-value payload to accept.
     /// - Returns: Whether the payload passes the profile's bare-value gate.
     public func isValidBareValue(_ payload: ByteSlice) -> Bool {
-        guard payload.length > 0 else { return false }
+        guard payload.length > 0, payload.length <= maximumPayloadBytes else { return false }
         switch profile {
         case .coaty3JSON:
             #if canImport(_JSONCore)

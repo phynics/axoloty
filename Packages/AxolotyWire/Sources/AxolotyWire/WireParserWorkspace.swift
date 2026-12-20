@@ -4,8 +4,8 @@
 ///
 /// The workspace is a temporary tokenizer scratch area only: indexed fields
 /// continue to borrow the caller's input buffer, and no workspace bytes escape
-/// the synchronous reader initializer. A workspace smaller than the accepted
-/// payload limit plus its guard bytes is reported by ``WireReader`` as a
+/// the synchronous reader initializer. A workspace smaller than the 32-byte
+/// container stack is reported by ``WireReader`` as a
 /// structured decode failure.
 public protocol WireParserWorkspace: ~Copyable {
     /// Physical byte capacity available to the tokenizer.
@@ -21,11 +21,7 @@ public protocol WireParserWorkspace: ~Copyable {
 public struct InlineWireParserWorkspace<let capacity: Int>: ~Copyable, WireParserWorkspace {
     /// Forces the workspace to eight-byte alignment.
     ///
-    /// The tokenizer scans eight bytes at a time and rebinds the buffer to
-    /// `UInt64`, which requires an eight-byte-aligned base. An
-    /// `InlineArray<_, UInt8>` is byte-aligned, so without this anchor the
-    /// buffer can be unaligned. Embedded Swift disables the alignment
-    /// precondition, so the firmware happened to work; a host build traps.
+    /// Retain the alignment and layout of existing firmware workspaces.
     private var alignmentAnchor: UInt64
     private var bytes: InlineArray<capacity, UInt8>
 
@@ -52,7 +48,7 @@ public struct InlineWireParserWorkspace<let capacity: Int>: ~Copyable, WireParse
     }
 }
 
-/// The measured 2,056-byte embedded workspace for a 2,048-byte accepted payload.
+/// The legacy 2,056-byte embedded workspace. Its storage contract is unchanged.
 public typealias EmbeddedWireParserWorkspace = InlineWireParserWorkspace<2056>
 
 /// Reusable contiguous host tokenizer storage.
@@ -62,7 +58,7 @@ public struct HostWireParserWorkspace: ~Copyable, WireParserWorkspace {
     /// Creates reusable host storage.
     ///
     /// - Parameter capacity: Physical workspace capacity. This is independent
-    ///   from the 2,048-byte accepted wire payload limit.
+    ///   from the configured frame limit.
     public init(capacity: Int = 4096) {
         bytes = UnsafeMutableBufferPointer.allocate(capacity: max(0, capacity))
         bytes.initialize(repeating: 0)

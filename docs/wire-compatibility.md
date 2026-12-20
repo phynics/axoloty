@@ -21,7 +21,7 @@ Reference versions must be pinned before captured fixtures become normative:
 | Decentralized logging | Not tested | Not tested | Not tested | Not tested | No gate (not implemented) |
 | SensorThings | Fixture-backed | Fixture-backed | Not tested | Not tested | G5 |
 | Topics above 256 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
-| Payloads above 2,048 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
+| Runtime payloads above 2,048 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
 
 ### `axoloty/1` CBOR profile
 
@@ -317,17 +317,15 @@ routes occupy the arena once instead of once per action slot.
 
 ### Decision: Axoloty 2 KiB payload ceiling
 
-Coaty and the pinned CoatyJS reference implementation do not define Axoloty's
-2,048-byte event-payload limit. Axoloty deliberately adds this limit across its
-host and embedded profiles to keep parser, protocol-state, retained-action, and
-transport storage finite and measurable on ESP32-class devices. It is an
-Axoloty platform constraint, not part of the Coaty Core 3 wire grammar.
+Coaty and the pinned CoatyJS reference implementation define no 2,048-byte
+event-payload limit. The common composition uses that limit for the complete
+encoded payload, excluding the route. The host and static runtimes reject
+larger frames. Axoloty does not fragment or reassemble oversized messages.
 
-Axoloty accepts payloads of at most 2,048 bytes. Axoloty rejects larger inbound
-payloads before parsing or protocol-state mutation. It rejects larger outbound
-payloads before publication. Axoloty does not fragment or reassemble oversized
-Coaty messages. A Coaty peer that relies on payloads above 2 KiB is not
-wire-compatible with Axoloty for those messages.
+The [portable codec and processor](API.md#configuring-a-portable-frame-bound)
+can share a different finite bound. Oversized frames fail before protocol
+state changes or actions. Changing the bound preserves field presence,
+route grammar and structural limits.
 
 The exact-limit and one-over-limit fixtures verify the current bound in
 [WireBoundsTests.swift](../Packages/AxolotyWire/Tests/AxolotyWireTests/WireBoundsTests.swift),

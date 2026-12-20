@@ -137,7 +137,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private var generation: UInt32 = 0
     private let capabilities: ProtocolCapabilities
     private let codec: WireCodec
-    private let maximumPayloadBytes: Int
+    private var maximumPayloadBytes: Int { codec.maximumPayloadBytes }
     private let maximumObjects: Int
     private let maximumPendingCorrelations: Int
     private var presenceState: PresenceState
@@ -152,7 +152,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ///   - capabilities: Families accepted by this binding.
     ///   - wireCodec: The wire profile this binding selects at composition
     ///     time. Defaults to `coaty/3` JSON.
-    ///   - maximumPayloadBytes: Largest accepted borrowed payload.
+    ///   - maximumPayloadBytes: Largest accepted borrowed payload, subject to any explicit codec cap.
     ///   - maximumObjects: Maximum simultaneous advertised objects.
     ///   - maximumPendingCorrelations: Maximum outstanding requests.
     public init(
@@ -180,7 +180,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// - Parameters:
     ///   - capabilities: Families accepted by this binding.
     ///   - wireCodec: The selected wire profile.
-    ///   - maximumPayloadBytes: Largest accepted borrowed payload.
+    ///   - maximumPayloadBytes: Largest accepted borrowed payload, subject to any explicit codec cap.
     ///   - maximumObjects: Maximum simultaneous advertised objects.
     ///   - maximumPendingCorrelations: Maximum outstanding requests.
     ///   - presencePolicy: Whether leased Advertise frames renew and expire.
@@ -216,8 +216,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         presenceState: PresenceState
     ) {
         self.capabilities = capabilities
-        self.codec = wireCodec
-        self.maximumPayloadBytes = maximumPayloadBytes
+        self.codec = wireCodec.constrained(to: maximumPayloadBytes)
         self.associations = InlineArray(repeating: Association())
         self.objects = InlineArray(repeating: ObjectRecord())
         self.pending = InlineArray(repeating: PendingRecord())

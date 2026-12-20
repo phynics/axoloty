@@ -26,8 +26,18 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
     /// - Throws: ``ProtocolError`` with ``ProtocolError/Code/malformedPayload``
     ///   when the filter is not a valid bounded Coaty predicate.
     public init(decoding objectFilter: ByteSlice) throws(ProtocolError) {
+        try self.init(decoding: objectFilter, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    /// Decodes a borrowed filter under the enclosing frame bound.
+    ///
+    /// - Parameters:
+    ///   - objectFilter: Complete borrowed JSON filter.
+    ///   - maximumPayloadBytes: Frame capacity independent of predicate storage.
+    /// - Throws: ``ProtocolError`` on malformed input or insufficient capacity.
+    public init(decoding objectFilter: ByteSlice, maximumPayloadBytes: Int) throws(ProtocolError) {
         do throws(ObjectError) {
-            predicate = try ObjectPredicate(decoding: objectFilter)
+            predicate = try ObjectPredicate(decoding: objectFilter, maximumPayloadBytes: maximumPayloadBytes)
         } catch {
             throw ProtocolError(.malformedPayload, detail: UInt16(error.reason.rawValue))
         }
@@ -39,11 +49,21 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
     /// The query DTO retains only a borrowed view, while this adapter owns its
     /// decoded predicate and therefore does not retain the query buffer.
     public init(query: borrowing QueryWireData) throws(ProtocolError) {
+        try self.init(query: query, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    /// Creates a bounded adapter for a decoded query.
+    ///
+    /// - Parameters:
+    ///   - query: Query containing an optional JSON filter.
+    ///   - maximumPayloadBytes: Frame capacity used to validate the filter.
+    /// - Throws: ``ProtocolError`` on malformed input or insufficient capacity.
+    public init(query: borrowing QueryWireData, maximumPayloadBytes: Int) throws(ProtocolError) {
         guard let objectFilter = query.objectFilter else {
             self.init()
             return
         }
-        try self.init(decoding: objectFilter)
+        try self.init(decoding: objectFilter, maximumPayloadBytes: maximumPayloadBytes)
     }
 
     /// Tests a bounded dynamic object without copying its fields.

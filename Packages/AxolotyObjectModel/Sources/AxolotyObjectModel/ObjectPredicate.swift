@@ -33,11 +33,24 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
 
     /// Decodes a Coaty `objectFilter` object using ``AxolotyWire`` tokenization.
     public init(decoding bytes: ByteSlice) throws(ObjectError) {
+        try self.init(decoding: bytes, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    /// Decodes a filter within a configured frame bound. The inline predicate
+    /// arena independently limits the paths and operands that can be retained.
+    ///
+    /// - Parameters:
+    ///   - bytes: Complete borrowed JSON filter.
+    ///   - maximumPayloadBytes: Largest admitted encoded payload.
+    /// - Throws: ``ObjectError`` on malformed input or insufficient capacity.
+    public init(decoding bytes: ByteSlice, maximumPayloadBytes: Int) throws(ObjectError) {
         var candidate = Self()
+        guard bytes.length <= maximumPayloadBytes else { throw ObjectError(.capacityExceeded) }
         guard bytes.wireValueKind == .object else { throw ObjectError(.invalidPredicate) }
         var failure: ObjectError?
         bytes.withBytes { pointer, count in
-            let reader = objectJSONReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+            let codec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: maximumPayloadBytes)
+            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
             do throws(WireDecodeError) { try reader.validate() } catch { failure = ObjectError(.invalidPredicate); return }
             guard let conditions = reader.readField("conditions") else { return }
             candidate.appendConditionValue(conditions, parent: 0, failure: &failure)
@@ -200,7 +213,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
     private mutating func appendConditionValue(_ bytes: ByteSlice, parent: Int, failure: inout ObjectError?) {
-        bytes.withBorrowedWireValue { value in
+        WireValueReader(bytes, maximumPayloadBytes: bytes.length).withBorrowedValue { value in
             appendConditionValue(value, parent: parent, failure: &failure)
         }
     }
@@ -394,7 +407,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
     private mutating func appendSegment(_ pointer: UnsafePointer<UInt8>, length: Int) throws(ObjectError) {
-        guard arenaLength + length <= arenaCapacity else { throw ObjectError(.capacityExceeded) }
+        guard length <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
         guard segmentsCount < pathCapacity else { throw ObjectError(.capacityExceeded) }
         let segmentIndex = segmentsCount
         for index in 0..<length { arena[arenaLength + index] = pointer[index] }
@@ -403,7 +416,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
     private mutating func appendSegment(_ value: borrowing WireValueView, start: Int, length: Int, failure: inout ObjectError?) {
-        guard failure == nil, arenaLength + length <= arenaCapacity else { failure = ObjectError(.capacityExceeded); return }
+        guard failure == nil, length <= arenaCapacity - arenaLength else { failure = ObjectError(.capacityExceeded); return }
         guard segmentsCount < pathCapacity else { failure = ObjectError(.capacityExceeded); return }
         let segmentIndex = segmentsCount
         for index in 0..<length { arena[arenaLength + index] = value.byte(at: start + index)! }
@@ -432,13 +445,13 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
             guard arenaLength < arenaCapacity else { failure = ObjectError(.capacityExceeded); return }
             arena[arenaLength] = UInt8(scalar); arenaLength += 1
         } else if scalar <= 0x7FF {
-            guard arenaLength + 2 <= arenaCapacity else { failure = ObjectError(.capacityExceeded); return }
+            guard 2 <= arenaCapacity - arenaLength else { failure = ObjectError(.capacityExceeded); return }
             arena[arenaLength] = UInt8(0xC0 | (scalar >> 6)); arena[arenaLength + 1] = UInt8(0x80 | (scalar & 0x3F)); arenaLength += 2
         } else if scalar <= 0xFFFF {
-            guard arenaLength + 3 <= arenaCapacity else { failure = ObjectError(.capacityExceeded); return }
+            guard 3 <= arenaCapacity - arenaLength else { failure = ObjectError(.capacityExceeded); return }
             arena[arenaLength] = UInt8(0xE0 | (scalar >> 12)); arena[arenaLength + 1] = UInt8(0x80 | ((scalar >> 6) & 0x3F)); arena[arenaLength + 2] = UInt8(0x80 | (scalar & 0x3F)); arenaLength += 3
         } else {
-            guard arenaLength + 4 <= arenaCapacity else { failure = ObjectError(.capacityExceeded); return }
+            guard 4 <= arenaCapacity - arenaLength else { failure = ObjectError(.capacityExceeded); return }
             arena[arenaLength] = UInt8(0xF0 | (scalar >> 18)); arena[arenaLength + 1] = UInt8(0x80 | ((scalar >> 12) & 0x3F)); arena[arenaLength + 2] = UInt8(0x80 | ((scalar >> 6) & 0x3F)); arena[arenaLength + 3] = UInt8(0x80 | (scalar & 0x3F)); arenaLength += 4
         }
     }
@@ -467,13 +480,12 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
     private mutating func appendLiteralValue(_ value: borrowing WireValueView, failure: inout ObjectError?) -> Int? {
-        guard value.length <= WireBufferConfig.maxPayloadSize,
-              value.kind != .invalid else {
+        guard value.kind != .invalid else {
             failure = ObjectError(.invalidPredicateExpression)
             return nil
         }
         guard literalCount < literalCapacity,
-              arenaLength + value.length <= arenaCapacity else {
+              value.length <= arenaCapacity - arenaLength else {
             failure = ObjectError(.capacityExceeded)
             return nil
         }
@@ -486,19 +498,19 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
     private mutating func copy(_ value: ByteSlice) throws(ObjectError) {
-        guard arenaLength + value.length <= arenaCapacity else { throw ObjectError(.capacityExceeded) }
+        guard value.length <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
         for index in 0..<value.length { arena[arenaLength + index] = value.byte(at: index)! }
         arenaLength += value.length
     }
 
     private mutating func copyBorrowed(_ value: borrowing WireValueView) throws(ObjectError) {
-        guard arenaLength + value.length <= arenaCapacity else { throw ObjectError(.capacityExceeded) }
+        guard value.length <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
         for index in 0..<value.length { arena[arenaLength + index] = value.byte(at: index)! }
         arenaLength += value.length
     }
 
     private mutating func appendStatic(_ value: StaticString) throws(ObjectError) {
-        guard arenaLength + value.utf8CodeUnitCount <= arenaCapacity else { throw ObjectError(.capacityExceeded) }
+        guard value.utf8CodeUnitCount <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
         for index in 0..<value.utf8CodeUnitCount { arena[arenaLength + index] = value.utf8Start[index] }
         arenaLength += value.utf8CodeUnitCount
     }

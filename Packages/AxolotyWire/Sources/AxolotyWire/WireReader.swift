@@ -54,7 +54,7 @@ public struct WireObjectField: ~Copyable, ~Sendable {
     public borrowing func withBorrowedKey(_ body: (borrowing WireValueView) -> Void) {
         body(WireValueView(
             bytes: bytes.advanced(by: keyRange.lowerBound),
-            length: keyRange.count
+            length: keyRange.count, maximumPayloadBytes: keyRange.count
         ))
     }
     #endif
@@ -69,7 +69,7 @@ public struct WireObjectField: ~Copyable, ~Sendable {
     public borrowing func withBorrowedValue(_ body: (borrowing WireValueView) -> Void) {
         body(WireValueView(
             bytes: bytes.advanced(by: valueRange.lowerBound),
-            length: valueRange.count
+            length: valueRange.count, maximumPayloadBytes: valueRange.count
         ))
     }
     #endif
@@ -105,6 +105,15 @@ struct WireKeyCursor {
             range: 0..<key.utf8CodeUnitCount,
             decodesEscapes: false
         )
+    }
+
+    // Validate encoded string content without allocating a quoted copy.
+    mutating func consumeStringContent() -> Bool {
+        while offset < end {
+            let byte = loadByte(at: offset)
+            guard byte >= 0x20, byte != 0x22, nextScalar() != nil else { return false }
+        }
+        return isValid
     }
 
     mutating func nextScalar() -> UInt32? {
@@ -266,7 +275,7 @@ func wireFieldKeysEqual(
 /// A format-neutral Foundation-free reader which indexes once into bounded
 /// borrowed slots.
 ///
-/// The default engine tokenizes JSON exactly as before; a reader constructed
+/// The default engine tokenizes JSON in place; a reader constructed
 /// through ``WireCodec`` with ``WireProfile/axoloty1CBOR`` instead indexes one
 /// deterministic CBOR map. Both engines fill the same bounded field index and
 /// serve the same accessor names, so every wire DTO decodes both profiles
@@ -287,81 +296,70 @@ public struct WireReader: ~Sendable {
         self.index.failure = failure
     }
 
-    /// Creates a reader over a borrowed JSON byte buffer.
-    ///
-    /// Inputs larger than ``WireBufferConfig.maxPayloadSize`` are rejected
-    /// before tokenizer workspace is initialized. Accepted inputs use a
-    /// bounded tokenizer workspace sized to the accepted input plus eight
-    /// guard bytes; indexed values continue to borrow from the caller's
-    /// original buffer.
-    ///
-    /// - Note: The input limit is checked before the temporary allocation, so
-    ///   caller-controlled storage remains capped at 2,056 bytes. Smaller
-    ///   messages no longer reserve the sealed maximum on every decode.
-    ///   Embedded callers that require exact-zero allocation at the 2 KiB
-    ///   boundary should reuse ``EmbeddedWireParserWorkspace``.
     #if canImport(_JSONCore)
-    public init(bytes: UnsafePointer<UInt8>, length: Int) {
-        self.bytes = UnsafeRawPointer(bytes); self.length = max(0, length)
-        self.isCBOR = false
-        self.index = WireFieldIndex()
-        let buffer = UnsafeBufferPointer(start: bytes, count: max(0, length))
-        guard buffer.count <= WireBufferConfig.maxPayloadSize else {
-            self.index.failure = WireDecodeError(.payloadExceedsLimit, byteOffset: buffer.count)
-            return
-        }
-        let source = unsafe RawSpan(
-            _unsafeBytes: UnsafeRawBufferPointer(start: bytes, count: buffer.count)
-        )
-        withTemporaryAllocation(of: UInt8.self, capacity: buffer.count + 8) { padded in
-            for offset in 0..<buffer.count { padded.append(source[offset]) }
-            for _ in 0..<8 { padded.append(0x7D) }
-            padded.span.withUnsafeBufferPointer { paddedBuffer in
-                withUnsafeMutablePointer(to: &self.index) { indexPointer in
-                    Self.tokenize(buffer: buffer, padded: paddedBuffer, into: indexPointer)
-                }
-            }
-        }
-    }
-    #endif
-
-    /// Creates a reader using caller-owned tokenizer scratch storage.
-    ///
-    /// Host callers can keep one ``HostWireParserWorkspace`` and Embedded
-    /// callers can provide ``EmbeddedWireParserWorkspace``. The parser and
-    /// validation algorithm is identical to the default initializer; only the
-    /// physical scratch storage changes.
+    /// Creates a JSON reader with the legacy frame bound.
     ///
     /// - Parameters:
-    ///   - bytes: Pointer to the borrowed JSON input.
-    ///   - length: Number of valid input bytes.
-    ///   - workspace: Reusable tokenizer storage owned by the caller.
-    #if canImport(_JSONCore)
-    public init<Workspace: WireParserWorkspace & ~Copyable>(
-        bytes: UnsafePointer<UInt8>,
-        length: Int,
-        workspace: inout Workspace
+    ///   - bytes: Borrowed input kept alive through the last read.
+    ///   - length: Number of valid bytes.
+    public init(bytes: UnsafePointer<UInt8>, length: Int) {
+        self.init(bytes: bytes, length: length, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    init(
+        bytes: UnsafePointer<UInt8>, length: Int, maximumPayloadBytes: Int,
+        elements: UnsafeMutablePointer<WireArrayElements>? = nil
     ) {
-        self.bytes = UnsafeRawPointer(bytes); self.length = max(0, length)
+        var workspace = InlineWireParserWorkspace<32>()
+        self.init(bytes: bytes, length: length, maximumPayloadBytes: maximumPayloadBytes,
+                  workspace: &workspace, elements: elements)
+    }
+
+    /// Creates a JSON reader with caller-owned container storage.
+    ///
+    /// - Parameters:
+    ///   - bytes: Borrowed input kept alive through the last read.
+    ///   - length: Number of valid bytes within the legacy frame bound.
+    ///   - workspace: Scratch for one closing delimiter per nesting level.
+    public init<Workspace: WireParserWorkspace & ~Copyable>(
+        bytes: UnsafePointer<UInt8>, length: Int, workspace: inout Workspace
+    ) {
+        self.init(bytes: bytes, length: length, maximumPayloadBytes: WireBufferConfig.maxPayloadSize,
+                  workspace: &workspace)
+    }
+
+    init<Workspace: WireParserWorkspace & ~Copyable>(
+        bytes: UnsafePointer<UInt8>, length: Int, maximumPayloadBytes: Int, workspace: inout Workspace,
+        elements: UnsafeMutablePointer<WireArrayElements>? = nil
+    ) {
+        self.bytes = UnsafeRawPointer(bytes)
+        self.length = max(0, length)
         self.isCBOR = false
         self.index = WireFieldIndex()
-        let buffer = UnsafeBufferPointer(start: bytes, count: max(0, length))
-        guard buffer.count <= WireBufferConfig.maxPayloadSize else {
-            self.index.failure = WireDecodeError(.payloadExceedsLimit, byteOffset: buffer.count)
+        guard length >= 0, length <= maximumPayloadBytes else {
+            index.failure = WireDecodeError(.payloadExceedsLimit, byteOffset: self.length)
             return
         }
-        let requiredCapacity = WireBufferConfig.maxPayloadSize + 8
-        guard workspace.capacity >= requiredCapacity else {
-            self.index.failure = WireDecodeError(.workspaceExceedsLimit, byteOffset: workspace.capacity)
+        let required = WireBufferConfig.maxCBORNestingDepth
+        guard workspace.capacity >= required else {
+            index.failure = WireDecodeError(.workspaceExceedsLimit, byteOffset: workspace.capacity)
             return
         }
-        workspace.withStorage { padded in
-            if buffer.count > 0 {
-                padded.baseAddress!.initialize(from: buffer.baseAddress!, count: buffer.count)
+        workspace.withStorage { storage in
+            guard storage.count >= required else {
+                index.failure = WireDecodeError(.workspaceExceedsLimit, byteOffset: storage.count)
+                return
             }
-            for offset in buffer.count..<(buffer.count + 8) { padded[offset] = 0x7D }
-            withUnsafeMutablePointer(to: &self.index) { indexPointer in
-                Self.tokenize(buffer: buffer, padded: UnsafeBufferPointer(padded), into: indexPointer)
+            withUnsafeMutablePointer(to: &index) { destination in
+                var scanner = WireJSONScanner(
+                    bytes: UnsafeBufferPointer(start: bytes, count: length),
+                    containers: storage, index: destination, elements: elements
+                )
+                do throws(WireDecodeError) {
+                    try scanner.scan()
+                } catch {
+                    destination.pointee.failure = error
+                }
             }
         }
     }
@@ -378,14 +376,19 @@ public struct WireReader: ~Sendable {
     ///   - bytes: Pointer to the borrowed CBOR payload bytes.
     ///   - length: Number of valid payload bytes.
     @usableFromInline
-    init(cborBytes: UnsafePointer<UInt8>, length: Int) {
+    init(cborBytes: UnsafePointer<UInt8>, length: Int, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize) {
         let clamped = max(0, length)
         self.bytes = UnsafeRawPointer(cborBytes)
         self.length = clamped
         self.isCBOR = true
         self.index = WireFieldIndex(decodesKeyEscapes: false)
+        guard length >= 0, length <= maximumPayloadBytes else {
+            index.failure = WireDecodeError(.payloadExceedsLimit, byteOffset: clamped)
+            return
+        }
         withUnsafeMutablePointer(to: &self.index) { indexPointer in
-            Self.fillCBORIndex(indexPointer, bytes: UnsafeRawPointer(cborBytes), length: clamped)
+            Self.fillCBORIndex(indexPointer, bytes: UnsafeRawPointer(cborBytes), length: clamped,
+                               maximumPayloadBytes: maximumPayloadBytes)
         }
     }
 
@@ -397,18 +400,15 @@ public struct WireReader: ~Sendable {
     private static func fillCBORIndex(
         _ index: UnsafeMutablePointer<WireFieldIndex>,
         bytes: UnsafeRawPointer,
-        length: Int
+        length: Int,
+        maximumPayloadBytes: Int
     ) {
-        guard length <= WireBufferConfig.maxPayloadSize else {
-            index.pointee.failure = WireDecodeError(.payloadExceedsLimit, byteOffset: length)
-            return
-        }
         let buffer = UnsafeBufferPointer(
             start: bytes.assumingMemoryBound(to: UInt8.self), count: length
         )
         var reader = CBORReader(
             bytes: buffer.baseAddress ?? UnsafePointer(bitPattern: 1)!,
-            length: length
+            length: length, maximumStringLength: maximumPayloadBytes
         )
         do throws(WireDecodeError) {
             let pairCount = try reader.readMapHeader()
@@ -420,6 +420,7 @@ public struct WireReader: ~Sendable {
                     WireFieldSlot(key: keyRange, value: item.value, content: item.content, kind: item.kind),
                     bytes: buffer
                 )
+                if index.pointee.failure != nil { return }
             }
             guard reader.isAtEnd else {
                 throw WireDecodeError(
@@ -463,39 +464,20 @@ public struct WireReader: ~Sendable {
     #if canImport(_JSONCore)
     /// Returns whether the complete input is one JSON value, including scalars.
     public static func isValidJSONValue(_ bytes: ByteSlice) -> Bool {
-        bytes.withBytes { pointer, count in
-            guard count > 0, count <= WireBufferConfig.maxPayloadSize else { return false }
-            // `WireReader` owns the alignment and guard-byte handling for both
-            // aligned and unaligned inputs. Copying into a fixed stack SIMD
-            // value here would overflow for an unaligned input above that
-            // value's capacity.
-            let reader = WireReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
-            return reader.index.failure == nil && reader.index.completeValue
-        }
+        isValidJSONValue(bytes, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
     }
 
-    private static func tokenize(
-        buffer: UnsafeBufferPointer<UInt8>,
-        padded: UnsafeBufferPointer<UInt8>,
-        into index: UnsafeMutablePointer<WireFieldIndex>
-    ) {
-        let destination = WireFieldDestination(bytes: buffer, index: index)
-        var tokenizer = JSONTokenizer(bytes: padded, destination: destination)
-        if let parserError = tokenizer.scanValueResult() {
-            let missingData: Bool
-            if case .missingData = parserError { missingData = true } else { missingData = false }
-            index.pointee.failure = Self.parserFailure(
-                buffer,
-                offset: tokenizer.currentOffset,
-                destination: tokenizer.destination,
-                parserErrorIsMissingData: missingData
-            )
-        }
-        Self.finalizeIndex(
-            index,
-            bytes: buffer,
-            currentOffset: tokenizer.currentOffset
-        )
+    /// Validates a complete JSON value under a caller-selected bound.
+    ///
+    /// - Parameters:
+    ///   - bytes: Borrowed JSON input, including scalars.
+    ///   - maximumPayloadBytes: Maximum encoded length in bytes.
+    /// - Returns: Whether the entire input is a valid value within the bound.
+    public static func isValidJSONValue(_ bytes: ByteSlice, maximumPayloadBytes: Int) -> Bool {
+        guard bytes.length > 0, bytes.length <= maximumPayloadBytes else { return false }
+        let reader = WireReader(bytes: bytes.pointer.assumingMemoryBound(to: UInt8.self),
+                                length: bytes.length, maximumPayloadBytes: maximumPayloadBytes)
+        return reader.index.failure == nil && reader.index.completeValue
     }
     #endif
 
@@ -522,7 +504,7 @@ public struct WireReader: ~Sendable {
                   let slot = index.find(bytes: bytes, key: key),
                   let value = slice(slot.value) else { return nil }
             return value.withBytes { pointer, count -> UUID16? in
-                var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+                var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count)
                 return try? reader.readUUID()
             }
         }
@@ -539,7 +521,7 @@ public struct WireReader: ~Sendable {
               let value = slice(slot.value) else { return nil }
         if isCBOR {
             return value.withBytes { pointer, count -> Int? in
-                var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+                var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count)
                 guard let decoded = try? reader.readInteger() else { return nil }
                 return Int(exactly: decoded)
             }
@@ -590,7 +572,7 @@ public struct WireReader: ~Sendable {
               let slot = index.find(bytes: bytes, key: key), slot.kind == .number,
               let value = slice(slot.value) else { return nil }
         return value.withBytes { pointer, count -> Double? in
-            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count)
             guard let decoded = try? reader.readFloat() else { return nil }
             return reader.isAtEnd ? decoded : nil
         }
@@ -628,7 +610,7 @@ public struct WireReader: ~Sendable {
               let slot = index.find(bytes: bytes, key: key), slot.kind == .tag,
               let value = slice(slot.value) else { return nil }
         return value.withBytes { pointer, count -> UInt64? in
-            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count)
             return try? reader.readTag()
         }
     }
@@ -695,7 +677,7 @@ public struct WireReader: ~Sendable {
         if isCBOR {
             var elementFailure: WireDecodeError?
             value.withBytes { pointer, count in
-                var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+                var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count)
                 do throws(WireDecodeError) {
                     let elementCount = try reader.readArrayHeader()
                     for _ in 0..<elementCount {
@@ -722,7 +704,7 @@ public struct WireReader: ~Sendable {
         #if canImport(_JSONCore)
         var failure: WireDecodeError?
         do throws(WireDecodeError) {
-            try value.withArrayElements { element in
+            try WireValueReader(value, maximumPayloadBytes: length).withArrayElements { element in
                 guard element.wireValueKind == .string, element.length >= (allowOpaque ? 3 : 2) else {
                     if failure == nil {
                         failure = WireDecodeError(.typeMismatch(expected: allowOpaque ? "non-empty string" : "uuid string"), field: key)
@@ -762,46 +744,4 @@ public struct WireReader: ~Sendable {
         guard range.lowerBound >= 0, range.lowerBound <= range.upperBound, range.upperBound <= length else { return nil }
         return ByteSlice(pointer: bytes.advanced(by: range.lowerBound), length: range.count)
     }
-    #if canImport(_JSONCore)
-    @inline(__always) private static func isWhitespace(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 10 || byte == 13 }
-
-    private static func finalizeIndex(
-        _ index: UnsafeMutablePointer<WireFieldIndex>,
-        bytes: UnsafeBufferPointer<UInt8>,
-        currentOffset: Int
-    ) {
-        if index.pointee.failure == nil && currentOffset > bytes.count {
-            index.pointee.failure = WireDecodeError(.unexpectedEndOfInput, byteOffset: bytes.count)
-        } else {
-            var offset = currentOffset
-            while offset < bytes.count && isWhitespace(bytes[offset]) { offset += 1 }
-            if index.pointee.failure == nil && offset != bytes.count {
-                index.pointee.failure = WireDecodeError(
-                    .unexpectedToken(expected: "end of input", actual: bytes[offset]),
-                    byteOffset: offset
-                )
-            }
-        }
-    }
-
-    private static func parserFailure(
-        _ bytes: UnsafeBufferPointer<UInt8>,
-        offset: Int,
-        destination: WireFieldDestination,
-        parserErrorIsMissingData: Bool
-    ) -> WireDecodeError {
-        if let failure = destination.failure { return failure }
-        if parserErrorIsMissingData {
-            return .init(.unexpectedEndOfInput, byteOffset: bytes.count)
-        }
-        guard offset < bytes.count else { return .init(.unexpectedEndOfInput, byteOffset: bytes.count) }
-        let byte = bytes[offset]
-        if byte == 0x74 || byte == 0x66 || byte == 0x6E { return .init(.invalidLiteral, byteOffset: offset) }
-        if byte == 0x2D || byte >= 0x30 && byte <= 0x39 { return .init(.invalidNumber, byteOffset: offset) }
-        if (byte == 0x7D && destination.topContainer != 0x7B) || (byte == 0x5D && destination.topContainer != 0x5B) {
-            return .init(.invalidNesting, byteOffset: offset)
-        }
-        return .init(.unexpectedToken(expected: "valid JSON", actual: byte), byteOffset: offset)
-    }
-    #endif
 }

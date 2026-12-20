@@ -198,6 +198,39 @@ before the transport opens. Graceful stop publishes Deadvertise for application
 objects first, then typed IO endpoints, then the identity. A transport failure
 ends that sequence immediately on every profile.
 
+## Configuring a portable frame bound
+
+`WireCodec(profile:maximumPayloadBytes:)` bounds the complete encoded
+envelope. It excludes the route and transport overhead. Omitting the bound
+keeps the 2,048-byte default. No allocation follows from selecting a limit.
+The reader rejects oversized input before scanning. The writer can use at
+most the smaller of the frame bound and the supplied buffer capacity.
+
+```swift
+let codec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: 8_192)
+var processor = ProtocolProcessor<2>(
+    wireCodec: codec,
+    maximumPayloadBytes: codec.maximumPayloadBytes
+)
+```
+
+The processor applies its existing `maximumPayloadBytes` argument to every
+nested read. A profile-only codec inherits that argument. An explicit codec
+cap can reduce it further. A smaller action sink still rejects the operation
+atomically. Pass the same codec to `BorrowedWireEvent.owned(codec:)` or the
+owned field initializers. Those validate each field. Only the writer can
+check the combined envelope. Use the matching `maximumPayloadBytes` overload
+for a borrowed message, JSON value visitor, predicate or Coaty filter adapter.
+
+JSON needs 32 bytes of container scratch, supplied inline or through
+`codec.reader(bytes:length:workspace:)`. CBOR walks the input directly.
+Keep the input pinned while using a reader or its fields. The route bound
+remains 256 bytes. Object and endpoint storage retain their own limits.
+
+This portable API does not enable larger frames in the host runtime, static
+runtime, MQTT or Zenoh. See [ADR 0017](adr/0017-configurable-payload-limits.md)
+for the remaining ownership, transport and deployment requirements.
+
 ## Static runtime
 
 `AxolotyStaticRuntime.StaticRuntime<capacity, payloadCapacity>` composes one

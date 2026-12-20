@@ -5,26 +5,25 @@ import _JSONCore
 #endif
 
     @usableFromInline struct WireFieldSlot {
-        @usableFromInline var keyStart: UInt16
-        @usableFromInline var keyLength: UInt16
-        @usableFromInline var valueStart: UInt16
-        @usableFromInline var valueLength: UInt16
-        @usableFromInline var contentStart: UInt16
-        @usableFromInline var contentLength: UInt16
-        @usableFromInline var kind: WireTokenKind
+        // Keep offsets as native indices. A content range only trims a JSON
+        // quote or a CBOR head (at most nine bytes) from the encoded value.
+        let key: Range<Int>
+        let value: Range<Int>
+        let kind: WireTokenKind
+        private let prefixLength: UInt8
+        private let suffixLength: UInt8
 
-        @usableFromInline init(key: Range<Int>, value: Range<Int>, content: Range<Int>, kind: WireTokenKind) {
-            self.keyStart = UInt16(key.lowerBound); self.keyLength = UInt16(key.count)
-            self.valueStart = UInt16(value.lowerBound); self.valueLength = UInt16(value.count)
-            self.contentStart = UInt16(content.lowerBound); self.contentLength = UInt16(content.count)
+        init(key: Range<Int>, value: Range<Int>, content: Range<Int>, kind: WireTokenKind) {
+            self.key = key
+            self.value = value
             self.kind = kind
+            prefixLength = UInt8(content.lowerBound - value.lowerBound)
+            suffixLength = UInt8(value.upperBound - content.upperBound)
         }
 
-        // Offsets fit in UInt16 because a payload is bounded by
-        // WireBufferConfig.maxPayloadSize (2,048) before the tokenizer runs.
-        var key: Range<Int> { Int(keyStart)..<(Int(keyStart) + Int(keyLength)) }
-        var value: Range<Int> { Int(valueStart)..<(Int(valueStart) + Int(valueLength)) }
-        var content: Range<Int> { Int(contentStart)..<(Int(contentStart) + Int(contentLength)) }
+        var content: Range<Int> {
+            (value.lowerBound + Int(prefixLength))..<(value.upperBound - Int(suffixLength))
+        }
 
         @usableFromInline static var empty: WireFieldSlot {
             WireFieldSlot(key: 0..<0, value: 0..<0, content: 0..<0, kind: .object)
@@ -100,112 +99,194 @@ import _JSONCore
     }
 
 #if canImport(_JSONCore)
-    struct WireTokenContext { let start: Int; let key: Range<Int>? }
-    struct WireFieldDestination: JSONTokenizerDestination {
-        typealias ArrayStartContext = WireTokenContext; typealias ObjectStartContext = WireTokenContext
-        let bytes: UnsafeBufferPointer<UInt8>
-        let index: UnsafeMutablePointer<WireFieldIndex>
-        var depth = 0
-        var pendingKey: Range<Int>?
-        var expectingKey = false
-        var containers = WireNestingStorage<UInt8>(repeating: 0)
+// The pinned tokenizer recurses for containers and assumes an aligned
+// base for strings. Drive containers iteratively, validate strings directly
+// in the borrowed input, and feed only non-string scalars to _JSONCore.
+// The caller's stack holds one closing delimiter per open container.
+struct WireJSONScanner {
+    let bytes: UnsafeBufferPointer<UInt8>
+    let containers: UnsafeMutableBufferPointer<UInt8>
+    let index: UnsafeMutablePointer<WireFieldIndex>
+    let elements: UnsafeMutablePointer<WireArrayElements>?
+    private var depth = 0
+    private var offset = 0
+    private var key: Range<Int>?
+    private var directStart = 0
 
-        mutating func objectStartFound(_ token: JSONToken.ObjectStart) -> WireTokenContext {
-            if depth == 0 { index.pointee.rootObject = true; expectingKey = true }
-            pushContainer(0x7B, at: token.start.byteOffset)
-            let context = WireTokenContext(start: token.start.byteOffset, key: depth == 1 ? pendingKey : nil)
-            pendingKey = nil
-            depth += 1
-            return context
-        }
+    init(
+        bytes: UnsafeBufferPointer<UInt8>,
+        containers: UnsafeMutableBufferPointer<UInt8>,
+        index: UnsafeMutablePointer<WireFieldIndex>,
+        elements: UnsafeMutablePointer<WireArrayElements>?
+    ) {
+        self.bytes = bytes
+        self.containers = containers
+        self.index = index
+        self.elements = elements
+    }
 
-        mutating func objectEndFound(_ token: JSONToken.ObjectEnd, context: consuming WireTokenContext) {
-            depth -= 1
-            if depth == 1, let key = context.key {
-                index.pointee.append(WireFieldSlot(key: key, value: context.start..<token.end.byteOffset, content: context.start..<token.end.byteOffset, kind: .object), bytes: bytes)
-                expectingKey = true
+    mutating func scan() throws(WireDecodeError) {
+        try whitespace()
+        index.pointee.rootObject = bytes[offset] == 0x7B
+        while true {
+            if depth == 1 { directStart = offset }
+            let first = bytes[offset]
+            if first == 0x7B || first == 0x5B {
+                guard depth < WireBufferConfig.maxCBORNestingDepth else {
+                    throw WireDecodeError(.invalidNesting, byteOffset: offset)
+                }
+                let closing: UInt8 = first == 0x7B ? 0x7D : 0x5D
+                containers[depth] = closing
+                depth += 1
+                offset += 1
+                try whitespace()
+                if bytes[offset] != closing {
+                    try prepareMember()
+                    continue
+                }
+                offset += 1
+                depth -= 1
+                try finishValue(first == 0x7B ? .object : .array)
+            } else if first == 0x22 {
+                try consumeString()
+                try finishValue(.string)
+            } else {
+                let kind = try consumeScalar(first)
+                try finishValue(kind)
             }
-            if depth == 0 { index.pointee.completeValue = true; expectingKey = false }
-        }
-
-        mutating func arrayStartFound(_ token: JSONToken.ArrayStart) -> WireTokenContext {
-            pushContainer(0x5B, at: token.start.byteOffset)
-            let context = WireTokenContext(start: token.start.byteOffset, key: depth == 1 ? pendingKey : nil)
-            pendingKey = nil
-            depth += 1
-            return context
-        }
-
-        mutating func arrayEndFound(_ token: JSONToken.ArrayEnd, context: consuming WireTokenContext) {
-            depth -= 1
-            if depth == 1, let key = context.key {
-                index.pointee.append(WireFieldSlot(key: key, value: context.start..<token.end.byteOffset, content: context.start..<token.end.byteOffset, kind: .array), bytes: bytes)
-                expectingKey = true
+            while depth > 0 {
+                try whitespace()
+                if bytes[offset] == 0x2C {
+                    offset += 1
+                    try whitespace()
+                    try prepareMember()
+                    break
+                }
+                let closing = containers[depth - 1]
+                guard bytes[offset] == closing else { throw unexpected() }
+                offset += 1
+                depth -= 1
+                try finishValue(closing == 0x7D ? .object : .array)
             }
-            if depth == 0 { index.pointee.completeValue = true }
+            if depth == 0 { break }
         }
+        while offset < bytes.count && Self.isWhitespace(bytes[offset]) { offset += 1 }
+        guard offset == bytes.count else { throw unexpected() }
+        index.pointee.completeValue = true
+    }
 
-        mutating func stringFound(_ token: JSONToken.String) {
-            let raw = token.start.byteOffset..<token.end.byteOffset
-            if let failure = validateString(raw) { record(failure) }
-            let content = raw.lowerBound < raw.upperBound && bytes[raw.lowerBound] == 0x22 ? raw.lowerBound + 1..<raw.upperBound - 1 : raw
-            if depth == 1 && expectingKey { pendingKey = content; expectingKey = false }
-            else { value(raw, content, .string) }
-        }
+    private mutating func prepareMember() throws(WireDecodeError) {
+        guard containers[depth - 1] == 0x7D else { return }
+        guard bytes[offset] == 0x22 else { throw unexpected() }
+        let start = offset
+        try consumeString()
+        if depth == 1 { key = (start + 1)..<(offset - 1) }
+        try whitespace()
+        guard bytes[offset] == 0x3A else { throw unexpected() }
+        offset += 1
+        try whitespace()
+    }
 
-        mutating func numberFound(_ token: JSONToken.Number) {
-            let raw = token.start.byteOffset..<token.end.byteOffset
-            if let failure = validateNumber(raw) { record(failure) }
-            value(raw, raw, .number)
-        }
-
-        mutating func booleanTrueFound(_ token: JSONToken.BooleanTrue) { let raw = token.start.byteOffset - 4..<token.start.byteOffset; value(raw, raw, .trueValue) }
-        mutating func booleanFalseFound(_ token: JSONToken.BooleanFalse) { let raw = token.start.byteOffset - 5..<token.start.byteOffset; value(raw, raw, .falseValue) }
-        mutating func nullFound(_ token: JSONToken.Null) { let raw = token.start.byteOffset - 4..<token.start.byteOffset; value(raw, raw, .nullValue) }
-
-        mutating func value(_ raw: Range<Int>, _ content: Range<Int>, _ kind: WireTokenKind) {
-            if depth == 0 { index.pointee.completeValue = true; return }
-            guard depth == 1, let key = pendingKey else { return }
+    private func finishValue(_ kind: WireTokenKind) throws(WireDecodeError) {
+        guard depth == 1 else { return }
+        let raw = directStart..<offset
+        if let key {
+            let content = kind == .string ? (directStart + 1)..<(offset - 1) : raw
             index.pointee.append(WireFieldSlot(key: key, value: raw, content: content, kind: kind), bytes: bytes)
-            pendingKey = nil
-            expectingKey = true
-            index.pointee.completeValue = true
+            if let failure = index.pointee.failure { throw failure }
+        } else {
+            try elements?.pointee.append(raw)
         }
+    }
 
-        mutating func record(_ error: WireDecodeError) {
-            if index.pointee.failure == nil { index.pointee.failure = error }
+    private static func isWhitespace(_ byte: UInt8) -> Bool {
+        byte == 32 || byte == 9 || byte == 10 || byte == 13
+    }
+
+    private mutating func whitespace() throws(WireDecodeError) {
+        while offset < bytes.count && Self.isWhitespace(bytes[offset]) { offset += 1 }
+        guard offset < bytes.count else { throw WireDecodeError(.unexpectedEndOfInput, byteOffset: offset) }
+    }
+
+    private func unexpected() -> WireDecodeError {
+        let byte = bytes[offset]
+        if byte == 0x7D || byte == 0x5D { return WireDecodeError(.invalidNesting, byteOffset: offset) }
+        return WireDecodeError(.unexpectedToken(expected: "valid JSON", actual: byte), byteOffset: offset)
+    }
+
+    private mutating func consumeScalar(_ first: UInt8) throws(WireDecodeError) -> WireTokenKind {
+        let kind: WireTokenKind
+        switch first {
+        case 0x74: kind = .trueValue
+        case 0x66: kind = .falseValue
+        case 0x6E: kind = .nullValue
+        case 0x2D, 0x30...0x39: kind = .number
+        default: throw unexpected()
         }
+        let remaining = UnsafeBufferPointer(rebasing: bytes[offset...])
+        var tokenizer = JSONTokenizer(bytes: remaining, destination: ScalarDestination())
+        if tokenizer.scanValueResult() != nil { throw WireDecodeError(.invalidLiteral, byteOffset: offset) }
+        let start = offset
+        offset += tokenizer.currentOffset
+        if kind == .number, let error = validateNumber(start..<offset) { throw error }
+        return kind
+    }
 
-        mutating func pushContainer(_ kind: UInt8, at offset: Int) {
-            guard depth < containers.count else {
-                record(.init(.invalidNesting, byteOffset: offset))
+    // The scalar kind is known from its leading byte. Only the tokenizer's
+    // consumed length and grammar errors are needed.
+    private struct ScalarDestination: JSONTokenizerDestination {
+        func arrayStartFound(_ token: JSONToken.ArrayStart) {}
+        func arrayEndFound(_ token: JSONToken.ArrayEnd, context: ()) {}
+        func objectStartFound(_ token: JSONToken.ObjectStart) {}
+        func objectEndFound(_ token: JSONToken.ObjectEnd, context: ()) {}
+        func stringFound(_ token: JSONToken.String) {}
+        func numberFound(_ token: JSONToken.Number) {}
+        func booleanTrueFound(_ token: JSONToken.BooleanTrue) {}
+        func booleanFalseFound(_ token: JSONToken.BooleanFalse) {}
+        func nullFound(_ token: JSONToken.Null) {}
+    }
+
+    private mutating func consumeString() throws(WireDecodeError) {
+        offset += 1
+        let end = bytes.count
+        var cursor = offset
+        while cursor < end {
+            // Eight plain ASCII bytes are valid UTF-8 and need no escaping.
+            // Do not assume alignment, even for a nested or sliced input.
+            if end - cursor >= 8 {
+                let word = UnsafeRawPointer(bytes.baseAddress!).loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
+                if Self.plainASCII(word) {
+                    cursor += 8
+                    continue
+                }
+            }
+            let byte = bytes[cursor]
+            if byte == 0x22 {
+                offset = cursor + 1
                 return
             }
-            containers[depth] = kind
-        }
-
-        var topContainer: UInt8? {
-            guard depth > 0, depth <= containers.count else { return nil }
-            return containers[depth - 1]
-        }
-
-    func validateString(_ range: Range<Int>) -> WireDecodeError? {
-        guard range.count >= 2 else { return .init(.unexpectedEndOfInput, byteOffset: range.lowerBound) }
-        let end = range.upperBound - 1
-        var offset = range.lowerBound + 1
-        while offset < end {
-            let byte = bytes[offset]
             if byte == 0x5C {
-                if let failure = validateEscape(at: &offset, before: end) { return failure }
+                if let failure = validateEscape(at: &cursor, before: end) { throw failure }
             } else if byte < 0x20 {
-                return .init(.invalidEscape, byteOffset: offset)
+                throw WireDecodeError(.invalidEscape, byteOffset: cursor)
             } else {
-                guard let width = utf8Width(byte) else { return .init(.invalidUTF8, byteOffset: offset) }
-                if let failure = validateUTF8(at: offset, width: width, before: end) { return failure }
-                offset += width
+                guard let width = utf8Width(byte) else { throw WireDecodeError(.invalidUTF8, byteOffset: cursor) }
+                if let failure = validateUTF8(at: cursor, width: width, before: end) { throw failure }
+                cursor += width
             }
         }
-        return nil
+        throw WireDecodeError(.unexpectedEndOfInput, byteOffset: end)
+    }
+
+    @inline(__always)
+    private static func plainASCII(_ word: UInt64) -> Bool {
+        let high: UInt64 = 0x8080_8080_8080_8080
+        let ones: UInt64 = 0x0101_0101_0101_0101
+        let quotes = word ^ 0x2222_2222_2222_2222
+        let escapes = word ^ 0x5C5C_5C5C_5C5C_5C5C
+        let special = word | (word &- 0x2020_2020_2020_2020)
+            | ((quotes &- ones) & ~quotes) | ((escapes &- ones) & ~escapes)
+        return special & high == 0
     }
 
     private func validateEscape(at offset: inout Int, before end: Int) -> WireDecodeError? {
@@ -230,7 +311,7 @@ import _JSONCore
         }
         offset += 5
         if high >= 0xD800 && high <= 0xDBFF {
-            guard offset + 5 < end, bytes[offset] == 0x5C, bytes[offset + 1] == 0x75,
+            guard end - offset > 5, bytes[offset] == 0x5C, bytes[offset + 1] == 0x75,
                   let low = unicodeEscape(at: offset + 1, before: end), low >= 0xDC00, low <= 0xDFFF
             else { return .init(.invalidEscape, byteOffset: escapeOffset) }
             offset += 6
@@ -251,7 +332,7 @@ import _JSONCore
     }
 
     private func validateUTF8(at offset: Int, width: Int, before end: Int) -> WireDecodeError? {
-        guard offset + width <= end else { return .init(.invalidUTF8, byteOffset: offset) }
+        guard width <= end - offset else { return .init(.invalidUTF8, byteOffset: offset) }
         if width > 1 {
             let second = bytes[offset + 1]
             guard validUTF8Boundary(bytes[offset], second: second) else {
@@ -270,7 +351,7 @@ import _JSONCore
     }
 
     func unicodeEscape(at offset: Int, before end: Int) -> Int? {
-        guard offset + 4 < end else { return nil }
+        guard end - offset > 4 else { return nil }
         var value = 0
         for digitOffset in 1...4 {
             let byte = bytes[offset + digitOffset]
@@ -334,7 +415,5 @@ import _JSONCore
         while offset < range.upperBound && bytes[offset] >= 0x30 && bytes[offset] <= 0x39 { offset += 1 }
     }
 
-        var failure: WireDecodeError? { index.pointee.failure }
-
-    }
+}
 #endif

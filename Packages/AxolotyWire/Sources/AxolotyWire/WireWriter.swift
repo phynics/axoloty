@@ -19,7 +19,7 @@
 public struct WireWriter {
     /// The destination buffer the writer encodes into.
     @usableFromInline let buffer: UnsafeMutablePointer<UInt8>
-    /// The total capacity of ``buffer`` in bytes.
+    /// The writable capacity in bytes after applying the frame bound.
     public let capacity: Int
     /// The current write offset into ``buffer``.
     public private(set) var position: Int
@@ -66,26 +66,14 @@ public struct WireWriter {
     ///   - buffer: A caller-owned byte buffer the writer encodes into.
     ///   - capacity: The number of bytes available at `buffer`.
     public init(buffer: UnsafeMutablePointer<UInt8>, capacity: Int) {
-        self.buffer = buffer
-        self.capacity = capacity
-        self.position = 0
-        self.isCBOR = false
+        self.init(buffer: buffer, capacity: min(capacity, WireBufferConfig.maxPayloadSize), profile: .coaty3JSON)
     }
 
-    /// Creates a writer that encodes deterministic CBOR into the given buffer.
-    ///
-    /// Construct profile-selected writers through ``WireCodec`` rather than
-    /// this engine initializer.
-    ///
-    /// - Parameters:
-    ///   - buffer: A caller-owned byte buffer the writer encodes into.
-    ///   - capacity: The number of bytes available at `buffer`.
-    @usableFromInline
-    init(cborBuffer: UnsafeMutablePointer<UInt8>, capacity: Int) {
-        self.buffer = cborBuffer
-        self.capacity = capacity
+    init(buffer: UnsafeMutablePointer<UInt8>, capacity: Int, profile: WireProfile) {
+        self.buffer = buffer
+        self.capacity = max(0, capacity)
         self.position = 0
-        self.isCBOR = true
+        self.isCBOR = profile == .axoloty1CBOR
     }
 
     /// Remaining capacity in the buffer.
@@ -203,8 +191,8 @@ extension WireWriter {
     @inline(__always)
     private mutating func writeByteSlice(_ slice: ByteSlice) throws(WireEncodeError) {
         guard slice.length >= 0, slice.length <= capacity - position else { throw .bufferOverflow }
-        for i in 0..<slice.length {
-            buffer[position + i] = slice.byte(at: i)!
+        if slice.length > 0 {
+            buffer.advanced(by: position).update(from: slice.pointer.assumingMemoryBound(to: UInt8.self), count: slice.length)
         }
         position += slice.length
     }
@@ -220,6 +208,7 @@ extension WireWriter {
     /// The JSON engine validates the fragment as JSON; the CBOR engine
     /// validates it as one complete deterministic CBOR item.
     public mutating func writeRawValue(_ value: ByteSlice) throws(WireEncodeError) {
+        guard value.length <= remaining else { throw .bufferOverflow }
         if isCBOR {
             try cborValidateCompleteItem(value)
             try cborBeginValueEmission()
@@ -227,7 +216,7 @@ extension WireWriter {
             return
         }
         #if canImport(_JSONCore)
-        guard WireReader.isValidJSONValue(value) else { throw .invalidValue }
+        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: capacity) else { throw .invalidValue }
         try writeByteSlice(value)
         #else
         throw WireEncodeError.invalidValue
@@ -244,6 +233,7 @@ extension WireWriter {
             try cborWriteTextString(value)
             return
         }
+        guard value.length <= remaining else { throw .bufferOverflow }
         guard Self.isValidUTF8(value) else { throw .invalidValue }
         try writeByte(0x22)
         var index = 0
@@ -272,6 +262,7 @@ extension WireWriter {
     public mutating func writeRawField(
         _ key: StaticString, _ value: ByteSlice
     ) throws(WireEncodeError) {
+        guard value.length <= remaining else { throw .bufferOverflow }
         if isCBOR {
             try cborValidateCompleteItem(value)
             try cborBeginField(key)
@@ -279,7 +270,7 @@ extension WireWriter {
             return
         }
         #if canImport(_JSONCore)
-        guard WireReader.isValidJSONValue(value) else { throw .invalidValue }
+        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: capacity) else { throw .invalidValue }
         try writeKey(key)
         try writeByteSlice(value)
         #else
@@ -350,7 +341,7 @@ extension WireWriter {
     }
 
     private mutating func writeEncodedEscape(_ value: ByteSlice, index: inout Int) throws(WireEncodeError) {
-        guard index + 1 < value.length else { throw .invalidValue }
+        guard value.length - index > 1 else { throw .invalidValue }
         let escaped = value.byte(at: index + 1)!
         guard escaped == 0x22 || escaped == 0x5C || escaped == 0x2F || escaped == 0x62 ||
               escaped == 0x66 || escaped == 0x6E || escaped == 0x72 || escaped == 0x74 || escaped == 0x75
@@ -361,7 +352,7 @@ extension WireWriter {
     }
 
     private mutating func writeUnicodeEscape(_ value: ByteSlice, index: inout Int) throws(WireEncodeError) {
-        guard index + 4 < value.length, let first = Self.hexValue(value, start: index + 1) else {
+        guard value.length - index > 4, let first = Self.hexValue(value, start: index + 1) else {
             throw .invalidValue
         }
         for offset in 1...4 { try writeByte(value.byte(at: index + offset)!) }
@@ -377,7 +368,7 @@ extension WireWriter {
     }
 
     private mutating func writeSurrogateEscape(_ value: ByteSlice, index: inout Int) throws(WireEncodeError) {
-        guard index + 6 < value.length,
+        guard value.length - index > 6,
               value.byte(at: index + 1) == 0x5C,
               value.byte(at: index + 2) == 0x75,
               let second = Self.hexValue(value, start: index + 3),
@@ -391,6 +382,7 @@ extension WireWriter {
     private mutating func writePlainStringField(
         _ key: StaticString, _ value: ByteSlice
     ) throws(WireEncodeError) {
+        guard value.length <= remaining else { throw .bufferOverflow }
         guard Self.isValidUTF8(value) else { throw .invalidValue }
         try writeKey(key); try writeByte(0x22)
         for index in 0..<value.length {
@@ -503,7 +495,7 @@ extension WireWriter {
         var temp = v
         var digitCount = 0
         while temp > 0 { temp /= 10; digitCount += 1 }
-        guard position + digitCount <= capacity else { throw .bufferOverflow }
+        guard digitCount <= remaining else { throw .bufferOverflow }
         // Write digits in reverse
         for i in stride(from: digitCount - 1, through: 0, by: -1) {
             buffer[position + i] = 0x30 + UInt8(v % 10)
@@ -525,7 +517,7 @@ extension WireWriter {
         var digitCount = 0
         var temp = v
         while temp > 0 { temp /= 10; digitCount += 1 }
-        guard position + digitCount <= capacity else { throw .bufferOverflow }
+        guard digitCount <= remaining else { throw .bufferOverflow }
         for i in stride(from: digitCount - 1, through: 0, by: -1) {
             buffer[position + i] = 0x30 + UInt8(v % 10)
             v /= 10
@@ -546,7 +538,7 @@ extension WireWriter {
         // Format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (36 chars).
         // Unrolled against a static nibble→hex mapping so no Array or Set
         // is allocated on the encode hot path.
-        guard position + 36 <= capacity else { throw .bufferOverflow }
+        guard 36 <= remaining else { throw .bufferOverflow }
         let b = value.bytes
         let p = position
         buffer[p] = Self.hexChar(b.0 >> 4); buffer[p + 1] = Self.hexChar(b.0 & 0xF)
@@ -602,7 +594,7 @@ extension WireWriter {
     }
 
     private static func hexValue(_ value: ByteSlice, start: Int) -> Int? {
-        guard start >= 0, start + 4 <= value.length else { return nil }
+        guard start >= 0, start <= value.length, value.length - start >= 4 else { return nil }
         var result = 0
         for offset in 0..<4 {
             guard let byte = value.byte(at: start + offset) else { return nil }
@@ -776,6 +768,7 @@ extension WireWriter {
 
     /// Writes a text-string item from plain UTF-8 content bytes.
     private mutating func cborWriteTextString(_ content: ByteSlice) throws(WireEncodeError) {
+        guard content.length <= remaining else { throw .bufferOverflow }
         guard content.isValidUTF8() else { throw .invalidValue }
         try cborWriteTextHead(max(0, content.length))
         try writeByteSlice(content)
@@ -783,22 +776,7 @@ extension WireWriter {
 
     /// Writes a text-string head with its shortest-form length.
     private mutating func cborWriteTextHead(_ length: Int) throws(WireEncodeError) {
-        if length < 24 {
-            try writeByte(0x60 | UInt8(length))
-        } else if length <= 0xFF {
-            try writeByte(0x78)
-            try writeByte(UInt8(length))
-        } else if length <= 0xFFFF {
-            try writeByte(0x79)
-            try writeByte(UInt8((length >> 8) & 0xFF))
-            try writeByte(UInt8(length & 0xFF))
-        } else {
-            try writeByte(0x7A)
-            let wide = UInt32(length)
-            for shift in stride(from: 24, through: 0, by: -8) {
-                try writeByte(UInt8((wide >> UInt32(shift)) & 0xFF))
-            }
-        }
+        try cborWriteHead(major: 3, argument: UInt64(length))
     }
 
     /// Writes a UUID as its canonical tag-37 16-byte byte string.
@@ -819,7 +797,7 @@ extension WireWriter {
     /// Validates that a borrowed fragment is one complete deterministic CBOR item.
     private mutating func cborValidateCompleteItem(_ value: ByteSlice) throws(WireEncodeError) {
         let complete = value.withBytes { pointer, count in
-            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: capacity)
             guard (try? reader.skipItem()) != nil else { return false }
             return reader.isAtEnd
         }
@@ -930,22 +908,22 @@ extension WireWriter {
             headLength = 1
             contentLength = Int(additional)
         case 24:
-            guard start + 1 < chunk.upperBound else { return nil }
+            guard chunk.count > 1 else { return nil }
             headLength = 2
             contentLength = Int(buffer[start + 1])
         case 25:
-            guard start + 2 < chunk.upperBound else { return nil }
+            guard chunk.count > 2 else { return nil }
             headLength = 3
             contentLength = (Int(buffer[start + 1]) << 8) | Int(buffer[start + 2])
         case 26:
-            guard start + 4 < chunk.upperBound else { return nil }
+            guard chunk.count > 4 else { return nil }
             let wide = (UInt64(buffer[start + 1]) << 24) | (UInt64(buffer[start + 2]) << 16) |
                 (UInt64(buffer[start + 3]) << 8) | UInt64(buffer[start + 4])
             guard wide <= UInt64(Int.max) else { return nil }
             headLength = 5
             contentLength = Int(wide)
         case 27:
-            guard start + 8 < chunk.upperBound else { return nil }
+            guard chunk.count > 8 else { return nil }
             var wide: UInt64 = 0
             for offset in 1...8 {
                 wide = (wide << 8) | UInt64(buffer[start + offset])
@@ -956,7 +934,7 @@ extension WireWriter {
         default:
             return nil
         }
-        guard contentLength >= 0, start + headLength + contentLength <= chunk.upperBound else { return nil }
+        guard contentLength >= 0, contentLength <= chunk.count - headLength else { return nil }
         return start..<(start + headLength + contentLength)
     }
 }

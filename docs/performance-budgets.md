@@ -240,7 +240,7 @@ but it is unconfirmed; check the embedded toolchain with a stack-painted
 
 | Input | Limit | Behavior |
 |-------|-------|----------|
-| Payload | Current maximum of 2,048 bytes. Static runtimes may select a smaller capacity. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
+| Payload | The portable codec and processor default to 2,048 bytes. Runtime capacity remains at most 2,048 bytes. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
 | Topic | Axoloty limit: 256 bytes | Accepted at 256 bytes and rejected at 257 bytes. MQTT and Coaty do not impose this ceiling, so this is an intentional compatibility divergence. |
 
 [ADR 0017](adr/0017-configurable-payload-limits.md) requires separate
@@ -253,6 +253,39 @@ runtime.
 
 Each size limit must declare `overLimitRejected: true`; a hard-coded
 over-limit "success" record is a validator failure.
+
+### Portable frame validation measurements (#1089)
+
+`make test-one FILTER='WireFrameCapacityTests|ProtocolFrameCapacityTests'`
+reports parser storage and elapsed time. The first run covered 8 MiB before
+the 64 MiB reference run. Each unaligned Advertise frame has an ASCII text
+field before the object's required identity fields. The table shows one
+sample per operation in milliseconds on a shared x86-64 Linux host with
+the pinned Swift 6.4.3 debug build. Measurements exclude fixture construction
+and output encoding. Inbound and outbound times include their own reader
+construction and repeated validation of nested object data.
+
+| Encoding | Frame | Reader | Inbound | Outbound |
+|---|---:|---:|---:|---:|
+| JSON | 2,048 B | 0.098 | 0.138 | 0.110 |
+| JSON | 8 MiB | 25.514 | 79.720 | 101.200 |
+| JSON | 64 MiB | 91.709 | 698.103 | 926.167 |
+| CBOR | 2,048 B | 0.061 | 1.144 | 0.119 |
+| CBOR | 8 MiB | 8.285 | 66.089 | 76.525 |
+| CBOR | 64 MiB | 66.859 | 430.456 | 548.392 |
+
+On this build, `MemoryLayout.stride` measured 1,056 bytes for the reader,
+96 for the JSON scanner and 8,200 for the optional direct-array index
+(512 ranges). JSON uses 32 bytes of delimiter scratch. The legacy embedded
+workspace still provides 2,056 bytes. CBOR uses a 768-byte container stack
+and 264 bytes of key marks, with no external scratch. None scale with frame
+length. These are component sizes. Peak stack, process memory, scheduling
+and binding capacity require separate measurements under ADR 0017.
+
+Ordered CBOR keys beyond the bitmap can be checked against the greatest
+prior key. Unordered keys can still require quadratic comparisons in the
+number of pairs. Prefix walks skip already validated text by length.
+The samples above cover large strings and do not bound worst-case latency.
 
 ### Sustained rate
 

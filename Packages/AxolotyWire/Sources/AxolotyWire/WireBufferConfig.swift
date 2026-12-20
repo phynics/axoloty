@@ -14,7 +14,7 @@ public enum WireBufferConfig {
     /// Maximum topic string length (bytes).
     public static let maxTopicLength: Int = 256
 
-    /// Maximum payload size (bytes) for a single MQTT PUBLISH.
+    /// Legacy frame limit and constrained storage bound in bytes.
     public static let maxPayloadSize: Int = 2_048
 
     /// Maximum top-level fields retained by the borrowed JSON or CBOR index.

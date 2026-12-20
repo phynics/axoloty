@@ -4062,6 +4062,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire010OwnedQueryB4DataV5codec11objectTypes04coreH00G6Filter0G14JoinConditionsAcA0B5CodecV_Says5UInt8VGSgA3NtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:objectTypes:coreTypes:objectFilter:objectJoinConditions:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, objectTypes: [UInt8]?, coreTypes: [UInt8]?, objectFilter: [UInt8]?, objectJoinConditions: [UInt8]?) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire010OwnedQueryB4DataV7profile11objectTypes04coreH00G6Filter0G14JoinConditionsAcA0B7ProfileO_Says5UInt8VGSgA3NtAA0B11DecodeErrorVYKcfc",
           "name": "init(profile:objectTypes:coreTypes:objectFilter:objectJoinConditions:)",
           "kind": "swift.init",
@@ -4125,6 +4132,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire011OwnedReturnB4DataV5codec6result13executionInfo5errorAcA0B5CodecV_Says5UInt8VGSgA2MtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:result:executionInfo:error:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, result: [UInt8]?, executionInfo: [UInt8]?, error: [UInt8]?) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire011OwnedReturnB4DataV5errorSays5UInt8VGSgvp",
           "name": "error",
           "kind": "swift.property",
@@ -4167,6 +4181,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire011OwnedUpdateB4DataV5codec6objectAcA0B5CodecV_Says5UInt8VGtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:object:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, object: [UInt8]) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire011OwnedUpdateB4DataV6objectACSays5UInt8VG_tAA0B11DecodeErrorVYKcfc",
           "name": "init(object:)",
           "kind": "swift.init",
@@ -4206,6 +4227,13 @@
           "name": "privateData",
           "kind": "swift.property",
           "declaration": "let privateData: [UInt8]?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire012OwnedChannelB4DataV5codec6object7objects07privateE0AcA0B5CodecV_Says5UInt8VGSgA2MtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:object:objects:privateData:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, object: [UInt8]?, objects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -4255,6 +4283,13 @@
           "name": "init(cborByteString:)",
           "kind": "swift.init",
           "declaration": "init(cborByteString bytes: [UInt8]) throws(WireEncodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire012OwnedIoValueB4DataV5codec7payloadAcA0B5CodecV_Says5UInt8VGtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:payload:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, payload: [UInt8]) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -4321,6 +4356,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire012OwnedResolveB4DataV5codec6object14relatedObjects07privateE0AcA0B5CodecV_Says5UInt8VGALSgAMtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:object:relatedObjects:privateData:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, object: [UInt8], relatedObjects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire012OwnedResolveB4DataV6object14relatedObjects07privateE0ACSays5UInt8VG_AISgAJtAA0B11DecodeErrorVYKcfc",
           "name": "init(object:relatedObjects:privateData:)",
           "kind": "swift.init",
@@ -4360,6 +4402,13 @@
           "name": "privateData",
           "kind": "swift.property",
           "declaration": "let privateData: [UInt8]?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire013OwnedCompleteB4DataV5codec6object07privateE0AcA0B5CodecV_Says5UInt8VGSgALtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:object:privateData:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, object: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -4419,6 +4468,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire013OwnedDiscoverB4DataV5codec10externalId06objectH00I5Types04coreJ0AcA0B5CodecV_Says5UInt8VGSgA3NtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:externalId:objectId:objectTypes:coreTypes:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, externalId: [UInt8]?, objectId: [UInt8]?, objectTypes: [UInt8]?, coreTypes: [UInt8]?) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire013OwnedDiscoverB4DataV7profile10externalId06objectH00I5Types04coreJ0AcA0B7ProfileO_Says5UInt8VGSgA3NtAA0B11DecodeErrorVYKcfc",
           "name": "init(profile:externalId:objectId:objectTypes:coreTypes:)",
           "kind": "swift.init",
@@ -4458,6 +4514,13 @@
           "name": "privateData",
           "kind": "swift.property",
           "declaration": "let privateData: [UInt8]?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire013OwnedRetrieveB4DataV5codec7objects07privateE0AcA0B5CodecV_Says5UInt8VGAKSgtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:objects:privateData:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, objects: [UInt8], privateData: [UInt8]?) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -4507,6 +4570,13 @@
           "name": "ownerEpoch",
           "kind": "swift.property",
           "declaration": "let ownerEpoch: Int?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire014OwnedAdvertiseB4DataV5codec6object07privateE07leaseMS10ownerEpochAcA0B5CodecV_Says5UInt8VGAMSgSiSgAOtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:object:privateData:leaseMS:ownerEpoch:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, object: [UInt8], privateData: [UInt8]?, leaseMS: Int? = nil, ownerEpoch: Int? = nil) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -4587,6 +4657,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire014OwnedAssociateB4DataV5codec10ioSourceId0g5ActorI016associatingRoute010isExternalL010updateRateAcA0B5CodecV_AA6UUID16VAMSays5UInt8VGSgSbSgSiSgtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:ioSourceId:ioActorId:associatingRoute:isExternalRoute:updateRate:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire014OwnedAssociateB4DataV7profile10ioSourceId0g5ActorI016associatingRoute010isExternalL010updateRateAcA0B7ProfileO_AA6UUID16VAMSays5UInt8VGSgSbSgSiSgtAA0B11DecodeErrorVYKcfc",
           "name": "init(profile:ioSourceId:ioActorId:associatingRoute:isExternalRoute:updateRate:)",
           "kind": "swift.init",
@@ -4612,6 +4689,13 @@
           "name": "OwnedDeadvertiseWireData",
           "kind": "swift.struct",
           "declaration": "struct OwnedDeadvertiseWireData",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire016OwnedDeadvertiseB4DataV5codec9objectIdsAcA0B5CodecV_Says5UInt8VGtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:objectIds:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, objectIds: [UInt8]) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -5168,6 +5252,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire08BorrowedB5EventO5owned5codecAA05OwnedbD0OAA0B5CodecV_tAA0B11DecodeErrorVYKF",
+          "name": "owned(codec:)",
+          "kind": "swift.method",
+          "declaration": "func owned(codec: WireCodec) throws(WireDecodeError) -> OwnedWireEvent",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire08BorrowedB5EventO5owned7profileAA05OwnedbD0OAA0B7ProfileO_tAA0B11DecodeErrorVYKF",
           "name": "owned(profile:)",
           "kind": "swift.method",
@@ -5522,6 +5613,13 @@
           "name": "parameters",
           "kind": "swift.property",
           "declaration": "let parameters: [UInt8]?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire09OwnedCallB4DataV5codec10parameters6filterAcA0B5CodecV_Says5UInt8VGSgALtAA0B11DecodeErrorVYKcfc",
+          "name": "init(codec:parameters:filter:)",
+          "kind": "swift.init",
+          "declaration": "init(codec: WireCodec, parameters: [UInt8]?, filter: [UInt8]?) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -5917,6 +6015,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire0B11ValueReaderV_19maximumPayloadBytesAcA9ByteSliceV_Sitcfc",
+          "name": "init(_:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(_ value: ByteSlice, maximumPayloadBytes: Int)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire0B11ValueReaderVyAcA9ByteSliceVcfc",
           "name": "init(_:)",
           "kind": "swift.init",
@@ -6085,6 +6190,20 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire0B5CodecV19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumPayloadBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire0B5CodecV6reader5bytes6length9workspaceAA0B6ReaderVSPys5UInt8VG_SixztAA0B15ParserWorkspaceRzRi_zlF",
+          "name": "reader(bytes:length:workspace:)",
+          "kind": "swift.method",
+          "declaration": "func reader<Workspace>(bytes: UnsafePointer<UInt8>, length: Int, workspace: inout Workspace) -> WireReader where Workspace : WireParserWorkspace, Workspace : ~Copyable",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire0B5CodecV6reader5bytes6lengthAA0B6ReaderVSPys5UInt8VG_SitF",
           "name": "reader(bytes:length:)",
           "kind": "swift.method",
@@ -6096,6 +6215,13 @@
           "name": "writer(buffer:capacity:)",
           "kind": "swift.method",
           "declaration": "func writer(buffer: UnsafeMutablePointer<UInt8>, capacity: Int) -> WireWriter",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire0B5CodecV7profile19maximumPayloadBytesAcA0B7ProfileO_Sitcfc",
+          "name": "init(profile:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(profile: WireProfile, maximumPayloadBytes: Int)",
           "classification": "intentional-stable-api"
         },
         {
@@ -6138,6 +6264,13 @@
           "name": "readOptionalRaw(_:)",
           "kind": "swift.method",
           "declaration": "func readOptionalRaw(_ key: StaticString) -> ByteSlice?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire0B6ReaderV16isValidJSONValue_19maximumPayloadBytesSbAA9ByteSliceV_SitFZ",
+          "name": "isValidJSONValue(_:maximumPayloadBytes:)",
+          "kind": "swift.type.method",
+          "declaration": "static func isValidJSONValue(_ bytes: ByteSlice, maximumPayloadBytes: Int) -> Bool",
           "classification": "intentional-stable-api"
         },
         {
@@ -7335,6 +7468,13 @@
           "name": "eventType",
           "kind": "swift.property",
           "declaration": "let eventType: WireEventType?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire15BorrowedMessageV9validated10topicBytes0F6Length07payloadG00iH0014maximumPayloadG0ACSPys5UInt8VG_SiALS2itAA0B11DecodeErrorVYKFZ",
+          "name": "validated(topicBytes:topicLength:payloadBytes:payloadLength:maximumPayloadBytes:)",
+          "kind": "swift.type.method",
+          "declaration": "static func validated(topicBytes: UnsafePointer<UInt8>, topicLength: Int, payloadBytes: UnsafePointer<UInt8>, payloadLength: Int, maximumPayloadBytes: Int) throws(WireDecodeError) -> BorrowedMessage",
           "classification": "intentional-stable-api"
         },
         {
@@ -10788,6 +10928,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:15AxolotyProtocol18CoatyFilterAdapterV5query19maximumPayloadBytesACyxq_q0_q1_G0A4Wire05QueryJ4DataVh_SitAA0B5ErrorVYKcfc",
+          "name": "init(query:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(query: borrowing QueryWireData, maximumPayloadBytes: Int) throws(ProtocolError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:15AxolotyProtocol18CoatyFilterAdapterV5queryACyxq_q0_q1_G0A4Wire05QueryG4DataVh_tAA0B5ErrorVYKcfc",
           "name": "init(query:)",
           "kind": "swift.init",
@@ -10806,6 +10953,13 @@
           "name": "matches(object:)",
           "kind": "swift.method",
           "declaration": "borrowing func matches<let byteCapacity : Int, let fieldCapacity : Int>(object: borrowing BoundedDynamicObject<byteCapacity, fieldCapacity>) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:15AxolotyProtocol18CoatyFilterAdapterV8decoding19maximumPayloadBytesACyxq_q0_q1_G0A4Wire9ByteSliceV_SitAA0B5ErrorVYKcfc",
+          "name": "init(decoding:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(decoding objectFilter: ByteSlice, maximumPayloadBytes: Int) throws(ProtocolError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -13675,6 +13829,13 @@
           "name": "matches(object:)",
           "kind": "swift.method",
           "declaration": "borrowing func matches<let byteCapacity : Int, let fieldCapacity : Int>(object: borrowing BoundedDynamicObject<byteCapacity, fieldCapacity>) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:18AxolotyObjectModel0B9PredicateV8decoding19maximumPayloadBytesACyxq_q0_q1_G0A4Wire9ByteSliceV_SitAA0B5ErrorVYKcfc",
+          "name": "init(decoding:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(decoding bytes: ByteSlice, maximumPayloadBytes: Int) throws(ObjectError)",
           "classification": "intentional-stable-api"
         },
         {

@@ -11,32 +11,22 @@ struct ParserWorkspaceTests {
         var inline = EmbeddedWireParserWorkspace()
         var host = HostWireParserWorkspace(capacity: 4096)
 
-        let inlineReader = payload.withUnsafeBufferPointer { buffer in
-            WireReader(
-                bytes: buffer.baseAddress!, length: buffer.count, workspace: &inline
-            )
+        payload.withUnsafeBufferPointer { buffer in
+            let inlineReader = WireReader(bytes: buffer.baseAddress!, length: buffer.count, workspace: &inline)
+            let hostReader = WireReader(bytes: buffer.baseAddress!, length: buffer.count, workspace: &host)
+            #expect(inlineReader.readBool("ok") == true)
+            #expect(hostReader.readBool("ok") == true)
+            #expect(inlineReader.readInt("value") == hostReader.readInt("value"))
         }
-        let hostReader = payload.withUnsafeBufferPointer { buffer in
-            WireReader(
-                bytes: buffer.baseAddress!, length: buffer.count, workspace: &host
-            )
-        }
-
-        #expect(inlineReader.readBool("ok") == true)
-        #expect(hostReader.readBool("ok") == true)
-        #expect(inlineReader.readInt("value") == hostReader.readInt("value"))
     }
 
-    /// Container that places the workspace at whatever offset the compiler
-    /// chooses. With a byte-aligned workspace that offset is odd, which is the
-    /// shape the host tokenizer traps on.
+    /// Exercise the legacy workspace layout after a one-byte prefix.
     struct MisalignedContainer: ~Copyable {
         var prefix: UInt8
         var workspace: EmbeddedWireParserWorkspace
     }
 
-    /// The SWAR tokenizer rebinds the workspace buffer to `UInt64`, so the
-    /// workspace must be eight-byte-aligned even at an odd container offset.
+    /// Preserve the legacy alignment guarantee at an odd container offset.
     @Test
     func inlineWorkspaceIsOctetAlignedAtAnOddAddress() {
         var container = MisalignedContainer(prefix: 0, workspace: EmbeddedWireParserWorkspace())
@@ -53,31 +43,31 @@ struct ParserWorkspaceTests {
         var container = MisalignedContainer(prefix: 0, workspace: EmbeddedWireParserWorkspace())
         let name = String(repeating: "a", count: 300)
         let payload = Array("{\"name\":\"\(name)\"}".utf8)
-        let reader = payload.withUnsafeBufferPointer { buffer in
-            WireReader(
+        payload.withUnsafeBufferPointer { buffer in
+            let reader = WireReader(
                 bytes: buffer.baseAddress!, length: buffer.count, workspace: &container.workspace
             )
+            #expect(reader.readString("name")?.length == 300)
         }
-        #expect(reader.readString("name")?.length == 300)
     }
 
     @Test
     func undersizedWorkspaceFailsWithoutChangingPayloadLimit() {
         let payload = Array(#"{"ok":true}"#.utf8)
-        var workspace = InlineWireParserWorkspace<519>()
-        let reader = payload.withUnsafeBufferPointer { buffer in
-            WireReader(
+        var workspace = InlineWireParserWorkspace<31>()
+        payload.withUnsafeBufferPointer { buffer in
+            let reader = WireReader(
                 bytes: buffer.baseAddress!, length: buffer.count, workspace: &workspace
             )
-        }
 
-        do {
-            try reader.validate()
-            Issue.record("Expected the undersized workspace to be rejected")
-        } catch let error {
-            guard case .workspaceExceedsLimit = error.reason else {
-                Issue.record("Unexpected error reason: \(error)")
-                return
+            do throws(WireDecodeError) {
+                try reader.validate()
+                Issue.record("Expected the undersized workspace to be rejected")
+            } catch {
+                guard case .workspaceExceedsLimit = error.reason else {
+                    Issue.record(error)
+                    return
+                }
             }
         }
     }

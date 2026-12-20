@@ -74,26 +74,45 @@ public enum BorrowedWireEvent {
     /// - Throws: ``WireDecodeError`` if a raw field is malformed, has the
     ///   wrong shape, or is not a legal value of `profile`.
     public func owned(profile: WireProfile) throws(WireDecodeError) -> OwnedWireEvent {
+        try owned(codec: WireCodec(profile: profile))
+    }
+
+    /// Copies and validates raw fields under a configured frame bound.
+    ///
+    /// - Parameter codec: Codec used to read the complete event.
+    /// - Returns: An independent owned event in the same encoding.
+    /// - Throws: ``WireDecodeError`` for malformed or oversized fields.
+    public func owned(codec: WireCodec) throws(WireDecodeError) -> OwnedWireEvent {
+        func copy(_ value: ByteSlice) throws(WireDecodeError) -> [UInt8] {
+            guard value.length <= codec.maximumPayloadBytes else {
+                throw WireDecodeError(.payloadExceedsLimit, byteOffset: value.length)
+            }
+            return value.ownedBytes()
+        }
+        func optional(_ value: ByteSlice?) throws(WireDecodeError) -> [UInt8]? {
+            guard let value else { return nil }
+            return try copy(value)
+        }
         switch self {
         case .advertise(let x): return .advertise(try OwnedAdvertiseWireData(
-            profile: profile,
-            object: x.object.ownedBytes(),
-            privateData: x.privateData.map { $0.ownedBytes() },
+            codec: codec,
+            object: copy(x.object),
+            privateData: optional(x.privateData),
             leaseMS: x.leaseMS,
             ownerEpoch: x.ownerEpoch
         ))
-        case .deadvertise(let x): return .deadvertise(try OwnedDeadvertiseWireData(profile: profile, objectIds: x.objectIds.ownedBytes()))
-        case .channel(let x): return .channel(try OwnedChannelWireData(profile: profile, object: x.object.map { $0.ownedBytes() }, objects: x.objects.map { $0.ownedBytes() }, privateData: x.privateData.map { $0.ownedBytes() }))
-        case .associate(let x): return .associate(try OwnedAssociateWireData(profile: profile, ioSourceId: x.ioSourceId, ioActorId: x.ioActorId, associatingRoute: x.associatingRoute.map { $0.ownedBytes() }, isExternalRoute: x.isExternalRoute, updateRate: x.updateRate))
-        case .ioValue(let x): return .ioValue(try OwnedIoValueWireData(profile: profile, payload: x.payload.ownedBytes()))
-        case .discover(let x): return .discover(try OwnedDiscoverWireData(profile: profile, externalId: x.externalId.map { $0.ownedBytes() }, objectId: x.objectId.map { $0.ownedBytes() }, objectTypes: x.objectTypes.map { $0.ownedBytes() }, coreTypes: x.coreTypes.map { $0.ownedBytes() }))
-        case .resolve(let x): return .resolve(try OwnedResolveWireData(profile: profile, object: x.object.ownedBytes(), relatedObjects: x.relatedObjects.map { $0.ownedBytes() }, privateData: x.privateData.map { $0.ownedBytes() }))
-        case .query(let x): return .query(try OwnedQueryWireData(profile: profile, objectTypes: x.objectTypes.map { $0.ownedBytes() }, coreTypes: x.coreTypes.map { $0.ownedBytes() }, objectFilter: x.objectFilter.map { $0.ownedBytes() }, objectJoinConditions: x.objectJoinConditions.map { $0.ownedBytes() }))
-        case .retrieve(let x): return .retrieve(try OwnedRetrieveWireData(profile: profile, objects: x.objects.ownedBytes(), privateData: x.privateData.map { $0.ownedBytes() }))
-        case .update(let x): return .update(try OwnedUpdateWireData(profile: profile, object: x.object.ownedBytes()))
-        case .complete(let x): return .complete(try OwnedCompleteWireData(profile: profile, object: x.object.map { $0.ownedBytes() }, privateData: x.privateData.map { $0.ownedBytes() }))
-        case .call(let x): return .call(try OwnedCallWireData(profile: profile, parameters: x.parameters.map { $0.ownedBytes() }, filter: x.filter.map { $0.ownedBytes() }))
-        case .returnEvent(let x): return .returnEvent(try OwnedReturnWireData(profile: profile, result: x.result.map { $0.ownedBytes() }, executionInfo: x.executionInfo.map { $0.ownedBytes() }, error: x.error.map { $0.ownedBytes() }))
+        case .deadvertise(let x): return .deadvertise(try OwnedDeadvertiseWireData(codec: codec, objectIds: copy(x.objectIds)))
+        case .channel(let x): return .channel(try OwnedChannelWireData(codec: codec, object: optional(x.object), objects: optional(x.objects), privateData: optional(x.privateData)))
+        case .associate(let x): return .associate(try OwnedAssociateWireData(codec: codec, ioSourceId: x.ioSourceId, ioActorId: x.ioActorId, associatingRoute: optional(x.associatingRoute), isExternalRoute: x.isExternalRoute, updateRate: x.updateRate))
+        case .ioValue(let x): return .ioValue(try OwnedIoValueWireData(codec: codec, payload: copy(x.payload)))
+        case .discover(let x): return .discover(try OwnedDiscoverWireData(codec: codec, externalId: optional(x.externalId), objectId: optional(x.objectId), objectTypes: optional(x.objectTypes), coreTypes: optional(x.coreTypes)))
+        case .resolve(let x): return .resolve(try OwnedResolveWireData(codec: codec, object: copy(x.object), relatedObjects: optional(x.relatedObjects), privateData: optional(x.privateData)))
+        case .query(let x): return .query(try OwnedQueryWireData(codec: codec, objectTypes: optional(x.objectTypes), coreTypes: optional(x.coreTypes), objectFilter: optional(x.objectFilter), objectJoinConditions: optional(x.objectJoinConditions)))
+        case .retrieve(let x): return .retrieve(try OwnedRetrieveWireData(codec: codec, objects: copy(x.objects), privateData: optional(x.privateData)))
+        case .update(let x): return .update(try OwnedUpdateWireData(codec: codec, object: copy(x.object)))
+        case .complete(let x): return .complete(try OwnedCompleteWireData(codec: codec, object: optional(x.object), privateData: optional(x.privateData)))
+        case .call(let x): return .call(try OwnedCallWireData(codec: codec, parameters: optional(x.parameters), filter: optional(x.filter)))
+        case .returnEvent(let x): return .returnEvent(try OwnedReturnWireData(codec: codec, result: optional(x.result), executionInfo: optional(x.executionInfo), error: optional(x.error)))
         }
     }
 

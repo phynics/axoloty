@@ -258,7 +258,7 @@ extension ByteSlice {
             case 0xF0...0xF4: sequenceLength = 4
             default: return false
             }
-            guard index + sequenceLength <= length else { return false }
+            guard sequenceLength <= length - index else { return false }
             guard let second = byte(at: index + 1), second >= 0x80, second <= 0xBF else { return false }
             if (lead == 0xE0 && second < 0xA0) || (lead == 0xED && second >= 0xA0) ||
                (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second >= 0x90) {
