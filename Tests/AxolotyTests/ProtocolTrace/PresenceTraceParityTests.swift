@@ -734,7 +734,7 @@ struct PresenceTraceParityTests {
 // MARK: - Clock
 
 /// A monotonic clock whose sleepers wake only from the test's explicit ticks.
-private final class ParityClock: Sendable {
+final class ParityClock: Sendable {
     private struct Sleeper {
         let deadline: UInt64
         let continuation: CheckedContinuation<Void, Never>

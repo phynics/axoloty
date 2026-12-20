@@ -49,11 +49,22 @@ extension AxolotyRuntimeTests {
         #expect(try await runtime.io.state(of: actor).hasAssociations)
         #expect(try await nextValue(&associationIterator).hasAssociations)
 
+        // The echo reaches the event stream without changing local IO state.
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/release/DAD/\(localActorID)",
+            payload: Array("{\"objectIds\":[\"\(localActorID)\"]}".utf8),
+            nowMS: 3
+        )) == .accepted)
+        #expect(try await runtime.io.state(of: actor).hasAssociations)
+        #expect(await runtime.conformanceObservation().state.activeObjectIDs.contains(actor.id.uuid))
+        var eventIterator = events.makeAsyncIterator()
+        #expect(try await nextValue(&eventIterator).context.sourceID == actor.id.uuid)
+
         let deadvertise = Array("{\"objectIds\":[\"\(peerSourceID)\"]}".utf8)
         #expect(await runtime.receive(.profile(
             route: "coaty/3/release/DAD/\(peerSourceID)",
             payload: deadvertise,
-            nowMS: 3
+            nowMS: 4
         )) == .accepted)
 
         // The released slot is gone, so the local actor's IoState is false.
@@ -64,7 +75,6 @@ extension AxolotyRuntimeTests {
 
         // The Deadvertise frame reaches the event stream exactly once; the
         // synthesized release must not be dispatched as a second event.
-        var eventIterator = events.makeAsyncIterator()
         let event = try await nextValue(&eventIterator)
         #expect(event.context.sourceID == peer)
         #expect(event.value == deadvertise)

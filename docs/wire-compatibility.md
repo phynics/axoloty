@@ -235,8 +235,9 @@ peer advertised could miss a peer's departure or a broker last will naming
 other ids. The earlier rule was a captured discrepancy and is removed.
 
 - A well-formed inbound Deadvertise is delivered even when it matches nothing.
-  It creates nothing and removes only entries owned by its own source,
-  whatever it names.
+  It creates nothing and removes only matching peer records for the frame
+  source. Naming a local record on its own source leaves that record and its
+  IO associations intact.
 - A malformed `objectIds` (missing, not an array, an empty string, a
   non-string element) is still rejected.
 - A local Deadvertise stays strict: an array of UUIDs naming at least one
@@ -244,10 +245,10 @@ other ids. The earlier rule was a captured discrepancy and is removed.
   still rejected.
 - On `axoloty/1` an element is a non-empty text string or a tag-37 UUID item.
 
-No wire bytes change. Regression: `ProtocolProcessorTests` late-join
-Deadvertise tests (both profiles), `WireCBORTraceParityTests`
-(`lateJoinIdentityDeadvertiseParity`), and `AxolotyRuntimeTests` late-join
-Deadvertise tests.
+No wire bytes change. The late-join Deadvertise tests in
+`ProtocolProcessorTests` and `AxolotyRuntimeTests` cover delivery.
+`WireCBORTraceParityTests` compares host and static behavior in
+`lateJoinIdentityDeadvertiseParity` and `localDeadvertiseParity`.
 
 ### G2 external-route semantics
 

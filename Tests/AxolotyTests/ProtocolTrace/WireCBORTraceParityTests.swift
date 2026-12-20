@@ -2,7 +2,9 @@
 
 import Foundation
 import Testing
-import Axoloty
+@testable import Axoloty
+import AxolotyObjectModel
+@testable import AxolotyStaticRuntime
 import AxolotyProtocol
 import AxolotyWire
 @testable import AxolotyProtocolTraceTestSupport
@@ -47,6 +49,10 @@ struct WireCBORTraceParityTests {
         let family: String
         let json: String
         let cbor: [UInt8]
+
+        func payload(for profile: WireProfile) -> [UInt8] {
+            profile == .coaty3JSON ? Array(json.utf8) : cbor
+        }
     }
 
     private static func loadManifest() throws -> GoldenManifest {
@@ -696,5 +702,151 @@ struct WireCBORTraceParityTests {
             #expect(cborRun.observations[0].nextState.activeObjectIDs.isEmpty, "case \(item.id)")
             #expect(jsonRun.observations[0].nextState.activeObjectIDs.isEmpty, "case \(item.id)")
         }
+    }
+}
+
+extension WireCBORTraceParityTests {
+    @Test("Inbound Deadvertise preserves local IO and removes only the named peer records",
+          arguments: [(WireProfile.coaty3JSON, false), (.axoloty1CBOR, false), (.axoloty1CBOR, true)])
+    func localDeadvertiseParity(profile: WireProfile, presence: Bool) async {
+        do {
+            let builder = try presence
+                ? RuntimeBuilder(sourceID: .zero, namespace: "local", presence: RuntimePresenceConfiguration())
+                : RuntimeBuilder(sourceID: .zero, namespace: "local")
+            let host = AxolotyRuntime(
+                definition: try builder.finish(), transport: TestTransport(wireProfile: profile),
+                presence: RuntimePresenceEnvironment(clock: ParityClock().clock, ownerEpoch: 1)
+            )
+            try await host.start()
+            defer { await host.stop() }
+            let route: StaticString = "external/local-actor"
+            var runtime = StaticRuntime<4, 512>(
+                definition: try StaticRuntimeDefinition(
+                    registryID: ObjectID(uuid: .zero), wireCodec: WireCodec(profile: profile),
+                    presencePolicy: presence ? .enabled : .disabled
+                ),
+                routeClassifier: ExactProtocolRouteClassifier(externalRoute: route)
+            )
+            let prefix = profile == .coaty3JSON ? "coaty/3/local" : "axoloty/1/local"
+            let local = CoatyRoute.uuidString(.zero)
+            let actor = try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111"))
+            let source = try #require(UUID16(parsing: "33333333-3333-4333-8333-333333333333"))
+            let metadata: StaticString = #"{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor","valueType":"com.example.Bool"}"#
+            let object = try BoundedIoBytes<2048>(copying: ByteSlice(
+                bytes: metadata.utf8Start, length: metadata.utf8CodeUnitCount
+            ))
+            let manifest = try Self.loadManifest()
+
+            if presence {
+                // Presence can hold a peer record before the local owner announces the same key.
+                let prior = try runtimeAdvertisePayload(objectBytes: object, profile: profile)
+                await receiveBoth(host, &runtime, topic: "\(prefix)/ADV:IoActor/\(local)", payload: prior)
+                let cbor = try RuntimeWirePayload.cborIoEndpointObject(storedJSON: object)
+                #expect(await host.advertise(objectID: actor, object: cbor, leaseMS: 1_000) == .accepted)
+            } else {
+                let advertisement = try runtimeAdvertisePayload(objectBytes: object, profile: profile)
+                #expect(await host.publish(.advertise(advertisement)) == .accepted)
+            }
+            let announcement = await host.conformanceObservation()
+            guard case .publish(let publication) = announcement.actions.first else {
+                Issue.record("Missing local actor publication")
+                return
+            }
+            let sent = publication.payload.withUnsafeBufferPointer { bytes in
+                runtime.send(.advertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+            }
+            #expect(sent == .accepted)
+            runtime.drain { _ in }
+
+            // The mixed fixture names the actor, an unknown ID, and this peer object under the same source.
+            await receiveBoth(host, &runtime, topic: "\(prefix)/ADV:CoatyObject/\(local)",
+                              payload: try Self.loadGolden(manifest, id: "advertise-object-uuid").payload(for: profile))
+            let association = try OwnedAssociateWireData(
+                profile: profile, ioSourceId: source, ioActorId: actor,
+                associatingRoute: Array(String(describing: route).utf8), isExternalRoute: true, updateRate: nil
+            )
+            await receiveBoth(host, &runtime, topic: "\(prefix)/ASC:context/\(CoatyRoute.uuidString(source))",
+                              payload: try OwnedWireEvent.associate(association).encodedBytes(capacity: 512))
+            #expect(runtime.state.activeObjects == (presence ? 3 : 2))
+            #expect(runtime.state.activeAssociations == 1)
+
+            let withdrawal = try Self.loadGolden(manifest, id: "deadvertise-single").payload(for: profile)
+            let mixed = try Self.loadGolden(manifest, id: "deadvertise-multiple").payload(for: profile)
+            for payload in [mixed, withdrawal] {
+                let result = await receiveBoth(host, &runtime, topic: "\(prefix)/DAD/\(local)", payload: payload)
+                #expect(result.state.activeObjectIDs == [actor])
+                #expect(result.state.associationSourceIDs == [source])
+                #expect(result.actions.count == 1)
+                guard case .deliver(let event) = result.actions.first else {
+                    Issue.record("Missing Deadvertise delivery")
+                    return
+                }
+                #expect(event.routingKey.capability == .deadvertise)
+                #expect(event.routingKey.sourceID == .zero)
+                #expect(event.payload == payload)
+            }
+
+            let value: [UInt8] = profile == .coaty3JSON ? Array("true".utf8) : [0xf5]
+            #expect(await host.receive(.externalIo(route: String(describing: route), payload: value, nowMS: 3)) == .accepted)
+            // Static external ingress uses the binding's processor and owning sink.
+            let outcome = value.withUnsafeBufferPointer { bytes in
+                runtime.processor.processInbound(.externalIo(
+                    route: ByteSlice(bytes: route.utf8Start, length: route.utf8CodeUnitCount),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                ), nowMS: 3, classifier: runtime.routeClassifier, sink: &runtime.sink)
+            }
+            #expect(outcome == .accepted)
+            let delivered = await compareActionsAndState(host, &runtime)
+            #expect(delivered.actions.count == 1)
+            guard case .deliver(let io) = delivered.actions.first else {
+                Issue.record("Missing external IO delivery")
+                return
+            }
+            #expect(io.deliveryKey == .ioActor(actor))
+            #expect(io.routeClassification == .external)
+            #expect(io.payload == value)
+
+            #expect(await host.publish(.deadvertise(withdrawal)) == .accepted)
+            let removed = withdrawal.withUnsafeBufferPointer { bytes in
+                runtime.send(.deadvertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+            }
+            #expect(removed == .accepted)
+            let final = await compareActionsAndState(host, &runtime)
+            #expect(final.state.activeObjectIDs.isEmpty)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @discardableResult
+    private func receiveBoth(
+        _ host: AxolotyRuntime, _ runtime: inout StaticRuntime<4, 512>, topic: String, payload: [UInt8]
+    ) async -> RuntimeConformanceObservation {
+        #expect(await host.receive(.profile(route: topic, payload: payload, nowMS: 2)) == .accepted)
+        let outcome = Array(topic.utf8).withUnsafeBufferPointer { route in
+            payload.withUnsafeBufferPointer { bytes in
+                runtime.receive(
+                    topic: ByteSlice(bytes: route.baseAddress!, length: route.count),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count), nowMS: 2
+                )
+            }
+        }
+        #expect(outcome == .accepted)
+        return await compareActionsAndState(host, &runtime)
+    }
+
+    private func compareActionsAndState(
+        _ host: AxolotyRuntime, _ runtime: inout StaticRuntime<4, 512>
+    ) async -> RuntimeConformanceObservation {
+        let result = await host.conformanceObservation()
+        var actions: [OwnedProtocolAction] = []
+        runtime.drain { actions.append($0.owned()) }
+        #expect(result.actions == actions)
+        var state = ProtocolFixedStateSnapshot<4>()
+        runtime.copyState(into: &state)
+        #expect(result.state.activeObjectIDs == (0..<state.activeObjectCount).compactMap { state.activeObjectIDs[$0] })
+        #expect(result.state.associationSourceIDs == (0..<state.associationCount).compactMap { state.associationSourceIDs[$0] })
+        #expect(result.state.generation == runtime.state.generation)
+        return result
     }
 }

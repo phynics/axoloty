@@ -569,6 +569,12 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         if frame.routingKey.capability == .deadvertise {
             for objectIndex in 0..<capacity where deadvertiseMask[objectIndex] {
                 let removedID = objects[objectIndex].id
+                // Presence can track a peer before a local announcement of
+                // the same key. Removing that peer must keep the local rows.
+                if presenceState != .disabled,
+                   localObjectIndex(sourceID: frame.routingKey.sourceID, objectID: removedID) != nil {
+                    continue
+                }
                 for index in 0..<capacity where !releaseMask[index]
                     && associations[index].active
                     && (associations[index].sourceID == removedID || associations[index].actorID == removedID) {
@@ -1142,13 +1148,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         let role = advertisedObjectRole(operation.payload)
 
-        var heldIndex: Int?
-        for index in 0..<capacity where objects[index].active && objects[index].local {
-            guard objects[index].sourceID == operation.sourceID, objects[index].id == objectID else { continue }
-            heldIndex = index
-            break
-        }
-        if let index = heldIndex {
+        if let index = localObjectIndex(sourceID: operation.sourceID, objectID: objectID) {
             let isRenew = presence != nil
                 && objects[index].leaseMS > 0
                 && objects[index].ownerEpoch == presence?.ownerEpoch
@@ -1854,6 +1854,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return true
     }
 
+    private borrowing func localObjectIndex(sourceID: UUID16, objectID: UUID16) -> Int? {
+        for index in 0..<capacity where objects[index].active && objects[index].local {
+            if objects[index].sourceID == sourceID, objects[index].id == objectID { return index }
+        }
+        return nil
+    }
+
     /// Marks the objects an inbound or local Deadvertise removes and reports
     /// whether the payload is acceptable.
     ///
@@ -1863,9 +1870,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// delivers an empty array, an unknown identifier, or a string that is not a
     /// UUID. This processor delivers them too and creates or removes nothing for
     /// them, because a consumer that joined after the peer advertised, or a
-    /// broker last will, has no entry. A source removes only entries it owns,
-    /// whatever the payload names. A local Deadvertise stays strict: it must be
-    /// an array of UUIDs and name at least one active local entry.
+    /// broker last will, has no entry. Inbound frames can withdraw only peer
+    /// records, even on a local source. A local Deadvertise must be an array
+    /// of UUIDs and name at least one active local entry.
     private func markDeadvertisedObjects(
         _ payload: ByteSlice,
         sourceID: UUID16,
@@ -1883,7 +1890,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                         return
                     }
                     for index in 0..<capacity where objects[index].active && !mask[index] {
-                        guard objects[index].sourceID == sourceID, objects[index].id == objectID else { continue }
+                        guard objects[index].sourceID == sourceID, objects[index].id == objectID,
+                              local || !objects[index].local else { continue }
                         mask[index] = true
                         matched += 1
                     }
