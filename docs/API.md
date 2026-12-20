@@ -207,10 +207,11 @@ action sink, and one fixed IO endpoint registry. `receive`, `send`, `expire`,
 byte, so the caller may return before draining; a borrowed action view is valid
 only during the synchronous `drain` call.
 
-`payloadCapacity` is a compile-time value between 0 and Axoloty's sealed
-2,048-byte payload limit. This is a bounded-platform constraint and an
-intentional divergence from Coaty, which does not impose this limit. The
-established presets use 2,048 bytes; smaller
+`payloadCapacity` is a compile-time value from 0 to 2,048 bytes. This limit
+comes from static storage. Coaty imposes no such limit.
+The hosted target in [ADR 0017](adr/0017-configurable-payload-limits.md)
+leaves the static storage contract unchanged.
+The established presets use 2,048 bytes. Smaller
 deployments can select, for example, `StaticRuntime<16, 128>` to reduce inline
 storage. The former `StaticRuntime<capacity>` spelling migrates to
 `StaticRuntime<capacity, 2048>`, and `StaticRuntimeDefinition` is spelled

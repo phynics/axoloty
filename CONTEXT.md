@@ -31,7 +31,7 @@ The frame capacity a binding and its deployment can support.
 
 **Communication environment**:
 A deployment-owned composition of namespace, wire profile, transport and
-capacity policy. [Proposed ADR 0017](docs/adr/0017-configurable-payload-limits.md)
+capacity policy. [ADR 0017](docs/adr/0017-configurable-payload-limits.md)
 uses *common communication environment* for embedded and hosted traffic and
 *hosted communication environment* for hosted-scale traffic.
 

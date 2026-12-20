@@ -281,15 +281,15 @@ payloads before publication. Axoloty does not fragment or reassemble oversized
 Coaty messages. A Coaty peer that relies on payloads above 2 KiB is not
 wire-compatible with Axoloty for those messages.
 
-[ADR 0017](adr/0017-configurable-payload-limits.md) proposes keeping the
-legacy default while allowing a finite capacity per runtime and transport
-composition. The proposal has no effect on current wire or storage claims.
-
-This decision is locked by the exact-limit and one-over-limit fixtures in
+The exact-limit and one-over-limit fixtures verify the current bound in
 [WireBoundsTests.swift](../Packages/AxolotyWire/Tests/AxolotyWireTests/WireBoundsTests.swift),
 the shared protocol action-sink tests, and the physical ESP32 vectors now
 owned by `phynics/axoloty-embedded`. Static runtimes may choose a smaller
 compile-time capacity, which narrows compatibility further for that firmware.
+
+[ADR 0017](adr/0017-configurable-payload-limits.md) preserves the 2 KiB
+default. Larger hosted frames require separate qualification for each
+transport and deployment. The wire grammar stays unchanged.
 
 As of issue #397, both shipping host directions use AxolotyWire event codecs:
 ingress owns `BorrowedWireEvent` before async delivery, and publication uses

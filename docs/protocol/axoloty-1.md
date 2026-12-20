@@ -110,8 +110,9 @@ reader rejects other tags as `cborUnsupportedTag`.
 | Indexed top-level fields | 24 | ``WireBufferConfig.maxIndexedFields`` |
 
 Frame capacity covers the encoded envelope and excludes route bytes.
-[ADR 0017](../adr/0017-configurable-payload-limits.md) proposes configurable
-composition without a new route grammar or wire profile.
+[ADR 0017](../adr/0017-configurable-payload-limits.md) defines capacity per
+composition. The hosted target requires separate qualification and uses
+the same route grammar and wire profile.
 
 The hot path stays allocation-free: the reader walks a borrowed buffer and
 returns borrowed ``ByteSlice`` values; the writer encodes into a caller-owned

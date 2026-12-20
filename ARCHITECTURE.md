@@ -153,8 +153,11 @@ specializations spell both dimensions (`StaticRuntime<capacity,
 payloadCapacity>`); the payload dimension may be reduced below 2,048 bytes but
 cannot exceed the current 2,048-byte codec and storage ceiling. The bound
 is a Core implementation policy. Coaty does not define that limit.
-[Proposed ADR 0017](./docs/adr/0017-configurable-payload-limits.md) records
-the candidate replacement with configured common and hosted environments.
+
+[ADR 0017](./docs/adr/0017-configurable-payload-limits.md) retains the
+2,048-byte common default and defines an opt-in hosted environment.
+Hosted capacity and namespace isolation still require implementation and
+qualification for each binding and deployment.
 
 ## Embedded consumer boundary
 

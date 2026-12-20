@@ -1,10 +1,13 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Frame capacity for common and hosted communication
 
-[#1085](https://github.com/phynics/axoloty/issues/1085) owns this proposal. The owner requested the two-environment direction. The design and qualification below await independent review and owner acceptance.
+The owner accepted the amended design on 2026-12-19 in
+[#1085](https://github.com/phynics/axoloty/issues/1085). At acceptance,
+Core 1.2.0 capped frames at 2,048 bytes. Hosted capacity and
+isolation require the binding and deployment evidence described below.
 
 ## Historical evidence
 
@@ -121,7 +124,7 @@ eight bytes; CBOR makes none.
   lives in `AxolotyProtocol`, never only in a runtime.
 - Portable state is finite. Saturation is structured and atomic.
 
-## Proposed decision
+## Decision
 
 ### Computing environments and frame capacity
 
@@ -178,8 +181,8 @@ namespace are outside the initial qualification. Separate namespaces are the
 first deployment to qualify. [#1124](https://github.com/phynics/axoloty/issues/1124)
 compares that composition with shared-namespace rejection, carrier-selective
 delivery, and common discovery with selective hosted routes. Measure receiver
-memory and discovery completeness for each candidate. Application event
-selectors run after carrier delivery. Capacity declarations therefore need
+memory and discovery completeness for each candidate. For inbound traffic,
+application event selectors run after carrier delivery. Capacity declarations need
 separate evidence that the carrier restricts the intended audience.
 
 Peer declarations are optional future work in #1092. A demonstrated need for
@@ -211,9 +214,11 @@ the 8,056-byte frame and sub-512-byte local value requirement in
 
 ### Hosted admission
 
-The host runtime owns scheduling, allocations and admission. The proposed
-reference config caps a frame at 64 MiB and caps ingress and outbound each at
-64 frames and 128 MiB of retained bytes. Allocate according to actual length.
+The host runtime owns scheduling, allocations and admission. The reference
+configuration caps a frame at 64 MiB. Ingress and outbound each have an
+initial budget of 64 frames and 128 MiB of retained bytes. Use the RSS and
+control-path measurements in #1090 to tune these budgets.
+Allocate according to actual length.
 Grow an encoder from small storage with checked arithmetic and a finite limit.
 Reserve count and bytes before ownership or copying where possible. A 128 MiB
 budget can hold at most two 64 MiB allocations before other charges. Charge
@@ -298,10 +303,9 @@ separate from hosted adoption and #1092 is exploratory. Gnostic adoption and
 release scope are recorded in
 [phynics/Gnostic#751](https://github.com/phynics/Gnostic/issues/751).
 
-Approve the frame and byte-budget contract, additive API, isolation criteria
-and per-transport deployment assumptions through independent architecture
-review and owner decision. The original 256 KiB ceiling, count-only budgets
+The additive API, memory policies and deployment assumptions for each
+transport require independent architecture review and owner approval.
+The original 256 KiB ceiling, count-only budgets
 and a required peer-capacity slice would make hosted adoption depend on embedded
-constraints or extra protocol state. The proposed compositions preserve
-constrained operation without those requirements. Merging this text records
-the proposal. Acceptance and measured qualification are separate decisions.
+constraints or extra protocol state. The two environments preserve
+constrained operation without those requirements.
