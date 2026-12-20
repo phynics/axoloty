@@ -54,6 +54,14 @@ association change delivered against the Deadvertise frame. Runtimes must not
 re-dispatch those synthesized changes as Associate events. See
 [`docs/wire-compatibility.md`](../wire-compatibility.md).
 
+The host uses `RuntimeDefinition.sourceID` for every lifecycle Advertise and
+Deadvertise, including IO sources and actors. Endpoint IDs stay in the
+payload. `IoValue` still uses the IO source ID on its topic. With a
+`RuntimeIdentity`, the MQTT will is a single `DAD/<sourceID>` listing the
+identity first and all lifecycle IO endpoints in registration order.
+Without identity metadata, the host sends no will. See
+[IO lifecycle ownership and migration](../wire-compatibility.md#io-lifecycle-ownership-and-migration).
+
 ## Compatibility rule
 
 Current Axoloty compositions impose a 2,048-byte encoded payload limit.

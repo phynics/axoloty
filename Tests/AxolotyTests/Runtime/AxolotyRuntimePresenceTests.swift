@@ -255,10 +255,11 @@ extension AxolotyRuntimeTests {
         let advertisements = await advertisePublications(transport)
         #expect(advertisements.count == 2)
         let suffixes = advertisements.map { $0.route.split(separator: "/").last.map(String.init) }
-        #expect(suffixes == [
-            CoatyRoute.uuidString(identity.id).lowercased(),
-            CoatyRoute.uuidString(endpoint.id.uuid).lowercased()
-        ])
+        let owner = CoatyRoute.uuidString(identity.id)
+        #expect(suffixes == [owner, owner])
+        let will = try #require(await transport.lastWills.first ?? nil)
+        #expect(will.topic == "axoloty/1/presence/DAD/\(owner)")
+        #expect(will.payload == (try presenceMultiObjectDeadvertise(identity.id, endpoint.id.uuid)))
         var decodedObjectIDs: [UUID16] = []
         for advertisement in advertisements {
             let value = try advertisement.payload.withUnsafeBufferPointer { buffer throws(WireDecodeError) in
@@ -282,8 +283,8 @@ extension AxolotyRuntimeTests {
         }
 
         // The timer refreshes runtime-owned objects from the same table:
-        // the IO endpoint phase is 717 ms and the identity phase is 2,933 ms.
-        try await clock.tick(at: 750)
+        // the IO endpoint phase is 2,750 ms and the identity phase is 2,933 ms.
+        try await clock.tick(at: 2_750)
         try await waitForPresence("typed IO refresh") { await advertisePublications(transport).count == 3 }
         try await clock.tick(at: 3_000)
         try await waitForPresence("identity refresh") { await advertisePublications(transport).count == 4 }
@@ -291,10 +292,7 @@ extension AxolotyRuntimeTests {
         #expect(try presenceAdvertisedObjectID(refreshed[2].payload) == endpoint.id.uuid)
         #expect(try presenceAdvertisedObjectID(refreshed[3].payload) == identity.id)
         let refreshSuffixes = refreshed[2...3].map { $0.route.split(separator: "/").last.map(String.init) }
-        #expect(refreshSuffixes == [
-            CoatyRoute.uuidString(endpoint.id.uuid).lowercased(),
-            CoatyRoute.uuidString(identity.id).lowercased()
-        ])
+        #expect(refreshSuffixes == [owner, owner])
     }
 
     @Test("a foreign Deadvertise does not stop a runtime-owned IO lease")
@@ -322,31 +320,23 @@ extension AxolotyRuntimeTests {
         defer { await runtime.stop() }
         try await runtime.start()
 
-        let applicationObject = Self.secondPresencePeer
-        try #require(await runtime.advertise(
-            objectID: applicationObject,
-            object: try presenceObject(applicationObject),
-            leaseMS: 1_000
-        ) == .accepted)
-        try await waitForPresence("identity, IO, and application advertisements") {
+        let route = try presenceRoute(.deadvertise, sourceID: Self.secondPresencePeer)
+        let withdrawal = try presenceDeadvertise(endpoint.id.uuid)
+        #expect(await runtime.receive(.profile(route: route, payload: withdrawal, nowMS: 1)) == .accepted)
+        try await clock.tick(at: 2_750)
+        try await waitForPresence("IO refresh after a foreign Deadvertise") {
             await advertisePublications(transport).count == 3
         }
-
-        // The runtime source owns the application object but not the IO
-        // endpoint. The accepted Deadvertise removes only the application
-        // record, so the endpoint keeps refreshing.
-        let withdrawal = try presenceMultiObjectDeadvertise(applicationObject, endpoint.id.uuid)
-        #expect(await runtime.publish(.deadvertise(withdrawal)) == .accepted)
-        try await clock.tick(at: 750)
-        try await waitForPresence("IO refresh after a foreign Deadvertise") {
-            await advertisePublications(transport).count == 4
-        }
         let refreshed = await advertisePublications(transport)
-        #expect(try presenceAdvertisedObjectID(refreshed[3].payload) == endpoint.id.uuid)
-        #expect(
-            refreshed[3].route.split(separator: "/").last.map(String.init)
-                == CoatyRoute.uuidString(endpoint.id.uuid).lowercased()
-        )
+        #expect(try presenceAdvertisedObjectID(refreshed[2].payload) == endpoint.id.uuid)
+        #expect(refreshed[2].route.hasSuffix("/\(CoatyRoute.uuidString(identity.id))"))
+
+        // The owner can withdraw the endpoint explicitly. Stop must still
+        // withdraw the identity without sending a second endpoint withdrawal.
+        #expect(await runtime.publish(.deadvertise(withdrawal)) == .accepted)
+        await runtime.stop()
+        let withdrawals = await transport.publications().filter { isDeadvertiseRoute($0.route) }
+        #expect(withdrawals.map(\.payload) == [withdrawal, try presenceDeadvertise(identity.id)])
     }
 
     @Test("recovery re-announces runtime-owned leases and stop withdraws them once")
@@ -381,8 +371,8 @@ extension AxolotyRuntimeTests {
         #expect(recovered.count == 4)
         #expect(Array(recovered.suffix(2)) == initial)
 
-        // Recovery keeps the original 717 ms IO phase.
-        try await clock.tick(at: 750)
+        // Recovery keeps the original 2,750 ms IO phase.
+        try await clock.tick(at: 2_750)
         try await waitForPresence("IO refresh after recovery") { await advertisePublications(transport).count == 5 }
 
         await runtime.stop()

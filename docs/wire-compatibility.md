@@ -16,7 +16,7 @@ Reference versions must be pinned before captured fixtures become normative:
 | Update / Complete | Compatible | Compatible with normalization (core-type Update filter only) | Not tested | Not tested (the macOS runner is producer-only) | PR |
 | Call / Return | Compatible | Compatible with normalization | Not tested | Not tested (the macOS runner is producer-only) | PR |
 | Channel | Compatible | Compatible with normalization | Not tested | Not tested (the macOS runner is producer-only) | PR |
-| Identity lifecycle / last will | Not tested | Not tested | Not tested | Not tested | Live CoatyJS gate (`wire` tier) |
+| Identity lifecycle / last will | Not tested | [IO will replay](#io-lifecycle-ownership-and-migration) | Not tested | Not tested | Live CoatyJS gate (`wire` tier) |
 | Associate / IoState / IoValue | Partial | Partial | Not tested | Not tested | Live CoatyJS gate (`wire` tier) |
 | Decentralized logging | Not tested | Not tested | Not tested | Not tested | No gate (not implemented) |
 | SensorThings | Fixture-backed | Fixture-backed | Not tested | Not tested | G5 |
@@ -182,6 +182,45 @@ through `ProtocolProcessor.processOutbound`. The MQTT binding only selects the
 normalized topic and publishes the owned action. This preserves the canonical
 Coaty/3 Deadvertise envelope (`{"objectIds":["..."]}`) and keeps lifecycle
 state updates on the same bounded processor path as application publications.
+
+### IO lifecycle ownership and migration
+
+[Decision 3A](https://github.com/phynics/axoloty/issues/1119) and the
+[identity and migration decisions](https://github.com/phynics/axoloty/issues/1103)
+align host lifecycle topics with CoatyJS 2.4.0. The runtime owns the
+identity, IO sources and IO actors under one `RuntimeDefinition.sourceID`.
+Use that ID in Advertise and Deadvertise topic filters and read the endpoint
+ID from `object.objectId` or `objectIds`. Keep using the IO source endpoint
+ID for `IoValue` and the endpoint IDs for Associate.
+
+With `RuntimeIdentity`, the host supplies a single Deadvertise will naming
+the identity followed by every registered IO endpoint. This excludes
+application-managed objects. Startup checks the complete will against the
+configured payload bound before connecting. The default 2,048-byte JSON
+frame fits 52 UUIDs, leaving room for 51 endpoints alongside the identity.
+The host rejects a larger will without sending a partial list. Graceful
+stop withdraws endpoints individually before the identity.
+
+`RuntimeBuilder(sourceID:namespace:)` still supports IO without identity
+metadata. It uses the configured source and supplies no will. Broker cleanup
+after an unclean disconnect requires both an identity and a will-capable
+binding. A peer removes tracked objects owned by the will source and releases
+the associations naming them, subject to the [tracking limits](#peer-advertise-delivery-and-tracking).
+
+During a rolling upgrade, older publishers still use endpoint sources.
+A new identity-sourced will cannot withdraw those older records. Reconnect
+receivers or reset their transport state to clear them. Axoloty sends no
+dual-source withdrawals.
+
+`AxolotyRuntimeIoTests` checks the [replay frames](../Tests/AxolotyTests/WireCompatibility/Fixtures/axoloty-io-lifecycle.json)
+against host startup and the exact will supplied to transport. It also
+replays those frames on host and static receivers and checks both association
+roles. Run `make test-tier TIER=wire NODE=wire-capture-reverse-advertise`
+for the [CoatyJS observer](../Tests/Support/WireCompatibility/Reverse/replay-io-will.js).
+MQTT.js replays the publisher and drops its connection without DISCONNECT.
+Mosquitto sends the will. The observer tracks three objects at startup,
+none after the will and three again after restart. This tests a real broker
+and observer with a replayed publisher.
 
 ### Peer Advertise delivery and tracking
 

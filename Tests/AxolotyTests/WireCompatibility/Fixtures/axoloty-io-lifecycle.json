@@ -1,0 +1,20 @@
+{
+  "advertisements": [
+    {
+      "topic": "coaty/3/host-io-wire/ADV:Identity/00000000-0000-4000-8000-0000000000b1",
+      "payload": "{\"object\":{\"coreType\":\"Identity\",\"name\":\"host-io-wire\",\"objectId\":\"00000000-0000-4000-8000-0000000000b1\",\"objectType\":\"coaty.Identity\"}}"
+    },
+    {
+      "topic": "coaty/3/host-io-wire/ADV:IoSource/00000000-0000-4000-8000-0000000000b1",
+      "payload": "{\"object\":{\"objectId\":\"00000000-0000-4000-8000-0000000000b2\",\"objectType\":\"coaty.IoSource\",\"name\":\"source\",\"coreType\":\"IoSource\",\"valueType\":\"com.example.Bool\",\"updateStrategy\":1,\"externalRoute\":\"plant/line-7/temperature\"}}"
+    },
+    {
+      "topic": "coaty/3/host-io-wire/ADV:IoActor/00000000-0000-4000-8000-0000000000b1",
+      "payload": "{\"object\":{\"objectId\":\"00000000-0000-4000-8000-0000000000b3\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\",\"coreType\":\"IoActor\",\"valueType\":\"com.example.Bool\"}}"
+    }
+  ],
+  "will": {
+    "topic": "coaty/3/host-io-wire/DAD/00000000-0000-4000-8000-0000000000b1",
+    "payload": "{\"objectIds\":[\"00000000-0000-4000-8000-0000000000b1\",\"00000000-0000-4000-8000-0000000000b2\",\"00000000-0000-4000-8000-0000000000b3\"]}"
+  }
+}

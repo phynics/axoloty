@@ -247,6 +247,16 @@ actor ProtocolExecutor {
                 reason: "soft-state presence requires the axoloty/1 profile"
             )
         }
+        let lifecycleCount = definition.ioEndpointCount + (definition.identity == nil ? 0 : 1)
+        guard lifecycleCount <= definition.capacities.protocolMaximumObjects else {
+            return .invalidConfiguration(option: "protocolMaximumObjects", reason: "not enough lifecycle object slots")
+        }
+        let lastWill: RuntimeTransportLastWill?
+        do {
+            lastWill = try makeTransportLastWill()
+        } catch {
+            return error
+        }
         hasStarted = true
         recoveryArrivedBeforeFailure = false
         softRecoveryConsumed = false
@@ -256,7 +266,6 @@ actor ProtocolExecutor {
         installTransportIngressPump(epoch: epoch)
         installOutboundPump()
         do {
-            let lastWill = try makeTransportLastWill()
             await transport.setDiagnostics(transportDiagnostics)
             await installTransportCallbacks(epoch: epoch)
             // A stop may have advanced the epoch while the callbacks were
@@ -354,7 +363,7 @@ actor ProtocolExecutor {
             await joinOutboundPump(epoch: epoch)
             do {
                 try await withdrawApplicationPresence()
-                try await publishIoDeadvertisements(nowMS: monotonicNowMS())
+                try await withdrawIoEndpoints()
                 try await publishLifecycleDeadvertisement(nowMS: monotonicNowMS())
             } catch {
                 emitTransportFailure(error)
@@ -598,7 +607,7 @@ actor ProtocolExecutor {
     private func announceRuntimePresence(nowMS: UInt64) async throws(AxolotyError) {
         guard let configuration = definition.presence, presencePolicy == .enabled else { return }
         let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
-        var announcements: [(sourceID: UUID16, objectID: UUID16, envelope: [UInt8])] = []
+        var announcements: [(objectID: UUID16, envelope: [UInt8])] = []
         if let identity = definition.identity {
             do {
                 let envelope = try RuntimeWirePayload.cborAdvertise(
@@ -607,7 +616,7 @@ actor ProtocolExecutor {
                     ownerEpoch: presenceEpoch,
                     capacity: maximumPayloadBytes
                 )
-                announcements.append((identity.id, identity.id, envelope))
+                announcements.append((identity.id, envelope))
             } catch {
                 throw presenceAdvertisementError(error)
             }
@@ -621,7 +630,7 @@ actor ProtocolExecutor {
                     ownerEpoch: presenceEpoch,
                     capacity: maximumPayloadBytes
                 )
-                announcements.append((endpoint.id.uuid, endpoint.id.uuid, envelope))
+                announcements.append((endpoint.id.uuid, envelope))
             } catch {
                 throw presenceAdvertisementError(error)
             }
@@ -636,23 +645,23 @@ actor ProtocolExecutor {
         let intervalMS = presenceRefreshIntervalMS(leaseMS: configuration.leaseMS)
         presenceRefreshDeferred = false
         for announcement in announcements {
-            let operation = RuntimeOperation.advertise(sourceID: announcement.sourceID, payload: announcement.envelope)
+            let operation = RuntimeOperation.advertise(sourceID: definition.sourceID, payload: announcement.envelope)
             try await publishLifecycle(operation, nowMS: UInt32(truncatingIfNeeded: nowMS))
             var record = LocalPresenceRecord(
-                sourceID: announcement.sourceID,
+                sourceID: definition.sourceID,
                 objectID: announcement.objectID,
                 owner: .runtime,
                 envelope: announcement.envelope,
                 intervalMS: intervalMS,
                 phaseMS: runtimePresencePhase(
-                    sourceID: announcement.sourceID,
+                    sourceID: definition.sourceID,
                     objectID: announcement.objectID,
                     intervalMS: intervalMS
                 )
             )
             record.nextRefreshAtMS = record.nextPhase(after: nowMS)
             localPresence.append(record)
-            if announcement.sourceID == definition.identity?.id {
+            if announcement.objectID == definition.identity?.id {
                 // Publish the identity flag as soon as the identity succeeds,
                 // so a later IO failure still lets stop withdraw it.
                 lifecycleAdvertisementActive = true
@@ -790,11 +799,18 @@ actor ProtocolExecutor {
     ///   transport does not wait for one publish timeout per record.
     private func withdrawApplicationPresence() async throws(AxolotyError) {
         for record in localPresence where record.owner == .application {
-            try await publishDeadvertisement(
-                objectID: record.objectID,
-                sourceID: definition.sourceID,
-                nowMS: monotonicNowMS()
-            )
+            try await publishDeadvertisement(objectID: record.objectID, nowMS: monotonicNowMS())
+        }
+    }
+
+    private func withdrawIoEndpoints() async throws(AxolotyError) {
+        let nowMS = monotonicNowMS()
+        for endpoint in definition.registrations.ioEndpointRegistrations {
+            // An explicit owner withdrawal already retired this lease. A
+            // second withdrawal would reject and prevent the remaining sends.
+            if presencePolicy == .enabled,
+               !localPresence.contains(where: { $0.objectID == endpoint.id.uuid }) { continue }
+            try await publishDeadvertisement(objectID: endpoint.id.uuid, nowMS: nowMS)
         }
     }
 

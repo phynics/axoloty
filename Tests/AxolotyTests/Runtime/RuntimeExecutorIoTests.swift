@@ -305,7 +305,7 @@ private actor RecordingPublicationTransport: AxolotyRuntimeTransport {
     func deactivateProfileInterest(namespace: String) async throws(AxolotyError) { _ = namespace }
 }
 
-private func runtimeIoSourceMetadata(_ id: String) throws -> Object<IoSourceMetadata> {
+func runtimeIoSourceMetadata(_ id: String) throws -> Object<IoSourceMetadata> {
     guard let uuid = UUID16(parsing: id) else { throw MetadataFixtureError.invalidID }
     let envelope = try ObjectEnvelope<128, 128>(
         objectID: ObjectID(uuid: uuid),

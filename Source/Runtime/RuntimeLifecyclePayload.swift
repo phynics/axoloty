@@ -42,18 +42,24 @@ enum RuntimeLifecyclePayload {
         }
     }
 
-    /// Encodes a deadvertise payload for one identity.
+    /// Encodes the runtime identity and its lifecycle endpoints in one will.
     ///
     /// - Parameters:
     ///   - identity: The identity to deadvertise.
+    ///   - endpoints: Lifecycle endpoints in registration order.
+    ///   - capacity: The byte limit for the complete envelope.
     ///   - profile: The bound transport profile.
     /// - Returns: The deadvertise payload bytes.
-    /// - Throws: ``ProtocolError`` when the CBOR form does not fit.
+    /// - Throws: ``ProtocolError`` when the complete payload cannot be encoded.
     static func deadvertise(
         _ identity: RuntimeIdentity,
+        endpoints: [RuntimeIoEndpointRegistration] = [],
+        capacity: Int = WireBufferConfig.maxPayloadSize,
         profile: WireProfile = .coaty3JSON
     ) throws(ProtocolError) -> [UInt8] {
-        try RuntimeWirePayload.deadvertise(uuid: identity.id, profile: profile)
+        try RuntimeWirePayload.deadvertise(
+            uuid: identity.id, additionalIDs: endpoints.map { $0.id.uuid }, capacity: capacity, profile: profile
+        )
     }
 
     /// Encodes a deadvertise payload for one object identifier.
