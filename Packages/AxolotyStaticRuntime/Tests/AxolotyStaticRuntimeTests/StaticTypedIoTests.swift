@@ -79,24 +79,86 @@ private enum TypedDynamicHandler {
 
 @Suite("Static typed IO")
 struct StaticTypedIoTests {
+    private let sourceJSON: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000011","objectType":"coaty.IoSource","coreType":"IoSource","name":"typed-source","valueType":"com.example.bool"}"#
+    private let actorJSON: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000021","objectType":"coaty.IoActor","coreType":"IoActor","name":"typed-actor","valueType":"com.example.bool"}"#
+
+    private func expectAdvertise(_ runtime: inout StaticRuntimeESP32C6, golden: String) {
+        var publication: OwnedProtocolPublication?
+        let count = runtime.drain { action in
+            if case .publish(let value) = action.owned() { publication = value }
+        }
+        #expect(count == 1)
+        #expect(publication?.routingKey.capability == .advertise)
+        #expect(publication?.payload == Array(golden.utf8))
+    }
+
+    @Test("axoloty/1 rejects static IO registration without changing runtime state")
+    func cborRegistrationIsAtomic() throws(ProtocolCapacityError) {
+        var runtime = try StaticRuntimeTiny(
+            registryID: typedIoID("00000000-0000-4000-8000-000000000010"),
+            wireCodec: WireCodec(profile: .axoloty1CBOR)
+        )
+        let state = runtime.state
+        let generation = runtime.ioRegistry.generation(at: 0)
+        let unsupported = ProtocolError(.unsupportedCapability)
+
+        #expect(throws: unsupported) {
+            _ = try runtime.registerIoSource(metadata: typedSourceMetadata(sourceJSON), as: Bool.self)
+        }
+        #expect(throws: unsupported) {
+            _ = try runtime.registerDynamicIoSource(metadata: typedSourceMetadata(sourceJSON), representation: .json)
+        }
+        #expect(throws: unsupported) {
+            _ = try runtime.registerIoActor(
+                metadata: typedActorMetadata(actorJSON),
+                handler: StaticIoHandler(TypedBoolHandler.self, context: 1)
+            )
+        }
+        #expect(throws: unsupported) {
+            _ = try runtime.registerDynamicIoActor(
+                metadata: typedActorMetadata(actorJSON),
+                representation: .binary,
+                handler: StaticIoHandler(TypedDynamicHandler.self, context: 2)
+            )
+        }
+
+        #expect(runtime.state == state)
+        #expect(runtime.actionCount == 0)
+        #expect(runtime.ioRegistry.firstFreeSlot() == 0)
+        #expect(runtime.ioRegistry.generation(at: 0) == generation)
+        #expect(runtime.ioRegistry.actor(at: 0) == nil)
+    }
+
+    @Test("axoloty/1 rejects registration before checking endpoint snapshot capacity")
+    func cborRegistrationPrecedesSnapshot() throws(ProtocolCapacityError) {
+        let definition = try StaticRuntimeDefinition<64>(
+            registryID: typedIoID("00000000-0000-4000-8000-000000000010"),
+            wireCodec: WireCodec(profile: .axoloty1CBOR)
+        )
+        var runtime = StaticRuntime<1, 64>(
+            definition: definition,
+            routeClassifier: ExactProtocolRouteClassifier(externalRoute: "external/static-none")
+        )
+        #expect(throws: ProtocolError(.unsupportedCapability)) {
+            _ = try runtime.registerIoSource(metadata: typedSourceMetadata(sourceJSON), as: Bool.self)
+        }
+    }
+
     @Test("source registration uses the ordinary Advertise path")
     func sourceRegistration() throws {
         var runtime = try StaticRuntimeESP32C6(
             registryID: typedIoID("00000000-0000-4000-8000-000000000010")
         )
         let source = try runtime.registerIoSource(
-            metadata: typedSourceMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000011","objectType":"coaty.IoSource","coreType":"IoSource","name":"typed-source","valueType":"com.example.bool"}"#),
+            metadata: typedSourceMetadata(sourceJSON),
             as: Bool.self,
             publication: .latest(atMostEveryMS: 25)
         )
 
         #expect(source.id == typedIoID("00000000-0000-4000-8000-000000000011"))
         #expect(runtime.actionCount == 1)
-        var publications = 0
-        #expect(runtime.drain { action in
-            if case .publish = action { publications += 1 }
-        } == 1)
-        #expect(publications == 1)
+        let golden = #"{"object":{"objectId":"00000000-0000-4000-8000-000000000011","objectType":"coaty.IoSource","coreType":"IoSource","name":"typed-source","valueType":"com.example.bool","updateStrategy":2,"updateRate":25}}"#
+        expectAdvertise(&runtime, golden: golden)
         let sourceState = try runtime.ioAssociationState(of: source)
         #expect(sourceState.hasAssociations == false)
     }
@@ -107,14 +169,15 @@ struct StaticTypedIoTests {
             registryID: typedIoID("00000000-0000-4000-8000-000000000020")
         )
         let actor = try runtime.registerIoActor(
-            metadata: typedActorMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000021","objectType":"coaty.IoActor","coreType":"IoActor","name":"typed-actor","valueType":"com.example.bool"}"#),
+            metadata: typedActorMetadata(actorJSON),
             handler: StaticIoHandler(TypedBoolHandler.self, context: 9),
             recommendedUpdateRateMS: 0
         )
 
         #expect(actor.id == typedIoID("00000000-0000-4000-8000-000000000021"))
         #expect(runtime.actionCount == 1)
-        _ = runtime.drain { _ in }
+        let golden = #"{"object":{"objectId":"00000000-0000-4000-8000-000000000021","objectType":"coaty.IoActor","coreType":"IoActor","name":"typed-actor","valueType":"com.example.bool","updateRate":0}}"#
+        expectAdvertise(&runtime, golden: golden)
         let actorState = try runtime.ioAssociationState(of: actor)
         #expect(actorState.associationCount == 0)
     }

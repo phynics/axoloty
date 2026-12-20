@@ -314,6 +314,12 @@ Update/Complete correlation. A wrong correlation produces no delivery;
 Complete consumes its Update correlation and a replay is rejected. Resolve
 leaves Discover open until cancellation or timeout.
 
+Static IO endpoint registration requires `coaty/3`. On `axoloty/1`, even in a
+build that includes `_JSONCore`, `registerIoSource`, `registerDynamicIoSource`,
+`registerIoActor`, and `registerDynamicIoActor` throw
+`ProtocolError(.unsupportedCapability)` before changing runtime state or
+queuing an Advertise.
+
 The hardware-free `make check-embedded-core-consumer` gate compiles and
 partially links the five-module CBOR-only graph for RISC-V, then compiles it in
 Embedded Swift mode for the host and executes the full Core consumer fixture.

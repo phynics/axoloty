@@ -194,6 +194,13 @@ extension StaticRuntime {
         return emitted
     }
 
+    private borrowing func requireIoRegistrationSupport() throws(ProtocolError) {
+        // Endpoint snapshots and their Advertise envelopes require coaty/3.
+        guard wireProfile == .coaty3JSON else {
+            throw ProtocolError(.unsupportedCapability)
+        }
+    }
+
     /// Registers a typed, fixed-representation IO source.
     ///
     /// - Parameters:
@@ -201,12 +208,14 @@ extension StaticRuntime {
     ///   - valueType: Concrete value type used for publication.
     ///   - publication: Local publication timing policy.
     /// - Returns: A provenance-bound source handle.
-    /// - Throws: ``ProtocolError`` when registration cannot commit atomically.
+    /// - Throws: ``ProtocolError`` with `.unsupportedCapability` on `axoloty/1`,
+    ///   or another protocol error if registration cannot commit atomically.
     public mutating func registerIoSource<Value: IoValue>(
         metadata: consuming Object<IoSourceMetadata>,
         as valueType: Value.Type,
         publication: IoPublicationPolicy = .immediate
     ) throws(ProtocolError) -> IoSource<Value> {
+        try requireIoRegistrationSupport()
         _ = valueType
         let definition = try BoundedIoSourceEndpointDefinition<payloadCapacity>(
             metadata: metadata,
@@ -230,12 +239,14 @@ extension StaticRuntime {
     ///   - representation: Representation accepted by this endpoint.
     ///   - publication: Local publication timing policy.
     /// - Returns: A provenance-bound dynamic source handle.
-    /// - Throws: ``ProtocolError`` when registration cannot commit atomically.
+    /// - Throws: ``ProtocolError`` with `.unsupportedCapability` on `axoloty/1`,
+    ///   or another protocol error if registration cannot commit atomically.
     public mutating func registerDynamicIoSource(
         metadata: consuming Object<IoSourceMetadata>,
         representation: IoValueRepresentation,
         publication: IoPublicationPolicy = .immediate
     ) throws(ProtocolError) -> IoSource<DynamicIoValue> {
+        try requireIoRegistrationSupport()
         let definition = try BoundedIoSourceEndpointDefinition<payloadCapacity>(
             metadata: metadata,
             representation: representation,
@@ -258,12 +269,14 @@ extension StaticRuntime {
     ///   - handler: Generated handler entry and numeric context.
     ///   - recommendedUpdateRateMS: Optional association recommendation.
     /// - Returns: A provenance-bound actor handle.
-    /// - Throws: ``ProtocolError`` when registration cannot commit atomically.
+    /// - Throws: ``ProtocolError`` with `.unsupportedCapability` on `axoloty/1`,
+    ///   or another protocol error if registration cannot commit atomically.
     public mutating func registerIoActor<Handler: StaticIoActorHandler>(
         metadata: consuming Object<IoActorMetadata>,
         handler: StaticIoHandler<Handler>,
         recommendedUpdateRateMS: UInt32? = nil
     ) throws(ProtocolError) -> IoActor<Handler.Value> {
+        try requireIoRegistrationSupport()
         guard let representation = Handler.Value.fixedRepresentation else {
             throw ProtocolError(.invalidEndpoint)
         }
@@ -290,13 +303,15 @@ extension StaticRuntime {
     ///   - handler: Generated dynamic handler entry and numeric context.
     ///   - recommendedUpdateRateMS: Optional association recommendation.
     /// - Returns: A provenance-bound dynamic actor handle.
-    /// - Throws: ``ProtocolError`` when registration cannot commit atomically.
+    /// - Throws: ``ProtocolError`` with `.unsupportedCapability` on `axoloty/1`,
+    ///   or another protocol error if registration cannot commit atomically.
     public mutating func registerDynamicIoActor<Handler: StaticIoActorHandler>(
         metadata: consuming Object<IoActorMetadata>,
         representation: IoValueRepresentation,
         handler: StaticIoHandler<Handler>,
         recommendedUpdateRateMS: UInt32? = nil
     ) throws(ProtocolError) -> IoActor<DynamicIoValue> where Handler.Value == DynamicIoValue {
+        try requireIoRegistrationSupport()
         let definition = try BoundedIoActorEndpointDefinition<payloadCapacity>(
             metadata: metadata,
             representation: representation,
