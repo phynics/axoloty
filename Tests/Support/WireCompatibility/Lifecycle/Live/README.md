@@ -65,9 +65,8 @@ deliberately misbehaving Call responder):
 - `duplicate-reply`: Axoloty calls `wire-fixture-operation`; CoatyJS's
   responder sends two genuine wire `Return` publishes for the same
   correlationId, "original" then "duplicate" 300ms later. The shared
-  processor accepts the first response and rejects the duplicate correlation
-  without delivering a second runtime event; the capture proves both wire
-  publishes occurred.
+  processor delivers both responses. The subject decodes both variants in
+  order and cancels the request. The capture verifies both wire publications.
 - `late-reply`: Axoloty calls with a 2s response deadline; CoatyJS's responder
   deliberately withholds its `Return` for 4s. The independent MQTT capture
   proves the late `Return` genuinely reached the broker after that deadline.

@@ -104,8 +104,16 @@ struct AxolotyCoreProducerTests {
                 payload: fixturePayload,
                 timeoutMS: 5_000
             )) == .accepted)
-            let response = try await requireResponse(responseStream)
-            try expectObject(response.value, expectedName: "wire-fixture-completed")
+            var iterator = try #require(responseStream).makeAsyncIterator()
+            var correlations: Set<UUID16> = []
+            for _ in 0..<2 {
+                let response = try await nextValue(&iterator, timeout: .seconds(5))
+                try expectObject(response.value, expectedName: "wire-fixture-completed")
+                correlations.insert(try #require(response.context.correlationID))
+            }
+            #expect(correlations.count == 2)
+            #expect(correlations.contains(correlation))
+            #expect(await runtime.cancel(correlationID: correlation))
         case "call-return":
             #expect(await runtime.request(.call(
                 correlationID: correlation,

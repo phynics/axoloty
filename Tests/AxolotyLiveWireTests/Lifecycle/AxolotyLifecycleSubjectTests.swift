@@ -41,14 +41,15 @@ struct AxolotyLifecycleSubjectTests {
                 operation: "wire-fixture-operation",
                 correlationID: correlation
             )
-            _ = try await nextEvent(&iterator, timeout: .seconds(10))
-            report(state: "accepted", scenario: "duplicate-reply", extra: ["variant": "original"])
-            do {
-                _ = try await nextEvent(&iterator, timeout: .seconds(1))
-                Issue.record("the duplicate Return was delivered to the runtime event stream")
-            } catch is AsyncWaitTimeoutError {
-                report(state: "ignored", scenario: "duplicate-reply", extra: ["variant": "duplicate"])
+            for expected in ["original", "duplicate"] {
+                let event = try await nextEvent(&iterator, timeout: .seconds(5))
+                let root = try #require(try JSONSerialization.jsonObject(with: Data(event.value)) as? [String: Any])
+                let result = try #require(root["result"] as? [String: Any])
+                let variant = try #require(result["variant"] as? String)
+                try #require(variant == expected)
+                report(state: "accepted", scenario: "duplicate-reply", extra: ["variant": variant])
             }
+            #expect(await runtime.cancel(correlationID: correlation))
             report(state: "done", scenario: "duplicate-reply")
             await runtime.stop()
         } catch {

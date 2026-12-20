@@ -146,10 +146,33 @@ workflow. It discovers one exact Thing, queries bounded Sensors whose
 changes. Its observation stream accepts only the default Sensor-ID Channel
 after both the Sensor and Thing are registered.
 
-Discover accepts Resolve responses and Query accepts Retrieve responses while
-their correlations are active. A Complete received for a Query is rejected
-as a correlation mismatch and leaves the Query open. Update and Call close
-their correlations on the first matching response.
+### Request delivery and migration
+
+Discover accepts Resolve, Query accepts Retrieve, Update accepts Complete and
+Call accepts Return. Each active correlation delivers every matching response,
+including repeated replies from the same peer. A Complete for a Query returns
+`correlationMismatch` and leaves the Query open.
+
+If you previously relied on the first Complete or Return closing a request,
+call `cancel(correlationID:)` after that reply. Otherwise, continue to drain
+the stream and drive `expire(nowMS:)` to release slots. A reply alone never
+frees a slot.
+
+An Update with a noncanonical `objectType` reserves two dispatch actions and
+two pending correlations together. A one-slot runtime rejects it with
+`capacityExceeded`. The core topic uses the supplied ID. The object-type topic
+uses a distinct ID with the high bit of the first byte flipped. A collision
+with either retained ID rejects the whole operation as `duplicate`. The
+`correlatedResponse` selector for the supplied ID receives both sets of
+Completes. The event context and static routing key retain the wire ID.
+Cancelling either ID closes both. Diagnostics count one admitted request,
+two pending slots and each delivered response separately.
+
+A local request yields one local event. The processor ignores inbound request
+echoes from a local source. Each peer Update copy can invoke the same handler
+with its own correlation. Make side effects safe to repeat and size the handler
+concurrency and event buffer for both copies. See the
+[decision and capture](./wire-compatibility.md#update-and-request-delivery).
 
 A finite `timeoutMS` must be in `1...Int32.max` milliseconds. Call
 `expire(nowMS:)` at least once every `Int32.max` milliseconds while timed
@@ -158,8 +181,8 @@ time and works across a wrap within that interval. Discover with
 `timeoutMS: nil` remains active until cancellation, reconnect, or shutdown.
 A correlation ID cannot be reused while its active or terminal record is
 retained. Free slots are used before terminal records are reclaimed.
-Late, duplicate, mismatched, and expired responses are rejected without
-mutation.
+Responses for cancelled, expired or mismatched correlations are rejected
+without mutation.
 Reconnect restores profile subscriptions and local advertisements, but it does
 not replay accepted request commands or reopen their pending correlations.
 

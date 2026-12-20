@@ -69,7 +69,7 @@ const requiredStates: Record<string, string[]> = {
   "reconnect-resubscribe": ["ready", "offline", "reconnected", "probe-received", "done"],
   "broker-restart": ["ready", "offline", "reconnected", "probe-received", "done"],
   "clean-session": ["ready", "offline", "reconnected", "probe-received", "done"],
-  "duplicate-reply": ["ready", "accepted", "ignored", "done"],
+  "duplicate-reply": ["ready", "accepted", "accepted", "done"],
   "late-reply": ["ready", "gave-up", "done"],
 };
 

@@ -57,7 +57,7 @@ test("lifecycle verifier counts dual Advertise routes once", () => {
 test("lifecycle verifier rejects a fabricated duplicate result", () => {
   const directory = mkdtempSync(join(tmpdir(), "axoloty-lifecycle-verifier-"));
   const [application, capture] = fixture(directory,
-    ["ready", "accepted", "ignored", "done"],
+    ["ready", "accepted", "accepted", "done"],
     ['{"variant":"original"}']);
   assert.throws(() => verifyLifecycleBehavior("duplicate-reply", application, capture), /original and duplicate/);
 });

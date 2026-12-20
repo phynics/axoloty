@@ -78,30 +78,79 @@ extension ProtocolProcessorTests {
         }
     }
 
-    @Test("Update retains the pinned single core-type publication")
-    func updateUsesOnlyCoreTypeFilter() throws {
-        let payload = Array(#"{"object":{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"CoatyObject","objectType":"com.coaty.test.WireFixture","name":"updated"}}"#.utf8)
-        try payload.withUnsafeBufferPointer { buffer in
-            let operation = try ProtocolLocalOperation(
-                capability: .update,
-                sourceID: Self.source,
-                correlationID: Self.source,
-                payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count),
-                requestTimeoutMS: 100
-            )
-            var processor = ProtocolProcessor<1>()
-            var sink = InlineProtocolActionSink<2>()
-            #expect(processor.processOutbound(operation, sink: &sink) == .accepted)
-            #expect(sink.count == 1)
-            let action = try #require(sink[0]).owned()
-            guard case .publish(let publication) = action,
-                  case .profile(let filter, let kind) = publication.target else {
-                Issue.record("Update did not emit a profile publication")
-                return
-            }
-            #expect(filter == Array("CoatyObject".utf8))
-            #expect(kind == .direct)
+    @Test("Update reserves both wire IDs and both publications before committing")
+    func dualUpdateAdmission() {
+        let payload = protocolSlice(#"{"object":{"coreType":"CoatyObject","objectType":"com.example.Thing"}}"#)
+        let request = ProtocolLocalOperation.update(
+            sourceID: Self.source, correlationID: .zero, payload: payload, requestTimeoutMS: 100
+        )
+        var processor = ProtocolProcessor<2>()
+        var oneAction = InlineProtocolActionSink<1>()
+        let initial = processor.state
+        #expect(processor.processOutbound(request, sink: &oneAction) == .rejected(.capacityExceeded))
+        #expect(oneAction.count == 0)
+        #expect(processor.state == initial)
+
+        var limited = ProtocolProcessor<2>(maximumPendingCorrelations: 1)
+        var sink = InlineProtocolActionSink<2>()
+        #expect(limited.processOutbound(request, sink: &sink) == .rejected(.capacityExceeded))
+        #expect(limited.state == initial)
+        #expect(sink.count == 0)
+
+        #expect(processor.processOutbound(request, sink: &sink) == .accepted)
+        guard case .publish(let core) = sink[0]?.owned(),
+              case .publish(let alternate) = sink[1]?.owned(),
+              let paired = alternate.routingKey.correlationID else {
+            Issue.record("Expected two Update publications")
+            return
         }
+        #expect(core.target == .profile(eventTypeFilter: Array("CoatyObject".utf8), filterKind: .direct))
+        #expect(alternate.target == .profile(eventTypeFilter: Array("com.example.Thing".utf8), filterKind: .objectType))
+        #expect(core.routingKey.correlationID == .zero)
+        #expect(paired != .zero)
+        #expect(core.isApplicationDelivery && !alternate.isApplicationDelivery)
+        #expect(processor.state.pendingCorrelations == 2)
+        let cancelled = processor.cancel(correlationID: .zero)
+        #expect(cancelled)
+        #expect(processor.state.pendingCorrelations == 0)
+        sink.removeAll()
+        let next = ProtocolLocalOperation.update(
+            sourceID: Self.source, correlationID: Self.source, payload: payload, requestTimeoutMS: 100
+        )
+        #expect(processor.processOutbound(next, sink: &sink) == .accepted)
+        #expect(processor.state.pendingCorrelations == 2)
+
+        var collision = ProtocolProcessor<3>()
+        let query = ProtocolLocalOperation.query(
+            sourceID: Self.source, correlationID: paired, payload: protocolSlice("{}"), requestTimeoutMS: 10
+        )
+        sink.removeAll()
+        #expect(collision.processOutbound(query, sink: &sink) == .accepted)
+        sink.removeAll()
+        for expired in [false, true] {
+            if expired { _ = collision.expire(nowMS: 10) }
+            let before = collision.state
+            #expect(collision.processOutbound(request, sink: &sink) == .rejected(.duplicate))
+            #expect(collision.state == before)
+            #expect(sink.count == 0)
+        }
+    }
+
+    @Test("Canonical Update uses a single core filter and correlation")
+    func canonicalUpdate() {
+        let payload = protocolSlice(#"{"object":{"coreType":"CoatyObject","objectType":"coaty.CoatyObject"}}"#)
+        let request = ProtocolLocalOperation.update(
+            sourceID: Self.source, correlationID: .zero, payload: payload, requestTimeoutMS: 100
+        )
+        var processor = ProtocolProcessor<1>()
+        var sink = InlineProtocolActionSink<1>()
+        #expect(processor.processOutbound(request, sink: &sink) == .accepted)
+        #expect(processor.state.pendingCorrelations == 1)
+        guard case .publish(let core) = sink[0]?.owned() else {
+            Issue.record("Missing core Update")
+            return
+        }
+        #expect(core.target == .profile(eventTypeFilter: Array("CoatyObject".utf8), filterKind: .direct))
     }
 
     @Test("one source can advertise multiple object identities")

@@ -229,18 +229,15 @@ async function run() {
             }
         }, fail);
     } else if (scenario === "update-complete") {
-        // Use observeUpdateWithCoreType("CoatyObject") rather than
-        // observeUpdateWithObjectType(object.objectType): Axoloty publishes
-        // UPD topics with the object's coreType, and CoreTypes.getCoreTypeFor
-        // returns undefined for unregistered custom types like
-        // "com.coaty.test.WireFixture", so observeUpdateWithObjectType would
-        // subscribe to UPD::com.coaty.test.WireFixture which never matches.
-        // The objectType check is handled by matchesFixture below.
-        subscription = manager.observeUpdateWithCoreType("CoatyObject").subscribe(event => {
+        const seen = new Set();
+        const complete = kind => event => {
             if (!matchesFixture(event.data.object)) return;
+            seen.add(kind);
             event.complete(CompleteEvent.withObject({ ...object, name: "wire-fixture-completed" }, { responder: "coatyjs-2.4.0" }));
-            ack({ objectId: object.objectId });
-        }, fail);
+            if (seen.size === 2) ack({ objectId: object.objectId, filters: [...seen] });
+        };
+        subscription = manager.observeUpdateWithCoreType("CoatyObject").subscribe(complete("core"), fail);
+        subscription.add(manager.observeUpdateWithObjectType(object.objectType).subscribe(complete("object"), fail));
     } else if (scenario === "call-return") {
         subscription = manager.observeCall("wire-fixture-operation").subscribe(event => {
             if (event.data.getParameterByName("operand") !== 7) return;
@@ -256,9 +253,7 @@ async function run() {
         // communication-manager.js's observeCall handler) prevents a
         // responder from doing this -- there is no one-reply-per-event guard
         // on the wire producer side, confirmed by reading that source before
-        // writing this branch. The initiator's behavior (accepting only the
-        // first) is therefore a genuine assertion about Axoloty, not a
-        // fabricated one about CoatyJS.
+        // writing this branch. Axoloty must deliver both variants.
         subscription = manager.observeCall("wire-fixture-operation").subscribe(event => {
             if (event.data.getParameterByName("operand") !== 7) return;
             void (async () => {

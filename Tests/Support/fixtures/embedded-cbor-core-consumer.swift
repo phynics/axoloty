@@ -222,16 +222,16 @@ private func checkFamilyExchanges(_ advertise: [UInt8], source: UUID16) {
             precondition(caller.state.activeObjects == 1 && peer.state.activeObjects == 1)
         case .discover, .resolve:
             precondition(caller.state.pendingCorrelations == 1)
-        case .update:
-            precondition(caller.state.pendingCorrelations == 2)
-        case .complete:
-            precondition(caller.state.pendingCorrelations == 1)
+        case .update, .complete:
+            precondition(caller.state.pendingCorrelations == 3)
         case .deadvertise:
             precondition(caller.state.activeObjects == 0 && peer.state.activeObjects == 0)
         default: preconditionFailure("Unexpected probe capability")
         }
     }
+    precondition(caller.cancel(correlationID: update))
     precondition(caller.cancel(correlationID: discovery))
+    precondition(caller.state.pendingCorrelations == 0)
 }
 
 private func exchangeCBOR(
@@ -248,11 +248,11 @@ private func exchangeCBOR(
     }
     var publications: [OwnedProtocolPublication] = []
     sender.drain { action in
-        if case .publish(let publication) = action, publication.isApplicationDelivery {
+        if case .publish(let publication) = action, publication.isApplicationDelivery || capability == .update {
             publications.append(publication.owned())
         }
     }
-    precondition(publications.count == 1)
+    precondition(publications.count == (capability == .update ? 2 : 1))
     for publication in publications {
         precondition(publication.payload == payload)
         let storage = UnsafeMutablePointer<UInt8>.allocate(capacity: 256)
@@ -273,7 +273,7 @@ private func exchangeCBOR(
             }
         } else { try! topic.writeEventType(capability.wireEventType) }
         try! topic.writeSourceId(source)
-        if let correlation { try! topic.writeCorrelationId(correlation) }
+        if let id = publication.routingKey.correlationID { try! topic.writeCorrelationId(id) }
         payload.withUnsafeBufferPointer { buffer in
             precondition(receiver.receive(
                 topic: topic.build(), payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count), nowMS: 1
@@ -283,7 +283,7 @@ private func exchangeCBOR(
         receiver.drain { action in
             if case .deliver(let delivery) = action {
                 precondition(delivery.routingKey.capability == capability)
-                precondition(delivery.routingKey.correlationID == correlation)
+                precondition(delivery.routingKey.correlationID == publication.routingKey.correlationID)
                 precondition(delivery.payload.ownedBytes() == payload)
                 deliveries += 1
             }
