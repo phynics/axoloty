@@ -34,8 +34,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 - Local and peer withdrawals now release IO associations once the last
   owner withdraws. A peer actor leaving a shared external route keeps the
-  local actor subscribed. Static runtimes reserve space for a full release
-  batch. See [static storage measurements](docs/performance-budgets.md#static-association-release-storage)
+  local actor subscribed. Host and static runtimes reserve space for a full
+  release batch. See [static storage measurements](docs/performance-budgets.md#static-association-release-storage)
   before sizing firmware (#1095).
 - `MQTTBinding` now records oversized `coaty/3` topics (such as 300-byte topics)
   in `oversizedSamples` before runtime admission instead of admitting them up

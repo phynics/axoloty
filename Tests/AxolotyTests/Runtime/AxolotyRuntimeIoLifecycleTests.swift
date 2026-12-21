@@ -3,6 +3,7 @@
 import AxolotyObjectModel
 import AxolotyProtocol
 import AxolotyStaticRuntime
+import AxolotyTestSupport
 import AxolotyWire
 import Foundation
 import Testing
@@ -131,6 +132,116 @@ extension AxolotyRuntimeIoTests {
                 RuntimeLifecyclePayload.deadvertise(identity)
             ]
             #expect(sent.map(\.payload) == expected)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test("external association batches drain before the remaining shutdown withdrawals",
+          arguments: [32, 64], [true, false])
+    func fullActorWithdrawal(rows: Int, explicit: Bool) async {
+        do {
+            let identity = try RuntimeIdentity(id: .zero, name: "owner")
+            var builder = try RuntimeBuilder(identity: identity, namespace: "io")
+            let actorID = "00000000-0000-4000-8000-0000000000a1"
+            let nextID = "00000000-0000-4000-8000-0000000000a2"
+            let first = try builder.ioActor(metadata: runtimeIoActorMetadata(actorID), as: Bool.self) { _, _ in }
+            let next = try builder.ioActor(metadata: runtimeIoActorMetadata(nextID), as: Bool.self) { _, _ in }
+            let transport = TestTransport()
+            let host = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            try await host.start()
+            defer { await host.stop() }
+
+            func associate(_ index: Int, with actor: String) async -> RuntimeReceipt {
+                let source = String(format: "00000000-0000-4000-8000-%012d", index)
+                let payload = """
+                {"ioSourceId":"\(source)","ioActorId":"\(actor)","associatingRoute":"external/\(index)"}
+                """
+                return await host.receive(.profile(
+                    route: "coaty/3/io/ASC:context/\(source)", payload: Array(payload.utf8), nowMS: 1
+                ))
+            }
+            for index in 1...rows {
+                try #require(await associate(index, with: actorID) == .accepted)
+            }
+            try await waitUntil("all external routes subscribed") {
+                await transport.externalSubscriptions().count == rows
+            }
+            #expect(await host.conformanceObservation().state.associationSourceIDs.count == rows)
+            let withdrawal = try RuntimeLifecyclePayload.deadvertise(objectID: first.id)
+            if explicit {
+                // Reuse the released slot before the pump can send any unsubscribe.
+                await transport.blockNextPublication()
+                defer { await transport.releasePublication() }
+                try #require(await host.publish(.deadvertise(withdrawal)) == .accepted)
+                #expect(await host.conformanceObservation().state.associationSourceIDs.isEmpty)
+                try #require(await associate(rows + 1, with: nextID) == .accepted)
+                if rows == 64 {
+                    let before = await host.conformanceObservation().state
+                    let second = try RuntimeLifecyclePayload.deadvertise(objectID: next.id)
+                    #expect(await host.publish(.deadvertise(second)) == .rejected(.capacityExceeded))
+                    let rejected = await host.conformanceObservation()
+                    #expect(rejected.actions.isEmpty)
+                    #expect(rejected.state == before)
+                    #expect(await transport.externalUnsubscriptions().isEmpty)
+                }
+            }
+            await host.stop()
+            let routes = (1...(rows + (explicit ? 1 : 0))).map { "external/\($0)" }
+            #expect(await transport.externalSubscriptions() == routes)
+            #expect(await transport.externalUnsubscriptions() == routes)
+            let sent = await transport.publications().filter { $0.route.contains("/DAD/") }
+            let expected = try [
+                withdrawal,
+                RuntimeLifecyclePayload.deadvertise(objectID: next.id),
+                RuntimeLifecyclePayload.deadvertise(identity)
+            ]
+            #expect(sent.map(\.payload) == expected)
+            #expect(await host.conformanceObservation().state.associationSourceIDs.isEmpty)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test("peer withdrawal charges only the local actor's external route to transport")
+    func peerWithdrawalWithOneLocalActor() async {
+        do {
+            var builder = try RuntimeBuilder(
+                sourceID: .zero, namespace: "io", capacities: RuntimeCapacities(dispatch: 2)
+            )
+            let local = "00000000-0000-4000-8000-0000000000a1"
+            _ = try builder.ioActor(metadata: runtimeIoActorMetadata(local), as: Bool.self) { _, _ in }
+            let transport = TestTransport()
+            let host = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            try await host.start()
+            defer { await host.stop() }
+            let source = "00000000-0000-4000-8000-0000000000b1"
+            let advertisement = """
+            {"object":{"objectId":"\(source)","coreType":"IoSource","objectType":"coaty.IoSource","name":"source"}}
+            """
+            try #require(await host.receive(.profile(
+                route: "coaty/3/io/ADV:IoSource/\(source)", payload: Array(advertisement.utf8), nowMS: 1
+            )) == .accepted)
+            for index in 1...64 {
+                let actor = index == 64 ? local : String(format: "00000000-0000-4000-8000-%012d", index)
+                let payload = """
+                {"ioSourceId":"\(source)","ioActorId":"\(actor)","associatingRoute":"external/\(index)"}
+                """
+                try #require(await host.receive(.profile(
+                    route: "coaty/3/io/ASC:context/\(source)", payload: Array(payload.utf8), nowMS: 2
+                )) == .accepted)
+            }
+            #expect(await host.conformanceObservation().state.associationSourceIDs.count == 64)
+            let withdrawal = Array(#"{"objectIds":["\#(source)"]}"#.utf8)
+            #expect(await host.receive(.profile(
+                route: "coaty/3/io/DAD/\(source)", payload: withdrawal, nowMS: 3
+            )) == .accepted)
+            let observation = await host.conformanceObservation()
+            #expect(observation.state.associationSourceIDs.isEmpty)
+            #expect(observation.actions.count == 2)
+            await host.stop()
+            #expect(await transport.externalSubscriptions() == ["external/64"])
+            #expect(await transport.externalUnsubscriptions() == ["external/64"])
         } catch {
             Issue.record(error)
         }

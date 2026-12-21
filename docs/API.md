@@ -192,6 +192,15 @@ Application event streams are registered before startup and use one bounded
 protocol input. If its bounded queue is full, the runtime reports a structured
 overload failure and stops rather than continuing with a gap.
 
+A host withdrawal or presence re-announcement can produce up to 129
+synchronous actions for 64 association rows. A local Deadvertise publication
+uses one ordinary dispatch slot. The outbound queue reserves up to 64
+additional slots for external route deactivations from these releases.
+Removing a row without a transport effect uses no queue space. If the
+required slots are unavailable, the runtime rejects the operation before
+changing any rows. Graceful stop drains the queue before sending its own
+withdrawals directly.
+
 ## Soft-state presence
 
 Soft-state presence is opt-in on `axoloty/1` and absent from `coaty/3`. Pass a

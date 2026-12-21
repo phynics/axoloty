@@ -319,7 +319,7 @@ func runtimeIoSourceMetadata(_ id: String) throws -> Object<IoSourceMetadata> {
     )
 }
 
-private func runtimeIoActorMetadata(_ id: String) throws -> Object<IoActorMetadata> {
+func runtimeIoActorMetadata(_ id: String) throws -> Object<IoActorMetadata> {
     guard let uuid = UUID16(parsing: id) else { throw MetadataFixtureError.invalidID }
     let envelope = try ObjectEnvelope<128, 128>(
         objectID: ObjectID(uuid: uuid),
