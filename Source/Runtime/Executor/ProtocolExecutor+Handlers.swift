@@ -50,10 +50,15 @@ extension ProtocolExecutor {
                 let result = try await registration.handler(invocation)
                 if Task.isCancelled {
                     await self?.handlerCancelled(invocation)
-                } else if let retained = result.retained(in: outboundBudget) {
-                    await self?.complete(invocation: invocation, result: retained)
                 } else {
-                    await self?.handlerResponseRejected(invocation)
+                    switch result.retained(in: outboundBudget) {
+                    case .retained(let held):
+                        await self?.complete(invocation: invocation, result: held)
+                    case .invalid(let detail):
+                        await self?.handlerFailed(detail, registrationIndex: registrationIndex)
+                    case .budgetRejected:
+                        await self?.handlerResponseRejected(invocation)
+                    }
                 }
             } catch is CancellationError {
                 await self?.handlerCancelled(invocation)
@@ -161,20 +166,27 @@ extension ProtocolExecutor {
     }
 }
 
+private enum HandlerResultAdmission: Sendable {
+    case retained(RuntimeHeld<RuntimeHandlerResult>)
+    case invalid(String)
+    case budgetRejected
+}
+
 private extension RuntimeHandlerResult {
     // Validate and acquire the response before handing it back to the actor.
     // The existing generated remote-error envelope has its own 1 KiB limit.
-    func retained(in budget: RuntimeFrameBudget?) -> RuntimeHeld<Self>? {
-        guard let budget else { return RuntimeHeld(value: self, lease: nil) }
+    func retained(in budget: RuntimeFrameBudget?) -> HandlerResultAdmission {
+        guard let budget else { return .retained(RuntimeHeld(value: self, lease: nil)) }
         switch self {
         case .response(let payload):
-            guard let lease = budget.reserve(payload.count) else { return nil }
+            guard !payload.isEmpty else { return .invalid("handler response is empty") }
+            guard let lease = budget.reserve(payload.count) else { return .budgetRejected }
             let bytes = payload.withUnsafeBufferPointer { Array($0) }
-            return RuntimeHeld(value: .response(bytes), lease: lease)
-        case .remoteError(_, let message) where message.utf8.count > 1024:
-            return nil
+            return .retained(RuntimeHeld(value: .response(bytes), lease: lease))
+        case .remoteError(_, let message) where message.utf8.count > 1_024:
+            return .invalid("remote error could not be encoded")
         case .noResponse, .remoteError:
-            return RuntimeHeld(value: self, lease: nil)
+            return .retained(RuntimeHeld(value: self, lease: nil))
         }
     }
 }

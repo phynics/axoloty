@@ -598,6 +598,15 @@ actor ProtocolExecutor {
               !definition.registrations.ioEndpointRegistrations.contains(where: { $0.id.uuid == objectID }) else {
             return .rejected(.protocol(.duplicate))
         }
+        // Repeated declarations still need an exact envelope comparison.
+        // A new hosted declaration can fail before allocating that envelope.
+        let existing = localPresence.first { $0.objectID == objectID }
+        if outboundBudget != nil, existing == nil {
+            guard localPresence.count < definition.capacities.protocolMaximumObjects,
+                  outboundContinuation != nil, remainingOutboundCapacity > 0 else {
+                return .rejected(.capacityExceeded)
+            }
+        }
         let envelope: [UInt8]
         do {
             envelope = try RuntimeWirePayload.advertiseEnvelope(
@@ -612,8 +621,8 @@ actor ProtocolExecutor {
             outboundBudget?.recordOversize()
             return .rejected(.capacityExceeded)
         }
-        if let held = localPresence.first(where: { $0.objectID == objectID }) {
-            return held.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
+        if let existing {
+            return existing.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
         }
         guard localPresence.count < definition.capacities.protocolMaximumObjects else {
             return .rejected(.capacityExceeded)

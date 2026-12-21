@@ -8,6 +8,53 @@ import AxolotyWire
 import Foundation
 
 extension AxolotyRuntimeTests {
+    @Test("Invalid handler results do not consume outbound reservations", arguments: [false, true])
+    func retentionInvalidHandlerResult(remoteError: Bool) async {
+        do {
+            var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: runtimeRetentionTrial())
+            _ = try builder.respond(to: .call(operation: "device.read")) { _ in
+                remoteError ? .remoteError(code: 1, message: String(repeating: "x", count: 1_025)) : .response([])
+            }
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+            try await runtime.start()
+            defer { await runtime.close() }
+            var diagnostics = await runtime.diagnostics().makeAsyncIterator()
+            try #require(await runtime.receive(.profile(
+                route: "coaty/3/test/CLL:device.read/00000000-0000-4000-8000-000000000812/00000000-0000-4000-8000-000000000811",
+                payload: Array("{}".utf8), nowMS: 1
+            )) == .accepted)
+            let diagnostic = try await nextValue(&diagnostics)
+            #expect(diagnostic.kind == .handlerFailed)
+            let snapshot = await runtime.diagnosticsSnapshot()
+            #expect(snapshot.outboundRetention?.peakFrames == 0)
+            #expect(snapshot.dispatchSaturation == 0)
+        } catch { Issue.record(error) }
+    }
+
+    @Test("A full dispatch queue rejects a new declaration before reserving its envelope")
+    func retentionPresenceDispatchPressure() async {
+        let transport = TestTransport(wireProfile: .axoloty1CBOR)
+        do {
+            let builder = try RuntimeBuilder(
+                sourceID: .zero, namespace: "test", capacities: runtimeRetentionTrial(dispatch: 1),
+                presence: RuntimePresenceConfiguration(leaseMS: 1_000)
+            )
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            try await runtime.start()
+            defer {
+                await transport.releasePublication()
+                await runtime.close()
+            }
+            await transport.blockNextPublication()
+            try #require(await runtime.publish(.channel(identifier: "marker", payload: [0xA0])) == .accepted)
+            try await waitUntil("dispatch full") { await transport.waitingForPublication() }
+            let id = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000042"))
+            let object = try RuntimeWirePayload.cborIdentityObject(RuntimeIdentity(id: id, name: "peer"))
+            #expect(await runtime.advertise(objectID: id, object: object, leaseMS: 1_000) == .rejected(.capacityExceeded))
+            #expect(await runtime.diagnosticsSnapshot().outboundRetention?.peakFrames == 1)
+        } catch { Issue.record(error) }
+    }
+
     @Test("Reject oversized offline work before retention")
     func offlineRetentionAdmission() async {
         do {
