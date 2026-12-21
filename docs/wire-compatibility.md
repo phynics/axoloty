@@ -23,6 +23,10 @@ Reference versions must be pinned before captured fixtures become normative:
 | Topics above 256 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
 | Runtime payloads above 2,048 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
 
+See [migration after 1.2.0](migration/coaty-parity.md) for the five
+[CoatyJS parity decisions](https://github.com/phynics/axoloty/issues/1119),
+their release classification and the consumer changes to make together.
+
 ### `axoloty/1` CBOR profile
 
 `axoloty/1` is a separate route prefix and payload encoding for the same
@@ -190,15 +194,14 @@ covered by the host Advertise regression and is not used by static registration.
 
 ### G4 embedded Advertise topic normalization
 
-The shared static-runtime migration corrected the embedded Advertise topic
-builder so the object-type filter is emitted as `ADV:coaty.test.Device`
-(not the legacy `ADV::coaty.test.Device` form). The exact ESP32-C6 smoke
-vector, now owned by `phynics/axoloty-embedded`, locks this output. The
-pinned CoatyJS 2.4.0 reference emits an object-type filter with the `::`
-separator, as `ADV::com.coaty.test.WireFixture` in the captured advertise
-fixture, and `TopicBuilder` writes `::` for an `.objectType` filter. The
-single-colon object-type form is therefore a divergence from the reference,
-not a conformance fix.
+Host and static publishers use `ADV:<coreType>` for the core filter.
+For a noncanonical object type they also publish `ADV::<objectType>`.
+For example, a `CoatyObject` of type `com.example.Device` produces
+`ADV:CoatyObject` and `ADV::com.example.Device`. A single colon denotes
+a core filter. Older fixtures that used a single colon for an object type
+need updating. `PresenceTraceParityTests.hostAndStaticPublishIdenticalAdvertiseTopics`
+checks both publishers against the [pinned capture's filter convention](#peer-advertise-delivery-and-tracking).
+Firmware smoke vectors belong to `phynics/axoloty-embedded`.
 
 ### Host lifecycle publications through the shared processor
 
@@ -335,13 +338,15 @@ must pass the external route and bytes to
 `receive(externalRoute:payload:nowMS:)`. Use the association classifier for
 both calls. Namespace admission remains the binding's responsibility.
 
-For the offline comparison, the pinned CoatyJS 2.4.0
-`CommunicationManager._handleAssociate` received one source with local
-actors A1 on its profile route and A2 on `external/a`, plus a foreign pair
-on `external/b`. Calling `_dispatchIoValue` for each route and an unmatched
-route delivered once to A1 and once to A2. The foreign pair created no
-route. `mixedIoRoutes` compares owned host and static actions and state on
-both profiles. `foreignAssociationStorage` exercises the 16-row bound and
+The [offline comparison](../Tests/Support/WireCompatibility/IO/replay-raw-routes.js)
+uses the pinned CoatyJS 2.4.0 manager with a test binding. It associates
+one source with a local actor on its profile route, another on `external/a`
+and a foreign actor on `external/b`. The manager requests raw subscriptions
+for the two local actors. Each receives only its own route's bytes for all
+17 JSON-looking prefixes followed by NUL and invalid UTF-8. Neither the
+foreign route nor an unmatched route delivers. `mixedIoRoutes` checks the
+same byte vectors, actions and state on host and static runtimes in both
+profiles. `foreignAssociationStorage` exercises the 16-row bound and
 `inboundProfileAdmission` checks unmatched values and validation order.
 These checks cover processor dispatch independently of live broker tests.
 

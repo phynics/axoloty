@@ -890,33 +890,38 @@ extension WireCBORTraceParityTests {
             }
 
             let value: [UInt8] = profile == .coaty3JSON ? Array("true".utf8) : [0xf5]
-            let first = await receiveBoth(host, &runtime, topic: topic, payload: value)
-            #expect(first.actions.count == 1)
-            guard case .deliver(let delivery) = first.actions.first else {
-                Issue.record("Missing profile delivery")
-                return
-            }
-            #expect(delivery.deliveryKey == .ioActor(profileActor))
-            #expect(delivery.routeClassification == .coaty)
-            #expect(delivery.payload == value)
+            // Mirror the pinned CoatyJS offline dispatch in replay-raw-routes.js.
+            // The NUL and invalid UTF-8 suffix make each JSON-looking prefix unambiguous.
+            let rawValues: [[UInt8]] = #""-0123456789[fnt{"#.utf8.map { [$0, 0, 255] }
+            for value in [value] + rawValues {
+                let first = await receiveBoth(host, &runtime, topic: topic, payload: value)
+                #expect(first.actions.count == 1)
+                guard case .deliver(let delivery) = first.actions.first else {
+                    Issue.record("Missing profile delivery")
+                    return
+                }
+                #expect(delivery.deliveryKey == .ioActor(profileActor))
+                #expect(delivery.routeClassification == .coaty)
+                #expect(delivery.payload == value)
 
-            #expect(await host.receive(.externalIo(route: String(describing: external), payload: value, nowMS: 3)) == .accepted)
-            let outcome = value.withUnsafeBufferPointer { bytes in
-                runtime.receive(
-                    externalRoute: ByteSlice(bytes: external.utf8Start, length: external.utf8CodeUnitCount),
-                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count), nowMS: 3
-                )
+                #expect(await host.receive(.externalIo(route: String(describing: external), payload: value, nowMS: 3)) == .accepted)
+                let outcome = value.withUnsafeBufferPointer { bytes in
+                    runtime.receive(
+                        externalRoute: ByteSlice(bytes: external.utf8Start, length: external.utf8CodeUnitCount),
+                        payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count), nowMS: 3
+                    )
+                }
+                #expect(outcome == .accepted)
+                let second = await compareActionsAndState(host, &runtime)
+                #expect(second.actions.count == 1)
+                guard case .deliver(let externalDelivery) = second.actions.first else {
+                    Issue.record("Missing external delivery")
+                    return
+                }
+                #expect(externalDelivery.deliveryKey == .ioActor(externalActor))
+                #expect(externalDelivery.routeClassification == .external)
+                #expect(externalDelivery.payload == value)
             }
-            #expect(outcome == .accepted)
-            let second = await compareActionsAndState(host, &runtime)
-            #expect(second.actions.count == 1)
-            guard case .deliver(let externalDelivery) = second.actions.first else {
-                Issue.record("Missing external delivery")
-                return
-            }
-            #expect(externalDelivery.deliveryKey == .ioActor(externalActor))
-            #expect(externalDelivery.routeClassification == .external)
-            #expect(externalDelivery.payload == value)
         } catch {
             Issue.record(error)
         }
