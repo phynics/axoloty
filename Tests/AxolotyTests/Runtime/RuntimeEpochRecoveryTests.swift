@@ -18,6 +18,51 @@ private actor TimerGate {
 }
 
 extension AxolotyRuntimeTests {
+    @Test("Failed recovery disarms ingress until a successful retry", arguments: [false, true])
+    func retentionFailedRecovery(soft: Bool) async {
+        let transport = TestTransport()
+        do {
+            let identity = try RuntimeIdentity(id: .zero, name: "recovering")
+            var builder = try RuntimeBuilder(
+                identity: identity, namespace: "test", capacities: runtimeRetentionTrial(frames: 1)
+            )
+            let stream = try builder.events(matching: .channel(identifier: "probe"))
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            defer { await runtime.close() }
+            try await runtime.start()
+
+            // An unread event holds the only ingress reservation across recovery.
+            let frame = RuntimeInboundFrame.profile(
+                route: retentionRoute, payload: Array(#"{"privateData":{}}"#.utf8), nowMS: 1
+            )
+            try #require(await runtime.receive(frame) == .accepted)
+            try #require(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 1)
+            await transport.failNextPublication()
+            if soft {
+                await transport.reportFailure()
+                try await waitUntil("suspended transport") { await runtime.state() == .reconnecting }
+                await transport.recover()
+                try await waitUntil("failed recovery advertisement") {
+                    await runtime.diagnosticsSnapshot().transportFailures >= 2
+                }
+            } else {
+                await runtime.reconnect()
+                #expect(await transport.lifecycle.last == "stop")
+            }
+            try #require(await runtime.state() == .reconnecting)
+            await transport.deliver(frame)
+            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.countRejections == 0)
+
+            var iterator = stream.makeAsyncIterator()
+            _ = try await nextValue(&iterator)
+            await runtime.reconnect()
+            try #require(await runtime.state() == .running)
+            await transport.deliver(frame)
+            _ = try await nextValue(&iterator)
+            #expect(await runtime.diagnosticsSnapshot().ingressSaturation == 0)
+        } catch { Issue.record(error) }
+    }
+
     @Test("Cancellation while joining the timer releases queued requests before reconnect returns")
     func retentionEarlyCancellation() async {
         let gate = TimerGate()

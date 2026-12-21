@@ -505,25 +505,17 @@ actor ProtocolExecutor {
             try Task.checkCancellation()
         } catch {
             guard reconnectAttemptIsCurrent(epoch) else { return }
-            if Task.isCancelled {
-                cancelIngressPump()
-                finishOutboundPump(cancel: true)
-                // Discard notifications queued by this attempt before closing
-                // its connection. The runtime remains suspended and retryable.
-                transportCallbackEpoch = nil
-                if attemptedStart { await transport.stop() }
-                return
+            // A failed start may already own a connection. Disarm its pumps
+            // and callbacks before stopping it so a late frame or notification
+            // cannot turn a retryable failure into a terminal one.
+            cancelIngressPump()
+            finishOutboundPump(cancel: true)
+            transportCallbackEpoch = nil
+            if !Task.isCancelled {
+                diagnosticsSnapshotValue.transportFailures += 1
+                emitTransportFailure(error)
             }
-            // A transport failure while recovering is no more terminal than one
-            // during normal operation. `transportFailed(_:)` deliberately parks
-            // the executor in `.reconnecting` so the caller can restore the
-            // network path and invoke `reconnect()` again; failing the runtime
-            // here contradicted that contract and destroyed a recoverable
-            // instance the first time a restarted broker was not yet accepting
-            // connections. Stay `.reconnecting` and report the attempt so the
-            // caller can retry.
-            diagnosticsSnapshotValue.transportFailures += 1
-            emitTransportFailure(error)
+            if attemptedStart { await transport.stop() }
         }
     }
 
@@ -884,7 +876,9 @@ actor ProtocolExecutor {
     }
 
     private func ingressOverflow(epoch: UInt64) {
-        guard epoch == transportEpoch, state == .running || state == .starting || state == .reconnecting else { return }
+        // An overflow task may arrive after this attempt has already failed.
+        guard epoch == transportEpoch, transportIngressContinuation != nil,
+              state == .running || state == .starting || state == .reconnecting else { return }
         diagnosticsSnapshotValue.ingressSaturation += 1
         failRuntime(
             code: .capacityExceeded,
@@ -983,7 +977,11 @@ actor ProtocolExecutor {
                 cause: pendingReconnectCause
             )
         } catch {
-            guard state == .reconnecting, transportEpoch == epoch else { return }
+            guard reconnectAttemptIsCurrent(epoch) else { return }
+            // The binding still owns this session and can signal recovery
+            // again. Shut down only the pumps installed for this attempt.
+            cancelIngressPump()
+            finishOutboundPump(cancel: true)
             diagnosticsSnapshotValue.transportFailures += 1
             emitTransportFailure(error)
         }
@@ -2134,6 +2132,8 @@ actor ProtocolExecutor {
         let alreadyRecovered = recoveryArrivedBeforeFailure
         recoveryArrivedBeforeFailure = false
         await stopPresenceTimer(epoch: epoch)
+        guard reconnectAttemptIsCurrent(epoch) else { return }
+        await cancelAndDrainIngressPump()
         guard reconnectAttemptIsCurrent(epoch) else { return }
         await joinOutboundPump(epoch: epoch)
         guard alreadyRecovered, reconnectAttemptIsCurrent(epoch) else { return }
