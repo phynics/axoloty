@@ -458,13 +458,14 @@ actor ProtocolExecutor {
         do {
             await stopPresenceTimer(epoch: epoch)
             guard reconnectAttemptIsCurrent(epoch) else { return }
-            try Task.checkCancellation()
-            let lastWill = try makeTransportLastWill()
+            // The cancelled pumps still own the old epoch's queue heads.
+            // Join and prune them before cancellation or a failed will can exit.
             await cancelAndDrainIngressPump()
             guard reconnectAttemptIsCurrent(epoch) else { return }
             await joinOutboundPump(epoch: epoch)
             guard reconnectAttemptIsCurrent(epoch) else { return }
             try Task.checkCancellation()
+            let lastWill = try makeTransportLastWill()
             // A broker-side close can race this explicit reconnect.  The
             // binding may therefore already have lost its subscription
             // session; deactivation is best-effort in that path and fresh
@@ -1653,11 +1654,13 @@ actor ProtocolExecutor {
             switch receipt {
             case .accepted:
                 offlineOperations.removeFirst()
-            case .rejected(.capacityExceeded) where !pendingOutboundEffects.isEmpty:
-                // The head may need more than one action slot. Retry after
-                // completion, but never wait on an already empty pump.
-                return
             case .rejected(.capacityExceeded):
+                // Only a failed sink preflight can improve as sends complete.
+                // A full object table, for example, must not starve the tail.
+                if let needed = actionSink.rejectedActionCount,
+                   needed <= definition.capacities.dispatch, !pendingOutboundEffects.isEmpty {
+                    return
+                }
                 offlineOperations.removeFirst()
                 emit(.init(kind: .capacityExceeded, detail: "offline operation exceeds available runtime capacity"))
             case let .rejected(rejection):

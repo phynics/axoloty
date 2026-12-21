@@ -21,8 +21,10 @@ enum RuntimeQueuedTransportEffect: Sendable {
     var isReplayable: Bool {
         switch self {
         case .publish(let publication): return publication.routingKey.capability.isOneWay
-        case .presencePublication: return false
-        case .typedIoPublication, .externalRouteActivated, .externalRouteDeactivated: return true
+        case .typedIoPublication: return true
+        // The processor discarded these associations at reset. Soft recovery
+        // releases only references that actually reached the old transport.
+        case .presencePublication, .externalRouteActivated, .externalRouteDeactivated: return false
         }
     }
 

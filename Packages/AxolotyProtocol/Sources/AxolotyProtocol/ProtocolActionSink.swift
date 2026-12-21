@@ -68,6 +68,9 @@ public struct ReusableProtocolActionSink: ProtocolActionSink {
     private let capacity: Int
     private var operationCapacity: Int
 
+    /// Slot demand rejected in the current operation, independent of protocol limits.
+    @_spi(AxolotyRuntimeAdapter) public private(set) var rejectedActionCount: Int?
+
     /// Creates a reusable sink with the requested bounded capacity.
     public init(capacity: Int = 64) {
         self.capacity = max(0, capacity)
@@ -88,12 +91,17 @@ public struct ReusableProtocolActionSink: ProtocolActionSink {
     ///   dispatcher can accept without loss.
     public mutating func prepare(maximumActionCount: Int) {
         storage.removeAll(keepingCapacity: true)
+        rejectedActionCount = nil
         operationCapacity = min(capacity, max(0, maximumActionCount))
     }
 
-    /// Checks capacity without changing the sink.
+    /// Records insufficient capacity without reserving slots or changing actions.
     public mutating func preflight(actionCount: Int) -> Bool {
-        actionCount >= 0 && actionCount <= remainingCapacity
+        guard actionCount <= remainingCapacity else {
+            rejectedActionCount = actionCount
+            return false
+        }
+        return actionCount >= 0
     }
 
     /// Appends a borrowed action while retaining the preallocated buffer.
@@ -112,6 +120,7 @@ public struct ReusableProtocolActionSink: ProtocolActionSink {
     /// Removes all actions while retaining contiguous host capacity.
     public mutating func removeAll() {
         storage.removeAll(keepingCapacity: true)
+        rejectedActionCount = nil
         operationCapacity = capacity
     }
 }

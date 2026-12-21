@@ -156,6 +156,7 @@ extension ProtocolExecutor {
         maximumActionCount: Int,
         consumeAcceptedActions: () -> Void
     ) -> ProtocolProcessOutcome {
+        actionSink.prepare(maximumActionCount: maximumActionCount)
         let operationNameBytes: [UInt8] = operation.operationName.map { Array($0.utf8) } ?? []
         return operation.payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .rejected(.malformedPayload) }
@@ -182,7 +183,6 @@ extension ProtocolExecutor {
                 } catch {
                     return .rejected(error.code)
                 }
-                actionSink.prepare(maximumActionCount: maximumActionCount)
                 let outcome = processor.processOutbound(
                     local,
                     nowMS: nowMS,
