@@ -163,10 +163,19 @@ A hosted runtime accepts an explicit ceiling up to 8 MiB. It checks the
 transport declaration before startup and accounts for retained payloads
 in independent ingress and outbound pools.
 The [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
-describes their lifetime. `MQTTBinding` declares its payload capacity via
-`RuntimeHostedTransport` (defaulting to 2,048 bytes and configurable up to
-8 MiB); deployment isolation (#1124) and Zenoh capacity qualification (#1093)
-remain separate.
+describes their lifetime. `MQTTBinding` and the experimental `AxolotyZenoh`
+binding declare their payload capacity via `RuntimeHostedTransport` (defaulting
+to 2,048 bytes and configurable up to 8 MiB). Common and hosted coexistence is
+qualified under Topology A: each runtime selects one immutable namespace, opens
+independent discovery, presence, pending operations, and transport lifecycle,
+and uses namespace-scoped profile routes (`coaty/3/<namespace>/...` and
+`axoloty/1/<namespace>/...`). Exact external IO routes are outside profile
+namespace matching, so deployments requiring isolation must assign distinct
+exact route names; a shared external route name relies on adapter and runtime
+receive limits. The MQTT and Zenoh evidence, before/after restart coverage, and
+the A/B/C/D topology comparison are in
+[common and hosted namespace isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
+(#1124).
 
 ## Embedded consumer boundary
 

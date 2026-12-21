@@ -650,6 +650,7 @@
         "AxolotyObjectModel",
         "AxolotyProtocol",
         "AxolotyProtocolTraceTestSupport",
+        "AxolotyStaticRuntime",
         "AxolotyTestBroker",
         "AxolotyTransportContractTestSupport",
         "AxolotyWire",

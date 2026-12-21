@@ -574,6 +574,113 @@ Mosquitto 2.0.11. Measurements on x86-64 Linux (Swift 6.4.3 debug build):
 | 8 MiB (`8,388,608` B) | 0.69 ms | 3.18 ms | 51.36 ms | 47.49 ms | 95.42 ms | 82.51 ms | 457,628 KiB |
 | 64 MiB (`67,108,864` B) | 31.08 ms | 24.81 ms | 349.35 ms | 293.45 ms | 673.60 ms | 560.13 ms | 1,047,516 KiB |
 
+### Common and hosted namespace isolation qualification (#1124)
+
+Issue [#1124](https://github.com/phynics/axoloty/issues/1124) qualifies
+Topology A, explicit immutable namespaces, for a 2,048-byte common environment
+and an 8 MiB hosted environment sharing one process and one carrier. It does
+not change the route grammar, add dynamic namespace selection, require peer
+negotiation, or forward traffic between namespaces.
+
+The qualified composition runs two independently owned host runtimes with
+different namespaces in one process, with no shared ledgers, subscriptions,
+pending operations, presence, or transport lifecycle:
+
+- `common` keeps the 2,048-byte default protocol and binding ceiling.
+- `hosted` opts into `RuntimeHostedLimits(maximumPayloadBytes: 8 MiB)` and an
+  adapter with the matching declared capacity.
+- Constrained receivers hold broad, common-namespace-only interest and the
+  common 2,048-byte limit where a binding is present. MQTT uses two 2,048-byte
+  constrained clients with `coaty/3/common/DSC/+/+` (sensor-node interest) and
+  the legacy `coaty/3/common/#` filter. Zenoh uses one raw constrained observer
+  with `axoloty/1/common/DSC/*/*`, `axoloty/1/common/*/*`,
+  `axoloty/1/common/*/*/*`, and `axoloty/1/common/**`; captured frames also
+  feed `StaticRuntime<16, 2048>` and `StaticFramedRuntime<16, 8056, 512>`.
+- Profile-wide transport subscriptions remain namespace-scoped:
+  `coaty/3/<namespace>/+/+` and `coaty/3/<namespace>/+/+/+` on MQTT;
+  `axoloty/1/<namespace>/*/*` and `axoloty/1/<namespace>/*/*/*` on Zenoh.
+
+Application ceremony (Discover/Resolve, Query/Retrieve, Call/Return,
+Advertise/Deadvertise, and Channel telemetry) stays complete inside each
+namespace while memory budgets, carrier subscriptions, pending operations,
+presence, and lifecycle stay separate. The MQTT qualification
+(`mqttTopologyANamespaceIsolationBeforeAndAfterReconnect` and
+`mqttFilterAndRouteBoundaryAudit` in `InProcessBrokerBindingTests`) and the
+Zenoh qualification (`topologyANamespaceIsolationBeforeAndAfterRouterRestart`
+in `ZenohLiveIntegrationTests` and `topologyAKeyExpressionAndRouteAudit` in
+`ZenohBindingTests`) prove:
+
+1. **Common discovery, presence, requests, and telemetry.** A common Discover
+   answered by a 2 KiB responder, Query/Retrieve, Call/Return, and Channel
+   telemetry cross only the common namespace. On `axoloty/1`, a leased
+   `ADV:CoatyObject` admission increments the common runtime's active objects
+   and expires after its lease through `presenceExpiries()` without appearing
+   in the hosted runtime.
+2. **Hosted large exchange.** Two hosted 8 MiB participants exchange an exact
+   8 MiB encoded CBOR Channel frame while small control traffic continues.
+3. **Pre-publication rejection on common.** Publishing a 2,049-byte Channel,
+   Discover, or Resolve operation on the common runtime returns
+   `.rejected(.capacityExceeded)` without mutating state or publishing a frame;
+   the MQTT broker observes no common publication for the rejected operations.
+4. **Defensive receive rejection.** The common hosted runtime rejects 2,049-byte
+   and 8 MiB inbound profile frames and oversized external IO frames with
+   `.rejected(.capacityExceeded)`. `StaticRuntime<16, 2048>` rejects 2,049-byte
+   and 8 MiB frames with no state or action change.
+   `StaticFramedRuntime<16, 8056, 512>` admits exactly 8,056 bytes and rejects
+   8,057-byte and 8 MiB frames with no state or action change.
+   `AxolotyRuntime.receive(.externalIo(...))` now rejects payloads above the
+   configured protocol maximum with `.capacityExceeded` and a
+   `capacityExceeded` diagnostic instead of ignoring them.
+5. **Zero hosted-large match at constrained receivers before and after
+   restart.** The MQTT run disconnects the hosted participants, restarts the
+   broker on the same port, reconnects, and repeats the exchange. The Zenoh run
+   sends `SIGKILL` to a dedicated `zenohd` on a private loopback endpoint,
+   starts a replacement router on the same endpoint, waits for three runtimes
+   to recover to `.running` and for common subscriptions to carry traffic
+   again, then repeats the exchange. Neither MQTT constrained client observes a
+   `coaty/3/hosted/` topic nor does any Zenoh constrained frame capture an
+   `axoloty/1/hosted/` route or a hosted-size payload, and `oversizedSamples`
+   stays unchanged on constrained receivers.
+6. **External IO route boundary.** Exact external routes are outside profile
+   namespace matching. Distinct names (`external/common/sensor` and
+   `external/hosted/blob`) isolate: the common route receives only its small
+   payload and the hosted route receives its 4,096-byte payload. Reusing one
+   exact external route name (`external/shared/io`) in both namespaces bypasses
+   namespace isolation at the broker or router by design. The hosted side
+   receives the 4,096-byte value; the common 2 KiB runtime binding rejects it
+   before Swift payload copy or C sample allocation (MQTT before `[UInt8]`
+   conversion, Zenoh before C `malloc`), increments `oversizedSamples`, and
+   remains `.running`. The runtime and static receive paths also reject the
+   oversized frame. Applications must choose distinct external route names;
+   narrower external route bounds remain owned by
+   [#1114](https://github.com/phynics/axoloty/issues/1114) and the I/O routing
+   seam by [#1104](https://github.com/phynics/axoloty/issues/1104).
+
+#### Topology comparison
+
+The owner decision on #1124 selected A as the first qualification target.
+
+| Topology | Isolation point | Discovery | Carrier cost / limitation | Status |
+|---|---|---|---|---|
+| A: explicit namespaces | Namespace-scoped profile routes at carrier | Separate discovery and lifecycle per namespace | Existing route grammar; no new matching; constrained receivers cannot match foreign namespace routes | Qualified reference deployment |
+| B: shared namespace with receive rejection | Application receive path after carrier delivery and assembly | Shared discovery | Carrier still assembles or defragments oversized traffic for constrained receivers before rejection | Not selected |
+| C: transport-selective delivery | Carrier subscriptions selected per audience | Shared namespace possible | Requires real audience control and independent MQTT/Zenoh proof | Not qualified |
+| D: common discovery, isolated hosted data | Second routing and authority contract | Common discovery preserved | Requires explicit endpoint association, lifetimes, and authority rules | Revisit only for a demonstrated workload |
+
+Device storage and firmware compositions remain owned by
+[`phynics/axoloty-embedded`](https://github.com/phynics/axoloty-embedded);
+this qualification records host and portable behavior only.
+
+Reproduce the qualification from the repository root:
+
+```sh
+make test-one FILTER='mqttFilterAndRouteBoundaryAudit'
+make test-one FILTER='mqttTopologyANamespaceIsolationBeforeAndAfterReconnect'
+make test-one FILTER='hostRawVsJsonAndEmptyAdmission'
+make test-tier TIER=zenoh-offline
+CONTAINER_NETWORK=host make test-tier TIER=zenoh-live
+```
+
 ### Sustained rate
 
 100 msg/s for 10 minutes: zero missed messages, zero allocation in the

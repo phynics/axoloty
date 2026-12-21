@@ -15,6 +15,20 @@ a minor release.
 
 ### Added
 
+- Common and hosted namespace isolation (Topology A) is qualified across MQTT
+  (`coaty/3`) and Zenoh (`axoloty/1`) with a 2,048-byte common runtime and an
+  8 MiB hosted runtime in one process. The qualification covers discovery,
+  presence lease expiry, requests, telemetry, hosted 8 MiB exchange,
+  pre-publication and defensive receive rejection, constrained wildcard
+  receivers (including `StaticRuntime<16, 2048>` and
+  `StaticFramedRuntime<16, 8056, 512>`) before and after broker/router restart,
+  and the exact external route boundary. Profile routes remain
+  namespace-scoped; distinct exact external route names isolate, while a shared
+  route name bypasses namespace isolation by design and relies on adapter and
+  runtime receive limits. See
+  [Topology A qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
+  (#1124).
+
 - Experimental `AxolotyZenoh` hosted bindings can opt into
   `ZenohBindingConfiguration.maximumPayloadBytes` up to 8 MiB (`8_388_608`
   bytes; preserving the 2,048-byte default), conform to
@@ -79,6 +93,10 @@ a minor release.
 
 ### Fixed
 
+- `AxolotyRuntime.receive(.externalIo(...))` rejects payloads above the
+  configured protocol maximum with `.rejected(.capacityExceeded)` and a
+  capacity diagnostic instead of ignoring them, keeping oversized shared
+  external routes bounded before application delivery (#1124).
 - Repeated peer Advertise events and peers beyond tracking capacity now
   reach `coaty/3` observers. Noncanonical advertisements use the CoatyJS
   double-colon object-type filter. One core publication gives one delivery
