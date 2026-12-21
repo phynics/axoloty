@@ -21,8 +21,16 @@ a minor release.
 
 - [Hosted frame admission](docs/API.md#hosted-frame-admission) adds explicit
   frame limits up to 8 MiB, retention limits, usage counters and a transport capacity
-  declaration (#1090). The original constructors and the bundled MQTT
-  and Zenoh bindings retain their 2,048-byte limits.
+  declaration (#1090). The original constructors and the bundled Zenoh binding
+  retain their 2,048-byte limits.
+
+- `MQTTBinding` conforms to `RuntimeHostedTransport`, exposes
+  `maximumPayloadBytes`, and adds
+  `MQTTBindingConfiguration(maximumPayloadBytes:base:)` (defaulting to
+  2,048 bytes and supporting up to 8 MiB) while enforcing payload bounds on
+  publish, last will, and receive (#1091). Oversized inbound frames on active
+  routes increment `oversizedSamples` before `Array` conversion. See
+  [hosted MQTT qualification](docs/performance-budgets.md#hosted-mqtt-qualification-1091).
 
 - The portable codec, processor and nested validators can share an explicit
   frame bound (#1089). Existing compositions keep their 2,048-byte default.

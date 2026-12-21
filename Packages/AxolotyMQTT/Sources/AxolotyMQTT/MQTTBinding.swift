@@ -43,6 +43,13 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     /// Maximum exact external compatibility routes the binding will track
     /// and subscribe to simultaneously.
     public let maximumExternalRoutes: Int
+    /// Largest encoded payload admitted on publish or receive, excluding topic
+    /// and MQTT packet overhead.
+    public let maximumPayloadBytes: Int
+
+    static let maximumPublicPayloadBytes = 8 * 1024 * 1024
+    static let qualificationReferencePayloadBytes = 64 * 1024 * 1024
+    static let qualificationOversizedProbePayloadBytes = qualificationReferencePayloadBytes + 1
 
     /// Creates a bounded MQTT binding configuration.
     ///
@@ -112,6 +119,59 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
         self.operationTimeoutMS = operationTimeoutMS
         self.maximumProfileTopicBytes = maximumProfileTopicBytes
         self.maximumExternalRoutes = maximumExternalRoutes
+        self.maximumPayloadBytes = WireBufferConfig.maxPayloadSize
+    }
+
+    /// Creates an MQTT binding configuration with an explicit payload limit.
+    ///
+    /// Existing 1.x initializers retain the common 2,048-byte default. Use this
+    /// initializer to opt into a narrower bound or hosted payloads up to 8 MiB.
+    ///
+    /// - Parameters:
+    ///   - maximumPayloadBytes: Largest encoded payload in bytes, in
+    ///     `1...8_388_608` (8 MiB).
+    ///   - base: Existing connection, timeout, topic, and external-route settings.
+    /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` when
+    ///   `maximumPayloadBytes` is outside `1...8_388_608`.
+    public init(
+        maximumPayloadBytes: Int,
+        base: MQTTBindingConfiguration
+    ) throws(AxolotyError) {
+        guard (1...Self.maximumPublicPayloadBytes).contains(maximumPayloadBytes) else {
+            throw AxolotyError.invalidArgument(
+                argument: "maximumPayloadBytes",
+                reason: "must be in 1...\(Self.maximumPublicPayloadBytes)"
+            )
+        }
+        self.init(validatedPayloadBytes: maximumPayloadBytes, base: base)
+    }
+
+    init(
+        qualificationMaximumPayloadBytes: Int,
+        base: MQTTBindingConfiguration
+    ) throws(AxolotyError) {
+        // Allow one byte above the 64 MiB reference so in-process qualification
+        // tests can inject a 64 MiB + 1 frame from a peer binding.
+        guard (1...Self.qualificationOversizedProbePayloadBytes).contains(qualificationMaximumPayloadBytes) else {
+            throw AxolotyError.invalidArgument(
+                argument: "maximumPayloadBytes",
+                reason: "must be in 1...\(Self.qualificationOversizedProbePayloadBytes)"
+            )
+        }
+        self.init(validatedPayloadBytes: qualificationMaximumPayloadBytes, base: base)
+    }
+
+    private init(validatedPayloadBytes: Int, base: MQTTBindingConfiguration) {
+        self.host = base.host
+        self.port = base.port
+        self.usesTLS = base.usesTLS
+        self.username = base.username
+        self.password = base.password
+        self.connectionTimeoutMS = base.connectionTimeoutMS
+        self.operationTimeoutMS = base.operationTimeoutMS
+        self.maximumProfileTopicBytes = base.maximumProfileTopicBytes
+        self.maximumExternalRoutes = base.maximumExternalRoutes
+        self.maximumPayloadBytes = validatedPayloadBytes
     }
 }
 
@@ -120,7 +180,7 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
 /// The binding owns only transport concerns. It copies every callback payload
 /// before handing it to ``AxolotyRuntime`` and never parses protocol families.
 // @unchecked: transport state is serialized by NIOLock; the MQTT adapter and delegate are Sendable.
-public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
+public final class MQTTBinding: RuntimeHostedTransport, @unchecked Sendable {
     /// Optional transport features implemented by this MQTT adapter.
     public var capabilities: RuntimeTransportCapabilities {
         [.lastWill, .activityCounters, .profileInterest, .externalRouteSubscriptions]
@@ -128,6 +188,9 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
     /// The Coaty Core Profile 3 JSON profile carried by MQTT.
     public var wireProfile: WireProfile { .coaty3JSON }
+
+    /// Immutable maximum encoded payload in bytes admitted in both directions.
+    public let maximumPayloadBytes: Int
 
     private let lock = NIOLock()
     private let client: any RuntimeMQTTClientAdapter
@@ -149,6 +212,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         self.connectionTimeoutMS = configuration.connectionTimeoutMS
         self.maximumProfileTopicBytes = configuration.maximumProfileTopicBytes
         self.maximumExternalRoutes = configuration.maximumExternalRoutes
+        self.maximumPayloadBytes = configuration.maximumPayloadBytes
         self.client = try RuntimeMQTTClient(configuration: configuration, delegate: delegate)
     }
 
@@ -166,6 +230,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         self.connectionTimeoutMS = configuration.connectionTimeoutMS
         self.maximumProfileTopicBytes = configuration.maximumProfileTopicBytes
         self.maximumExternalRoutes = configuration.maximumExternalRoutes
+        self.maximumPayloadBytes = configuration.maximumPayloadBytes
         self.client = client
     }
 
@@ -178,6 +243,12 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void,
         lastWill: RuntimeTransportLastWill?
     ) async throws(AxolotyError) {
+        if let lastWill, lastWill.payload.count > maximumPayloadBytes {
+            throw AxolotyError.invalidArgument(
+                argument: "payload",
+                reason: "must not exceed \(maximumPayloadBytes) bytes"
+            )
+        }
         let admission = lock.withLock { () -> UInt64? in
             guard !started else { return nil }
             started = true
@@ -196,6 +267,9 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 }
                 delegate.setReceive { [weak self] topic, payload, nowMS in
                     self?.admitInbound(topic: topic, payload: payload, nowMS: nowMS, receive: receive)
+                }
+                delegate.setOversizedReceive { [weak self] topic, payloadByteCount in
+                    self?.admitOversizedInbound(topic: topic, payloadByteCount: payloadByteCount)
                 }
                 delegate.setStartContinuation(continuation)
                 delegate.armStartTimeout(milliseconds: connectionTimeoutMS)
@@ -267,6 +341,12 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
         switch effect {
         case .publish(let message):
+            guard message.payload.count <= maximumPayloadBytes else {
+                throw AxolotyError.invalidArgument(
+                    argument: "payload",
+                    reason: "must not exceed \(maximumPayloadBytes) bytes"
+                )
+            }
             do {
                 try await client.publish(topic: message.route, payload: message.payload)
                 let sink = lock.withLock { diagnostics }
@@ -508,6 +588,11 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
     }
 
+    private enum InboundAdmission {
+        case profile
+        case externalIo
+    }
+
     private func admitInbound(
         topic: String,
         payload: [UInt8],
@@ -515,33 +600,60 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void
     ) {
         let frame = lock.withLock { () -> RuntimeInboundFrame? in
-            guard started else {
-                diagnostics?.recordReceiveDrop()
+            guard let admission = classifyInboundLocked(topic: topic, payloadCount: payload.count) else {
                 return nil
             }
-            let bytes = Array(topic.utf8)
-            if bytes.count > maximumProfileTopicBytes, bytes.starts(with: "coaty/3/".utf8) {
+            switch admission {
+            case .profile:
+                return .profile(route: topic, payload: payload, nowMS: nowMS)
+            case .externalIo:
+                return .externalIo(route: topic, payload: payload, nowMS: nowMS)
+            }
+        }
+        if let frame { receive(frame) }
+    }
+
+    private func admitOversizedInbound(topic: String, payloadByteCount: Int) {
+        guard payloadByteCount > maximumPayloadBytes else { return }
+        lock.withLock {
+            _ = classifyInboundLocked(topic: topic, payloadCount: payloadByteCount)
+        }
+    }
+
+    private func classifyInboundLocked(topic: String, payloadCount: Int) -> InboundAdmission? {
+        guard started else {
+            diagnostics?.recordReceiveDrop()
+            return nil
+        }
+        let bytes = Array(topic.utf8)
+        if bytes.count > maximumProfileTopicBytes, bytes.starts(with: "coaty/3/".utf8) {
+            diagnostics?.recordOversizedSample()
+            return nil
+        }
+        if Self.isActiveProfile(
+            bytes,
+            namespace: activeNamespace,
+            maximumTopicLength: maximumProfileTopicBytes
+        ) {
+            guard payloadCount <= maximumPayloadBytes else {
                 diagnostics?.recordOversizedSample()
                 return nil
             }
-            if Self.isActiveProfile(
-                bytes,
-                namespace: activeNamespace,
-                maximumTopicLength: maximumProfileTopicBytes
-            ) {
-                diagnostics?.recordReceivedFrame()
-                return .profile(route: topic, payload: payload, nowMS: nowMS)
-            }
-            guard externalRoutes.contains(where: {
-                $0.state == .subscribed && $0.epoch == transportEpoch && $0.topic == topic
-            }) else {
-                diagnostics?.recordReceiveDrop()
-                return nil
-            }
             diagnostics?.recordReceivedFrame()
-            return .externalIo(route: topic, payload: payload, nowMS: nowMS)
+            return .profile
         }
-        if let frame { receive(frame) }
+        guard externalRoutes.contains(where: {
+            $0.state == .subscribed && $0.epoch == transportEpoch && $0.topic == topic
+        }) else {
+            diagnostics?.recordReceiveDrop()
+            return nil
+        }
+        guard payloadCount <= maximumPayloadBytes else {
+            diagnostics?.recordOversizedSample()
+            return nil
+        }
+        diagnostics?.recordReceivedFrame()
+        return .externalIo
     }
 
     private static func isActiveProfile(
@@ -617,6 +729,7 @@ struct ExternalRouteRecord: Sendable, Equatable {
 final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable {
     private let lock = NIOLock()
     private var receive: (@Sendable (String, [UInt8], UInt32) -> Void)?
+    private var oversizedReceive: (@Sendable (String, Int) -> Void)?
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var startTimeoutTask: Task<Void, Never>?
 
@@ -624,8 +737,15 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
         lock.withLock { self.receive = receive }
     }
 
+    func setOversizedReceive(_ handler: @escaping @Sendable (String, Int) -> Void) {
+        lock.withLock { self.oversizedReceive = handler }
+    }
+
     func clearReceive() {
-        lock.withLock { receive = nil }
+        lock.withLock {
+            receive = nil
+            oversizedReceive = nil
+        }
     }
 
     func setStartContinuation(_ continuation: CheckedContinuation<Void, Error>) {
@@ -729,6 +849,11 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
             payload,
             UInt32(truncatingIfNeeded: DispatchTime.now().uptimeNanoseconds / 1_000_000)
         )
+    }
+
+    func runtimeMQTTClientDidReceiveOversized(topic: String, payloadByteCount: Int) {
+        let callback = lock.withLock { oversizedReceive }
+        callback?(topic, payloadByteCount)
     }
 }
 

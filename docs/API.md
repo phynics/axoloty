@@ -299,10 +299,23 @@ declaration before installing callbacks or opening a connection, even with
 the default runtime configuration. An undeclared adapter has the common
 2,048-byte ceiling. The runtime can hand the adapter larger publications
 and wills under the declared policy. Direct calls to the original message
-and will initializers retain the 1.x limits. Neither bundled adapter opts
-in. A declaration alone provides no evidence about a remote peer, broker or
-router. Separate the common and hosted environments as described in
-[ADR 0017](adr/0017-configurable-payload-limits.md).
+and will initializers retain the 1.x limits.
+
+`MQTTBinding` conforms to `RuntimeHostedTransport`. Existing
+`MQTTBindingConfiguration` initializers keep the 2,048-byte default; use
+`MQTTBindingConfiguration(maximumPayloadBytes:base:)` to opt into a narrower
+ceiling or hosted payloads up to 8 MiB. `MQTTBinding` rejects over-limit
+payloads on `start(receive:lastWill:)` and `perform(_:)` with
+`AxolotyError.invalidArgument(argument: "payload", ...)` without mutating
+binding state or publishing, and rejects oversized inbound frames on active
+profile or external routes in `oversizedSamples` before copying the payload
+into a Swift `[UInt8]`. Because pinned `mqtt-nio` 2.13.0 buffers the full MQTT
+packet before delivering it to the listener and MQTT 3.1.1 has no
+Maximum Packet Size negotiation, deployments must enforce broker packet-size
+limits and isolate publishers. The experimental `AxolotyZenoh` adapter still
+retains the 2,048-byte limit until #1093. A declaration alone provides no
+evidence about a remote peer, broker or router. Separate the common and hosted
+environments as described in [ADR 0017](adr/0017-configurable-payload-limits.md).
 
 Each direction independently allows up to `maximumRetainedFrames` (default
 64) and `maximumRetainedBytes` (default 128 MiB). The encoded frame limit

@@ -128,7 +128,7 @@ collect_diagnostics
 
 test -s "$APPLICATION_LOG" || { echo "Swift application log is missing or empty: $APPLICATION_LOG" >&2; exit 1; }
 test -s "$CAPTURE" || { echo "Fresh broker capture is missing or empty: $CAPTURE" >&2; exit 1; }
-for state in started profile-received receive-filtered external-route-received external-route-deactivated reconnected post-restart-received stopped; do
+for state in started profile-received receive-filtered external-route-received external-route-deactivated hosted-8mib-qualified reconnected post-restart-received stopped; do
     grep -q "\"state\":\"$state\"" "$APPLICATION_LOG" || {
         echo "Swift test did not report state $state; see $APPLICATION_LOG" >&2
         exit 1

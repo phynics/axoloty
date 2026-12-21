@@ -420,9 +420,10 @@ routes occupy the arena once instead of once per action slot.
 
 Coaty and the pinned CoatyJS reference implementation define no 2,048-byte
 event-payload limit. The common composition uses that limit for the complete
-encoded payload, excluding the route. Static runtimes and the bundled host
+encoded payload, excluding the route. Static runtimes and default host
 bindings reject larger frames. A [hosted configuration](API.md#hosted-frame-admission)
-requires a compatible adapter for encoded payloads up to 8 MiB. Axoloty does not
+with `MQTTBindingConfiguration(maximumPayloadBytes:base:)` opts into encoded
+payloads up to 8 MiB while retaining the 2,048-byte default. Axoloty does not
 fragment or reassemble oversized messages.
 
 The [portable codec and processor](API.md#configuring-a-portable-frame-bound)

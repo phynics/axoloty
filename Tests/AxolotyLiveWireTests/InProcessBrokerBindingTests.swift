@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import Axoloty
-import AxolotyMQTT
+@testable import Axoloty
+@testable import AxolotyMQTT
 import AxolotyProtocol
 import AxolotyTestBroker
 import AxolotyTestSupport
@@ -293,6 +293,272 @@ struct InProcessBrokerBindingTests {
             broker.connections().contains { $0.id == connectionID && $0.active } == false
         }
         #expect(await start.value)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func hostedEightMiBQualificationAndSmallControlProgress() async throws {
+        try await runBrokerPayloadQualification(
+            limit: 8 * 1024 * 1024,
+            hostedLimits: try RuntimeHostedLimits(maximumPayloadBytes: 8 * 1024 * 1024),
+            rounds: 2,
+            usePublicConfigInit: true
+        )
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func hostedSixtyFourMiBInternalQualification() async throws {
+        try await runBrokerPayloadQualification(
+            limit: RuntimeHostedLimits.reference,
+            hostedLimits: RuntimeHostedLimits.qualificationReference,
+            rounds: 1,
+            usePublicConfigInit: false
+        )
+    }
+
+    private func runBrokerPayloadQualification(
+        limit: Int,
+        hostedLimits: RuntimeHostedLimits,
+        rounds: Int,
+        usePublicConfigInit: Bool
+    ) async throws {
+        let timeout = Duration.seconds(60)
+        let broker = TestMQTTBroker(configuration: TestMQTTBroker.Configuration(excludesPublisherFromDelivery: true))
+        let port = try broker.start()
+        defer { broker.stop() }
+        let rawNamespace = "qual-\(limit)-\(port)-"
+        let namespace = rawNamespace + String(repeating: "n", count: 64 - rawNamespace.utf8.count)
+        let channelID = String(repeating: "c", count: 128)
+        let expectedRoute = "coaty/3/\(namespace)/CHN:\(channelID)/\(Self.peerIDString)"
+        #expect(expectedRoute.utf8.count == 242)
+        let maxTopic256Fixed = "coaty/3/\(namespace)/ADV::/\(Self.peerIDString)".utf8.count
+        let route256 = "coaty/3/\(namespace)/ADV::" + String(repeating: "t", count: WireBufferConfig.maxTopicLength - maxTopic256Fixed) + "/\(Self.peerIDString)"
+        #expect(route256.utf8.count == WireBufferConfig.maxTopicLength)
+
+        let senderID = Self.peerID
+        let receiverID = Self.sourceID
+        let baseConfig = try MQTTBindingConfiguration(
+            host: "127.0.0.1",
+            port: UInt16(port),
+            connectionTimeoutMS: 10_000,
+            operationTimeoutMS: 10_000
+        )
+        let receiverConfig = usePublicConfigInit
+            ? try MQTTBindingConfiguration(maximumPayloadBytes: limit, base: baseConfig)
+            : try MQTTBindingConfiguration(qualificationMaximumPayloadBytes: limit, base: baseConfig)
+        let senderConfig = usePublicConfigInit
+            ? try MQTTBindingConfiguration(maximumPayloadBytes: limit, base: baseConfig)
+            : try MQTTBindingConfiguration(qualificationMaximumPayloadBytes: limit, base: baseConfig)
+        let oversizedPeerConfig = try MQTTBindingConfiguration(
+            qualificationMaximumPayloadBytes: limit + 1,
+            base: baseConfig
+        )
+
+        let capacities = RuntimeCapacities(hosted: hostedLimits, base: try RuntimeCapacities())
+        var receiverBuilder = try RuntimeBuilder(sourceID: receiverID, namespace: namespace, capacities: capacities)
+        let channelStream = try receiverBuilder.events(matching: .channel(identifier: channelID))
+        var channelIterator = channelStream.makeAsyncIterator()
+        _ = try receiverBuilder.respond(to: .discover) { _ in
+            .response(Array(#"{"object":{"objectId":"88888888-8888-4888-8888-888888888888","coreType":"CoatyObject","objectType":"coaty.CoatyObject","name":"probe"}}"#.utf8))
+        }
+        let receiver = AxolotyRuntime(
+            definition: try receiverBuilder.finish(),
+            transport: try MQTTBinding(configuration: receiverConfig)
+        )
+
+        var senderBuilder = try RuntimeBuilder(sourceID: senderID, namespace: namespace, capacities: capacities)
+        let resolveStream = try senderBuilder.events(matching: .family(.resolve))
+        var resolveIterator = resolveStream.makeAsyncIterator()
+        let sender = AxolotyRuntime(
+            definition: try senderBuilder.finish(),
+            transport: try MQTTBinding(configuration: senderConfig)
+        )
+
+        try await withTimeout("receiver start", timeout: timeout) { try await receiver.start() }
+        try await withTimeout("sender start", timeout: timeout) { try await sender.start() }
+
+        let directSenderBinding = try MQTTBinding(configuration: senderConfig)
+        let probeBinding = try MQTTBinding(configuration: receiverConfig)
+        let oversizedPeer = try MQTTBinding(configuration: oversizedPeerConfig)
+        do {
+            let validFrame = try Self.encodedCoatyJSONChannelFrame(count: limit)
+            let overFrame = try Self.encodedCoatyJSONChannelFrame(count: limit + 1)
+            #expect(validFrame.count == limit)
+            #expect(overFrame.count == limit + 1)
+
+            // Measure library-owned outbound ByteBuffer copy and inbound Array copy separately.
+            let copyMetrics = RuntimeMQTTClient.measureBufferCopies(payload: validFrame)
+
+            // Reject one byte over on outbound runtime publish and direct MQTTBinding.perform.
+            let overReceipt = await sender.publish(.channel(identifier: channelID, payload: overFrame))
+            #expect(overReceipt == .rejected(.capacityExceeded))
+            try await directSenderBinding.start(receive: { _ in }, lastWill: nil)
+            let overOutbound = try RuntimeOutboundMessage(
+                route: route256,
+                payload: overFrame,
+                maximumPayloadBytes: limit + 1
+            )
+            do {
+                try await directSenderBinding.perform(.publish(overOutbound))
+                Issue.record("expected MQTTBinding.perform to reject \(limit + 1)-byte payload")
+            } catch {
+                guard case AxolotyError.invalidArgument(argument: "payload", reason: _) = error else {
+                    Issue.record("expected invalidArgument for payload, got \(error)")
+                    return
+                }
+            }
+
+            // Measure raw mqtt-nio ingress assembly + Array copy over TCP via a direct binding pair.
+            let probeCounters = RuntimeTransportDiagnostics()
+            let probeInbox = FrameInbox()
+            await probeBinding.setDiagnostics(probeCounters)
+            try await probeBinding.start(
+                receive: { frame in Task { await probeInbox.append(frame) } },
+                lastWill: nil
+            )
+            try await probeBinding.activateProfileInterest(namespace: namespace)
+            let directExternalRoute = "axoloty/direct/" + String(repeating: "d", count: WireBufferConfig.maxTopicLength - "axoloty/direct/".utf8.count)
+            #expect(directExternalRoute.utf8.count == WireBufferConfig.maxTopicLength)
+            try await probeBinding.perform(.externalRouteActivated(
+                try OwnedExternalRouteTransition(
+                    sourceID: Self.sourceID,
+                    actorID: Self.peerID,
+                    route: Array(directExternalRoute.utf8)
+                )
+            ))
+
+            let directStart = ContinuousClock.now
+            let exactOutbound = try RuntimeOutboundMessage(
+                route: directExternalRoute,
+                payload: validFrame,
+                maximumPayloadBytes: limit
+            )
+            try await directSenderBinding.perform(.publish(exactOutbound))
+            try await waitUntil("direct probe received exact frame", timeout: timeout) {
+                await probeInbox.count == 1
+            }
+            let directBindingTransfer = directStart.duration(to: .now)
+            let directIngressAssemblyEstimate = max(
+                Duration.zero,
+                directBindingTransfer - copyMetrics.outboundByteBufferCopy - copyMetrics.inboundArrayCopy
+            )
+            broker.clearInspection()
+
+            // Drive end-to-end exact-limit transfers concurrently with small MQTT control ops.
+            var maxControlLatency = Duration.zero
+            var maxTransportTransfer = Duration.zero
+            for round in 0..<rounds {
+                let transferStart = ContinuousClock.now
+                let acceptReceipt = await sender.publish(.channel(identifier: channelID, payload: validFrame))
+                #expect(acceptReceipt == .accepted)
+
+                let controlStart = ContinuousClock.now
+                let controlRoute = "axoloty/qual/control/\(limit)/\(round)"
+                let controlTransition = try OwnedExternalRouteTransition(
+                    sourceID: Self.sourceID,
+                    actorID: Self.peerID,
+                    route: Array(controlRoute.utf8)
+                )
+                try await probeBinding.perform(.externalRouteActivated(controlTransition))
+                try await probeBinding.perform(.externalRouteDeactivated(controlTransition))
+
+                let correlation = try #require(UUID16(parsing: "00000000-0000-4000-8000-00000000010\(round)"))
+                let reqReceipt = await sender.request(.discover(correlationID: correlation, payload: Array("{}".utf8), timeoutMS: 10_000))
+                #expect(reqReceipt == .accepted)
+                let resolve: RuntimeEventValue
+                do {
+                    resolve = try await nextValue(&resolveIterator, timeout: timeout)
+                } catch {
+                    let sSnap = await sender.diagnosticsSnapshot()
+                    let rSnap = await receiver.diagnosticsSnapshot()
+                    let topics = broker.publishedFrames().map(\.topic)
+                    print("DEBUG timeout round=\(round) sender=\(sSnap) receiver=\(rSnap) topics=\(topics)")
+                    throw error
+                }
+                #expect(resolve.context.correlationID == correlation)
+                #expect(await sender.cancel(correlationID: correlation))
+                maxControlLatency = max(maxControlLatency, controlStart.duration(to: .now))
+
+                let delivered = try await nextValue(&channelIterator, timeout: timeout)
+                maxTransportTransfer = max(maxTransportTransfer, transferStart.duration(to: .now))
+                #expect(delivered.value.count == limit)
+                try await waitUntil("probe received exact frame", timeout: timeout) {
+                    await probeInbox.count >= round + 2
+                }
+                try await waitUntil("hosted retention pools drain", timeout: timeout) {
+                    let s = await sender.diagnosticsSnapshot()
+                    let r = await receiver.diagnosticsSnapshot()
+                    return s.outboundRetention?.frames == 0 && r.ingressRetention?.frames == 0
+                }
+                broker.clearInspection()
+            }
+
+            // Send one byte over from a larger peer over real TCP to prove mqtt-nio
+            // assembles the packet before RuntimeMQTTClient drops it prior to Array copy.
+            try await oversizedPeer.start(receive: { _ in }, lastWill: nil)
+            try await oversizedPeer.perform(.publish(overOutbound))
+
+            try await waitUntil("receiver and probe count oversized inbound payload", timeout: timeout) {
+                await receiver.diagnosticsSnapshot().oversizedSamples == 1 &&
+                    probeCounters.snapshot().oversizedSamples == 1
+            }
+            #expect(await receiver.state() == .running)
+            #expect(await receiver.diagnosticsSnapshot().ingressRetention?.frames == 0)
+            #expect(await receiver.diagnosticsSnapshot().ingressRetention?.sizeRejections == 0)
+            #expect(probeCounters.snapshot().oversizedSamples == 1)
+
+            let senderSnapshot = await sender.diagnosticsSnapshot()
+            let receiverSnapshot = await receiver.diagnosticsSnapshot()
+            #expect((senderSnapshot.outboundRetention?.peakBytes ?? 0) >= limit)
+            #expect((receiverSnapshot.ingressRetention?.peakBytes ?? 0) >= limit)
+            #expect(senderSnapshot.outboundRetention?.bytes == 0)
+            #expect(receiverSnapshot.ingressRetention?.bytes == 0)
+
+            let rssSummary = Self.linuxMemorySummary()
+            print(
+                "mqtt-qual limit=\(limit) topicBytes=\(route256.utf8.count) channelRouteBytes=\(expectedRoute.utf8.count) " +
+                "outboundByteBufferCopy=\(copyMetrics.outboundByteBufferCopy) " +
+                "inboundArrayCopy=\(copyMetrics.inboundArrayCopy) " +
+                "directBindingTransfer=\(directBindingTransfer) " +
+                "directAssemblyAndWire=\(directIngressAssemblyEstimate) " +
+                "runtimeLoopbackMax=\(maxTransportTransfer) " +
+                "smallControlMax=\(maxControlLatency) \(rssSummary)"
+            )
+            await oversizedPeer.stop()
+            await probeBinding.stop()
+            await directSenderBinding.stop()
+            await sender.close()
+            await receiver.close()
+        } catch {
+            await oversizedPeer.stop()
+            await probeBinding.stop()
+            await directSenderBinding.stop()
+            await sender.close()
+            await receiver.close()
+            throw error
+        }
+    }
+
+    private static func encodedCoatyJSONChannelFrame(count: Int) throws -> [UInt8] {
+        let codec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: count)
+        let prefix = Array(#"{"blob":""#.utf8)
+        let suffix = Array(#""}"#.utf8)
+        let overhead = Array(#"{"privateData":}"#.utf8).count
+        var field = [UInt8](repeating: 0x61, count: count - overhead)
+        field.replaceSubrange(0..<prefix.count, with: prefix)
+        field.replaceSubrange((field.count - suffix.count)..<field.count, with: suffix)
+        let data = try OwnedChannelWireData(codec: codec, object: nil, objects: nil, privateData: field)
+        return try OwnedWireEvent.channel(data).encodedBytes(capacity: count)
+    }
+
+    private static func linuxMemorySummary() -> String {
+        #if os(Linux)
+        guard let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) else { return "" }
+        return status.split(separator: "\n")
+            .filter { $0.hasPrefix("VmRSS:") || $0.hasPrefix("VmHWM:") }
+            .joined(separator: " ")
+        #else
+        return ""
+        #endif
     }
 
     private func makeBinding(port: Int) throws -> MQTTBinding {
