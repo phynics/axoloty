@@ -9,6 +9,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+See the [CoatyJS migration guide](docs/migration/coaty-parity.md) before
+deploying these changes together. The static external ingress API requires
+a minor release.
+
 ### Added
 
 - Static bindings can pass external IO values to
@@ -26,6 +30,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   Selecting a codec bound leaves runtime and transport limits unchanged.
 
 ### Changed
+
+- A noncanonical Update reserves two correlations. Peer copies can invoke
+  a handler twice. Complete and Return stay deliverable until cancellation
+  or expiry. Cancel after selecting a single response (#1098).
 
 - Profile IO values reach only profile associations. Forward external
   values through the external ingress API. Unmatched values are ignored.
@@ -46,6 +54,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
   throws `AxolotyError.invalidArgument` (#1109).
 
 ### Fixed
+
+- Repeated peer Advertise events and peers beyond tracking capacity now
+  reach `coaty/3` observers. Noncanonical advertisements use the CoatyJS
+  double-colon object-type filter. One core publication gives one delivery
+  (#1096, #1097).
+- Nonempty raw IO values can start with a JSON-looking byte. Explicit JSON
+  decoders still validate the payload (#1105).
+- Static typed IO registration on `axoloty/1` fails before changing state
+  with `unsupportedCapability` (#1107).
 
 - Local and peer withdrawals now release IO associations once the last
   owner withdraws. A peer actor leaving a shared external route keeps the
