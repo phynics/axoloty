@@ -209,6 +209,47 @@ extension ProtocolProcessorTests {
         #expect(processor.ioAssociationState(forSource: UUID16(parsing: Self.liveSource)!).hasAssociations == true)
     }
 
+    @Test("an external association is deactivated before the release is reported")
+    func deadvertiseReleaseOrderForExternalRoute() throws {
+        let externalRoute = "external/io-a"
+        var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.releasedActor, into: &processor)
+        try Self.advertise(Self.releasedSource, into: &processor)
+
+        try withBorrowedFrame(
+            topic: "coaty/3/test/ASC:test-context/\(Self.releasedSource)",
+            payload: """
+            {"ioSourceId":"\(Self.releasedSource)","ioActorId":"\(Self.releasedActor)","associatingRoute":"\(externalRoute)"}
+            """
+        ) { frame in
+            var sink = InlineProtocolActionSink<4>()
+            #expect(processor.processInbound(
+                .profile(frame),
+                nowMS: 2,
+                classifier: MultiExternalRouteClassifier(),
+                sink: &sink
+            ) == .accepted)
+        }
+
+        try Self.deadvertise(Self.releasedSource, from: Self.releasedSource, into: &processor) { outcome, sink in
+            #expect(outcome == .accepted)
+            #expect(sink.count == 3)
+            guard case .externalRouteDeactivated(let deactivated) = sink[1] else {
+                Issue.record("external route was not deactivated before release")
+                return
+            }
+            #expect(deactivated.sourceID == UUID16(parsing: Self.releasedSource))
+            #expect(deactivated.route.owned() == Array(externalRoute.utf8))
+            guard case .associationChanged(let transition) = sink[2] else {
+                Issue.record("released external association was not reported")
+                return
+            }
+            #expect(transition.change == .removed)
+            #expect(transition.route?.owned() == Array(externalRoute.utf8))
+            #expect(transition.routeClassification == .external)
+        }
+    }
+
     private static func advertiseLocal(
         _ id: String, coreType: String, into processor: inout ProtocolProcessor<3>
     ) {
@@ -235,7 +276,7 @@ extension ProtocolProcessorTests {
     }
 
     @Test("removing a peer actor keeps the local actor's external subscription")
-    func deadvertiseReleaseOrderForExternalRoute() throws {
+    func peerActorWithdrawalKeepsLocalSubscription() throws {
         var processor = ProtocolProcessor<3>()
         Self.advertiseLocal(Self.liveSource, coreType: "IoSource", into: &processor)
         Self.advertiseLocal(Self.liveActor, coreType: "IoActor", into: &processor)

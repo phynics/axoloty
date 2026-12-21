@@ -137,6 +137,15 @@ extension ProtocolProcessorTests {
         }
     }
 
+    private static func advertiseLocalActor(into processor: inout ProtocolProcessor<4>) {
+        do {
+            let payload = try advertisePayload(objectID: actor, leaseMS: nil, ownerEpoch: nil, coreType: "IoActor")
+            #expect(sendAdvertise(payload, from: other, into: &processor, nowMS: 0).0 == .accepted)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     private static func associate(
         _ payload: [UInt8],
         from source: String,
@@ -423,8 +432,45 @@ extension ProtocolProcessorTests {
         #expect(processor.expirePresence(nowMS: 499) != nil)
     }
 
-    @Test("a peer actor re-announce releases only its row on a shared external route")
+    @Test("an external row makes a re-announce release three actions")
     func presenceReannounceExternalRow() throws {
+        var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
+        let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
+        #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
+        let association = try Self.associatePayload(
+            sourceID: Self.peer,
+            actorID: Self.actor,
+            route: "external/io-a",
+            external: true
+        )
+        #expect(try Self.associateExternal(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
+        let reannounce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 2)
+        let generation = processor.state.generation
+
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
+            var sink = InlineProtocolActionSink<2>()
+            let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
+            #expect(outcome == .rejected(.capacityExceeded))
+            #expect(sink.count == 0)
+        }
+        #expect(processor.state.activeAssociations == 1)
+        #expect(processor.state.generation == generation)
+
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
+            var sink = InlineProtocolActionSink<3>()
+            let outcome = processor.processInbound(.profile(frame), nowMS: 200, sink: &sink)
+            #expect(outcome == .accepted)
+            #expect(sink.count == 3)
+            guard case .deliver(_) = sink[0] else { Issue.record("expected delivery first"); return }
+            guard case .externalRouteDeactivated(_) = sink[1] else { Issue.record("expected deactivation second"); return }
+            guard case .associationChanged(_) = sink[2] else { Issue.record("expected release third"); return }
+        }
+        #expect(processor.state.activeAssociations == 0)
+    }
+
+    @Test("a peer actor re-announce releases only its row on a shared external route")
+    func peerActorReannounceKeepsLocalSubscription() throws {
         var processor = try Self.makePresenceProcessor()
         for (id, role) in [(Self.other, "IoSource"), (Self.actor, "IoActor")] {
             let local = try Self.advertisePayload(objectID: id, leaseMS: 1_000, ownerEpoch: 1, coreType: role)

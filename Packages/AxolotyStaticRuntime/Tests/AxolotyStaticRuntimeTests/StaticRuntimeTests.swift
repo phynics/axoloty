@@ -334,6 +334,7 @@ struct StaticRuntimeTests {
             "1x256=\(MemoryLayout<StaticRuntime<1, 256>>.size)",
             "1x512=\(MemoryLayout<StaticRuntime<1, 512>>.size)",
             "1x2048=\(MemoryLayout<StaticRuntime<1, 2048>>.size)",
+            "2x512=\(MemoryLayout<StaticRuntime<2, 512>>.size)",
             "16x64=\(MemoryLayout<StaticRuntime<16, 64>>.size)",
             "16x128=\(MemoryLayout<StaticRuntime<16, 128>>.size)",
             "16x256=\(MemoryLayout<StaticRuntime<16, 256>>.size)",
