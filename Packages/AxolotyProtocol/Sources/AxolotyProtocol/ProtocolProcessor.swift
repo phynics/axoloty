@@ -1283,6 +1283,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         guard route.length > 0, classifier.classify(route) == .external else { return .ignored }
         guard payload.length > 0 else { return .rejected(.malformedPayload) }
+        guard capabilities.contains(.ioValue) else { return .rejected(.unsupportedCapability) }
         guard payload.length <= maximumPayloadBytes,
               payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)

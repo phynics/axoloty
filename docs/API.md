@@ -360,6 +360,7 @@ uses the exact route classifier supplied at construction. For multiple
 routes, pass the same binding-owned `classifier:` when receiving the
 Associate frame and each external value. Supply `maximumTopicLength:` to
 lower the default 256-byte external route budget. The processor also checks
-the fixed route and payload bounds. Drain each accepted batch before the
+the fixed route and payload bounds. Both profile and external values require
+the `ioValue` capability. Drain each accepted batch before the
 next input. The runtime copies the borrowed route and value and preserves
 the receive time for actor dispatch during `drain`.
