@@ -217,8 +217,10 @@ registration) with bounded capacities:
   [ADR 0017](docs/adr/0017-configurable-payload-limits.md) defines a
   64 MiB hosted target. The [portable codec and processor](docs/API.md#configuring-a-portable-frame-bound)
   accept an explicit bound. [Hosted runtimes](docs/API.md#hosted-frame-admission)
-  can opt into frames up to 8 MiB with a compatible adapter. The bundled MQTT
-  and Zenoh adapters retain the common limit.
+  can opt into frames up to 8 MiB with a compatible adapter. `MQTTBinding`
+  retains the 2,048-byte default and opts into up to 8 MiB via
+  `MQTTBindingConfiguration(maximumPayloadBytes:base:)`; the experimental
+  Zenoh adapter retains the common limit.
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.

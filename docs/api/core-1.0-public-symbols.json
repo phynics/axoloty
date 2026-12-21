@@ -15797,6 +15797,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyMQTT11MQTTBindingC19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "let maximumPayloadBytes: Int",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyMQTT11MQTTBindingC23activateProfileInterest9namespaceySS_tYa0A00A5ErrorOYKF",
           "name": "activateProfileInterest(namespace:)",
           "kind": "swift.method",
@@ -15850,6 +15857,20 @@
           "name": "connectionTimeoutMS",
           "kind": "swift.property",
           "declaration": "let connectionTimeoutMS: UInt32",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyMQTT24MQTTBindingConfigurationV19maximumPayloadBytes4baseACSi_ACt0A00A5ErrorOYKcfc",
+          "name": "init(maximumPayloadBytes:base:)",
+          "kind": "swift.init",
+          "declaration": "init(maximumPayloadBytes: Int, base: MQTTBindingConfiguration) throws(AxolotyError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyMQTT24MQTTBindingConfigurationV19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "let maximumPayloadBytes: Int",
           "classification": "intentional-stable-api"
         },
         {
