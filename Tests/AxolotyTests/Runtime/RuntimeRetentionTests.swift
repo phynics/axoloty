@@ -81,7 +81,9 @@ func runtimeRetentionTrial(
 ) throws(AxolotyError) -> RuntimeCapacities {
     do {
         return RuntimeCapacities(
-            hosted: try RuntimeHostedLimits(maximumPayloadBytes: limit, frames: frames, bytes: bytes),
+            hosted: try RuntimeHostedLimits(
+                maximumPayloadBytes: limit, maximumRetainedFrames: frames, maximumRetainedBytes: bytes
+            ),
             base: try RuntimeCapacities(dispatch: dispatch)
         )
     } catch { throw .caught(error) }
@@ -91,7 +93,7 @@ let retentionRoute = "coaty/3/test/CHN:probe/00000000-0000-4000-8000-00000000000
 private let controlFrame = Array(#"{"privateData":{}}"#.utf8)
 
 extension AxolotyRuntimeTests {
-    @Test("The trial is internal, legacy constructors reject larger frames, and small encodings stay small")
+    @Test("Legacy constructors reject larger frames and small hosted encodings stay small")
     func retentionEncoding() {
         #expect(throws: AxolotyError.self) { try RuntimeCapacities(protocolMaximumPayloadBytes: 2_049) }
         #expect(throws: AxolotyError.self) { try RuntimeHostedLimits(maximumPayloadBytes: Int.max) }
@@ -193,6 +195,12 @@ extension AxolotyRuntimeTests {
             await transport.deliver(frame)
             await transport.deliver(frame)
             try await waitUntil("ingress rejection") { await runtime.diagnosticsSnapshot().ingressSaturation == 1 }
+            while true {
+                guard case .admission(let value)? = try await nextValue(&diagnostics).observation else { continue }
+                #expect(value.resource == .ingress)
+                #expect(value.capacity == 1)
+                break
+            }
             await runtime.close()
             #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
             withExtendedLifetime(stream) {}
@@ -231,6 +239,7 @@ extension AxolotyRuntimeTests {
             let transport = TestTransport()
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
             try await runtime.start()
+            var diagnostics = await runtime.diagnostics().makeAsyncIterator()
             let bad = await runtime.publish(.channel(identifier: "bad", payload: [0xFF]))
             #expect(bad == .rejected(.protocol(.malformedPayload)))
             #expect(await runtime.diagnosticsSnapshot().outboundRetention?.frames == 0)
@@ -245,6 +254,12 @@ extension AxolotyRuntimeTests {
             #expect(usage?.rejections == 1)
             #expect(usage?.byteRejections == 1)
             await transport.releasePublication()
+            while true {
+                guard case .admission(let value)? = try await nextValue(&diagnostics).observation else { continue }
+                #expect(value.resource == .dispatch)
+                #expect(value.capacity == limit)
+                break
+            }
             await runtime.stop()
             #expect(await runtime.diagnosticsSnapshot().outboundRetention?.frames == 0)
         } catch { Issue.record(error) }
@@ -337,17 +352,17 @@ extension AxolotyRuntimeTests {
             var input = controlFrame
             input.reserveCapacity(1024 * 1024)
             let operation = RuntimeOperation.channel(sourceID: .zero, identifier: "probe", payload: input)
-            var held = (0..<64).compactMap { _ in operation.retained(in: budget) }
+            var held = (0..<64).compactMap { _ in try? operation.retained(in: budget) }
             #expect(held.count == 64)
             #expect(held.allSatisfy { $0.value.payload.capacity < 128 })
-            #expect(operation.retained(in: budget) == nil)
+            #expect(throws: RuntimeRetentionRejection.self) { try operation.retained(in: budget) }
             #expect(budget.snapshot.countRejections == 1)
             #expect(budget.snapshot.frames == 64)
             #expect(budget.snapshot.bytes == 64 * controlFrame.count)
             held.removeAll()
             #expect(budget.snapshot.bytes == 0)
-            #expect(budget.reserve(.max) == nil)
-            #expect(budget.reserve(-1) == nil)
+            #expect(throws: RuntimeRetentionRejection.self) { try budget.reserve(.max) }
+            #expect(throws: RuntimeRetentionRejection.self) { try budget.reserve(-1) }
             #expect(budget.snapshot.sizeRejections == 2)
             #expect(budget.snapshot.frames == 0)
         } catch { Issue.record(error) }

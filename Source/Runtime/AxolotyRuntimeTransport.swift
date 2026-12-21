@@ -86,6 +86,16 @@ public struct RuntimeTransportLastWill: Sendable, Equatable {
     }
 }
 
+/// An adapter that explicitly declares its encoded frame capacity.
+///
+/// Conformance covers both directions, including lifecycle publications. The
+/// adapter owns its transport buffers and must enforce its bound on receive.
+/// This declaration cannot establish broker limits or peer capabilities.
+public protocol RuntimeHostedTransport: AxolotyRuntimeTransport {
+    /// Immutable maximum encoded payload in bytes supported in both directions.
+    var maximumPayloadBytes: Int { get }
+}
+
 /// A transport boundary for the host runtime.
 ///
 /// Implementations own networking and invoke `receive` only with copied,

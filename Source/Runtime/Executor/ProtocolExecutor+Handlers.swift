@@ -56,8 +56,8 @@ extension ProtocolExecutor {
                         await self?.complete(invocation: invocation, result: held)
                     case .invalid(let detail):
                         await self?.handlerFailed(detail, registrationIndex: registrationIndex)
-                    case .budgetRejected:
-                        await self?.handlerResponseRejected(invocation)
+                    case .budgetRejected(let rejection):
+                        await self?.handlerResponseRejected(invocation, rejection: rejection)
                     }
                 }
             } catch is CancellationError {
@@ -72,10 +72,10 @@ extension ProtocolExecutor {
         }
         handlerTasks[handlerID] = task
     }
-    private func handlerResponseRejected(_ invocation: RuntimeInvocation) {
+
+    private func handlerResponseRejected(_ invocation: RuntimeInvocation, rejection: RuntimeRetentionRejection) {
         handlerCancelled(invocation)
-        diagnosticsSnapshotValue.dispatchSaturation += 1
-        emitAdmission(.dispatch, capacity: definition.capacities.dispatch, detail: "handler response exceeds retention budget")
+        recordOutboundPressure(rejection)
     }
 
     func complete(invocation: RuntimeInvocation, result held: RuntimeHeld<RuntimeHandlerResult>) {
@@ -169,7 +169,7 @@ extension ProtocolExecutor {
 private enum HandlerResultAdmission: Sendable {
     case retained(RuntimeHeld<RuntimeHandlerResult>)
     case invalid(String)
-    case budgetRejected
+    case budgetRejected(RuntimeRetentionRejection)
 }
 
 private extension RuntimeHandlerResult {
@@ -180,7 +180,12 @@ private extension RuntimeHandlerResult {
         switch self {
         case .response(let payload):
             guard !payload.isEmpty else { return .invalid("handler response is empty") }
-            guard let lease = budget.reserve(payload.count) else { return .budgetRejected }
+            let lease: RuntimeFrameLease
+            do throws(RuntimeRetentionRejection) {
+                lease = try budget.reserve(payload.count)
+            } catch {
+                return .budgetRejected(error)
+            }
             let bytes = payload.withUnsafeBufferPointer { Array($0) }
             return .retained(RuntimeHeld(value: .response(bytes), lease: lease))
         case .remoteError(_, let message) where message.utf8.count > 1_024:

@@ -1088,6 +1088,20 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty17RuntimeCapacitiesV6hosted4baseAcA0B12HostedLimitsV_ACtcfc",
+          "name": "init(hosted:base:)",
+          "kind": "swift.init",
+          "declaration": "init(hosted: RuntimeHostedLimits, base: RuntimeCapacities)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeCapacitiesV6hostedAA0B12HostedLimitsVSgvp",
+          "name": "hosted",
+          "kind": "swift.property",
+          "declaration": "let hosted: RuntimeHostedLimits?",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty17RuntimeCapacitiesV6streamSivp",
           "name": "stream",
           "kind": "swift.property",
@@ -1389,6 +1403,69 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV",
+          "name": "RuntimeFrameUsage",
+          "kind": "swift.struct",
+          "declaration": "struct RuntimeFrameUsage",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV10peakFramesSivp",
+          "name": "peakFrames",
+          "kind": "swift.property",
+          "declaration": "var peakFrames: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV10rejectionss6UInt64Vvp",
+          "name": "rejections",
+          "kind": "swift.property",
+          "declaration": "var rejections: UInt64 { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV14byteRejectionss6UInt64Vvp",
+          "name": "byteRejections",
+          "kind": "swift.property",
+          "declaration": "var byteRejections: UInt64 { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV14sizeRejectionss6UInt64Vvp",
+          "name": "sizeRejections",
+          "kind": "swift.property",
+          "declaration": "var sizeRejections: UInt64 { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV15countRejectionss6UInt64Vvp",
+          "name": "countRejections",
+          "kind": "swift.property",
+          "declaration": "var countRejections: UInt64 { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV5bytesSivp",
+          "name": "bytes",
+          "kind": "swift.property",
+          "declaration": "var bytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV6framesSivp",
+          "name": "frames",
+          "kind": "swift.property",
+          "declaration": "var frames: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeFrameUsageV9peakBytesSivp",
+          "name": "peakBytes",
+          "kind": "swift.property",
+          "declaration": "var peakBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty17RuntimeInvocationV",
           "name": "RuntimeInvocation",
           "kind": "swift.struct",
@@ -1550,6 +1627,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty18RuntimeDiagnosticsV16ingressRetentionAA0B10FrameUsageVSgvp",
+          "name": "ingressRetention",
+          "kind": "swift.property",
+          "declaration": "var ingressRetention: RuntimeFrameUsage? { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty18RuntimeDiagnosticsV16oversizedSampless6UInt64Vvp",
           "name": "oversizedSamples",
           "kind": "swift.property",
@@ -1582,6 +1666,13 @@
           "name": "ingressSaturation",
           "kind": "swift.property",
           "declaration": "var ingressSaturation: Int",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty18RuntimeDiagnosticsV17outboundRetentionAA0B10FrameUsageVSgvp",
+          "name": "outboundRetention",
+          "kind": "swift.property",
+          "declaration": "var outboundRetention: RuntimeFrameUsage? { get }",
           "classification": "intentional-stable-api"
         },
         {
@@ -1928,6 +2019,41 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty19RuntimeHostedLimitsV",
+          "name": "RuntimeHostedLimits",
+          "kind": "swift.struct",
+          "declaration": "struct RuntimeHostedLimits",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty19RuntimeHostedLimitsV19maximumPayloadBytes0E14RetainedFrames0ehG0ACSi_S2itAA0A5ErrorOYKcfc",
+          "name": "init(maximumPayloadBytes:maximumRetainedFrames:maximumRetainedBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(maximumPayloadBytes: Int, maximumRetainedFrames: Int = 64, maximumRetainedBytes: Int = 134_217_728) throws(AxolotyError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty19RuntimeHostedLimitsV19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "let maximumPayloadBytes: Int",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty19RuntimeHostedLimitsV20maximumRetainedBytesSivp",
+          "name": "maximumRetainedBytes",
+          "kind": "swift.property",
+          "declaration": "let maximumRetainedBytes: Int",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty19RuntimeHostedLimitsV21maximumRetainedFramesSivp",
+          "name": "maximumRetainedFrames",
+          "kind": "swift.property",
+          "declaration": "let maximumRetainedFrames: Int",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty19RuntimeInboundFrameO",
           "name": "RuntimeInboundFrame",
           "kind": "swift.enum",
@@ -2261,6 +2387,20 @@
           "name": "RuntimeEventProvenance.transport",
           "kind": "swift.enum.case",
           "declaration": "case transport",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty22RuntimeHostedTransportP",
+          "name": "RuntimeHostedTransport",
+          "kind": "swift.protocol",
+          "declaration": "protocol RuntimeHostedTransport : AxolotyRuntimeTransport",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty22RuntimeHostedTransportP19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumPayloadBytes: Int { get }",
           "classification": "intentional-stable-api"
         },
         {
@@ -3356,6 +3496,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty17RuntimeFrameUsageV",
+          "name": "!=(_:_:)",
+          "kind": "swift.func.op",
+          "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty17RuntimeInvocationV",
           "name": "!=(_:_:)",
           "kind": "swift.func.op",
@@ -3385,6 +3532,13 @@
         },
         {
           "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty19RuntimeEventContextV",
+          "name": "!=(_:_:)",
+          "kind": "swift.func.op",
+          "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty19RuntimeHostedLimitsV",
           "name": "!=(_:_:)",
           "kind": "swift.func.op",
           "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
@@ -15314,10 +15468,10 @@
           "classification": "intentional-stable-api"
         },
         {
-          "identifier": "s:11AxolotyMQTT24MQTTBindingConfigurationV4host4port7usesTLS8username8password19connectionTimeoutMS09operationlM024maximumProfileTopicBytes0O14ExternalRoutesACSS_s6UInt16VSbSSSgAOs6UInt32VAQS2itKcfc",
+          "identifier": "s:11AxolotyMQTT24MQTTBindingConfigurationV4host4port7usesTLS8username8password19connectionTimeoutMS09operationlM024maximumProfileTopicBytes0O14ExternalRoutesACSS_s6UInt16VSbSSSgAOs6UInt32VAQS2it0A00A5ErrorOYKcfc",
           "name": "init(host:port:usesTLS:username:password:connectionTimeoutMS:operationTimeoutMS:maximumProfileTopicBytes:maximumExternalRoutes:)",
           "kind": "swift.init",
-          "declaration": "init(host: String = \"localhost\", port: UInt16 = 1883, usesTLS: Bool = false, username: String? = nil, password: String? = nil, connectionTimeoutMS: UInt32 = 10_000, operationTimeoutMS: UInt32 = 10_000, maximumProfileTopicBytes: Int = 512, maximumExternalRoutes: Int = 64) throws",
+          "declaration": "init(host: String = \"localhost\", port: UInt16 = 1883, usesTLS: Bool = false, username: String? = nil, password: String? = nil, connectionTimeoutMS: UInt32 = 10_000, operationTimeoutMS: UInt32 = 10_000, maximumProfileTopicBytes: Int = WireBufferConfig.maxTopicLength, maximumExternalRoutes: Int = 64) throws(AxolotyError)",
           "classification": "intentional-stable-api"
         },
         {

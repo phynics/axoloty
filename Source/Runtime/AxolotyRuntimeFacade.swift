@@ -225,6 +225,8 @@ public final class AxolotyRuntime: Sendable {
     }
 
     /// Returns the bounded runtime event stream. Readers compete for one queue.
+    /// Hosted runtimes discard events when no reader holds the stream. Obtain
+    /// the stream before startup to observe initial events.
     /// Cancelling a waiting reader finishes this stream for all readers, including
     /// subsequent calls. Builder event registrations have independent queues.
     public func events() async -> AsyncStream<RuntimeEvent> {

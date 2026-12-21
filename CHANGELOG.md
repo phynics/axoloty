@@ -15,10 +15,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
   `StaticRuntime.receive(externalRoute:payload:nowMS:)` with an optional
   binding classifier and route byte budget (#1104).
 
+- [Hosted frame admission](docs/API.md#hosted-frame-admission) adds explicit
+  frame limits up to 8 MiB, retention limits, usage counters and a transport capacity
+  declaration (#1090). The original constructors and the bundled MQTT
+  and Zenoh bindings retain their 2,048-byte limits.
+
 - The portable codec, processor and nested validators can share an explicit
   frame bound (#1089). Existing compositions keep their 2,048-byte default.
   See [API migration guidance](docs/API.md#configuring-a-portable-frame-bound).
-  Runtime and transport limits remain unchanged.
+  Selecting a codec bound leaves runtime and transport limits unchanged.
 
 ### Changed
 

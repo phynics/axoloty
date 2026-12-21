@@ -70,11 +70,17 @@ public struct RuntimeCapacities: Sendable, Equatable {
     /// Coaty Core capabilities accepted by the shared processor.
     public let protocolCapabilities: ProtocolCapabilities
 
-    let hosted: RuntimeHostedLimits?
+    /// Explicit hosted retention policy, or `nil` for the original 1.x configuration.
+    public let hosted: RuntimeHostedLimits?
 
-    /// Preserve the existing public initializer and all its validation. Only
-    /// internal qualification fixtures can substitute the larger frame bound.
-    init(hosted: RuntimeHostedLimits, base: RuntimeCapacities) {
+    /// Replaces the base payload limit and retention policy for a hosted runtime.
+    /// Other limits, including route length and dispatch slots, stay unchanged.
+    /// Above 2,048 bytes startup requires a matching ``RuntimeHostedTransport``.
+    ///
+    /// - Parameters:
+    ///   - hosted: Encoded frame and per-direction retention limits.
+    ///   - base: Source of the unchanged limits and protocol capabilities.
+    public init(hosted: RuntimeHostedLimits, base: RuntimeCapacities) {
         self.hosted = hosted
         ingress = base.ingress
         dispatch = base.dispatch
