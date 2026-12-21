@@ -207,6 +207,18 @@ as source or actor, and each release is reported against the Deadvertise frame
 rather than a forged Associate frame. See
 [`docs/wire-compatibility.md`](../wire-compatibility.md).
 
+A valid Associate for two foreign endpoints reaches observers without
+changing route subscriptions. Only pairs with a locally advertised
+`IoSource` or `IoActor` occupy association rows.
+
+A valid inbound `IoValue` with no matching association returns `.ignored`
+without a delivery or state change, just like an unassociated publication.
+A profile `IoValue` matches the IO source ID and the binding's profile route
+classification (`.coaty` in the shared processor). External ingress requires
+an exact external route and a local IO actor. Static bindings use
+`receive(externalRoute:payload:nowMS:)` for external values. The existing
+[static registration restrictions](#cbor-only-consumers) still apply.
+
 Host lifecycle Advertise, lease refresh and Deadvertise use
 `RuntimeDefinition.sourceID` for both the identity and IO endpoints.
 `IoValue` keeps the IO source ID. With a `RuntimeIdentity`, the host supplies

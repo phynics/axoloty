@@ -16,7 +16,26 @@ struct ProtocolTraceAssociationReleaseTests {
         let actor = "local-actor"
         let peerIdentity = Self.identityText(peer)
         let actorIdentity = Self.identityText(actor)
-        let initialState = TraceState(activeObjectIDs: [peer])
+        let initialState = TraceState()
+        let advertised = TraceState(activeObjectIDs: [peer], generation: 1)
+        let ready = TraceState(activeObjectIDs: [peer, actor], generation: 2)
+        let setup = [
+            (peer, peerIdentity, "IoSource", TraceDirection.inbound, initialState, advertised),
+            (actor, actorIdentity, "IoActor", TraceDirection.outbound, advertised, ready)
+        ].enumerated().map { index, item in
+            let (name, id, type, direction, prior, next) = item
+            return TraceStep(
+                sequence: index + 1, timeMilliseconds: 0, priorState: prior,
+                capabilities: TraceCapabilities(), limits: .default,
+                input: TraceInput(
+                    family: .advertise, direction: direction, fixtureID: "inline-association-release#\(name)",
+                    fixturePayload: #"{"object":{"objectId":"\#(id)","coreType":"\#(type)","objectType":"coaty.\#(type)","name":"endpoint"}}"#,
+                    objectID: name
+                ),
+                localOperation: direction == .inbound ? .processInbound : .publishOutbound,
+                expected: TraceObservation(actions: [], rejection: nil, nextState: next)
+            )
+        }
 
         let associateInput = TraceInput(
             family: .associate,
@@ -29,9 +48,9 @@ struct ProtocolTraceAssociationReleaseTests {
             routeClassification: .coaty
         )
         let associateStep = TraceStep(
-            sequence: 1,
+            sequence: 3,
             timeMilliseconds: 1,
-            priorState: initialState,
+            priorState: ready,
             capabilities: TraceCapabilities(),
             limits: .default,
             input: associateInput,
@@ -46,6 +65,7 @@ struct ProtocolTraceAssociationReleaseTests {
             id: "inline-association-release",
             description: "inline association release",
             initialState: initialState,
+            setup: setup,
             steps: [associateStep]
         )
         let reference = try await HostTraceReplayAdapter(assertExpected: false).replay(referenceTrace)
@@ -61,7 +81,7 @@ struct ProtocolTraceAssociationReleaseTests {
             routeClassification: .coaty
         )
         let deadvertiseStep = TraceStep(
-            sequence: 2,
+            sequence: 4,
             timeMilliseconds: 2,
             priorState: afterAssociate,
             capabilities: TraceCapabilities(),
@@ -74,6 +94,7 @@ struct ProtocolTraceAssociationReleaseTests {
             id: "inline-association-release",
             description: "inline association release",
             initialState: initialState,
+            setup: setup,
             steps: [associateStep, deadvertiseStep]
         )
 
@@ -88,7 +109,7 @@ struct ProtocolTraceAssociationReleaseTests {
         let release = try #require(host.observations.last)
         #expect(release.rejection == nil)
         #expect(release.nextState.associationIDs.isEmpty)
-        #expect(release.nextState.activeObjectIDs.isEmpty)
+        #expect(release.nextState.activeObjectIDs == [actor])
         #expect(release.actions.count == 2)
         #expect(release.actions.allSatisfy { $0.family == .deadvertise })
         #expect(release.actions.allSatisfy { $0.kind == "deliver" })

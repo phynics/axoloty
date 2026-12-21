@@ -77,7 +77,7 @@ private enum TypedDynamicHandler {
     }
 }
 
-@Suite("Static typed IO")
+@Suite("Static typed IO", .serialized)
 struct StaticTypedIoTests {
     private let sourceJSON: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000011","objectType":"coaty.IoSource","coreType":"IoSource","name":"typed-source","valueType":"com.example.bool"}"#
     private let actorJSON: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000021","objectType":"coaty.IoActor","coreType":"IoActor","name":"typed-actor","valueType":"com.example.bool"}"#
@@ -284,6 +284,53 @@ struct StaticTypedIoTests {
         #expect(actorID != source.id)
     }
 
+    @Test("external ingress uses the binding classifier and preserves the undrained actor delivery")
+    func externalActorDelivery() {
+        do {
+            var runtime = try StaticRuntime<4, 512>(registryID: typedIoID("00000000-0000-4000-8000-000000000050"))
+            _ = try runtime.registerIoActor(
+                metadata: typedActorMetadata(actorJSON),
+                handler: StaticIoHandler(TypedBoolHandler.self, context: 18)
+            )
+            runtime.drain { _ in }
+            let classifier = ExactProtocolRouteClassifier(externalRoute: "external/a")
+            let route = typedPayload("external/a")
+            let topic: StaticString = "coaty/3/test/ASC:test-context/00000000-0000-4000-8000-000000000051"
+            let payload = typedPayload(#"{"ioSourceId":"00000000-0000-4000-8000-000000000051","ioActorId":"00000000-0000-4000-8000-000000000021","associatingRoute":"external/a","isExternalRoute":true}"#)
+            let view = TopicView(topicBytes: topic.utf8Start, length: topic.utf8CodeUnitCount)
+            let frame = try BorrowedProtocolFrame(topic: view, payload: payload)
+            let association = runtime.receive(frame, nowMS: 1, classifier: classifier)
+            #expect(association == .accepted)
+            runtime.drain { _ in }
+
+            let before = runtime.state
+            let value = typedPayload("true")
+            #expect(runtime.receive(topic: route, payload: value, nowMS: 2) == .rejected(.malformedFrame))
+            #expect(runtime.receive(externalRoute: route, payload: value, nowMS: 3) == .ignored)
+            #expect(runtime.receive(externalRoute: .empty, payload: value, nowMS: 4, classifier: classifier) == .ignored)
+            #expect(runtime.state == before)
+            #expect(runtime.actionCount == 0)
+
+            let accepted = withStaticInbound(topic: "external/a", payload: "true") { route, payload in
+                runtime.receive(externalRoute: route, payload: payload, nowMS: 5, classifier: classifier)
+            }
+            #expect(accepted == .accepted)
+            let after = runtime.state
+            let busy = runtime.receive(externalRoute: route, payload: typedPayload("false"), nowMS: 6, classifier: classifier)
+            #expect(busy == .rejected(.capacityExceeded))
+            #expect(runtime.state == after)
+            #expect(runtime.actionCount == 1)
+            runtime.drain { _ in }
+            #expect(typedIoReceipt?.0 == 18)
+            #expect(typedIoReceipt?.1 == true)
+            #expect(typedIoReceipt?.2 == 5)
+            #expect(typedIoReceipt?.3 == after.generation)
+            #expect(typedIoReceipt?.4 == .external)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @Test("latest publication retains one replacement until flush")
     func latestPublicationAndFlush() throws {
         var runtime = try StaticRuntimeESP32C6(
@@ -475,20 +522,7 @@ struct StaticTypedIoTests {
                 raw.withUnsafeBufferPointer { payloadBuffer in
                     let routeSlice = ByteSlice(bytes: routeBuffer.baseAddress!, length: routeBuffer.count)
                     let payloadSlice = ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
-                    runtime.sink.removeAll()
-                    let outcome = runtime.processor.processInbound(
-                        .externalIo(route: routeSlice, payload: payloadSlice),
-                        nowMS: nowMS &+ 1,
-                        classifier: runtime.routeClassifier,
-                        sink: &runtime.sink
-                    )
-                    if case .accepted = outcome {
-                        runtime.receiveContext = StaticIoReceiveContext(
-                            receivedAtMS: nowMS &+ 1,
-                            associationGeneration: runtime.processor.state.generation
-                        )
-                    }
-                    return outcome
+                    return runtime.receive(externalRoute: routeSlice, payload: payloadSlice, nowMS: nowMS &+ 1)
                 }
             }
             #expect(externalOutcome == .accepted)
@@ -527,13 +561,7 @@ struct StaticTypedIoTests {
 
         let emptyExternalOutcome: ProtocolProcessOutcome = externalBytes.withUnsafeBufferPointer { routeBuffer in
             let routeSlice = ByteSlice(bytes: routeBuffer.baseAddress!, length: routeBuffer.count)
-            runtime.sink.removeAll()
-            return runtime.processor.processInbound(
-                .externalIo(route: routeSlice, payload: .empty),
-                nowMS: nowMS &+ 2,
-                classifier: runtime.routeClassifier,
-                sink: &runtime.sink
-            )
+            return runtime.receive(externalRoute: routeSlice, payload: .empty, nowMS: nowMS &+ 2)
         }
         #expect(emptyExternalOutcome == .rejected(.malformedPayload))
         #expect(runtime.actionCount == 0)

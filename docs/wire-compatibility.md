@@ -321,6 +321,30 @@ No wire bytes change. The late-join Deadvertise tests in
 `WireCBORTraceParityTests` compares host and static behavior in
 `lateJoinIdentityDeadvertiseParity` and `localDeadvertiseParity`.
 
+### IO association scope and routing
+
+The [routing decision](https://github.com/phynics/axoloty/issues/1104)
+applies to both profiles without changing wire bytes. Profile values match
+the IO source ID and the profile route class. External values match an exact
+route and a local actor. A valid unmatched value returns `.ignored` without a
+family-level delivery. Observe Associate events to see foreign pairs. Only a
+locally advertised source or actor gives the pair a slot in the bounded table.
+
+Static bindings that relied on profile traffic reaching an external actor
+must pass the external route and bytes to
+`receive(externalRoute:payload:nowMS:)`. Use the association classifier for
+both calls. Namespace admission remains the binding's responsibility.
+
+For the offline comparison, the pinned CoatyJS 2.4.0
+`CommunicationManager._handleAssociate` received one source with local
+actors A1 on its profile route and A2 on `external/a`, plus a foreign pair
+on `external/b`. Calling `_dispatchIoValue` for each route and an unmatched
+route delivered once to A1 and once to A2. The foreign pair created no
+route. `mixedIoRoutes` compares owned host and static actions and state on
+both profiles. `foreignAssociationStorage` exercises the 16-row bound and
+`inboundProfileAdmission` checks unmatched values and validation order.
+These checks cover processor dispatch independently of live broker tests.
+
 ### G2 external-route semantics
 
 The binding-owned external-route fixture is exactly

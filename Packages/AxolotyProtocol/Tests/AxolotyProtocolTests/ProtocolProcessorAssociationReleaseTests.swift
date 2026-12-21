@@ -17,7 +17,6 @@ extension ProtocolProcessorTests {
     private static let liveSource = "00000000-0000-4000-8000-0000000000b1"
     private static let liveActor = "00000000-0000-4000-8000-0000000000b2"
     private static let freshSource = "00000000-0000-4000-8000-0000000000c1"
-    private static let freshActor = "00000000-0000-4000-8000-0000000000c2"
 
     private static func advertises(_ source: String, coreType: String = "IoSource") -> String {
         """
@@ -45,10 +44,10 @@ extension ProtocolProcessorTests {
         }
     }
 
-    private static func associate(
+    private static func associate<let capacity: Int>(
         _ source: String,
         _ actor: String,
-        into processor: inout ProtocolProcessor<2>,
+        into processor: inout ProtocolProcessor<capacity>,
         _ body: (ProtocolProcessOutcome) -> Void = { _ in }
     ) throws {
         try withBorrowedFrame(
@@ -79,14 +78,14 @@ extension ProtocolProcessorTests {
     @Test("a lost peer's deadvertise releases its association slots")
     func deadvertiseReleasesAssociationSlots() throws {
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.releasedActor, into: &processor)
         try Self.advertise(Self.releasedSource, into: &processor)
-        try Self.advertise(Self.liveSource, into: &processor)
         try Self.associate(Self.releasedSource, Self.releasedActor, into: &processor)
-        try Self.associate(Self.liveSource, Self.liveActor, into: &processor)
+        try Self.associate(Self.liveSource, Self.releasedActor, into: &processor)
         #expect(processor.state.activeAssociations == 2)
 
         // A lost peer keeps its row until this release, so the table saturates.
-        try Self.associate(Self.freshSource, Self.freshActor, into: &processor) { outcome in
+        try Self.associate(Self.freshSource, Self.releasedActor, into: &processor) { outcome in
             #expect(outcome == .rejected(.capacityExceeded))
         }
         #expect(processor.state.activeAssociations == 2)
@@ -97,9 +96,9 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 1)
         #expect(processor.ioAssociationState(forSource: UUID16(parsing: Self.releasedSource)!).hasAssociations == false)
         #expect(processor.ioAssociationState(forSource: UUID16(parsing: Self.liveSource)!).hasAssociations == true)
-        #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.releasedActor)!).hasAssociations == false)
+        #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.releasedActor)!).associationCount == 1)
 
-        try Self.associate(Self.freshSource, Self.freshActor, into: &processor) { outcome in
+        try Self.associate(Self.freshSource, Self.releasedActor, into: &processor) { outcome in
             #expect(outcome == .accepted)
         }
         #expect(processor.state.activeAssociations == 2)
@@ -108,6 +107,7 @@ extension ProtocolProcessorTests {
     @Test("a deadvertise reports the released association")
     func deadvertiseReleaseReportsObservers() throws {
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.releasedActor, into: &processor)
         try Self.advertise(Self.releasedSource, into: &processor)
         try Self.associate(Self.releasedSource, Self.releasedActor, into: &processor)
 
@@ -134,6 +134,7 @@ extension ProtocolProcessorTests {
     @Test("a deadvertise releases associations owned by either endpoint")
     func deadvertiseReleasesActorEndpointAssociations() throws {
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.releasedSource, coreType: "IoSource", into: &processor)
         try Self.advertise(Self.releasedActor, coreType: "IoActor", into: &processor)
         try Self.associate(Self.releasedSource, Self.releasedActor, into: &processor)
         #expect(processor.state.activeAssociations == 1)
@@ -150,7 +151,8 @@ extension ProtocolProcessorTests {
         let owner = "00000000-0000-4000-8000-0000000000e1"
         let firstObject = "00000000-0000-4000-8000-0000000000e2"
         let secondObject = "00000000-0000-4000-8000-0000000000e3"
-        var processor = ProtocolProcessor<2>()
+        var processor = ProtocolProcessor<3>()
+        advertiseLocalEndpoint(Self.releasedActor, into: &processor)
 
         // One source may advertise several identities; each can be an
         // association endpoint.
@@ -164,7 +166,7 @@ extension ProtocolProcessorTests {
             }
         }
         try Self.associate(firstObject, Self.releasedActor, into: &processor)
-        try Self.associate(secondObject, Self.liveActor, into: &processor)
+        try Self.associate(secondObject, Self.releasedActor, into: &processor)
         #expect(processor.state.activeAssociations == 2)
 
         try withBorrowedFrame(
@@ -183,11 +185,11 @@ extension ProtocolProcessorTests {
                 #expect(transition.change == .removed)
             }
         }
-        #expect(processor.state.activeObjects == 0)
+        #expect(processor.state.activeObjects == 1)
         #expect(processor.state.activeAssociations == 0)
 
         // Both released slots are reusable.
-        try Self.associate(Self.freshSource, Self.freshActor, into: &processor) { outcome in
+        try Self.associate(Self.freshSource, Self.releasedActor, into: &processor) { outcome in
             #expect(outcome == .accepted)
         }
         #expect(processor.state.activeAssociations == 1)
@@ -196,6 +198,7 @@ extension ProtocolProcessorTests {
     @Test("another peer cannot release a live peer's associations")
     func unrelatedDeadvertiseKeepsAssociations() throws {
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.liveActor, into: &processor)
         try Self.advertise(Self.liveSource, into: &processor)
         try Self.associate(Self.liveSource, Self.liveActor, into: &processor)
 
@@ -204,7 +207,7 @@ extension ProtocolProcessorTests {
         try Self.deadvertise(Self.liveSource, from: Self.freshSource, into: &processor) { outcome, _ in
             #expect(outcome == .accepted)
         }
-        #expect(processor.state.activeObjects == 1)
+        #expect(processor.state.activeObjects == 2)
         #expect(processor.state.activeAssociations == 1)
         #expect(processor.ioAssociationState(forSource: UUID16(parsing: Self.liveSource)!).hasAssociations == true)
     }
@@ -213,6 +216,7 @@ extension ProtocolProcessorTests {
     func deadvertiseReleaseOrderForExternalRoute() throws {
         let externalRoute = "external/io-a"
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.releasedActor, into: &processor)
         try Self.advertise(Self.releasedSource, into: &processor)
 
         try withBorrowedFrame(
@@ -252,6 +256,7 @@ extension ProtocolProcessorTests {
     @Test("a sink that cannot hold the release leaves state unchanged")
     func deadvertiseReleaseRejectsWithoutMutation() throws {
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.releasedActor, into: &processor)
         try Self.advertise(Self.releasedSource, into: &processor)
         try Self.associate(Self.releasedSource, Self.releasedActor, into: &processor)
 
@@ -265,7 +270,7 @@ extension ProtocolProcessorTests {
             #expect(outcome == .rejected(.capacityExceeded))
             #expect(sink.count == 0)
         }
-        #expect(processor.state.activeObjects == 1)
+        #expect(processor.state.activeObjects == 2)
         #expect(processor.state.activeAssociations == 1)
     }
 }

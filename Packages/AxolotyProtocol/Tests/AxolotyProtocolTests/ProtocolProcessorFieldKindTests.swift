@@ -17,6 +17,7 @@ extension ProtocolProcessorTests {
         let source = Self.kindSource
         let actor = Self.kindActor
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(actor, into: &processor)
 
         let established = try Self.receiveJSON(
             "coaty/3/test/ASC:test-context/\(source)",
@@ -56,6 +57,7 @@ extension ProtocolProcessorTests {
         let source = Self.kindSource
         let actor = Self.kindActor
         var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(actor, into: &processor)
 
         _ = try Self.receiveJSON(
             "coaty/3/test/ASC:test-context/\(source)",

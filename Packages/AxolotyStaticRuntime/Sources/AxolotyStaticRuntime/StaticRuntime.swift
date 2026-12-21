@@ -270,17 +270,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         _ frame: BorrowedProtocolFrame,
         nowMS: UInt32
     ) -> ProtocolProcessOutcome {
-        guard sink.count == 0 else { return .rejected(.capacityExceeded) }
-        sink.removeAll()
-        let outcome = processor.processInbound(.profile(frame), nowMS: nowMS, classifier: routeClassifier, sink: &sink)
-        if case .rejected = outcome { sink.removeAll() }
-        if case .accepted = outcome {
-            receiveContext = StaticIoReceiveContext(
-                receivedAtMS: nowMS,
-                associationGeneration: processor.state.generation
-            )
-        }
-        return outcome
+        receive(frame, nowMS: nowMS, classifier: routeClassifier)
     }
 
     /// Parses one caller-owned topic and payload synchronously, then routes
@@ -315,9 +305,62 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         nowMS: UInt32,
         classifier: Classifier
     ) -> ProtocolProcessOutcome {
+        receiveInput(.profile(frame), nowMS: nowMS, classifier: classifier)
+    }
+
+    /// Receives an external IO value using the runtime's exact route classifier.
+    ///
+    /// - Parameters:
+    ///   - externalRoute: Exact route borrowed for this call.
+    ///   - payload: Application bytes borrowed for this call.
+    ///   - nowMS: Monotonic receive time in milliseconds.
+    ///   - maximumTopicLength: Binding's route byte budget, capped by protocol storage.
+    /// - Returns: The processor outcome, or a capacity rejection for an undrained batch.
+    public mutating func receive(
+        externalRoute: ByteSlice,
+        payload: ByteSlice,
+        nowMS: UInt32,
+        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
+    ) -> ProtocolProcessOutcome {
+        receive(
+            externalRoute: externalRoute, payload: payload, nowMS: nowMS,
+            classifier: routeClassifier, maximumTopicLength: maximumTopicLength
+        )
+    }
+
+    /// Receives an external IO value using the binding's association classifier.
+    ///
+    /// - Parameters:
+    ///   - externalRoute: Exact route borrowed for this call.
+    ///   - payload: Application bytes borrowed for this call.
+    ///   - nowMS: Monotonic receive time in milliseconds.
+    ///   - classifier: The route policy used to admit the corresponding Associate.
+    ///   - maximumTopicLength: Binding's route byte budget, capped by protocol storage.
+    /// - Returns: The processor outcome, or a capacity rejection for an undrained batch.
+    public mutating func receive<Classifier: ProtocolRouteClassifier>(
+        externalRoute: ByteSlice,
+        payload: ByteSlice,
+        nowMS: UInt32,
+        classifier: Classifier,
+        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
+    ) -> ProtocolProcessOutcome {
+        receiveInput(
+            .externalIo(route: externalRoute, payload: payload), nowMS: nowMS,
+            classifier: classifier, maximumTopicLength: maximumTopicLength
+        )
+    }
+
+    private mutating func receiveInput<Classifier: ProtocolRouteClassifier>(
+        _ input: BorrowedProtocolInput,
+        nowMS: UInt32,
+        classifier: Classifier,
+        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
+    ) -> ProtocolProcessOutcome {
         guard sink.count == 0 else { return .rejected(.capacityExceeded) }
         sink.removeAll()
-        let outcome = processor.processInbound(.profile(frame), nowMS: nowMS, classifier: classifier, sink: &sink)
+        let outcome = processor.processInbound(
+            input, nowMS: nowMS, classifier: classifier, maximumTopicLength: maximumTopicLength, sink: &sink
+        )
         if case .rejected = outcome { sink.removeAll() }
         if case .accepted = outcome {
             receiveContext = StaticIoReceiveContext(

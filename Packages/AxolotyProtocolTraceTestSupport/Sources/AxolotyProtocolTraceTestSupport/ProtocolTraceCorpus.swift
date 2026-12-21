@@ -69,6 +69,9 @@ enum ProtocolTraceCorpus {
     }
 
     private static func positiveTrace(for family: TraceEventFamily, seed: FixtureSeed) -> ProtocolTrace {
+        if family == .ioValue {
+            return ioValueTrace(id: "positive-IOV", fixture: fixtureID(family, "valid"), payload: seed.valid)
+        }
         let (direction, operation, objectID, correlationID, route, priorState, nextState) = positiveShape(for: family)
         let fixtureVariant = family == .associate ? "externalRoute" : "valid"
         let input = TraceInput(
@@ -109,6 +112,44 @@ enum ProtocolTraceCorpus {
             description: "Accepted \(family.rawValue) trace loaded from the maintained fixture seed",
             initialState: priorState,
             steps: [step]
+        )
+    }
+
+    /// Seed the local actor and its association so a positive value trace exercises delivery.
+    static func ioValueTrace(id: String, fixture: String, payload: String) -> ProtocolTrace {
+        // Replay maps object-001 and trace-source to these deterministic UUIDs.
+        let actor = "c019ba64-0000-4000-8000-000000000001"
+        let source = "a411ffc4-0000-4000-8000-000000000001"
+        let route = "coaty/3/trace/IOV/\(source)"
+        let advertise = #"{"object":{"objectId":"\#(actor)","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor"}}"#
+        let associate = #"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","associatingRoute":"\#(route)"}"#
+        let advertised = TraceState(activeObjectIDs: ["object-001"], generation: 1)
+        let associated = TraceState(activeObjectIDs: ["object-001"], associationIDs: ["trace-source"], generation: 2)
+        let delivered = TraceState(activeObjectIDs: ["object-001"], associationIDs: ["trace-source"], generation: 3)
+
+        func step(_ sequence: Int, _ input: TraceInput, from prior: TraceState, to next: TraceState) -> TraceStep {
+            let outbound = input.direction == .outbound
+            let action = TraceAction(
+                kind: outbound ? "publish" : "deliver", family: input.family,
+                route: "profile", payload: Array(input.fixturePayload.utf8)
+            )
+            return TraceStep(
+                sequence: sequence, timeMilliseconds: UInt64(sequence), priorState: prior,
+                capabilities: TraceCapabilities(), limits: .default, input: input,
+                localOperation: outbound ? .publishOutbound : .processInbound,
+                expected: TraceObservation(actions: [action], rejection: nil, nextState: next)
+            )
+        }
+
+        let local = TraceInput(family: .advertise, direction: .outbound, fixtureID: "\(fixture)-actor",
+                               fixturePayload: advertise, objectID: "object-001")
+        let pair = TraceInput(family: .associate, direction: .inbound, fixtureID: "\(fixture)-association",
+                              fixturePayload: associate, objectID: "trace-source", associatingRoute: route, routeClassification: .coaty)
+        let value = TraceInput(family: .ioValue, direction: .inbound, fixtureID: fixture, fixturePayload: payload)
+        return ProtocolTrace(
+            id: id, description: "Associated profile IoValue", initialState: TraceState(),
+            setup: [step(1, local, from: TraceState(), to: advertised), step(2, pair, from: advertised, to: associated)],
+            steps: [step(3, value, from: associated, to: delivered)]
         )
     }
 
@@ -163,7 +204,7 @@ enum ProtocolTraceCorpus {
         case .deadvertise:
             return (.inbound, .processInbound, "object-001", nil, nil, TraceState(activeObjectIDs: ["object-001"], generation: 1), TraceState(generation: 2))
         case .associate:
-            return (.inbound, .processInbound, "route-001", nil, "external/wire-compat-v1/io-external-1", TraceState(), TraceState(associationIDs: ["route-001"], generation: 1))
+            return (.inbound, .processInbound, "route-001", nil, "external/wire-compat-v1/io-external-1", TraceState(), TraceState(generation: 1))
         case .discover, .query, .update, .call:
             return (.outbound, .publishOutbound, nil, "correlation-001", nil, TraceState(), TraceState(pendingCorrelationIDs: ["correlation-001"], generation: 1))
         case .resolve, .retrieve, .complete, .return:
@@ -316,7 +357,7 @@ enum ProtocolTraceCorpus {
                     payload: Array(seed.externalRoute.utf8)
                 )],
                 rejection: nil,
-                nextState: TraceState(associationIDs: ["external-route-001"], generation: 1)
+                nextState: TraceState(generation: 1)
             )
         )
     }

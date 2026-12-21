@@ -2,7 +2,7 @@
 
 import AxolotyObjectModel
 import AxolotyProtocol
-@testable import AxolotyStaticRuntime
+import AxolotyStaticRuntime
 import AxolotyWire
 import Testing
 @testable import Axoloty
@@ -13,21 +13,26 @@ private enum AdmissionActor {
 }
 
 extension ProtocolTraceTests {
-    @Test("Host and static external IO enforce the topic byte budget", arguments: [0, 1])
-    func externalIoTopicBudget(bytesOverBudget: Int) async {
+    @Test("Host and static external IO enforce the topic budget and IoValue capability",
+          arguments: [(0, true), (1, true), (0, false)])
+    func externalIoTopicBudget(bytesOverBudget: Int, ioValueEnabled: Bool) async {
         do {
             let literal: StaticString = "external/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/café"
             let route = String(describing: literal)
             let budget = route.utf8.count - bytesOverBudget
             let actor: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000002","objectType":"coaty.IoActor","name":"actor","coreType":"IoActor","valueType":"com.example.Bool"}"#
             let metadata = ByteSlice(bytes: actor.utf8Start, length: actor.utf8CodeUnitCount)
+            let capabilities: ProtocolCapabilities = ioValueEnabled
+                ? .coatyCore3
+                : ProtocolCapabilities(.advertise, .associate, .deadvertise)
             var builder = try RuntimeBuilder(
-                sourceID: .zero, namespace: "admission", capacities: RuntimeCapacities(protocolMaximumTopicBytes: budget)
+                sourceID: .zero, namespace: "admission",
+                capacities: RuntimeCapacities(protocolMaximumTopicBytes: budget, protocolCapabilities: capabilities)
             )
             let handle = try builder.ioActor(metadata: Object(decoding: metadata), as: Bool.self) { _, _ in }
             let host = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
             var runtime = StaticRuntime<4, 512>(
-                definition: try StaticRuntimeDefinition(registryID: ObjectID(uuid: .zero)),
+                definition: try StaticRuntimeDefinition(registryID: ObjectID(uuid: .zero), capabilities: capabilities),
                 routeClassifier: ExactProtocolRouteClassifier(externalRoute: literal)
             )
             _ = try runtime.registerIoActor(
@@ -57,13 +62,10 @@ extension ProtocolTraceTests {
             let staticBefore = runtime.state
 
             let receipt = await host.receive(.externalIo(route: route, payload: Array("true".utf8), nowMS: 2))
-            // Static external ingress currently goes through the binding's processor and owning sink.
-            let outcome = runtime.processor.processInbound(
-                .externalIo(
-                    route: ByteSlice(bytes: literal.utf8Start, length: literal.utf8CodeUnitCount),
-                    payload: ByteSlice(bytes: "true", length: 4)
-                ),
-                nowMS: 2, classifier: runtime.routeClassifier, maximumTopicLength: budget, sink: &runtime.sink
+            let outcome = runtime.receive(
+                externalRoute: ByteSlice(bytes: literal.utf8Start, length: literal.utf8CodeUnitCount),
+                payload: ByteSlice(bytes: "true", length: 4),
+                nowMS: 2, maximumTopicLength: budget
             )
             let hostAfter = await host.conformanceObservation()
             await host.close()
@@ -75,7 +77,7 @@ extension ProtocolTraceTests {
             for await diagnostic in await host.diagnostics() where diagnostic.kind == .capacityExceeded {
                 capacityDiagnostics += 1
             }
-            if bytesOverBudget == 0 {
+            if ioValueEnabled && bytesOverBudget == 0 {
                 #expect(receipt == .accepted)
                 #expect(outcome == .accepted)
                 #expect(hostAfter.actions.count == 1)
@@ -83,14 +85,16 @@ extension ProtocolTraceTests {
                 #expect(rejections.isEmpty)
                 #expect(capacityDiagnostics == 0)
             } else {
-                #expect(receipt == .rejected(.capacityExceeded))
-                #expect(outcome == .rejected(.capacityExceeded))
+                let code: ProtocolError.Code = ioValueEnabled ? .capacityExceeded : .unsupportedCapability
+                let rejection: RuntimeRejection = ioValueEnabled ? .capacityExceeded : .protocol(code)
+                #expect(receipt == .rejected(rejection))
+                #expect(outcome == .rejected(code))
                 #expect(hostAfter.state == hostBefore)
                 #expect(runtime.state == staticBefore)
                 #expect(hostAfter.actions.isEmpty)
                 #expect(runtime.actionCount == 0)
-                #expect(rejections == [.capacityExceeded])
-                #expect(capacityDiagnostics == 1)
+                #expect(rejections == [rejection])
+                #expect(capacityDiagnostics == (ioValueEnabled ? 1 : 0))
             }
         } catch {
             Issue.record(error)
