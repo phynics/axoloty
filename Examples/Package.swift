@@ -25,5 +25,14 @@ let package = Package(
             name: "WireExample",
             dependencies: [.product(name: "AxolotyWire", package: "Axoloty")]
         ),
+        .testTarget(
+            name: "HostRuntimeExampleTests",
+            dependencies: [
+                "HostRuntimeExample",
+                .product(name: "Axoloty", package: "Axoloty"),
+                .product(name: "AxolotyTestBroker", package: "Axoloty"),
+                .product(name: "AxolotyWire", package: "Axoloty"),
+            ]
+        ),
     ]
 )
