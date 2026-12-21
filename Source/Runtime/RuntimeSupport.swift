@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 import ErrorKit
 import Foundation
-import Synchronization
 
 extension OwnedProtocolAction {
     var capability: ProtocolCapability {
@@ -31,6 +30,8 @@ struct RuntimeActionSink: ProtocolActionSink {
     private var actions = ReusableProtocolActionSink(capacity: actionCapacity)
     private var remainingReleases: Int?
 
+    private(set) var releaseBlocked = false
+    var rejectedActionCount: Int? { actions.rejectedActionCount }
     var isReleaseBatch: Bool { remainingReleases != nil }
     var count: Int { actions.count }
     var remainingCapacity: Int { actions.remainingCapacity }
@@ -38,6 +39,7 @@ struct RuntimeActionSink: ProtocolActionSink {
     subscript(index: Int) -> BorrowedProtocolAction? { actions[index] }
 
     mutating func prepare(maximumActionCount: Int, releaseCapacity: Int? = nil) {
+        releaseBlocked = false
         remainingReleases = releaseCapacity
         actions.prepare(maximumActionCount: isReleaseBatch ? Self.actionCapacity : maximumActionCount)
     }
@@ -53,6 +55,7 @@ struct RuntimeActionSink: ProtocolActionSink {
         if case .externalRouteDeactivated = action, let available = remainingReleases {
             guard available > 0 else {
                 removeAll()
+                releaseBlocked = true
                 return false
             }
             remainingReleases = available - 1
@@ -87,27 +90,6 @@ func monotonicUptimeMS() -> UInt64 {
     DispatchTime.now().uptimeNanoseconds / 1_000_000
 }
 
-/// A once-only saturation latch.
-///
-/// Claimed from a transport receive callback, which may run on a transport
-/// event-loop thread, so it cannot be an actor. It was the host runtime's only
-/// use of NIO outside the transport itself.
-final class RuntimeOverflowGate: Sendable {
-    private let signaled = Mutex(false)
-
-    func reset() {
-        signaled.withLock { $0 = false }
-    }
-
-    func claim() -> Bool {
-        signaled.withLock { signaled in
-            guard !signaled else { return false }
-            signaled = true
-            return true
-        }
-    }
-}
-
 extension OwnedWireEvent {
     /// Encodes this event into a new, exactly sized byte array.
     ///
@@ -120,22 +102,43 @@ extension OwnedWireEvent {
     package func encodedBytes(
         capacity: Int = WireBufferConfig.maxPayloadSize
     ) throws(WireEncodeError) -> [UInt8] {
-        var output = [UInt8](repeating: 0, count: capacity)
-        var result: Result<Int, WireEncodeError> = .failure(.bufferOverflow)
-        let codec = WireCodec(profile: profile)
-        output.withUnsafeMutableBufferPointer { buffer in
-            guard let baseAddress = buffer.baseAddress else { return }
-            var writer = codec.writer(buffer: baseAddress, capacity: buffer.count)
+        try runtimeEncodedBytes(profile: profile, capacity: capacity) { writer throws(WireEncodeError) in
+            try encode(to: &writer)
+        }
+    }
+}
+
+/// The body must be repeatable. Only buffer exhaustion retries. At most one
+/// scratch array and the successful, right-sized result coexist. Never retain
+/// an Array whose spare capacity is proportional to the configured ceiling.
+func runtimeEncodedBytes(
+    profile: WireProfile,
+    capacity: Int,
+    _ body: (inout WireWriter) throws(WireEncodeError) -> Void
+) throws(WireEncodeError) -> [UInt8] {
+    guard capacity > 0 else { throw .bufferOverflow }
+    let codec = WireCodec(profile: profile, maximumPayloadBytes: capacity)
+    var size = min(128, capacity)
+    while true {
+        var scratch = [UInt8](repeating: 0, count: size)
+        let result = scratch.withUnsafeMutableBufferPointer { buffer -> Result<Int, WireEncodeError> in
+            guard let base = buffer.baseAddress else { return .failure(.bufferOverflow) }
+            var writer = codec.writer(buffer: base, capacity: buffer.count)
             do throws(WireEncodeError) {
-                try encode(to: &writer)
-                result = .success(writer.position)
+                try body(&writer)
+                return .success(writer.position)
             } catch {
-                result = .failure(error)
+                return .failure(error)
             }
         }
-        let length = try result.get()
-        output.removeSubrange(length..<output.count)
-        return output
+        switch result {
+        case .success(let length):
+            return length == size ? scratch : scratch.withUnsafeBufferPointer { Array($0.prefix(length)) }
+        case .failure(.bufferOverflow) where size < capacity:
+            size += min(size, capacity - size)
+        case .failure(let error):
+            throw error
+        }
     }
 }
 

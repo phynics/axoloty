@@ -96,9 +96,9 @@ public struct RuntimeEventStream: AsyncSequence, Sendable {
     public typealias Element = RuntimeEventValue
 
     private let stream: AsyncStream<RuntimeEventValue>
-    private let continuation: AsyncStream<RuntimeEventValue>.Continuation
+    private let continuation: RuntimeEventSink<RuntimeEventValue>
 
-    init(stream: AsyncStream<RuntimeEventValue>, continuation: AsyncStream<RuntimeEventValue>.Continuation) {
+    init(stream: AsyncStream<RuntimeEventValue>, continuation: RuntimeEventSink<RuntimeEventValue>) {
         self.stream = stream
         self.continuation = continuation
     }
@@ -117,7 +117,7 @@ public struct RuntimeEventStream: AsyncSequence, Sendable {
 struct RuntimeEventRegistration: Sendable {
     let selector: RuntimeEventSelector
     let policy: RuntimeBufferingPolicy
-    let continuation: AsyncStream<RuntimeEventValue>.Continuation
+    let continuation: RuntimeEventSink<RuntimeEventValue>
 }
 
 /// A normalized event delivered by a host runtime stream.

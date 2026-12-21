@@ -281,7 +281,7 @@ extension ProtocolExecutor {
         _ = id
     }
 
-    func dispatchIoActorIfRegistered(_ action: OwnedProtocolAction, nowMS: UInt32) {
+    func dispatchIoActorIfRegistered(_ action: OwnedProtocolAction, nowMS: UInt32, lease: RuntimeFrameLease?) {
         guard case let .deliver(delivery) = action,
               case let .ioActor(actorID) = delivery.deliveryKey,
               let routeKind = IoRouteKind(protocolClassification: delivery.routeClassification),
@@ -308,6 +308,7 @@ extension ProtocolExecutor {
         let handlerID = nextHandlerID
         nextHandlerID &+= 1
         let task = Task { [weak self] in
+            defer { withExtendedLifetime(lease) {} }
             do { try await handler(payload, context) }
             catch is CancellationError { }
             catch { await self?.ioHandlerFailed(runtimeErrorDetail(error)) }

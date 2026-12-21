@@ -266,7 +266,7 @@ device measurements in `axoloty-embedded`.
 
 | Input | Limit | Behavior |
 |-------|-------|----------|
-| Payload | The portable codec and processor default to 2,048 bytes. Runtime capacity remains at most 2,048 bytes. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
+| Payload | The portable codec and processor default to 2,048 bytes. The public runtime accepts at most 2,048 bytes. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
 | Topic | Axoloty limit: 256 bytes | Accepted at 256 bytes and rejected at 257 bytes. MQTT and Coaty do not impose this ceiling, so this is an intentional compatibility divergence. |
 
 [ADR 0017](adr/0017-configurable-payload-limits.md) requires separate
@@ -312,6 +312,92 @@ Ordered CBOR keys beyond the bitmap can be checked against the greatest
 prior key. Unordered keys can still require quadratic comparisons in the
 number of pairs. Prefix walks skip already validated text by length.
 The samples above cover large strings and do not bound worst-case latency.
+
+### Hosted runtime retention trial (#1090)
+
+The public runtime still admits at most 2,048 bytes. The larger configuration
+is internal to the host runtime for qualification with a test transport.
+It does not qualify a binding, broker, platform, deployment or consumer.
+[ADR 0017](adr/0017-configurable-payload-limits.md) requires owner approval
+of the API and budget scope before enabling a hosted composition.
+
+The trial counts one frame and its encoded payload length per distinct
+retained allocation. Each direction has its own pool of 64 frames and
+128 MiB. A reservation follows the array until its final runtime owner lets
+go. Duplicate references do not add charges. Route metadata, allocator
+rounding, parser state, encoding scratch and external owners contribute to
+RSS outside those totals. Each direction counts rejected frame sizes,
+frame-count saturation and retained-byte saturation separately. An oversized
+ingress route also counts as a size rejection. If both limits are exhausted
+within a direction, the frame-count check takes precedence. A managed presence
+object or encoded envelope over the limit counts as a size rejection. An
+application declaration that would consume withdrawal space counts once
+against the frame or byte limit that prevented admission.
+
+| Owner | Trial accounting and release |
+|---|---|
+| Receive callback | The binding owns the incoming array. Check limits and reserve before copying its initialized bytes. Queue only a rejection marker for oversize input. A full ingress queue or pool fails the runtime. |
+| Local operation | The caller owns its argument through admission. Copy the initialized bytes under one outbound reservation. Protocol rejection releases it. Offline one-way records transfer it to the pending effects on recovery. |
+| Actions and transport | A batch shares one array. The pump queues counts and takes each effect from the bounded FIFO. The binding owns any storage it retains after handoff. Failed requests are never replayed. Cancellation ends local response tracking and cannot retract an accepted publication. |
+| Streams and handlers | Each matching queue slot shares the lease. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The trial omits passive conformance history. |
+| Local presence | An application advertisement retains its encoded envelope through refresh and recovery, until withdrawal or teardown. Repeated declarations share the existing record. Declarations leave at least one frame and up to 128 bytes for a single withdrawal. Other live work can still exert backpressure. |
+| Runtime lifecycle | Identity names have a 128-byte bound and endpoint metadata uses 2,048-byte storage. At most 64 such objects feed the bounded lifecycle announcements. Their generated envelopes, last will and withdrawals have independent bounds. They can run while the data pool is full. |
+
+The general runtime event stream has one shared queue. Cancelling a waiting
+reader finishes that queue for current and future readers. Each builder event
+registration has its own queue and remains independent of general readers.
+
+After a transport reset, the old pump joins before the runtime prunes request
+and external subscription effects, even if reconnect was cancelled. A retained
+session releases each active route reference once. The offline queue retries
+a rejected operation when pending sends can free the required action slots.
+A protocol table limit cannot be resolved by draining the pump.
+
+The host writer retries only on overflow. Scratch starts at up to 128 bytes,
+grows by at most a factor of two and stops at the selected frame limit.
+Compacting a successful result can briefly hold scratch plus one output.
+The processor borrows the admitted frame. The host projects route metadata
+and shares the admitted payload across the publication batch. The parser
+sizes above apply. A Swift process allocation failure can terminate the
+process. Reservations bound admitted payloads and do not provide a
+recoverable system allocator.
+
+`make test-one FILTER=retentionTargetProjection` projects a 64 MiB payload
+onto 64 distinct external routes. The test checks each route and verifies
+that every publication uses the original array storage. On the shared Linux
+debug host, one sample took 1.88 s with the previous per-target payload copy
+and another took 0.34 ms with the route-only projection. These timings cover
+action materialization only. They exclude protocol processing, transport
+delivery and initial frame allocation. They are diagnostic samples without
+a timing threshold.
+
+The initial trial at `30d3c43c` still copied the payload once per publication
+target. On a shared x86-64 Linux host, the pinned Swift 6.4.3 debug test process
+ran the 8 MiB increment first, then the reference in a fresh process.
+Each round blocked a large test-transport send, submitted an equally large
+inbound Channel, admitted a Discover, canceled its local tracking, and
+admitted a small Return. The test checked the three outbound sizes after
+release and reconnected after the first round. The reference run also
+checked byte pressure and shutdown with a blocked send. Both sizes rejected
+valid frames one byte over the selected limit in both directions.
+
+| Encoded size | Profile | Rounds | Maximum control sequence | Process high-water RSS through profile |
+|---|---|---:|---:|---:|
+| 8 MiB | JSON | 4 | 61.7 ms | 96,616 KiB |
+| 8 MiB | CBOR | 4 | 7.0 ms | 121,184 KiB |
+| 64 MiB | JSON | 2 | 136.5 ms | 255,120 KiB |
+| 64 MiB | CBOR | 2 | 88.7 ms | 271,648 KiB |
+
+Reproduce with `make test-one FILTER=retentionIntermediateFrames` and
+`make test-one FILTER=retentionReferenceFrames`. The control interval runs
+from the receive callback through Return admission. It excludes waiting
+for the blocked send to finish. Linux `VmHWM` includes fixtures, transport
+captures, test harness and allocator retention. CBOR runs after JSON in
+the same process. The counters returned to zero at close. These short
+runs establish progress in this workload only. They give no sustained rate,
+latency guarantee or bound on total memory. Synchronous validation still
+occupies the executor. Keep the reference disabled pending longer runs,
+binding measurements and independent review.
 
 ### Sustained rate
 

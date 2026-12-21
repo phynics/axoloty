@@ -1,0 +1,187 @@
+// Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
+
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
+import AxolotyWire
+import Synchronization
+
+/// Internal qualification policy only. No binding is qualified to select it.
+struct RuntimeHostedLimits: Sendable, Equatable {
+    static let reference = 64 * 1024 * 1024
+    let maximumPayloadBytes: Int
+    let frames: Int
+    let bytes: Int
+
+    init(maximumPayloadBytes: Int, frames: Int = 64, bytes: Int = 128 * 1024 * 1024) throws(AxolotyError) {
+        guard (1...Self.reference).contains(maximumPayloadBytes),
+              (1...64).contains(frames), (maximumPayloadBytes...134_217_728).contains(bytes) else {
+            throw .invalidArgument(argument: "hosted", reason: "invalid frame or retention budget")
+        }
+        self.maximumPayloadBytes = maximumPayloadBytes
+        self.frames = frames
+        self.bytes = bytes
+    }
+}
+
+struct RuntimeFrameUsage: Sendable, Equatable {
+    var frames = 0
+    var bytes = 0
+    var peakFrames = 0
+    var peakBytes = 0
+    var sizeRejections: UInt64 = 0
+    var countRejections: UInt64 = 0
+    var byteRejections: UInt64 = 0
+    var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
+}
+
+/// One atomic admission point per direction, also callable on a transport thread.
+final class RuntimeFrameBudget: Sendable {
+    let limits: RuntimeHostedLimits
+    private let usage = Mutex(RuntimeFrameUsage())
+
+    init(_ limits: RuntimeHostedLimits) { self.limits = limits }
+
+    var snapshot: RuntimeFrameUsage { usage.withLock { $0 } }
+
+    /// Includes frames rejected at a route or payload boundary before any reservation.
+    func recordOversize() {
+        usage.withLock { $0.sizeRejections &+= 1 }
+    }
+
+    /// Application presence declarations must leave room for one withdrawal
+    /// after transient sends drain. Charge only the first failing limit.
+    func reserve(_ count: Int, declarations: (frames: Int, bytes: Int)? = nil) -> RuntimeFrameLease? {
+        usage.withLock { state in
+            guard count >= 0, count <= limits.maximumPayloadBytes else {
+                state.sizeRejections &+= 1
+                return nil
+            }
+            let leavesFrame = declarations.map { $0.frames + 1 < limits.frames } ?? true
+            guard state.frames < limits.frames, leavesFrame else {
+                state.countRejections &+= 1
+                return nil
+            }
+            let leavesBytes = declarations.map {
+                count <= limits.bytes - $0.bytes - min(128, limits.maximumPayloadBytes)
+            } ?? true
+            guard count <= limits.bytes - state.bytes, leavesBytes else {
+                state.byteRejections &+= 1
+                return nil
+            }
+            state.frames += 1
+            state.bytes += count
+            state.peakFrames = max(state.peakFrames, state.frames)
+            state.peakBytes = max(state.peakBytes, state.bytes)
+            return RuntimeFrameLease(budget: self, count: count)
+        }
+    }
+
+    fileprivate func release(_ count: Int) {
+        usage.withLock {
+            $0.frames -= 1
+            $0.bytes -= count
+        }
+    }
+}
+
+/// Follows one exact-size, immutable allocation through all runtime holds.
+/// Application and transport owners never receive the reservation itself.
+final class RuntimeFrameLease: Sendable {
+    private let budget: RuntimeFrameBudget
+    private let count: Int
+
+    fileprivate init(budget: RuntimeFrameBudget, count: Int) {
+        self.budget = budget
+        self.count = count
+    }
+
+    deinit { budget.release(count) }
+}
+
+struct RuntimeHeld<Value: Sendable>: Sendable {
+    let value: Value
+    let lease: RuntimeFrameLease?
+}
+
+extension RuntimeOperation {
+    /// A caller can hand us a short Array with arbitrarily large spare capacity.
+    /// Copy the initialized prefix only, after acquiring its reservation.
+    func retained(in budget: RuntimeFrameBudget?) -> RuntimeHeld<Self>? {
+        guard let budget else { return RuntimeHeld(value: self, lease: nil) }
+        guard let lease = budget.reserve(payload.count) else { return nil }
+        let owned = Self(
+            capability: capability, sourceID: sourceID, correlationID: correlationID,
+            payload: payload.withUnsafeBufferPointer { Array($0) },
+            requestTimeoutMS: requestTimeoutMS, operationName: operationName
+        )
+        return RuntimeHeld(value: owned, lease: lease)
+    }
+}
+
+enum RuntimeIngress: Sendable {
+    case frame(RuntimeHeld<RuntimeInboundFrame>)
+    case oversized
+
+    init?(_ frame: RuntimeInboundFrame, budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
+        guard let budget else {
+            self = .frame(RuntimeHeld(value: frame, lease: nil))
+            return
+        }
+        let owned: RuntimeInboundFrame
+        let lease: RuntimeFrameLease
+        switch frame {
+        case .profile(let route, let bytes, let now), .externalIo(let route, let bytes, let now):
+            guard route.utf8.count <= maximumRouteBytes, bytes.count <= budget.limits.maximumPayloadBytes else {
+                budget.recordOversize()
+                self = .oversized
+                return
+            }
+            guard let reservation = budget.reserve(bytes.count) else { return nil }
+            lease = reservation
+            let payload = bytes.withUnsafeBufferPointer { Array($0) }
+            if case .profile = frame {
+                owned = .profile(route: route, payload: payload, nowMS: now)
+            } else {
+                owned = .externalIo(route: route, payload: payload, nowMS: now)
+            }
+        }
+        self = .frame(RuntimeHeld(value: owned, lease: lease))
+    }
+}
+
+extension BorrowedProtocolAction {
+    /// The processor borrows the complete input payload for every action in
+    /// the batch. Materialize route metadata once per action, sharing the
+    /// admitted array across delivery, publication and association fan-out.
+    func owned(sharing payload: [UInt8]) -> OwnedProtocolAction {
+        switch self {
+        case .deliver(let delivery):
+            return .deliver(delivery.owned(sharing: payload))
+        case .associationChanged(let change):
+            return .associationChanged(OwnedIoAssociationTransition(
+                delivery: change.delivery.owned(sharing: payload),
+                sourceID: change.sourceID, actorID: change.actorID, change: change.change,
+                route: change.route?.owned(), routeClassification: change.routeClassification
+            ))
+        case .publish(let publication):
+            return .publish(OwnedProtocolPublication(
+                routingKey: publication.routingKey, target: publication.ownedTarget(),
+                payload: payload, isApplicationDelivery: publication.isApplicationDelivery
+            ))
+        case .externalRouteActivated, .externalRouteDeactivated:
+            return owned()
+        }
+    }
+}
+
+private extension BorrowedProtocolDelivery {
+    func owned(sharing payload: [UInt8]) -> OwnedProtocolDelivery {
+        let metadata = BorrowedProtocolDelivery(
+            routingKey: routingKey, deliveryKey: deliveryKey, routeClassification: routeClassification,
+            topic: topic, payload: .empty
+        ).owned()
+        return OwnedProtocolDelivery(
+            routingKey: routingKey, deliveryKey: metadata.deliveryKey, routeClassification: routeClassification,
+            topic: metadata.topic, payload: payload
+        )
+    }
+}

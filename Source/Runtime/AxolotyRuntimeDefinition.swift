@@ -306,18 +306,29 @@ public struct RuntimeBuilder: Sendable {
                 capacity = value
             case .coalesceLatest: capacity = 1
             }
-            let buffering: AsyncStream<RuntimeEventValue>.Continuation.BufferingPolicy
-            switch policy {
-            case .failAfterDrop, .dropNewest: buffering = .bufferingOldest(capacity)
-            case .fail, .dropOldest: buffering = .bufferingNewest(capacity)
-            case .coalesceLatest: buffering = .bufferingNewest(1)
-            }
             guard draft.eventRegistrations.count < draft.capacities.eventStreams else {
                 throw AxolotyError.runtime(code: .capacityExceeded, reason: "runtime event-stream capacity is full")
             }
-            let pair = AsyncStream<RuntimeEventValue>.makeStream(bufferingPolicy: buffering)
-            draft.eventRegistrations.append(RuntimeEventRegistration(selector: selector, policy: policy, continuation: pair.continuation))
-            return RuntimeEventStream(stream: pair.stream, continuation: pair.continuation)
+            let keepNewest: Bool
+            switch policy {
+            case .failAfterDrop, .dropNewest: keepNewest = false
+            case .fail, .dropOldest, .coalesceLatest: keepNewest = true
+            }
+            let stream: AsyncStream<RuntimeEventValue>
+            let sink: RuntimeEventSink<RuntimeEventValue>
+            if draft.capacities.hosted != nil {
+                let events = RuntimeHostedEvents<RuntimeEventValue>(capacity: capacity, keepNewest: keepNewest)
+                stream = events.stream()
+                sink = .hosted(events)
+            } else {
+                let pair = AsyncStream<RuntimeEventValue>.makeStream(
+                    bufferingPolicy: keepNewest ? .bufferingNewest(capacity) : .bufferingOldest(capacity)
+                )
+                stream = pair.stream
+                sink = .legacy(pair.continuation)
+            }
+            draft.eventRegistrations.append(RuntimeEventRegistration(selector: selector, policy: policy, continuation: sink))
+            return RuntimeEventStream(stream: stream, continuation: sink)
         }
     }
 

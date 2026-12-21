@@ -63,7 +63,7 @@ enum RuntimeWirePayload {
     /// - Returns: The CBOR identity object bytes.
     /// - Throws: ``ProtocolError`` when the value cannot be encoded.
     static func cborIdentityObject(_ identity: RuntimeIdentity) throws(ProtocolError) -> [UInt8] {
-        try encode(profile: .axoloty1CBOR) { writer in
+        try encode(profile: .axoloty1CBOR) { (writer: inout WireWriter) throws(WireEncodeError) in
             try writer.beginObject()
             try writeStringField(&writer, "coreType", "Identity")
             try writer.writeComma()
@@ -96,7 +96,7 @@ enum RuntimeWirePayload {
         capacity: Int = 128,
         profile: WireProfile
     ) throws(ProtocolError) -> [UInt8] {
-        let objectIds = try encode(profile: profile, capacity: capacity) { writer in
+        let objectIds = try encode(profile: profile, capacity: capacity) { (writer: inout WireWriter) throws(WireEncodeError) in
             try writer.beginArray()
             try writer.writeUUIDValue(uuid)
             for id in additionalIDs {
@@ -107,7 +107,7 @@ enum RuntimeWirePayload {
         }
         let fields: OwnedDeadvertiseWireData
         do throws(WireDecodeError) {
-            fields = try OwnedDeadvertiseWireData(profile: profile, objectIds: objectIds)
+            fields = try OwnedDeadvertiseWireData(codec: WireCodec(profile: profile, maximumPayloadBytes: capacity), objectIds: objectIds)
         } catch {
             throw ProtocolError(.malformedPayload)
         }
@@ -151,7 +151,7 @@ enum RuntimeWirePayload {
         let fields: OwnedAdvertiseWireData
         do throws(WireDecodeError) {
             fields = try OwnedAdvertiseWireData(
-                profile: profile,
+                codec: WireCodec(profile: profile, maximumPayloadBytes: max(capacity, WireBufferConfig.maxPayloadSize)),
                 object: object,
                 privateData: nil,
                 leaseMS: leaseMS,
@@ -175,7 +175,7 @@ enum RuntimeWirePayload {
     /// - Returns: `{}` for JSON or the empty CBOR map.
     /// - Throws: ``ProtocolError`` when the value cannot be encoded.
     static func emptyObject(profile: WireProfile) throws(ProtocolError) -> [UInt8] {
-        try encode(profile: profile, capacity: 8) { writer in
+        try encode(profile: profile, capacity: 8) { (writer: inout WireWriter) throws(WireEncodeError) in
             try writer.beginObject()
             try writer.endObject()
         }
@@ -187,7 +187,7 @@ enum RuntimeWirePayload {
     /// - Returns: `[]` for JSON or the empty CBOR array.
     /// - Throws: ``ProtocolError`` when the value cannot be encoded.
     static func emptyArray(profile: WireProfile) throws(ProtocolError) -> [UInt8] {
-        try encode(profile: profile, capacity: 8) { writer in
+        try encode(profile: profile, capacity: 8) { (writer: inout WireWriter) throws(WireEncodeError) in
             try writer.beginArray()
             try writer.endArray()
         }
@@ -201,7 +201,7 @@ enum RuntimeWirePayload {
     /// - Returns: A canonical CBOR object with `code` and `message`.
     /// - Throws: ``ProtocolError`` when the value cannot be encoded.
     static func cborErrorObject(code: UInt16, message: String) throws(ProtocolError) -> [UInt8] {
-        try encode(profile: .axoloty1CBOR) { writer in
+        try encode(profile: .axoloty1CBOR) { (writer: inout WireWriter) throws(WireEncodeError) in
             try writer.beginObject()
             try writer.writeIntField("code", Int(code))
             try writer.writeComma()
@@ -227,7 +227,7 @@ enum RuntimeWirePayload {
     /// - Throws: ``ProtocolError`` when the object is malformed, carries an
     ///   unknown field, or does not fit the bounded payload buffer.
     static func cborIoEndpointObject(storedJSON: BoundedIoBytes<2048>) throws(ProtocolError) -> [UInt8] {
-        return try encode(profile: .axoloty1CBOR) { writer in
+        return try encode(profile: .axoloty1CBOR) { (writer: inout WireWriter) throws(WireEncodeError) in
             try writer.beginObject()
             var failure: WireEncodeError?
             storedJSON.withBytes { bytes in
@@ -265,29 +265,13 @@ enum RuntimeWirePayload {
     private static func encode(
         profile: WireProfile,
         capacity: Int = WireBufferConfig.maxPayloadSize,
-        _ body: (inout WireWriter) throws -> Void
+        _ body: (inout WireWriter) throws(WireEncodeError) -> Void
     ) throws(ProtocolError) -> [UInt8] {
-        var output = [UInt8](repeating: 0, count: capacity)
-        var length = 0
-        var failure: WireEncodeError?
-        output.withUnsafeMutableBufferPointer { buffer in
-            guard let base = buffer.baseAddress else {
-                failure = .bufferOverflow
-                return
-            }
-            var writer = WireCodec(profile: profile).writer(buffer: base, capacity: buffer.count)
-            do {
-                try body(&writer)
-                length = writer.position
-            } catch let error as WireEncodeError {
-                failure = error
-            } catch {
-                failure = .invalidValue
-            }
+        do throws(WireEncodeError) {
+            return try runtimeEncodedBytes(profile: profile, capacity: capacity, body)
+        } catch {
+            throw protocolError(error)
         }
-        if let failure { throw protocolError(failure) }
-        output.removeSubrange(length..<output.count)
-        return output
     }
 
     /// Writes one plain UTF-8 string field from a Swift string.
@@ -375,6 +359,8 @@ enum RuntimeWirePayload {
         reader: WireReader
     ) throws(WireEncodeError) {
         guard let content = reader.readString(key) else { throw .invalidValue }
+        // Only bounded endpoint metadata enters this path, independently
+        // of the composition's frame size.
         var decoded = InlineArray<2048, UInt8>(repeating: 0)
         let count: Int
         do throws(WireDecodeError) {

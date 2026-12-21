@@ -88,7 +88,13 @@ public struct RuntimeOutboundMessage: Sendable, Equatable {
     /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` when a
     ///   value exceeds the wire bounds or the route is empty.
     public init(route: String, payload: [UInt8]) throws(AxolotyError) {
-        try validateRuntimeTransportMessage(route: route, payload: payload, routeArgument: "route")
+        try self.init(route: route, payload: payload, maximumPayloadBytes: WireBufferConfig.maxPayloadSize)
+    }
+
+    init(route: String, payload: [UInt8], maximumPayloadBytes: Int) throws(AxolotyError) {
+        try validateRuntimeTransportMessage(
+            route: route, payload: payload, routeArgument: "route", maximumPayloadBytes: maximumPayloadBytes
+        )
         self.route = route
         self.payload = payload
     }
@@ -97,7 +103,8 @@ public struct RuntimeOutboundMessage: Sendable, Equatable {
 func validateRuntimeTransportMessage(
     route: String,
     payload: [UInt8],
-    routeArgument: String
+    routeArgument: String,
+    maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize
 ) throws(AxolotyError) {
     guard !route.isEmpty else {
         throw AxolotyError.invalidArgument(argument: routeArgument, reason: "must not be empty")
@@ -108,10 +115,10 @@ func validateRuntimeTransportMessage(
             reason: "must not exceed \(WireBufferConfig.maxTopicLength) UTF-8 bytes"
         )
     }
-    guard payload.count <= WireBufferConfig.maxPayloadSize else {
+    guard payload.count <= maximumPayloadBytes else {
         throw AxolotyError.invalidArgument(
             argument: "payload",
-            reason: "must not exceed \(WireBufferConfig.maxPayloadSize) bytes"
+            reason: "must not exceed \(maximumPayloadBytes) bytes"
         )
     }
 }

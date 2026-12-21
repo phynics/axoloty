@@ -70,6 +70,29 @@ public struct RuntimeCapacities: Sendable, Equatable {
     /// Coaty Core capabilities accepted by the shared processor.
     public let protocolCapabilities: ProtocolCapabilities
 
+    let hosted: RuntimeHostedLimits?
+
+    /// Preserve the existing public initializer and all its validation. Only
+    /// internal qualification fixtures can substitute the larger frame bound.
+    init(hosted: RuntimeHostedLimits, base: RuntimeCapacities) {
+        self.hosted = hosted
+        ingress = base.ingress
+        dispatch = base.dispatch
+        handlers = base.handlers
+        handlersInFlight = base.handlersInFlight
+        stream = base.stream
+        eventStreams = base.eventStreams
+        ioEndpoints = base.ioEndpoints
+        ioPendingLatest = base.ioPendingLatest
+        ioObservers = base.ioObservers
+        ioCatalogue = base.ioCatalogue
+        protocolMaximumPayloadBytes = hosted.maximumPayloadBytes
+        protocolMaximumTopicBytes = base.protocolMaximumTopicBytes
+        protocolMaximumObjects = base.protocolMaximumObjects
+        protocolMaximumPendingCorrelations = base.protocolMaximumPendingCorrelations
+        protocolCapabilities = base.protocolCapabilities
+    }
+
     /// Creates finite runtime limits.
     public init(
         ingress: Int = 64,
@@ -111,6 +134,7 @@ public struct RuntimeCapacities: Sendable, Equatable {
                 reason: "runtime state or sealed wire capacity exceeded"
             )
         }
+        self.hosted = nil
         self.ingress = ingress
         self.dispatch = dispatch
         self.handlers = handlers

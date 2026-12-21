@@ -16,13 +16,22 @@ import Synchronization
 /// each runtime ingress pump belongs to one transport epoch.
 private final class RuntimeTransportIngressRelay: @unchecked Sendable {
     private let lock = NSLock()
-    private let overflowGate = RuntimeOverflowGate()
-    private var continuation: AsyncStream<RuntimeInboundFrame>.Continuation?
+    private let budget: RuntimeFrameBudget?
+    private let maximumRouteBytes: Int
+    private var epoch: UInt64 = 0
+    private var saturated = false
 
-    func install(_ continuation: AsyncStream<RuntimeInboundFrame>.Continuation) {
+    init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
+        self.budget = budget
+        self.maximumRouteBytes = maximumRouteBytes
+    }
+    private var continuation: AsyncStream<RuntimeIngress>.Continuation?
+
+    func install(_ continuation: AsyncStream<RuntimeIngress>.Continuation, epoch: UInt64) {
         lock.withLock {
             self.continuation = continuation
-            overflowGate.reset()
+            self.epoch = epoch
+            saturated = false
         }
     }
 
@@ -33,11 +42,18 @@ private final class RuntimeTransportIngressRelay: @unchecked Sendable {
         }
     }
 
-    func yield(_ frame: RuntimeInboundFrame) -> Bool {
-        let result = lock.withLock { continuation?.yield(frame) }
-        guard case .dropped? = result else { return false }
-        return overflowGate.claim()
+    func yield(_ frame: RuntimeInboundFrame) -> UInt64? {
+        lock.withLock {
+            guard let continuation, !saturated else { return nil }
+            if let input = RuntimeIngress(frame, budget: budget, maximumRouteBytes: maximumRouteBytes),
+               case .enqueued = continuation.yield(input) {
+                return nil
+            }
+            saturated = true
+            return epoch
+        }
     }
+
 }
 
 private final class RuntimeTransportNotificationSequence: Sendable {
@@ -63,6 +79,7 @@ actor ProtocolExecutor {
         let objectID: UUID16
         let owner: Owner
         let envelope: [UInt8]
+        let lease: RuntimeFrameLease?
         let intervalMS: UInt64
         let phaseMS: UInt64
         var nextRefreshAtMS: UInt64 = 0
@@ -92,7 +109,7 @@ actor ProtocolExecutor {
     /// One-way operations accepted while the transport is reconnecting.
     /// This queue is bounded by the dispatch capacity and is replayed in
     /// publication order after a successful reconnect.
-    private var offlineOperations: [RuntimeOperation] = []
+    private var offlineOperations: [RuntimeHeld<RuntimeOperation>] = []
     private var flushingOfflineOperations = false
     var state: RuntimeLifecycleState = .stopped
     private var stopTask: Task<Void, Never>?
@@ -105,23 +122,28 @@ actor ProtocolExecutor {
     var handlerTasks: [UInt64: Task<Void, Never>] = [:]
     private var terminalFailureValue: (AxolotyError.RuntimeErrorCode, String)?
     private var failureTeardownScheduled = false
-    private let transportIngressRelay = RuntimeTransportIngressRelay()
+    private let transportIngressRelay: RuntimeTransportIngressRelay
+    let ingressBudget: RuntimeFrameBudget?
+    let outboundBudget: RuntimeFrameBudget?
+    private var frameCodec: WireCodec {
+        WireCodec(profile: wireProfile, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
+    }
     private var recoveryArrivedBeforeFailure = false
     private var softRecoveryConsumed = false
     private var softRecoveryEpoch: UInt64?
     private var transportEpoch: UInt64 = 0
     private var transportCallbackEpoch: UInt64?
     private var recoveredThroughNotification: UInt64 = 0
-    private var transportIngressContinuation: AsyncStream<RuntimeInboundFrame>.Continuation?
+    private var transportIngressContinuation: AsyncStream<RuntimeIngress>.Continuation?
     private var transportIngressTask: Task<Void, Never>?
-    private var outboundContinuation: AsyncStream<RuntimeTransportEffectBatch>.Continuation?
+    private var outboundContinuation: AsyncStream<Int>.Continuation?
     private var outboundTask: Task<Void, Never>?
     var outboundQueued = 0
     /// Effects handed to the outbound pump that have not yet been confirmed
     /// delivered, in publication order. The pump and this queue stay aligned
     /// until the task has joined. Recovery replays eligible effects from the
     /// queue before admitting new work.
-    private var pendingOutboundEffects: [RuntimeQueuedTransportEffect] = []
+    private var pendingOutboundEffects: [RuntimeHeld<RuntimeQueuedTransportEffect>] = []
     /// Release effects share FIFO ordering with ordinary work,
     /// but have one reserved slot per association in the host processor.
     private var pendingReleases = 0
@@ -150,8 +172,8 @@ actor ProtocolExecutor {
     var runtimeModuleTasks: [Task<Void, Never>] = []
     private let eventRegistrations: [RuntimeEventRegistration]
 
-    private let eventStream: AsyncStream<RuntimeEvent>
-    let eventContinuation: AsyncStream<RuntimeEvent>.Continuation
+    private let eventStream: @Sendable () -> AsyncStream<RuntimeEvent>
+    let eventContinuation: RuntimeEventSink<RuntimeEvent>
     private let diagnosticStream: AsyncStream<RuntimeDiagnostic>
     private let diagnosticContinuation: AsyncStream<RuntimeDiagnostic>.Continuation
     private let presencePolicy: ProtocolPresencePolicy
@@ -170,6 +192,13 @@ actor ProtocolExecutor {
         transport: AxolotyRuntimeTransport,
         presence environment: RuntimePresenceEnvironment
     ) {
+        let capacities = definition.capacities
+        let ingress = capacities.hosted.map(RuntimeFrameBudget.init)
+        self.ingressBudget = ingress
+        self.outboundBudget = capacities.hosted.map(RuntimeFrameBudget.init)
+        self.transportIngressRelay = RuntimeTransportIngressRelay(
+            budget: ingress, maximumRouteBytes: capacities.protocolMaximumTopicBytes
+        )
         self.definition = definition
         self.transport = transport
         let wireProfile = transport.wireProfile
@@ -202,11 +231,15 @@ actor ProtocolExecutor {
         self.processor.localSourceID = definition.sourceID
         self.eventRegistrations = definition.registrations.eventRegistrations
         self.typedIoState = RuntimeTypedIoState(registrations: definition.registrations)
-        let events = AsyncStream<RuntimeEvent>.makeStream(
-            bufferingPolicy: .bufferingNewest(definition.capacities.stream)
-        )
-        self.eventStream = events.stream
-        self.eventContinuation = events.continuation
+        if capacities.hosted != nil {
+            let events = RuntimeHostedEvents<RuntimeEvent>(capacity: capacities.stream, keepNewest: true)
+            self.eventStream = { events.stream() }
+            self.eventContinuation = .hosted(events)
+        } else {
+            let events = AsyncStream<RuntimeEvent>.makeStream(bufferingPolicy: .bufferingNewest(capacities.stream))
+            self.eventStream = { events.stream }
+            self.eventContinuation = .legacy(events.continuation)
+        }
         let diagnostics = AsyncStream<RuntimeDiagnostic>.makeStream(
             bufferingPolicy: .bufferingOldest(definition.capacities.stream)
         )
@@ -356,6 +389,7 @@ actor ProtocolExecutor {
 
     private func performStop(epoch: UInt64, allowModulePublications: Bool) async {
         await stopPresenceTimer(epoch: epoch)
+        await cancelAndDrainIngressPump()
         await stopRuntimeModules(allowPublications: allowModulePublications)
         offlineOperations.removeAll(keepingCapacity: true)
         await cancelAndDrainHandlers()
@@ -389,6 +423,10 @@ actor ProtocolExecutor {
         outboundQueued = 0
         pendingReleases = 0
         localPresence.removeAll()
+        if definition.capacities.hosted != nil {
+            for registration in eventRegistrations { registration.continuation.finish() }
+            eventContinuation.finish()
+        }
         for id in pendingRequestCapabilities.keys { _ = processor.cancel(correlationID: id) }
         recordPendingCancellations(detail: "request cancelled by shutdown")
         presenceExpiryContinuation.finish()
@@ -425,11 +463,14 @@ actor ProtocolExecutor {
         do {
             await stopPresenceTimer(epoch: epoch)
             guard reconnectAttemptIsCurrent(epoch) else { return }
-            try Task.checkCancellation()
-            let lastWill = try makeTransportLastWill()
+            // The cancelled pumps still own the old epoch's queue heads.
+            // Join and prune them before cancellation or a failed will can exit.
+            await cancelAndDrainIngressPump()
+            guard reconnectAttemptIsCurrent(epoch) else { return }
             await joinOutboundPump(epoch: epoch)
             guard reconnectAttemptIsCurrent(epoch) else { return }
             try Task.checkCancellation()
+            let lastWill = try makeTransportLastWill()
             // A broker-side close can race this explicit reconnect.  The
             // binding may therefore already have lost its subscription
             // session; deactivation is best-effort in that path and fresh
@@ -464,23 +505,17 @@ actor ProtocolExecutor {
             try Task.checkCancellation()
         } catch {
             guard reconnectAttemptIsCurrent(epoch) else { return }
-            if Task.isCancelled {
-                // Discard notifications queued by this attempt before closing
-                // its connection. The runtime remains suspended and retryable.
-                transportCallbackEpoch = nil
-                if attemptedStart { await transport.stop() }
-                return
+            // A failed start may already own a connection. Disarm its pumps
+            // and callbacks before stopping it so a late frame or notification
+            // cannot turn a retryable failure into a terminal one.
+            cancelIngressPump()
+            finishOutboundPump(cancel: true)
+            transportCallbackEpoch = nil
+            if !Task.isCancelled {
+                diagnosticsSnapshotValue.transportFailures += 1
+                emitTransportFailure(error)
             }
-            // A transport failure while recovering is no more terminal than one
-            // during normal operation. `transportFailed(_:)` deliberately parks
-            // the executor in `.reconnecting` so the caller can restore the
-            // network path and invoke `reconnect()` again; failing the runtime
-            // here contradicted that contract and destroyed a recoverable
-            // instance the first time a restarted broker was not yet accepting
-            // connections. Stay `.reconnecting` and report the attempt so the
-            // caller can retry.
-            diagnosticsSnapshotValue.transportFailures += 1
-            emitTransportFailure(error)
+            if attemptedStart { await transport.stop() }
         }
     }
 
@@ -550,15 +585,27 @@ actor ProtocolExecutor {
             return .rejected(.malformedPayload)
         }
         let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
-        guard object.count <= maximumPayloadBytes else { return .rejected(.capacityExceeded) }
+        guard object.count <= maximumPayloadBytes else {
+            outboundBudget?.recordOversize()
+            return .rejected(.capacityExceeded)
+        }
         let encodedID = object.withUnsafeBufferPointer { buffer -> UUID16? in
             guard let base = buffer.baseAddress else { return nil }
-            return WireCodec(profile: wireProfile).reader(bytes: base, length: buffer.count).readUUID("objectId")
+            return frameCodec.reader(bytes: base, length: buffer.count).readUUID("objectId")
         }
         guard encodedID == objectID else { return .rejected(.malformedPayload) }
         guard definition.identity?.id != objectID,
               !definition.registrations.ioEndpointRegistrations.contains(where: { $0.id.uuid == objectID }) else {
             return .rejected(.protocol(.duplicate))
+        }
+        // Repeated declarations still need an exact envelope comparison.
+        // A new hosted declaration can fail before allocating that envelope.
+        let existing = localPresence.first { $0.objectID == objectID }
+        if outboundBudget != nil, existing == nil {
+            guard localPresence.count < definition.capacities.protocolMaximumObjects,
+                  outboundContinuation != nil, remainingOutboundCapacity > 0 else {
+                return .rejected(.capacityExceeded)
+            }
         }
         let envelope: [UInt8]
         do {
@@ -570,20 +617,35 @@ actor ProtocolExecutor {
                 capacity: maximumPayloadBytes
             )
         } catch {
-            return .rejected(error.code == .capacityExceeded ? .capacityExceeded : .malformedPayload)
+            guard error.code == .capacityExceeded else { return .rejected(.malformedPayload) }
+            outboundBudget?.recordOversize()
+            return .rejected(.capacityExceeded)
         }
-        if let held = localPresence.first(where: { $0.objectID == objectID }) {
-            return held.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
+        if let existing {
+            return existing.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
         }
         guard localPresence.count < definition.capacities.protocolMaximumObjects else {
             return .rejected(.capacityExceeded)
         }
         let intervalMS = presenceRefreshIntervalMS(leaseMS: leaseMS)
+        let lease: RuntimeFrameLease?
+        if let outboundBudget {
+            let declarations = localPresence.filter { $0.owner == .application }
+            let heldBytes = declarations.reduce(0) { $0 + $1.envelope.count }
+            lease = outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
+            guard lease != nil else {
+                recordOutboundPressure()
+                return .rejected(.capacityExceeded)
+            }
+        } else {
+            lease = nil
+        }
         let record = LocalPresenceRecord(
             sourceID: definition.sourceID,
             objectID: objectID,
             owner: .application,
             envelope: envelope,
+            lease: lease,
             intervalMS: intervalMS,
             phaseMS: runtimePresencePhase(
                 sourceID: definition.sourceID,
@@ -660,6 +722,7 @@ actor ProtocolExecutor {
                 objectID: announcement.objectID,
                 owner: .runtime,
                 envelope: announcement.envelope,
+                lease: nil, // Fixed identity and endpoint metadata, independently bounded.
                 intervalMS: intervalMS,
                 phaseMS: runtimePresencePhase(
                     sourceID: definition.sourceID,
@@ -707,7 +770,10 @@ actor ProtocolExecutor {
                 localPresence.append(scheduled)
             }
             nextPresenceBatchID &+= 1
-            dispatchActions(nowMS: isAnnouncement ? monotonicNowMS() : 0, presence: (token, isAnnouncement))
+            dispatchActions(
+                nowMS: isAnnouncement ? monotonicNowMS() : 0, payload: record.envelope,
+                lease: record.lease, presence: (token, isAnnouncement)
+            )
         }
         let receipt = receipt(for: outcome)
         if isAnnouncement {
@@ -818,8 +884,10 @@ actor ProtocolExecutor {
         }
     }
 
-    private func ingressOverflow() {
-        guard state == .running else { return }
+    private func ingressOverflow(epoch: UInt64) {
+        // An overflow task may arrive after this attempt has already failed.
+        guard epoch == transportEpoch, transportIngressContinuation != nil,
+              state == .running || state == .starting || state == .reconnecting else { return }
         diagnosticsSnapshotValue.ingressSaturation += 1
         failRuntime(
             code: .capacityExceeded,
@@ -834,11 +902,11 @@ actor ProtocolExecutor {
     }
 
     private func installTransportIngressPump(epoch: UInt64) {
-        let ingressPipe = AsyncStream<RuntimeInboundFrame>.makeStream(
+        let ingressPipe = AsyncStream<RuntimeIngress>.makeStream(
             bufferingPolicy: .bufferingOldest(definition.capacities.ingress)
         )
         transportIngressContinuation = ingressPipe.continuation
-        transportIngressRelay.install(ingressPipe.continuation)
+        transportIngressRelay.install(ingressPipe.continuation, epoch: epoch)
         transportIngressTask = Task { [weak self, stream = ingressPipe.stream] in
             for await frame in stream {
                 guard !Task.isCancelled else { break }
@@ -849,8 +917,8 @@ actor ProtocolExecutor {
 
     private func transportReceiveHandler() -> @Sendable (RuntimeInboundFrame) -> Void {
         { [weak self, ingressRelay = transportIngressRelay] frame in
-            if ingressRelay.yield(frame) {
-                Task { await self?.ingressOverflow() }
+            if let epoch = ingressRelay.yield(frame) {
+                Task { await self?.ingressOverflow(epoch: epoch) }
             }
         }
     }
@@ -918,7 +986,11 @@ actor ProtocolExecutor {
                 cause: pendingReconnectCause
             )
         } catch {
-            guard state == .reconnecting, transportEpoch == epoch else { return }
+            guard reconnectAttemptIsCurrent(epoch) else { return }
+            // The binding still owns this session and can signal recovery
+            // again. Shut down only the pumps installed for this attempt.
+            cancelIngressPump()
+            finishOutboundPump(cancel: true)
             diagnosticsSnapshotValue.transportFailures += 1
             emitTransportFailure(error)
         }
@@ -1077,12 +1149,14 @@ actor ProtocolExecutor {
 
     func sourceID() -> UUID16 { definition.sourceID }
 
-    func events() -> AsyncStream<RuntimeEvent> { eventStream }
+    func events() -> AsyncStream<RuntimeEvent> { eventStream() }
 
     func diagnostics() -> AsyncStream<RuntimeDiagnostic> { diagnosticStream }
     func diagnosticsSnapshot() -> RuntimeDiagnostics {
         var snapshot = diagnosticsSnapshotValue
         let transport = transportDiagnostics.snapshot()
+        snapshot.ingressRetention = ingressBudget?.snapshot
+        snapshot.outboundRetention = outboundBudget?.snapshot
         snapshot.receivedFrames = transport.receivedFrames
         snapshot.publishedFrames = transport.publishedFrames
         snapshot.receiveDrops = transport.receiveDrops
@@ -1192,23 +1266,24 @@ actor ProtocolExecutor {
     }
 
     private func installOutboundPump() {
-        let outboundPipe = AsyncStream<RuntimeTransportEffectBatch>.makeStream(
+        let outboundPipe = AsyncStream<Int>.makeStream(
             bufferingPolicy: .bufferingOldest(definition.capacities.dispatch + RuntimeActionSink.releaseCapacity)
         )
         outboundContinuation = outboundPipe.continuation
         let epoch = transportEpoch
         outboundTask = Task { [weak self, stream = outboundPipe.stream] in
-            for await batch in stream {
-                for queuedEffect in batch.effects {
-                    guard !Task.isCancelled,
-                          await self?.sendOutboundEffect(queuedEffect, epoch: epoch) == true else { return }
+            // Queue only work counts. The actor's FIFO is the sole effect
+            // owner, so sending a replay batch never pins its completed prefix.
+            for await count in stream {
+                for _ in 0..<count {
+                    guard !Task.isCancelled, await self?.sendOutboundEffect(epoch: epoch) == true else { return }
                 }
             }
         }
     }
 
-    private func sendOutboundEffect(_ effect: RuntimeQueuedTransportEffect, epoch: UInt64) async -> Bool {
-        guard !Task.isCancelled else { return false }
+    private func sendOutboundEffect(epoch: UInt64) async -> Bool {
+        guard !Task.isCancelled, let effect = pendingOutboundEffects.first?.value else { return false }
         if case let .presencePublication(_, token, _) = effect,
            state != .running || token.transportEpoch != transportEpoch
             || !localPresence.contains(where: { $0.pendingBatch == token }) {
@@ -1216,7 +1291,10 @@ actor ProtocolExecutor {
             return true
         }
         do {
-            try await transport.perform(effect.transportEffect(namespace: definition.namespace, profile: wireProfile))
+            try await transport.perform(effect.transportEffect(
+                namespace: definition.namespace, profile: wireProfile,
+                maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes
+            ))
             transportEffectCompleted(effect, delivered: true)
             return true
         } catch {
@@ -1250,23 +1328,47 @@ actor ProtocolExecutor {
         await outboundTask?.value
         guard epoch == transportEpoch else { return }
         outboundTask = nil
+        if state == .reconnecting {
+            // Only prune once no send can still acknowledge the queue head.
+            // Never let an uncertain request consume capacity until reconnect.
+            pendingOutboundEffects.removeAll { !$0.value.isReplayable }
+            pendingReleases = 0
+            outboundQueued = pendingOutboundEffects.count(where: \.value.isPublication)
+        }
     }
 
     func receive(_ frame: RuntimeInboundFrame) -> RuntimeReceipt {
         guard state == .running else {
             return .rejected(.notRunning(state))
         }
-        // There is no separate holding queue here: `processInbound` is
-        // synchronous, so the only real bound on outstanding inbound work is
-        // the `AsyncStream` feeding `receiveTransport(_:epoch:)`
-        // (`.bufferingOldest(definition.capacities.ingress)`) together with
-        // `RuntimeOverflowGate`; saturation there is reported by
-        // `ingressOverflow()`. A frame reaching this method has already
-        // cleared that bound and is processed immediately.
-        return processInbound(frame)
+        guard let input = RuntimeIngress(
+            frame, budget: ingressBudget, maximumRouteBytes: definition.capacities.protocolMaximumTopicBytes
+        ) else {
+            diagnosticsSnapshotValue.ingressSaturation += 1
+            emitAdmission(.ingress, capacity: definition.capacities.ingress, detail: "ingress retention budget is full")
+            return .rejected(.capacityExceeded)
+        }
+        return receiveAdmitted(input)
     }
 
-    func publish(_ operation: RuntimeOperation, nowMS: UInt32, duringModuleShutdown: Bool = false) -> RuntimeReceipt {
+    private func receiveAdmitted(_ input: RuntimeIngress) -> RuntimeReceipt {
+        guard case .frame(let held) = input else {
+            emit(.init(kind: .capacityExceeded, detail: "inbound frame exceeds configured capacity"))
+            eventContinuation.yield(.transition(.rejected(.capacityExceeded)))
+            return .rejected(.capacityExceeded)
+        }
+        return processInbound(held.value, lease: held.lease)
+    }
+
+    private func recordOutboundPressure() {
+        diagnosticsSnapshotValue.dispatchSaturation += 1
+        emitAdmission(.dispatch, capacity: definition.capacities.dispatch, detail: "outbound retention budget is full")
+    }
+
+    func publish(
+        _ operation: RuntimeOperation, nowMS: UInt32, duringModuleShutdown: Bool = false,
+        reservation: RuntimeFrameLease? = nil
+    ) -> RuntimeReceipt {
         if operation.capability == .channel, operation.operationName == nil {
             return rejectRequest(operation, .invalidOperationName)
         }
@@ -1277,6 +1379,13 @@ actor ProtocolExecutor {
         }
         guard !operation.payload.isEmpty else {
             return rejectRequest(operation, .malformedPayload)
+        }
+        let offlineOneWay = state == .reconnecting && operation.capability.isOneWay && operation.correlationID == nil
+        if offlineOneWay || (outboundBudget != nil && admitsLocalWork(duringModuleShutdown: duringModuleShutdown)),
+           operation.payload.count > definition.capacities.protocolMaximumPayloadBytes {
+            outboundBudget?.recordOversize()
+            emit(.init(kind: .capacityExceeded, detail: "outbound frame exceeds configured capacity"))
+            return rejectRequest(operation, .capacityExceeded)
         }
         if presencePolicy == .enabled, operation.capability == .advertise,
            let rejection = genericAdvertisementRejection(operation) {
@@ -1296,7 +1405,11 @@ actor ProtocolExecutor {
                 )
                 return rejectRequest(operation, .capacityExceeded)
             }
-            offlineOperations.append(operation)
+            guard let held = operation.retained(in: outboundBudget) else {
+                recordOutboundPressure()
+                return rejectRequest(operation, .capacityExceeded)
+            }
+            offlineOperations.append(held)
             eventContinuation.yield(.transition(.accepted))
             return .accepted
         }
@@ -1312,6 +1425,11 @@ actor ProtocolExecutor {
             )
             return rejectRequest(operation, .capacityExceeded)
         }
+        let reserved = reservation.map { RuntimeHeld(value: operation, lease: $0) }
+        guard let held = reserved ?? operation.retained(in: outboundBudget) else {
+            recordOutboundPressure()
+            return rejectRequest(operation, .capacityExceeded)
+        }
         let maximumActionCount = operation.capability == .associate
             ? min(definition.capacities.dispatch, remainingOutboundCapacity + 1)
             : remainingOutboundCapacity
@@ -1319,7 +1437,7 @@ actor ProtocolExecutor {
             ? UInt32(truncatingIfNeeded: presenceClock.nowMS())
             : nowMS
         let outcome = processOutboundOperation(
-            operation,
+            held.value,
             nowMS: processorNowMS,
             maximumActionCount: maximumActionCount,
             releaseCapacity: remainingReleaseCapacity
@@ -1329,7 +1447,7 @@ actor ProtocolExecutor {
                     $0.sourceID == operation.sourceID && withdrawals.contains($0.objectID)
                 }
             }
-            dispatchActions(nowMS: nowMS)
+            dispatchActions(nowMS: nowMS, payload: held.value.payload, lease: held.lease)
         }
         let receipt = receipt(for: outcome)
         recordRequestReceipt(operation, receipt: receipt)
@@ -1345,7 +1463,7 @@ actor ProtocolExecutor {
     }
 
     private func genericAdvertisementRejection(_ operation: RuntimeOperation) -> RuntimeRejection? {
-        let codec = WireCodec(profile: wireProfile)
+        let codec = frameCodec
         return operation.payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .malformedPayload }
             let reader = codec.reader(bytes: base, length: buffer.count)
@@ -1365,7 +1483,7 @@ actor ProtocolExecutor {
               !localPresence.isEmpty else { return [] }
         return operation.payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return [] }
-            let reader = WireCodec(profile: wireProfile).reader(bytes: base, length: buffer.count)
+            let reader = frameCodec.reader(bytes: base, length: buffer.count)
             var ids: Set<UUID16> = []
             do {
                 try reader.readIdentifierElements("objectIds") { id in
@@ -1528,7 +1646,7 @@ actor ProtocolExecutor {
     }
 
     private func advertisedObjectID(in payload: [UInt8]) -> UUID16? {
-        let codec = WireCodec(profile: wireProfile)
+        let codec = frameCodec
         return payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return nil }
             return advertisedObjectID(in: codec.reader(bytes: base, length: buffer.count), codec: codec)
@@ -1548,12 +1666,21 @@ actor ProtocolExecutor {
         flushingOfflineOperations = true
         defer { flushingOfflineOperations = false }
         while let operation = offlineOperations.first {
-            let receipt = publish(operation, nowMS: nowMS)
+            guard remainingOutboundCapacity > 0 else { return }
+            let receipt = publish(operation.value, nowMS: nowMS, reservation: operation.lease)
             switch receipt {
             case .accepted:
                 offlineOperations.removeFirst()
             case .rejected(.capacityExceeded):
-                return
+                // Only a failed sink preflight can improve as sends complete.
+                // A full object table, for example, must not starve the tail.
+                if actionSink.releaseBlocked && pendingReleases > 0 { return }
+                if let needed = actionSink.rejectedActionCount,
+                   needed <= definition.capacities.dispatch, !pendingOutboundEffects.isEmpty {
+                    return
+                }
+                offlineOperations.removeFirst()
+                emit(.init(kind: .capacityExceeded, detail: "offline operation exceeds available runtime capacity"))
             case let .rejected(rejection):
                 offlineOperations.removeFirst()
                 emit(.init(kind: .malformedFrame, detail: "offline operation dropped during replay: \(rejection)"))
@@ -1563,7 +1690,7 @@ actor ProtocolExecutor {
         }
     }
 
-    private func processInbound(_ frame: RuntimeInboundFrame) -> RuntimeReceipt {
+    private func processInbound(_ frame: RuntimeInboundFrame, lease: RuntimeFrameLease?) -> RuntimeReceipt {
         let outcome: ProtocolProcessOutcome
         var parseFailure: String?
         var inboundPresence: (ProtocolCapability, UUID16, [UInt8])?
@@ -1614,7 +1741,7 @@ actor ProtocolExecutor {
                                hasDelivery(for: capability) {
                                 inboundPresence = (capability, sourceID, payload)
                             }
-                            dispatchActions(nowMS: nowMS)
+                            dispatchActions(nowMS: nowMS, payload: payload, lease: lease)
                         }
                         return outcome
                     } catch {
@@ -1630,7 +1757,7 @@ actor ProtocolExecutor {
                 outcome = .rejected(.capacityExceeded)
                 break
             }
-            guard !route.isEmpty, payload.count <= WireBufferConfig.maxPayloadSize else {
+            guard !route.isEmpty, payload.count <= (definition.capacities.hosted?.maximumPayloadBytes ?? WireBufferConfig.maxPayloadSize) else {
                 return .rejected(.malformedPayload)
             }
             outcome = route.withUTF8 { routeBuffer in
@@ -1652,7 +1779,7 @@ actor ProtocolExecutor {
                         sink: &actionSink
                     )
                     if case .accepted = outcome {
-                        dispatchActions(nowMS: nowMS)
+                        dispatchActions(nowMS: nowMS, payload: payload, lease: lease)
                     }
                     return outcome
                 }
@@ -1684,6 +1811,8 @@ actor ProtocolExecutor {
 
     private func dispatchActions(
         nowMS: UInt32,
+        payload: [UInt8],
+        lease: RuntimeFrameLease?,
         presence: (token: RuntimePresencePublicationToken, isAnnouncement: Bool)? = nil
     ) {
         var effects: [RuntimeQueuedTransportEffect] = []
@@ -1692,14 +1821,16 @@ actor ProtocolExecutor {
         var changedActorIDs: Set<ObjectID> = []
         for index in 0..<actionSink.count {
             guard let borrowed = actionSink[index] else { continue }
-            let action = borrowed.owned()
-            recordConformanceAction(action)
+            let action = lease == nil ? borrowed.owned() : borrowed.owned(sharing: payload)
+            // The passive test-only history would pin an entire budget on
+            // a runtime with no conformance observer.
+            if definition.capacities.hosted == nil { recordConformanceAction(action) }
             switch borrowed {
             case .deliver(let delivery):
                 recordInboundResponse(delivery)
-                emitRegisteredEvents(for: delivery, owned: action, nowMS: nowMS)
-                dispatchToHandler(action, operation: operationName(for: delivery))
-                dispatchIoActorIfRegistered(action, nowMS: nowMS)
+                emitRegisteredEvents(for: delivery, owned: action, nowMS: nowMS, lease: lease)
+                dispatchToHandler(action, operation: operationName(for: delivery), lease: lease)
+                dispatchIoActorIfRegistered(action, nowMS: nowMS, lease: lease)
             case .associationChanged(let transition):
                 // A Deadvertise that removes an association endpoint reports
                 // the released slots against the Deadvertise frame. That frame
@@ -1707,8 +1838,8 @@ actor ProtocolExecutor {
                 // only a wire Associate frame dispatches again here.
                 if transition.delivery.routingKey.capability == .associate {
                     recordInboundResponse(transition.delivery)
-                    emitRegisteredEvents(for: transition.delivery, owned: action, nowMS: nowMS)
-                    dispatchToHandler(action, operation: operationName(for: transition.delivery))
+                    emitRegisteredEvents(for: transition.delivery, owned: action, nowMS: nowMS, lease: lease)
+                    dispatchToHandler(action, operation: operationName(for: transition.delivery), lease: lease)
                 }
                 changedSourceIDs.insert(ObjectID(uuid: transition.sourceID))
                 changedActorIDs.insert(ObjectID(uuid: transition.actorID))
@@ -1716,7 +1847,7 @@ actor ProtocolExecutor {
                 if publication.isApplicationDelivery,
                    presence?.isAnnouncement != false,
                    let delivery = syntheticDelivery(for: publication) {
-                    emitRegisteredEvents(for: delivery, owned: action, nowMS: nowMS)
+                    emitRegisteredEvents(for: delivery, owned: action, nowMS: nowMS, lease: lease)
                 }
                 if case .publish(let ownedPublication) = action {
                     if let presence {
@@ -1738,11 +1869,11 @@ actor ProtocolExecutor {
             }
         }
         actionSink.removeAll()
-        enqueueTransportEffects(effects)
+        enqueueTransportEffects(effects.map { RuntimeHeld(value: $0, lease: $0.isPublication ? lease : nil) })
         notifyIoObservers(sourceIDs: changedSourceIDs, actorIDs: changedActorIDs)
     }
 
-    func emitRegisteredEvents(for delivery: BorrowedProtocolDelivery, owned: OwnedProtocolAction, nowMS: UInt32) {
+    func emitRegisteredEvents(for delivery: BorrowedProtocolDelivery, owned: OwnedProtocolAction, nowMS: UInt32, lease: RuntimeFrameLease? = nil) {
         let payload: [UInt8]
         switch owned {
         case .deliver(let value): payload = value.payload
@@ -1765,8 +1896,7 @@ actor ProtocolExecutor {
                 ),
                 value: payload
             )
-            let result = registration.continuation.yield(value)
-            if case .dropped = result {
+            if !registration.continuation.yield(value, lease: lease) {
                 diagnosticsSnapshotValue.dispatchSaturation += 1
                 emitAdmission(
                     .applicationEvents,
@@ -1848,7 +1978,7 @@ actor ProtocolExecutor {
     }
 
     private func advertisedObjectType(in payload: ByteSlice) -> ByteSlice? {
-        let codec = WireCodec(profile: wireProfile)
+        let codec = frameCodec
         return payload.withBytes { pointer, length in
             let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
             guard let object = reader.readField("object") else { return nil }
@@ -1883,7 +2013,7 @@ actor ProtocolExecutor {
         case .returnEvent: return .returnEvent
         }
     }
-    private func receiveTransport(_ frame: RuntimeInboundFrame, epoch: UInt64) {
+    private func receiveTransport(_ frame: RuntimeIngress, epoch: UInt64) {
         guard epoch == transportEpoch else {
             // A frame from a superseded transport epoch is routine during a
             // reconnect, not capacity exhaustion -- keep it out of the
@@ -1891,7 +2021,8 @@ actor ProtocolExecutor {
             emit(.init(kind: .staleTransportFrame, detail: "stale transport frame ignored"))
             return
         }
-        _ = receive(frame)
+        guard state == .running else { return }
+        _ = receiveAdmitted(frame)
     }
 
     private func operationName(for delivery: BorrowedProtocolDelivery) -> String? {
@@ -1908,12 +2039,12 @@ actor ProtocolExecutor {
         }
     }
 
-    private func enqueueTransportEffects(_ effects: [RuntimeQueuedTransportEffect]) {
+    private func enqueueTransportEffects(_ effects: [RuntimeHeld<RuntimeQueuedTransportEffect>]) {
         guard !effects.isEmpty else { return }
-        let releases = effects.count(where: \.isRelease)
+        let releases = effects.count(where: \.value.isRelease)
         guard releases <= remainingReleaseCapacity,
               effects.count - releases <= remainingOutboundCapacity,
-              case .enqueued? = outboundContinuation?.yield(RuntimeTransportEffectBatch(effects: effects)) else {
+              case .enqueued? = outboundContinuation?.yield(effects.count) else {
             // A preflighted action batch fits both the retained queue and the
             // pump. Fail if a caller violates that admission contract.
             diagnosticsSnapshotValue.dispatchSaturation += 1
@@ -1931,7 +2062,7 @@ actor ProtocolExecutor {
         }
         pendingOutboundEffects.append(contentsOf: effects)
         pendingReleases += releases
-        outboundQueued += effects.count(where: \.isPublication)
+        outboundQueued += effects.count(where: \.value.isPublication)
     }
 
     /// Re-enqueues effects that were queued-but-unsent when the transport
@@ -1946,15 +2077,7 @@ actor ProtocolExecutor {
     /// its next phase in the new epoch.
     private func replayQueuedOutboundEffects() {
         guard !pendingOutboundEffects.isEmpty else { return }
-        let effects = pendingOutboundEffects.filter { effect in
-            switch effect {
-            case let .publish(publication): return publication.routingKey.capability.isOneWay
-            case .typedIoPublication: return true
-            // The processor has reset its associations. A retained session
-            // already released each confirmed route during soft recovery.
-            case .presencePublication, .externalRouteActivated, .externalRouteDeactivated: return false
-            }
-        }
+        let effects = pendingOutboundEffects.filter { $0.value.isReplayable }
         pendingOutboundEffects.removeAll(keepingCapacity: true)
         outboundQueued = 0
         pendingReleases = 0
@@ -1966,12 +2089,12 @@ actor ProtocolExecutor {
         transportIngressContinuation?.finish()
         transportIngressContinuation = nil
         transportIngressTask?.cancel()
-        transportIngressTask = nil
     }
 
     private func cancelAndDrainIngressPump() async {
         let task = transportIngressTask
         cancelIngressPump()
+        transportIngressTask = nil
         await task?.value
     }
 
@@ -2018,6 +2141,10 @@ actor ProtocolExecutor {
         let alreadyRecovered = recoveryArrivedBeforeFailure
         recoveryArrivedBeforeFailure = false
         await stopPresenceTimer(epoch: epoch)
+        guard reconnectAttemptIsCurrent(epoch) else { return }
+        await cancelAndDrainIngressPump()
+        guard reconnectAttemptIsCurrent(epoch) else { return }
+        await joinOutboundPump(epoch: epoch)
         guard alreadyRecovered, reconnectAttemptIsCurrent(epoch) else { return }
         await transportRecovered()
     }

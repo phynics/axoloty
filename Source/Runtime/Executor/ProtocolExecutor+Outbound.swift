@@ -80,7 +80,10 @@ extension ProtocolExecutor {
                publication.isApplicationDelivery {
                 emitRegisteredEvents(for: publication, nowMS: nowMS)
             }
-            try await transport.perform(effect.transportEffect(namespace: definition.namespace, profile: wireProfile))
+            try await transport.perform(effect.transportEffect(
+                namespace: definition.namespace, profile: wireProfile,
+                maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes
+            ))
         }
     }
 
@@ -121,7 +124,7 @@ extension ProtocolExecutor {
             namespace: definition.namespace,
             profile: wireProfile
         )
-        return try RuntimeTransportLastWill(topic: topic, payload: payload)
+        return try RuntimeTransportLastWill(topic: topic, payload: payload, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
     }
 
     func publishDeadvertisement(objectID: UUID16, nowMS: UInt32) async throws(AxolotyError) {
@@ -154,6 +157,10 @@ extension ProtocolExecutor {
         releaseCapacity: Int = RuntimeActionSink.releaseCapacity,
         consumeAcceptedActions: () -> Void
     ) -> ProtocolProcessOutcome {
+        actionSink.prepare(
+            maximumActionCount: maximumActionCount,
+            releaseCapacity: operation.capability == .deadvertise ? releaseCapacity : nil
+        )
         let operationNameBytes: [UInt8] = operation.operationName.map { Array($0.utf8) } ?? []
         return operation.payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .rejected(.malformedPayload) }
@@ -180,10 +187,6 @@ extension ProtocolExecutor {
                 } catch {
                     return .rejected(error.code)
                 }
-                actionSink.prepare(
-                    maximumActionCount: maximumActionCount,
-                    releaseCapacity: operation.capability == .deadvertise ? releaseCapacity : nil
-                )
                 let outcome = processor.processOutbound(
                     local,
                     nowMS: nowMS,

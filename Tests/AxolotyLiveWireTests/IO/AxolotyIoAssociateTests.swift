@@ -6,22 +6,17 @@ import AxolotyWire
 import Foundation
 import Testing
 
-/// Exercises the modern runtime's Associate and IoValue producer path against
-/// the pinned CoatyJS IO actor.
+/// Exercises Associate and IoValue in both directions against pinned CoatyJS.
 @MainActor
 struct AxolotyIoAssociateTests {
-    private static let sourceID = UUID16(parsing: "33333333-3333-4333-8333-333333333333")!
+    private static let sourceID = "33333333-3333-4333-8333-333333333333"
     private static let actorID = "44444444-4444-4444-8444-444444444444"
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_IO_JS_TO_MODERN_LIVE"] == "1"))
     func receivesAssociateAndIoValueFromCoatyJS() async throws {
         let environment = ProcessInfo.processInfo.environment
         let namespace = environment["WIRE_NAMESPACE"] ?? "wire-compat-v1"
-        let identity = try RuntimeIdentity(
-            id: UUID16(parsing: Self.actorID)!,
-            name: "axoloty-io-actor"
-        )
-    var builder = try RuntimeBuilder(identity: identity, namespace: namespace)
+        var builder = try RuntimeBuilder(sourceID: UUID16(parsing: Self.actorID)!, namespace: namespace)
         let associateStream = try builder.events(
             matching: .family(.associate),
             buffering: RuntimeBufferingPolicy.failAfterDrop(capacity: 4)
@@ -36,6 +31,8 @@ struct AxolotyIoAssociateTests {
         )
         do {
             try await runtime.start()
+            let endpoint = Self.endpoint(id: Self.actorID, role: "IoActor")
+            try #require(await runtime.publish(.advertise(endpoint)) == .accepted)
             ModernConsumerSupport.emit("{\"state\":\"ready\",\"scenario\":\"io-associate-js-to-modern\"}")
             let associate = try await ModernConsumerSupport.next(
                 from: associateStream,
@@ -43,7 +40,7 @@ struct AxolotyIoAssociateTests {
                 scenario: "io-associate Associate"
             )
             let associateObject = try ModernConsumerSupport.jsonObject(associate.value)
-            #expect(associateObject["ioSourceId"] as? String == "33333333-3333-4333-8333-333333333333")
+            #expect(associateObject["ioSourceId"] as? String == Self.sourceID)
             #expect(associateObject["ioActorId"] as? String == Self.actorID)
             #expect((associateObject["associatingRoute"] as? String)?.contains("/IOV/") == true)
             #expect(associateObject["isExternalRoute"] == nil)
@@ -68,17 +65,18 @@ struct AxolotyIoAssociateTests {
         let environment = ProcessInfo.processInfo.environment
         let namespace = environment["WIRE_NAMESPACE"] ?? "wire-compat-v1"
         let contextName = environment["IO_CONTEXT_NAME"] ?? "wire-compat-io-context-1"
-        let identity = try RuntimeIdentity(id: Self.sourceID, name: "axoloty-io-source")
-    let builder = try RuntimeBuilder(identity: identity, namespace: namespace)
+        let builder = try RuntimeBuilder(sourceID: UUID16(parsing: Self.sourceID)!, namespace: namespace)
         let runtime = AxolotyRuntime(
             definition: try builder.finish(),
             transport: try ModernConsumerSupport.binding(environment: environment)
         )
-        let route = "coaty/3/\(namespace)/IOV/33333333-3333-4333-8333-333333333333"
-        let associate = Array("{\"ioSourceId\":\"33333333-3333-4333-8333-333333333333\",\"ioActorId\":\"\(Self.actorID)\",\"associatingRoute\":\"\(route)\",\"updateRate\":250}".utf8)
-        let disassociate = Array("{\"ioSourceId\":\"33333333-3333-4333-8333-333333333333\",\"ioActorId\":\"\(Self.actorID)\"}".utf8)
+        let route = "coaty/3/\(namespace)/IOV/\(Self.sourceID)"
+        let associate = Array("{\"ioSourceId\":\"\(Self.sourceID)\",\"ioActorId\":\"\(Self.actorID)\",\"associatingRoute\":\"\(route)\",\"updateRate\":250}".utf8)
+        let disassociate = Array("{\"ioSourceId\":\"\(Self.sourceID)\",\"ioActorId\":\"\(Self.actorID)\"}".utf8)
         do {
             try await runtime.start()
+            let endpoint = Self.endpoint(id: Self.sourceID, role: "IoSource")
+            try #require(await runtime.publish(.advertise(endpoint)) == .accepted)
             ModernConsumerSupport.emit("{\"state\":\"ready\",\"scenario\":\"io-associate\",\"route\":\"\(route)\"}")
             let associateOperation = RuntimeOneWayOperation.associateInContext(
                 contextName: contextName,
@@ -119,5 +117,14 @@ struct AxolotyIoAssociateTests {
             await runtime.stop()
             throw error
         }
+    }
+
+    // Associate only retains routes for announced local IO endpoints. Match
+    // the value type used by the pinned CoatyJS source and actor.
+    private static func endpoint(id: String, role: String) -> [UInt8] {
+        Array("""
+        {"object":{"objectId":"\(id)","coreType":"\(role)","objectType":"coaty.\(role)",
+        "name":"axoloty-\(role)","valueType":"com.coaty.test.WireIoValue"}}
+        """.utf8)
     }
 }
