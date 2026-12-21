@@ -279,15 +279,13 @@ actor ProtocolExecutor {
             }
             break
         }
-        if let hosted = definition.capacities.hosted {
-            let supported = (transport as? any RuntimeHostedTransport)?.maximumPayloadBytes
-                ?? WireBufferConfig.maxPayloadSize
-            guard hosted.maximumPayloadBytes <= supported else {
-                return .invalidConfiguration(
-                    option: "protocolMaximumPayloadBytes",
-                    reason: "hosted payload limit exceeds the transport's declared capacity"
-                )
-            }
+        let supported = (transport as? any RuntimeHostedTransport)?.maximumPayloadBytes
+            ?? WireBufferConfig.maxPayloadSize
+        guard definition.capacities.protocolMaximumPayloadBytes <= supported else {
+            return .invalidConfiguration(
+                option: "protocolMaximumPayloadBytes",
+                reason: "runtime payload limit exceeds the transport's declared capacity"
+            )
         }
         if definition.presence != nil, wireProfile != .axoloty1CBOR {
             return .invalidConfiguration(

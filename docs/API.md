@@ -293,8 +293,9 @@ bound, protocol capabilities and all slot counts. Object storage, typed IO
 encoding and static storage keep their own bounds.
 
 An adapter opts in by conforming to `RuntimeHostedTransport` and declaring an
-immutable `maximumPayloadBytes`. Startup rejects a mismatch before installing
-callbacks or opening a connection. An undeclared adapter has the common
+immutable `maximumPayloadBytes`. Startup rejects a runtime limit above that
+declaration before installing callbacks or opening a connection, even with
+the default runtime configuration. An undeclared adapter has the common
 2,048-byte ceiling. The runtime can hand the adapter larger publications
 and wills under the declared policy. Direct calls to the original message
 and will initializers retain the 1.x limits. Neither bundled adapter opts

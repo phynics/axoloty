@@ -17,6 +17,18 @@ extension AxolotyRuntimeTests {
             #expect(await transport.startAttempts() == 0)
         } catch { Issue.record(error) }
     }
+
+    @Test("An explicit transport ceiling also applies when the runtime uses common limits")
+    func hostedNarrowAdapter() async {
+        do {
+            let definition = try RuntimeBuilder(sourceID: .zero, namespace: "test").finish()
+            let small = TestTransport(maximumPayloadBytes: 2_047)
+            let runtime = AxolotyRuntime(definition: definition, transport: small)
+            defer { await runtime.close() }
+            await #expect(throws: AxolotyError.self) { try await runtime.start() }
+            #expect(await small.startCount() == 0)
+        } catch { Issue.record(error) }
+    }
 }
 
 extension AxolotyRuntimeTests {

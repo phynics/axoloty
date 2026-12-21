@@ -341,6 +341,7 @@ against the frame or byte limit that prevented admission.
 | Actions and transport | A batch shares one array. The pump queues counts and takes each effect from the bounded FIFO. The binding owns any storage it retains after handoff. Failed requests are never replayed. Cancellation ends local response tracking and cannot retract an accepted publication. |
 | Streams and handlers | Each matching queue slot shares the lease. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The trial omits passive conformance history. |
 | Local presence | An application advertisement retains its encoded envelope through refresh and recovery, until withdrawal or teardown. Repeated declarations share the existing record. Declarations leave at least one frame and up to 128 bytes for a single withdrawal. Other live work can still exert backpressure. |
+| Typed IO | Each source can keep one pending latest value independently. Its encoder enforces a 2,048-byte payload ceiling. |
 | Runtime lifecycle | Identity names have a 128-byte bound and endpoint metadata uses 2,048-byte storage. At most 64 such objects feed the bounded lifecycle announcements. Their generated envelopes, last will and withdrawals have independent bounds. They can run while the data pool is full. |
 
 The general runtime event stream has one shared queue. Cancelling a waiting
@@ -396,8 +397,57 @@ captures, test harness and allocator retention. CBOR runs after JSON in
 the same process. The counters returned to zero at close. These short
 runs establish progress in this workload only. They give no sustained rate,
 latency guarantee or bound on total memory. Synchronous validation still
-occupies the executor. Keep the reference disabled pending longer runs,
-binding measurements and independent review.
+occupies the executor.
+
+#### Sustained mixed traffic
+
+The longer run at `7debd144` measured small response handoff under load on
+a shared Linux x86-64 host using the pinned Swift debug build. Each round
+published a full Channel frame and injected one of the same size while
+constructing the next frame concurrently. The control interval started
+before the receive callback and ended when the test adapter recorded the
+small Return. It included Discover admission and cancellation. Each round
+consumed the inbound value and drained both pools before repeating.
+The runtime reconnected after 30 seconds. Each CBOR run recorded 273
+advertisements including startup, recovery and presence refresh.
+
+| Frame | Profile | Rounds | Elapsed | Median | p95 | Maximum |
+|---|---|---:|---:|---:|---:|---:|
+| 8 MiB | JSON | 2,061 | 60.03 s | 12.79 ms | 16.23 ms | 36.02 ms |
+| 8 MiB | CBOR | 9,590 | 60.02 s | 1.90 ms | 4.33 ms | 15.31 ms |
+| 64 MiB | JSON | 229 | 60.17 s | 118.17 ms | 133.98 ms | 184.81 ms |
+| 64 MiB | CBOR | 456 | 60.14 s | 33.23 ms | 75.48 ms | 126.77 ms |
+
+Each size ran in a fresh process, JSON first. The median uses the lower
+middle sample and p95 uses nearest rank. Linux RSS samples are in KiB.
+The first sample precedes frame construction, the midpoint precedes
+reconnect and the final sample follows close. The high-water reading
+includes all earlier activity in that process.
+
+| Frame | Profile | Start | Midpoint | End | VmHWM |
+|---|---|---:|---:|---:|---:|
+| 8 MiB | JSON | 40,640 | 150,268 | 150,644 | 183,252 |
+| 8 MiB | CBOR | 150,832 | 217,336 | 185,016 | 217,552 |
+| 64 MiB | JSON | 40,656 | 240,248 | 174,976 | 437,124 |
+| 64 MiB | CBOR | 109,560 | 241,112 | 175,900 | 437,980 |
+
+Both pools released all bytes at close. The runs recorded no pending
+requests, retention rejections, queue saturation or transport failures.
+At 64 MiB the process peaked near 428 MiB. Allow additional memory for
+the application, binding and transient allocations when selecting limits.
+Control traffic progressed in every round, though a 64 MiB JSON frame
+could delay a response by nearly 185 ms. Prefer smaller frames where
+control latency matters. These sequential rounds do not measure concurrent
+producers, a full backlog, network delivery or worst-case latency.
+
+Reproduce each size with the pinned Linux container from the repository root.
+
+```sh
+for filter in hostedSustainedIncrement hostedSustainedReference; do
+  AXOLOTY_HOSTED_STRESS=1 make test-one FILTER="$filter" \
+    AXOLOTY_RUN_CONTAINER_ENV_VARS='AXOLOTY_HOSTED_STRESS AXOLOTY_RUN_ID AXOLOTY_RUNS_DIR WIRE_OUTPUT_DIR AXOLOTY_RESOURCE_LEASE_ROOT AXOLOTY_CHECK_CONCURRENCY'
+done
+```
 
 ### Sustained rate
 
