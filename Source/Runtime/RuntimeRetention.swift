@@ -10,7 +10,16 @@ import Synchronization
 /// Shared payload storage counts once per pool until the final runtime hold
 /// ends. Application and transport storage and encoder scratch are separate.
 public struct RuntimeHostedLimits: Sendable, Equatable {
+    // The larger ADR 0017 reference stays internal for qualification.
     static let reference = 64 * 1024 * 1024
+    static let qualificationReference = RuntimeHostedLimits()
+
+    private init() {
+        maximumPayloadBytes = Self.reference
+        maximumRetainedFrames = 64
+        maximumRetainedBytes = 128 * 1024 * 1024
+    }
+
     /// Largest encoded payload in bytes, including the event envelope.
     public let maximumPayloadBytes: Int
     /// Maximum simultaneously retained payload allocations per direction.
@@ -21,14 +30,15 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
     /// Creates a bounded host policy without allocating the specified storage.
     ///
     /// - Parameters:
-    ///   - maximumPayloadBytes: Encoded frame limit, from one byte through 64 MiB.
+    ///   - maximumPayloadBytes: Encoded frame limit, from one byte through 8 MiB.
     ///   - maximumRetainedFrames: Per-direction allocation count, from 1 through 64.
+    ///     Application presence requires at least two slots to leave room for withdrawal.
     ///   - maximumRetainedBytes: Per-direction byte budget, from one full frame through 128 MiB.
     /// - Throws: ``AxolotyError`` if a limit is outside its range.
     public init(
         maximumPayloadBytes: Int, maximumRetainedFrames: Int = 64, maximumRetainedBytes: Int = 134_217_728
     ) throws(AxolotyError) {
-        guard (1...Self.reference).contains(maximumPayloadBytes),
+        guard (1...(8 * 1024 * 1024)).contains(maximumPayloadBytes),
               (1...64).contains(maximumRetainedFrames),
               (maximumPayloadBytes...134_217_728).contains(maximumRetainedBytes) else {
             throw .invalidArgument(argument: "hosted", reason: "invalid frame or retention budget")
@@ -59,6 +69,28 @@ public struct RuntimeFrameUsage: Sendable, Equatable {
     public var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
 }
 
+/// Capture the failed limit while the reservation is locked. A later snapshot
+/// can already reflect releases by a handler or transport callback.
+enum RuntimeRetentionRejection: Error {
+    case size(Int)
+    case frames(Int)
+    case bytes(Int)
+
+    var capacity: Int {
+        switch self {
+        case .size(let limit), .frames(let limit), .bytes(let limit): limit
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .size: "frame exceeds configured payload capacity"
+        case .frames: "retained frame count limit reached"
+        case .bytes: "retained byte budget exhausted"
+        }
+    }
+}
+
 /// One atomic admission point per direction, also callable on a transport thread.
 final class RuntimeFrameBudget: Sendable {
     let limits: RuntimeHostedLimits
@@ -75,23 +107,25 @@ final class RuntimeFrameBudget: Sendable {
 
     /// Application presence declarations must leave room for one withdrawal
     /// after transient sends drain. Charge only the first failing limit.
-    func reserve(_ count: Int, declarations: (frames: Int, bytes: Int)? = nil) -> RuntimeFrameLease? {
-        usage.withLock { state in
+    func reserve(
+        _ count: Int, declarations: (frames: Int, bytes: Int)? = nil
+    ) throws(RuntimeRetentionRejection) -> RuntimeFrameLease {
+        try usage.withLock { state throws(RuntimeRetentionRejection) in
             guard count >= 0, count <= limits.maximumPayloadBytes else {
                 state.sizeRejections &+= 1
-                return nil
+                throw .size(limits.maximumPayloadBytes)
             }
             let leavesFrame = declarations.map { $0.frames + 1 < limits.maximumRetainedFrames } ?? true
             guard state.frames < limits.maximumRetainedFrames, leavesFrame else {
                 state.countRejections &+= 1
-                return nil
+                throw .frames(limits.maximumRetainedFrames)
             }
             let leavesBytes = declarations.map {
                 count <= limits.maximumRetainedBytes - $0.bytes - min(128, limits.maximumPayloadBytes)
             } ?? true
             guard count <= limits.maximumRetainedBytes - state.bytes, leavesBytes else {
                 state.byteRejections &+= 1
-                return nil
+                throw .bytes(limits.maximumRetainedBytes)
             }
             state.frames += 1
             state.bytes += count
@@ -131,9 +165,9 @@ struct RuntimeHeld<Value: Sendable>: Sendable {
 extension RuntimeOperation {
     /// A caller can hand us a short Array with arbitrarily large spare capacity.
     /// Copy the initialized prefix only, after acquiring its reservation.
-    func retained(in budget: RuntimeFrameBudget?) -> RuntimeHeld<Self>? {
+    func retained(in budget: RuntimeFrameBudget?) throws(RuntimeRetentionRejection) -> RuntimeHeld<Self> {
         guard let budget else { return RuntimeHeld(value: self, lease: nil) }
-        guard let lease = budget.reserve(payload.count) else { return nil }
+        let lease = try budget.reserve(payload.count)
         let owned = Self(
             capability: capability, sourceID: sourceID, correlationID: correlationID,
             payload: payload.withUnsafeBufferPointer { Array($0) },
@@ -147,7 +181,9 @@ enum RuntimeIngress: Sendable {
     case frame(RuntimeHeld<RuntimeInboundFrame>)
     case oversized
 
-    init?(_ frame: RuntimeInboundFrame, budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
+    init(
+        _ frame: RuntimeInboundFrame, budget: RuntimeFrameBudget?, maximumRouteBytes: Int
+    ) throws(RuntimeRetentionRejection) {
         guard let budget else {
             self = .frame(RuntimeHeld(value: frame, lease: nil))
             return
@@ -161,8 +197,7 @@ enum RuntimeIngress: Sendable {
                 self = .oversized
                 return
             }
-            guard let reservation = budget.reserve(bytes.count) else { return nil }
-            lease = reservation
+            lease = try budget.reserve(bytes.count)
             let payload = bytes.withUnsafeBufferPointer { Array($0) }
             if case .profile = frame {
                 owned = .profile(route: route, payload: payload, nowMS: now)

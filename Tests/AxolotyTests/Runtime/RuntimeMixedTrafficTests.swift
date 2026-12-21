@@ -7,6 +7,15 @@ import AxolotyTestSupport
 import AxolotyWire
 import Foundation
 
+private func mixedTrafficCapacities(limit: Int) throws(AxolotyError) -> RuntimeCapacities {
+    if limit == RuntimeHostedLimits.reference {
+        do {
+            return RuntimeCapacities(hosted: .qualificationReference, base: try RuntimeCapacities())
+        } catch { throw .caught(error) }
+    }
+    return try runtimeRetentionTrial(limit: limit)
+}
+
 extension AxolotyRuntimeTests {
     @Test("Mixed hosted traffic at the 8 MiB increment")
     func retentionIntermediateFrames() async {
@@ -21,7 +30,7 @@ extension AxolotyRuntimeTests {
     private func exerciseMixedFrames(limit: Int, rounds: Int) async {
         for profile in WireProfile.allCases {
             do {
-                var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: runtimeRetentionTrial(limit: limit))
+                var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: mixedTrafficCapacities(limit: limit))
                 let inbound = try builder.events(matching: .channel(identifier: "probe"))
                 var iterator = inbound.makeAsyncIterator()
                 let transport = TestTransport(wireProfile: profile)
@@ -140,6 +149,44 @@ private func reportMemory(_ profile: WireProfile, size: Int, phase: String) {
 // Run each size in a separate process so VmHWM has a useful starting point.
 // The ordinary suite runs the shorter boundary and blocked-send cases above.
 extension AxolotyRuntimeTests {
+    @Test("Sixteen 8 MiB sends exhaust the byte pool and a small reply succeeds after drain",
+          .enabled(if: sustainedTrafficEnabled))
+    func hostedIncrementPressure() async {
+        do {
+            let limit = 8 * 1024 * 1024
+            let capacities = try runtimeRetentionTrial(limit: limit)
+            let definition = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: capacities).finish()
+            let transport = TestTransport(maximumPayloadBytes: limit)
+            let runtime = AxolotyRuntime(definition: definition, transport: transport)
+            try await runtime.start()
+            defer {
+                await transport.releasePublication()
+                await runtime.close()
+            }
+            let payload = try channelFrame(.coaty3JSON, count: limit)
+            let reply = Array(#"{"result":1}"#.utf8)
+            let id = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000001"))
+            await transport.blockNextPublication()
+            for _ in 0..<16 {
+                try #require(await runtime.publish(.channel(identifier: "bulk", payload: payload)) == .accepted)
+            }
+            try await waitUntil("first bulk send held") { await transport.waitingForPublication() }
+            #expect(await runtime.respond(.returnEvent(correlationID: id, payload: reply)) == .rejected(.capacityExceeded))
+            let full = try #require(await runtime.diagnosticsSnapshot().outboundRetention)
+            #expect(full.frames == 16)
+            #expect(full.bytes == 128 * 1024 * 1024)
+            #expect(full.byteRejections == 1)
+            #expect(full.rejections == 1)
+            await transport.releasePublication()
+            try await waitUntil("bulk sends drained") { await runtime.diagnosticsSnapshot().outboundRetention?.frames == 0 }
+            try #require(await runtime.respond(.returnEvent(correlationID: id, payload: reply)) == .accepted)
+            try await waitUntil("reply delivered") { await transport.lastReturnAt != nil }
+            #expect(await transport.takePublicationSizes() == Array(repeating: limit, count: 16) + [reply.count])
+            await runtime.close()
+            #expect(await runtime.diagnosticsSnapshot().outboundRetention?.bytes == 0)
+        } catch { Issue.record(error) }
+    }
+
     @Test("Sustained hosted traffic at 8 MiB", .enabled(if: sustainedTrafficEnabled))
     func hostedSustainedIncrement() async {
         await exerciseSustainedTraffic(limit: 8 * 1024 * 1024)
@@ -153,7 +200,7 @@ extension AxolotyRuntimeTests {
     private func exerciseSustainedTraffic(limit: Int) async {
         for profile in WireProfile.allCases {
             do {
-                let capacities = try runtimeRetentionTrial(limit: limit)
+                let capacities = try mixedTrafficCapacities(limit: limit)
                 let cbor = profile == .axoloty1CBOR
                 var builder = cbor
                     ? try RuntimeBuilder(

@@ -275,7 +275,8 @@ A portable codec setting alone leaves all runtime and transport limits intact.
 ## Hosted frame admission
 
 For a separate hosted instance, explicitly replace the base payload ceiling
-and select retention limits. This example starts with the 8 MiB increment.
+and select retention limits. The first public increment supports encoded
+payloads up to 8 MiB, including the envelope.
 The supplied adapter must support that encoded size in both directions.
 
 ```swift
@@ -305,19 +306,27 @@ router. Separate the common and hosted environments as described in
 
 Each direction independently allows up to `maximumRetainedFrames` (default
 64) and `maximumRetainedBytes` (default 128 MiB). The encoded frame limit
-is required and can reach 64 MiB. Smaller budgets must fit one full frame.
+is required. Smaller budgets must fit one full frame. The 64 MiB reference
+remains internal for qualification. With the default byte budget, sixteen
+8 MiB frames can fill one direction before its count limit is reached.
+Control messages share that budget. Application presence needs at least
+two frame slots because one is reserved for withdrawal.
 A shared payload counts once until its last runtime owner releases it.
 Application data after delivery, transport buffers, allocator overhead and
 encoding scratch add to process memory. See the
-[ownership table and measurements](performance-budgets.md#hosted-runtime-retention-trial-1090).
+[ownership table and measurements](performance-budgets.md#hosted-runtime-retention-1090).
 
 Read `diagnosticsSnapshot().ingressRetention` and `.outboundRetention` for
 current and peak reservations and separate size, count and byte rejections.
 Both are `nil` on legacy instances. Outbound saturation rejects admission.
 A full transport ingress queue or exhausted ingress pool fails the runtime.
-Oversized frames are rejected separately. Keep consuming event streams or
-release them. An unread stream can hold the last reservation. Cancelling
-a waiting general event reader finishes the shared general queue. Each
+An oversized response counts as a size rejection. A retention saturation
+diagnostic reports the exhausted frame count or byte capacity.
+Obtain and retain the hosted `runtime.events()` stream before starting to
+observe startup events. The general queue discards events while it has no
+readers. Keep consuming registered streams or release them. An unread
+stream can hold the last reservation. Cancelling a waiting general event
+reader finishes the shared general queue. Each
 builder registration has its own queue. Hosted shutdown discards unread
 values, and application-held values remain valid.
 

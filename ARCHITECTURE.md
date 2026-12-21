@@ -159,9 +159,10 @@ literals. The wire layer validates strings directly at any byte alignment.
 
 [ADR 0017](./docs/adr/0017-configurable-payload-limits.md) retains the
 2,048-byte common default and defines an opt-in hosted environment.
-A hosted runtime checks the transport declaration before startup and
-accounts for retained payloads in independent ingress and outbound pools.
-The [ownership table](docs/performance-budgets.md#hosted-runtime-retention-trial-1090)
+A hosted runtime accepts an explicit ceiling up to 8 MiB. It checks the
+transport declaration before startup and accounts for retained payloads
+in independent ingress and outbound pools.
+The [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
 describes their lifetime. Both bundled bindings still require separate
 capacity and deployment isolation qualification.
 

@@ -313,15 +313,17 @@ prior key. Unordered keys can still require quadratic comparisons in the
 number of pairs. Prefix walks skip already validated text by length.
 The samples above cover large strings and do not bound worst-case latency.
 
-### Hosted runtime retention trial (#1090)
+### Hosted runtime retention (#1090)
 
 The [hosted configuration](API.md#hosted-frame-admission) opts into
-per-direction accounting. Existing 1.x configurations keep the 2,048-byte
-ceiling. These measurements use a test adapter. They qualify no broker,
-platform, deployment or shipping transport. The binding and isolation gates
+per-direction accounting with an 8 MiB public frame ceiling. Internal tests
+also exercise the 64 MiB reference from ADR 0017. Existing 1.x configurations
+keep the 2,048-byte ceiling. These measurements use a test adapter.
+They qualify no broker, platform, deployment or shipping transport.
+The binding and isolation gates
 in [ADR 0017](adr/0017-configurable-payload-limits.md) still apply.
 
-The trial counts one frame and its encoded payload length per distinct
+The runtime counts one frame and its encoded payload length per distinct
 retained allocation. Each direction has its own pool of 64 frames and
 128 MiB. A reservation follows the array until its final runtime owner lets
 go. Duplicate references do not add charges. Route metadata, allocator
@@ -334,12 +336,12 @@ object or encoded envelope over the limit counts as a size rejection. An
 application declaration that would consume withdrawal space counts once
 against the frame or byte limit that prevented admission.
 
-| Owner | Trial accounting and release |
+| Owner | Hosted accounting and release |
 |---|---|
 | Receive callback | The binding owns the incoming array. Check limits and reserve before copying its initialized bytes. Queue only a rejection marker for oversize input. A full ingress queue or pool fails the runtime. |
 | Local operation | The caller owns its argument through admission. Copy the initialized bytes under one outbound reservation. Protocol rejection releases it. Offline one-way records transfer it to the pending effects on recovery. |
 | Actions and transport | A batch shares one array. The pump queues counts and takes each effect from the bounded FIFO. The binding owns any storage it retains after handoff. Failed requests are never replayed. Cancellation ends local response tracking and cannot retract an accepted publication. |
-| Streams and handlers | Each matching queue slot shares the lease. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The trial omits passive conformance history. |
+| Streams and handlers | Each matching queue slot shares the lease. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The hosted runtime omits passive conformance history. |
 | Local presence | An application advertisement retains its encoded envelope through refresh and recovery, until withdrawal or teardown. Repeated declarations share the existing record. Declarations leave at least one frame and up to 128 bytes for a single withdrawal. Other live work can still exert backpressure. |
 | Typed IO | Each source can keep one pending latest value independently. Its encoder enforces a 2,048-byte payload ceiling. |
 | Runtime lifecycle | Identity names have a 128-byte bound and endpoint metadata uses 2,048-byte storage. At most 64 such objects feed the bounded lifecycle announcements. Their generated envelopes, last will and withdrawals have independent bounds. They can run while the data pool is full. |
@@ -440,10 +442,15 @@ could delay a response by nearly 185 ms. Prefer smaller frames where
 control latency matters. These sequential rounds do not measure concurrent
 producers, a full backlog, network delivery or worst-case latency.
 
-Reproduce each size with the pinned Linux container from the repository root.
+A separate blocked-send test, `hostedIncrementPressure`, holds sixteen
+8 MiB publications. With 128 MiB retained, a small Return must receive
+a byte rejection even though 48 frame slots remain. The test resubmits
+the Return after the publications drain and checks delivery and cleanup.
+
+Reproduce each case with the pinned Linux container from the repository root.
 
 ```sh
-for filter in hostedSustainedIncrement hostedSustainedReference; do
+for filter in hostedSustainedIncrement hostedIncrementPressure hostedSustainedReference; do
   AXOLOTY_HOSTED_STRESS=1 make test-one FILTER="$filter" \
     AXOLOTY_RUN_CONTAINER_ENV_VARS='AXOLOTY_HOSTED_STRESS AXOLOTY_RUN_ID AXOLOTY_RUNS_DIR WIRE_OUTPUT_DIR AXOLOTY_RESOURCE_LEASE_ROOT AXOLOTY_CHECK_CONCURRENCY'
 done

@@ -2,7 +2,7 @@
 
 import Synchronization
 
-/// Keep the legacy AsyncStream contract. The hosted trial must also know
+/// Keep the legacy AsyncStream contract. A hosted stream must also know
 /// when a queued value is delivered, abandoned, evicted or discarded at stop.
 enum RuntimeEventSink<Element: Sendable>: Sendable {
     case legacy(AsyncStream<Element>.Continuation)

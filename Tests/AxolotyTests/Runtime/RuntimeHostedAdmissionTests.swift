@@ -81,7 +81,9 @@ extension AxolotyRuntimeTests {
                 try RuntimeHostedLimits(maximumPayloadBytes: 2_049, maximumRetainedBytes: bytes)
             }
         }
-        for size in [0, 67_108_865, Int.max] {
+        let increment = 8 * 1024 * 1024
+        #expect((try? RuntimeHostedLimits(maximumPayloadBytes: increment))?.maximumPayloadBytes == increment)
+        for size in [0, increment + 1, 67_108_864, 67_108_865, Int.max] {
             #expect(throws: AxolotyError.self) { try RuntimeHostedLimits(maximumPayloadBytes: size) }
         }
     }
@@ -128,6 +130,7 @@ extension AxolotyRuntimeTests {
                 return snapshot.ingressRetention?.frames == 0 && snapshot.outboundRetention?.frames == 0
             }
             #expect(await runtime.diagnosticsSnapshot().outboundRetention?.peakFrames == 1 - excess)
+            #expect(await runtime.diagnosticsSnapshot().dispatchSaturation == 0)
         } catch { Issue.record(error) }
     }
 

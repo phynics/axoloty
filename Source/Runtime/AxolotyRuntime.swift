@@ -42,15 +42,20 @@ private final class RuntimeTransportIngressRelay: @unchecked Sendable {
         }
     }
 
-    func yield(_ frame: RuntimeInboundFrame) -> UInt64? {
-        lock.withLock {
+    typealias Overflow = (epoch: UInt64, rejection: RuntimeRetentionRejection?)
+
+    func yield(_ frame: RuntimeInboundFrame) -> Overflow? {
+        lock.withLock { () -> Overflow? in
             guard let continuation, !saturated else { return nil }
-            if let input = RuntimeIngress(frame, budget: budget, maximumRouteBytes: maximumRouteBytes),
-               case .enqueued = continuation.yield(input) {
-                return nil
+            do throws(RuntimeRetentionRejection) {
+                let input = try RuntimeIngress(frame, budget: budget, maximumRouteBytes: maximumRouteBytes)
+                if case .enqueued = continuation.yield(input) { return nil }
+                saturated = true
+                return (epoch, nil)
+            } catch {
+                saturated = true
+                return (epoch, error)
             }
-            saturated = true
-            return epoch
         }
     }
 
@@ -640,9 +645,10 @@ actor ProtocolExecutor {
         if let outboundBudget {
             let declarations = localPresence.filter { $0.owner == .application }
             let heldBytes = declarations.reduce(0) { $0 + $1.envelope.count }
-            lease = outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
-            guard lease != nil else {
-                recordOutboundPressure()
+            do throws(RuntimeRetentionRejection) {
+                lease = try outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
+            } catch {
+                recordOutboundPressure(error)
                 return .rejected(.capacityExceeded)
             }
         } else {
@@ -892,19 +898,19 @@ actor ProtocolExecutor {
         }
     }
 
-    private func ingressOverflow(epoch: UInt64) {
+    private func ingressOverflow(epoch: UInt64, rejection: RuntimeRetentionRejection?) {
         // An overflow task may arrive after this attempt has already failed.
         guard epoch == transportEpoch, transportIngressContinuation != nil,
               state == .running || state == .starting || state == .reconnecting else { return }
         diagnosticsSnapshotValue.ingressSaturation += 1
         failRuntime(
             code: .capacityExceeded,
-            detail: "transport ingress queue is full",
+            detail: rejection?.detail ?? "transport ingress queue is full",
             diagnostic: .capacityExceeded,
             observation: .admission(RuntimeAdmissionObservation(
                 resource: .ingress,
                 outcome: .rejected,
-                capacity: definition.capacities.ingress
+                capacity: rejection?.capacity ?? definition.capacities.ingress
             ))
         )
     }
@@ -925,8 +931,8 @@ actor ProtocolExecutor {
 
     private func transportReceiveHandler() -> @Sendable (RuntimeInboundFrame) -> Void {
         { [weak self, ingressRelay = transportIngressRelay] frame in
-            if let epoch = ingressRelay.yield(frame) {
-                Task { await self?.ingressOverflow(epoch: epoch) }
+            if let failure = ingressRelay.yield(frame) {
+                Task { await self?.ingressOverflow(epoch: failure.epoch, rejection: failure.rejection) }
             }
         }
     }
@@ -1349,14 +1355,15 @@ actor ProtocolExecutor {
         guard state == .running else {
             return .rejected(.notRunning(state))
         }
-        guard let input = RuntimeIngress(
-            frame, budget: ingressBudget, maximumRouteBytes: definition.capacities.protocolMaximumTopicBytes
-        ) else {
+        do throws(RuntimeRetentionRejection) {
+            return receiveAdmitted(try RuntimeIngress(
+                frame, budget: ingressBudget, maximumRouteBytes: definition.capacities.protocolMaximumTopicBytes
+            ))
+        } catch {
             diagnosticsSnapshotValue.ingressSaturation += 1
-            emitAdmission(.ingress, capacity: definition.capacities.ingress, detail: "ingress retention budget is full")
+            emitAdmission(.ingress, capacity: error.capacity, detail: error.detail)
             return .rejected(.capacityExceeded)
         }
-        return receiveAdmitted(input)
     }
 
     private func receiveAdmitted(_ input: RuntimeIngress) -> RuntimeReceipt {
@@ -1368,9 +1375,13 @@ actor ProtocolExecutor {
         return processInbound(held.value, lease: held.lease)
     }
 
-    private func recordOutboundPressure() {
+    func recordOutboundPressure(_ rejection: RuntimeRetentionRejection) {
+        if case .size = rejection {
+            emit(.init(kind: .capacityExceeded, detail: rejection.detail))
+            return
+        }
         diagnosticsSnapshotValue.dispatchSaturation += 1
-        emitAdmission(.dispatch, capacity: definition.capacities.dispatch, detail: "outbound retention budget is full")
+        emitAdmission(.dispatch, capacity: rejection.capacity, detail: rejection.detail)
     }
 
     func publish(
@@ -1413,8 +1424,11 @@ actor ProtocolExecutor {
                 )
                 return rejectRequest(operation, .capacityExceeded)
             }
-            guard let held = operation.retained(in: outboundBudget) else {
-                recordOutboundPressure()
+            let held: RuntimeHeld<RuntimeOperation>
+            do throws(RuntimeRetentionRejection) {
+                held = try operation.retained(in: outboundBudget)
+            } catch {
+                recordOutboundPressure(error)
                 return rejectRequest(operation, .capacityExceeded)
             }
             offlineOperations.append(held)
@@ -1433,9 +1447,15 @@ actor ProtocolExecutor {
             )
             return rejectRequest(operation, .capacityExceeded)
         }
-        let reserved = reservation.map { RuntimeHeld(value: operation, lease: $0) }
-        guard let held = reserved ?? operation.retained(in: outboundBudget) else {
-            recordOutboundPressure()
+        let held: RuntimeHeld<RuntimeOperation>
+        do throws(RuntimeRetentionRejection) {
+            if let reservation {
+                held = RuntimeHeld(value: operation, lease: reservation)
+            } else {
+                held = try operation.retained(in: outboundBudget)
+            }
+        } catch {
+            recordOutboundPressure(error)
             return rejectRequest(operation, .capacityExceeded)
         }
         let maximumActionCount = operation.capability == .associate
