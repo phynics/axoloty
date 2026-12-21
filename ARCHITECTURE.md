@@ -163,8 +163,10 @@ A hosted runtime accepts an explicit ceiling up to 8 MiB. It checks the
 transport declaration before startup and accounts for retained payloads
 in independent ingress and outbound pools.
 The [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
-describes their lifetime. Both bundled bindings still require separate
-capacity and deployment isolation qualification.
+describes their lifetime. `MQTTBinding` declares its payload capacity via
+`RuntimeHostedTransport` (defaulting to 2,048 bytes and configurable up to
+8 MiB); deployment isolation (#1124) and Zenoh capacity qualification (#1093)
+remain separate.
 
 ## Embedded consumer boundary
 

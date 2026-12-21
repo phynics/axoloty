@@ -29,6 +29,7 @@ final class BrokerConnectionHandler: ChannelInboundHandler, @unchecked Sendable 
             buffer.moveReaderIndex(forwardBy: consumed)
             handle(packet, channel: context.channel)
         }
+        buffer.discardReadBytes()
     }
 
     func channelInactive(context: ChannelHandlerContext) {

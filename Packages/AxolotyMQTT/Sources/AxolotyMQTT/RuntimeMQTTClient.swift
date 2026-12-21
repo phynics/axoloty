@@ -18,6 +18,7 @@ protocol RuntimeMQTTClientDelegate: AnyObject, Sendable {
     func runtimeMQTTClientDidBecomeOnline()
     func runtimeMQTTClientDidBecomeOffline()
     func runtimeMQTTClientDidReceive(topic: String, payload: [UInt8])
+    func runtimeMQTTClientDidReceiveOversized(topic: String, payloadByteCount: Int)
     func runtimeMQTTClientDidFail(_ error: Error)
 }
 
@@ -53,6 +54,7 @@ protocol RuntimeMQTTClientAdapter: AnyObject, Sendable {
 final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     private let lock = NIOLock()
     private let delegate: RuntimeMQTTClientDelegate
+    private let maximumPayloadBytes: Int
     private let qos: MQTTQoS = .atMostOnce
 
 #if canImport(Network)
@@ -67,6 +69,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
 
     init(configuration: MQTTBindingConfiguration, delegate: RuntimeMQTTClientDelegate) throws {
         self.delegate = delegate
+        self.maximumPayloadBytes = configuration.maximumPayloadBytes
         // `timeout` bounds the wait for a broker acknowledgement. Leaving it
         // `nil` -- the library default -- schedules no timeout task at all, so
         // a SUBACK or UNSUBACK that never arrives suspends the caller forever.
@@ -154,6 +157,12 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     }
 
     func publish(topic: String, payload: [UInt8]) async throws {
+        guard payload.count <= maximumPayloadBytes else {
+            throw AxolotyError.invalidArgument(
+                argument: "payload",
+                reason: "must not exceed \(maximumPayloadBytes) bytes"
+            )
+        }
         var buffer = ByteBufferAllocator().buffer(capacity: payload.count)
         buffer.writeBytes(payload)
         // Await the write future so the runtime's outbound pump can provide
@@ -187,9 +196,33 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         }
     }
 
+    static func measureBufferCopies(payload: [UInt8]) -> (outboundByteBufferCopy: Duration, inboundArrayCopy: Duration) {
+        let outboundStart = ContinuousClock.now
+        var buffer = ByteBufferAllocator().buffer(capacity: payload.count)
+        buffer.writeBytes(payload)
+        let outboundDuration = outboundStart.duration(to: .now)
+
+        let inboundStart = ContinuousClock.now
+        let copied = Array(buffer.readableBytesView)
+        let inboundDuration = inboundStart.duration(to: .now)
+        precondition(copied.count == payload.count)
+        return (outboundDuration, inboundDuration)
+    }
+
     private func handlePublish(_ result: Result<MQTTPublishInfo, Error>) {
         switch result {
         case let .success(info):
+            let payloadBytes = info.payload.readableBytes
+            // Reject oversized payloads before copying the assembled NIO
+            // ByteBuffer into a Swift [UInt8]. MQTTNIO 2.13.0 buffers the full
+            // MQTT packet in its decoder before this listener runs.
+            guard payloadBytes <= maximumPayloadBytes else {
+                delegate.runtimeMQTTClientDidReceiveOversized(
+                    topic: info.topicName,
+                    payloadByteCount: payloadBytes
+                )
+                return
+            }
             let payload = Array(info.payload.readableBytesView)
             delegate.runtimeMQTTClientDidReceive(topic: info.topicName, payload: payload)
         case let .failure(error):

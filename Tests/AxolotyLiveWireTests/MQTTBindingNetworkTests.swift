@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import Axoloty
-import AxolotyMQTT
+@testable import Axoloty
+@testable import AxolotyMQTT
 import AxolotyProtocol
 import AxolotyTestSupport
 import AxolotyWire
@@ -110,6 +110,9 @@ struct MQTTBindingNetworkTests {
             #expect(await subjectInbox.count == beforeDeactivation, "deactivated external route must be filtered")
             report("external-route-deactivated", "route=\(Self.externalRoute)")
 
+            try await qualifyEightMiBOverMosquitto(environment: environment, namespace: namespace, timeout: timeout)
+            report("hosted-8mib-qualified")
+
             if let ready = environment["WIRE_MQTT_BINDING_READY"] {
                 try mark(ready)
                 report("awaiting-broker-restart")
@@ -159,6 +162,121 @@ struct MQTTBindingNetworkTests {
             connectionTimeoutMS: 10_000,
             operationTimeoutMS: operationTimeout
         ))
+    }
+
+    private func qualifyEightMiBOverMosquitto(
+        environment: [String: String],
+        namespace: String,
+        timeout: Duration
+    ) async throws {
+        let eightMiB = 8 * 1024 * 1024
+        let host = environment["WIRE_BROKER_HOST"] ?? "127.0.0.1"
+        let port = UInt16(environment["WIRE_BROKER_PORT"] ?? "1883") ?? 1883
+        let operationTimeout = UInt32(environment["WIRE_MQTT_OPERATION_TIMEOUT_MS"] ?? "10000") ?? 1000
+        let baseConfig = try MQTTBindingConfiguration(
+            host: host,
+            port: port,
+            connectionTimeoutMS: 10_000,
+            operationTimeoutMS: operationTimeout
+        )
+        let hostedConfig = try MQTTBindingConfiguration(maximumPayloadBytes: eightMiB, base: baseConfig)
+        let oversizedConfig = try MQTTBindingConfiguration(
+            qualificationMaximumPayloadBytes: eightMiB + 1,
+            base: baseConfig
+        )
+        let subjectHosted = try MQTTBinding(configuration: hostedConfig)
+        let peerHosted = try MQTTBinding(configuration: hostedConfig)
+        let oversizedPeer = try MQTTBinding(configuration: oversizedConfig)
+        let hostedCounters = RuntimeTransportDiagnostics()
+        let hostedInbox = FrameInbox()
+        await subjectHosted.setDiagnostics(hostedCounters)
+        do {
+            try await withTimeout("hosted MQTTBinding start", timeout: timeout) {
+                try await subjectHosted.start(
+                    receive: { frame in Task { await hostedInbox.append(frame) } },
+                    lastWill: nil
+                )
+                try await peerHosted.start(receive: { _ in }, lastWill: nil)
+                try await oversizedPeer.start(receive: { _ in }, lastWill: nil)
+                try await subjectHosted.activateProfileInterest(namespace: namespace)
+            }
+
+            let fixed = "coaty/3/\(namespace)/CHN:/\(Self.peerIDString)".utf8.count
+            let channelID = String(repeating: "m", count: WireBufferConfig.maxTopicLength - fixed)
+            let route256 = "coaty/3/\(namespace)/CHN:\(channelID)/\(Self.peerIDString)"
+            #expect(route256.utf8.count == WireBufferConfig.maxTopicLength)
+
+            let codec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: eightMiB)
+            let prefix = Array(#"{"blob":""#.utf8)
+            let suffix = Array(#""}"#.utf8)
+            let overhead = Array(#"{"privateData":}"#.utf8).count
+            var field = [UInt8](repeating: 0x61, count: eightMiB - overhead)
+            field.replaceSubrange(0..<prefix.count, with: prefix)
+            field.replaceSubrange((field.count - suffix.count)..<field.count, with: suffix)
+            let exactFrame = try OwnedWireEvent.channel(
+                try OwnedChannelWireData(codec: codec, object: nil, objects: nil, privateData: field)
+            ).encodedBytes(capacity: eightMiB)
+            #expect(exactFrame.count == eightMiB)
+
+            let overCodec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: eightMiB + 1)
+            var overField = [UInt8](repeating: 0x61, count: eightMiB + 1 - overhead)
+            overField.replaceSubrange(0..<prefix.count, with: prefix)
+            overField.replaceSubrange((overField.count - suffix.count)..<overField.count, with: suffix)
+            let overFrame = try OwnedWireEvent.channel(
+                try OwnedChannelWireData(codec: overCodec, object: nil, objects: nil, privateData: overField)
+            ).encodedBytes(capacity: eightMiB + 1)
+            #expect(overFrame.count == eightMiB + 1)
+
+            try await peerHosted.perform(.publish(
+                try RuntimeOutboundMessage(route: route256, payload: exactFrame, maximumPayloadBytes: eightMiB)
+            ))
+            let controlTransition = try OwnedExternalRouteTransition(
+                sourceID: Self.sourceID,
+                actorID: Self.peerID,
+                route: Array("axoloty/live/control-8mib".utf8)
+            )
+            try await subjectHosted.perform(.externalRouteActivated(controlTransition))
+            try await subjectHosted.perform(.externalRouteDeactivated(controlTransition))
+
+            try await waitFor("8 MiB Mosquitto receive", timeout: timeout) {
+                await hostedInbox.contains { frame in
+                    if case let .profile(route, payload, _) = frame {
+                        return route == route256 && payload.count == eightMiB
+                    }
+                    return false
+                }
+            }
+
+            let overMessage = try RuntimeOutboundMessage(
+                route: route256,
+                payload: overFrame,
+                maximumPayloadBytes: eightMiB + 1
+            )
+            do {
+                try await peerHosted.perform(.publish(overMessage))
+                Issue.record("expected peerHosted to reject 8 MiB + 1 publish")
+            } catch {
+                guard case AxolotyError.invalidArgument(argument: "payload", reason: _) = error else {
+                    Issue.record("expected invalidArgument for payload, got \(error)")
+                    return
+                }
+            }
+
+            let countBeforeOver = await hostedInbox.count
+            try await oversizedPeer.perform(.publish(overMessage))
+            try await waitFor("Mosquitto 8 MiB + 1 inbound rejection", timeout: timeout) {
+                hostedCounters.snapshot().oversizedSamples == 1
+            }
+            #expect(await hostedInbox.count == countBeforeOver)
+            await oversizedPeer.stop()
+            await peerHosted.stop()
+            await subjectHosted.stop()
+        } catch {
+            await oversizedPeer.stop()
+            await peerHosted.stop()
+            await subjectHosted.stop()
+            throw error
+        }
     }
 
     private func waitFor(

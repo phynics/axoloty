@@ -530,6 +530,50 @@ inbound frames before C heap allocation (`oversizedSamples >= 1`), recovered
 across router restart (`recovers an 8 MiB hosted runtime and binding across router kill and restart`),
 and returned runtime ingress/outbound retention counters to zero at shutdown.
 
+### Hosted MQTT qualification (#1091)
+
+`MQTTBinding` conforms to `RuntimeHostedTransport`, keeps the 2,048-byte
+default, and opts into hosted payloads up to 8 MiB through
+`MQTTBindingConfiguration(maximumPayloadBytes:base:)`. Both publish and receive
+enforce `maximumPayloadBytes`; oversized inbound frames on active profile or
+external routes are counted in `oversizedSamples` before `Array` conversion.
+
+- **Wire overhead (`coaty/3` over MQTT 3.1.1 QoS 0):** A 256-byte topic
+  (`WireBufferConfig.maxTopicLength`) adds 263 bytes of MQTT framing overhead
+  (1-byte fixed header, 4-byte Remaining Length for 8 MiB and 64 MiB frames,
+  2-byte topic length prefix, 256-byte UTF-8 topic): `8,388,871` wire bytes at
+  8 MiB and `67,109,127` wire bytes at 64 MiB.
+- **Pre-admission packet assembly in `mqtt-nio` 2.13.0:**
+  `MQTTMessageHandler` drives `NIOSingleStepByteToMessageProcessor<ByteToMQTTMessageDecoder>`,
+  which calls `MQTTIncomingPacket.read(from:)` and throws `incompletePacket`
+  until `byteBuffer.readSlice(length:)` receives the entire packet (up to the
+  MQTT 256 MiB - 1 limit). `MQTTClient.Configuration` has no TCP packet-size
+  cap, and `MQTTConnection` / `MQTTMessageHandler` are internal to `MQTTNIO`.
+  Consequently, `mqtt-nio` buffers the full incoming packet in its NIO
+  cumulation `ByteBuffer` (transport-owned memory outside `RuntimeFrameBudget`)
+  before `RuntimeMQTTClient.handlePublish` runs. `RuntimeMQTTClient` rejects
+  `info.payload.readableBytes > maximumPayloadBytes` before
+  `Array(info.payload.readableBytesView)`, avoiding a Swift `[UInt8]` copy for
+  oversized frames.
+- **Remediation and deployment restrictions:** Upstream or adapter remediation
+  requires a pre-assembly `remainingLength` cap in `mqtt-nio` (or MQTT 5.0
+  `Maximum Packet Size` negotiation). Until then, hosted MQTT deployments must
+  enforce broker-side `max_packet_size` / `message_size_limit` (for example,
+  Mosquitto `max_packet_size` at `8 MiB + 1 KiB`) and isolate publishers per
+  [ADR 0017](adr/0017-configurable-payload-limits.md).
+
+`make test-one FILTER=InProcessBrokerBindingTests` exercises exact-limit and
+one-byte-over (`8,388,609` B and `67,108,865` B) frames over TCP through pinned
+`mqtt-nio` 2.13.0 and `TestMQTTBroker`, plus concurrent small control operations
+(`SUBSCRIBE`/`UNSUBSCRIBE` and `Discover`/`Resolve`). `Tests/Support/WireCompatibility/Live/run-mqtt-binding-network.sh`
+verifies exact 8 MiB + 256-byte topic delivery and 8 MiB + 1 rejection against
+Mosquitto 2.0.11. Measurements on x86-64 Linux (Swift 6.4.3 debug build):
+
+| Payload | Outbound `ByteBuffer` copy | Inbound `Array` copy | Direct binding transfer | Estimated assembly + wire | Runtime loopback max | Concurrent small control max | Process `VmHWM` |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 MiB (`8,388,608` B) | 0.69 ms | 3.18 ms | 51.36 ms | 47.49 ms | 95.42 ms | 82.51 ms | 457,628 KiB |
+| 64 MiB (`67,108,864` B) | 31.08 ms | 24.81 ms | 349.35 ms | 293.45 ms | 673.60 ms | 560.13 ms | 1,047,516 KiB |
+
 ### Sustained rate
 
 100 msg/s for 10 minutes: zero missed messages, zero allocation in the
