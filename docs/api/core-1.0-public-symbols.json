@@ -15314,10 +15314,10 @@
           "classification": "intentional-stable-api"
         },
         {
-          "identifier": "s:11AxolotyMQTT24MQTTBindingConfigurationV4host4port7usesTLS8username8password19connectionTimeoutMS09operationlM024maximumProfileTopicBytes0O14ExternalRoutesACSS_s6UInt16VSbSSSgAOs6UInt32VAQS2itKcfc",
+          "identifier": "s:11AxolotyMQTT24MQTTBindingConfigurationV4host4port7usesTLS8username8password19connectionTimeoutMS09operationlM024maximumProfileTopicBytes0O14ExternalRoutesACSS_s6UInt16VSbSSSgAOs6UInt32VAQS2it0A00A5ErrorOYKcfc",
           "name": "init(host:port:usesTLS:username:password:connectionTimeoutMS:operationTimeoutMS:maximumProfileTopicBytes:maximumExternalRoutes:)",
           "kind": "swift.init",
-          "declaration": "init(host: String = \"localhost\", port: UInt16 = 1883, usesTLS: Bool = false, username: String? = nil, password: String? = nil, connectionTimeoutMS: UInt32 = 10_000, operationTimeoutMS: UInt32 = 10_000, maximumProfileTopicBytes: Int = 512, maximumExternalRoutes: Int = 64) throws",
+          "declaration": "init(host: String = \"localhost\", port: UInt16 = 1883, usesTLS: Bool = false, username: String? = nil, password: String? = nil, connectionTimeoutMS: UInt32 = 10_000, operationTimeoutMS: UInt32 = 10_000, maximumProfileTopicBytes: Int = WireBufferConfig.maxTopicLength, maximumExternalRoutes: Int = 64) throws(AxolotyError)",
           "classification": "intentional-stable-api"
         },
         {
