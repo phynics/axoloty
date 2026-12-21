@@ -15,7 +15,8 @@ protocol ZenohBindingSession: AnyObject {
     func open(
         endpoint: [UInt8],
         mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool
+        multicastScoutingEnabled: Bool,
+        maximumPayloadBytes: Int
     ) -> ZenohResult
     func close() -> ZenohResult
     func publish(route: [UInt8], payload: [UInt8]) -> ZenohResult
@@ -23,6 +24,11 @@ protocol ZenohBindingSession: AnyObject {
     func unsubscribe(_ subscription: Int) -> ZenohResult
     func poll(_ subscription: Int, into storage: inout ZenohFrameStorage) -> ZenohPollResult
     func connectedRouterCount() -> ZenohRouterCountResult
+    func memoryStats() -> ZenohSessionMemoryStats?
+}
+
+extension ZenohBindingSession {
+    func memoryStats() -> ZenohSessionMemoryStats? { nil }
 }
 
 extension ZenohBindingMode {
@@ -46,13 +52,15 @@ final class ZenohFacadeSession: ZenohBindingSession {
     func open(
         endpoint: [UInt8],
         mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool
+        multicastScoutingEnabled: Bool,
+        maximumPayloadBytes: Int
     ) -> ZenohResult {
         withSlice(endpoint) { endpointSlice in
             session.open(configuration: ZenohConfiguration(
                 mode: mode.coreMode,
                 connectEndpoint: endpointSlice.length == 0 ? nil : endpointSlice,
-                multicastScoutingEnabled: multicastScoutingEnabled
+                multicastScoutingEnabled: multicastScoutingEnabled,
+                maximumPayloadBytes: maximumPayloadBytes
             ))
         }
     }
@@ -102,6 +110,10 @@ final class ZenohFacadeSession: ZenohBindingSession {
 
     func connectedRouterCount() -> ZenohRouterCountResult {
         session.connectedRouterCount()
+    }
+
+    func memoryStats() -> ZenohSessionMemoryStats? {
+        session.memoryStats()
     }
 
     private func withSlice<R>(_ bytes: [UInt8], _ body: (ByteSlice) -> R) -> R {

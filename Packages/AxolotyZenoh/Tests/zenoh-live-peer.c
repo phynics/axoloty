@@ -44,11 +44,12 @@ static int open_client(z_owned_session_t *session, const char *endpoint) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4 || (strcmp(argv[1], "publish") != 0 &&
-                      strcmp(argv[1], "subscribe") != 0 &&
-                      strcmp(argv[1], "flood") != 0 &&
-                      strcmp(argv[1], "oversized") != 0)) {
-        fprintf(stderr, "usage: zenoh-live-peer publish|subscribe|flood|oversized ENDPOINT KEY\n");
+    if ((argc != 4 && argc != 5) ||
+        (strcmp(argv[1], "publish") != 0 &&
+         strcmp(argv[1], "subscribe") != 0 &&
+         strcmp(argv[1], "flood") != 0 &&
+         strcmp(argv[1], "oversized") != 0)) {
+        fprintf(stderr, "usage: zenoh-live-peer publish|subscribe|flood|oversized ENDPOINT KEY [BYTES]\n");
         return 64;
     }
     z_owned_session_t session;
@@ -88,16 +89,33 @@ int main(int argc, char **argv) {
         }
         if (status == 0) printf("PUBLISHED_COUNT %d\n", message_count);
     } else if (strcmp(argv[1], "oversized") == 0) {
-        uint8_t payload_bytes[2049];
-        memset(payload_bytes, 0xA5, sizeof(payload_bytes));
-        z_owned_bytes_t payload;
-        if (z_bytes_copy_from_buf(&payload, payload_bytes, sizeof(payload_bytes)) != Z_OK) {
+        size_t length = 2049;
+        if (argc == 5) {
+            char *end = NULL;
+            unsigned long long parsed = strtoull(argv[4], &end, 10);
+            if (end == argv[4] || *end != '\0' || parsed == 0 || parsed > 134217728ULL) {
+                return 64;
+            }
+            length = (size_t)parsed;
+        }
+        uint8_t *payload_bytes = malloc(length);
+        if (payload_bytes == NULL) {
             status = 3;
         } else {
-            z_put_options_t options;
-            z_put_options_default(&options);
-            status = z_put(z_session_loan(&session), z_keyexpr_loan(&key), z_bytes_move(&payload), &options) == Z_OK ? 0 : 3;
-            if (status == 0) puts("PUBLISHED_OVERSIZED");
+            memset(payload_bytes, 0xA5, length);
+            z_owned_bytes_t payload;
+            if (z_bytes_copy_from_buf(&payload, payload_bytes, length) != Z_OK) {
+                status = 3;
+            } else {
+                z_put_options_t options;
+                z_put_options_default(&options);
+                if (length > 2048) {
+                    options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+                }
+                status = z_put(z_session_loan(&session), z_keyexpr_loan(&key), z_bytes_move(&payload), &options) == Z_OK ? 0 : 3;
+                if (status == 0) puts("PUBLISHED_OVERSIZED");
+            }
+            free(payload_bytes);
         }
     } else {
         struct received_state state = {0};

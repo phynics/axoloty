@@ -9,9 +9,11 @@ import Foundation
 
 enum ZenohBindingSupport {
     // One tick every 10 ms, with at most one façade queue capacity (four
-    // polls) per subscription. Eight handles cap work per tick at 32 polls.
+    // polls) per subscription. Eight handles cap work per tick at 32 polls,
+    // further bounded by the poll-batch byte limit.
     static let receivePumpIntervalNanoseconds: UInt64 = 10_000_000
     static let receivePumpDrainLimit = 4
+    static let defaultPollBatchByteLimit = 8 * 1024 * 1024
 
     static func monotonicNowMS() -> UInt32 {
         UInt32(truncatingIfNeeded: DispatchTime.now().uptimeNanoseconds / 1_000_000)
@@ -172,7 +174,10 @@ enum ZenohBindingSupport {
             reason = "must be in 1...\(ZenohFrameStorage.keyCapacity)"
         case .receivePayloadCapacityOutOfRange:
             option = "receivePayloadCapacity"
-            reason = "must be in 1...\(ZenohFrameStorage.payloadCapacity)"
+            reason = "must be in 1...maximumPayloadBytes"
+        case .maximumPayloadBytesOutOfRange:
+            option = "maximumPayloadBytes"
+            reason = "must be in 1...\(ZenohBindingConfiguration.maximumHostedPayloadBytes)"
         }
         return .invalidConfiguration(option: option, reason: reason)
     }

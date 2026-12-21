@@ -50,6 +50,30 @@ struct ZenohBindingConfigurationTests {
         #expect(configuration.maximumExternalRoutes == ZenohBindingConfiguration.maximumExternalRouteCapacity)
         #expect(configuration.receiveKeyCapacity == ZenohFrameStorage.keyCapacity)
         #expect(configuration.receivePayloadCapacity == ZenohFrameStorage.payloadCapacity)
+        #expect(configuration.maximumPayloadBytes == ZenohBindingConfiguration.defaultPayloadCapacity)
+    }
+
+    @Test("accepts hosted payload limits up to 8 MiB publicly and rejects values above it")
+    func hostedPayloadBounds() throws(ZenohBindingConfigurationError) {
+        let hosted = try ZenohBindingConfiguration(maximumPayloadBytes: ZenohBindingConfiguration.maximumHostedPayloadBytes)
+        #expect(hosted.maximumPayloadBytes == 8 * 1024 * 1024)
+        #expect(hosted.receivePayloadCapacity == 8 * 1024 * 1024)
+
+        let narrowedReceive = try ZenohBindingConfiguration(
+            receivePayloadCapacity: 4_096,
+            maximumPayloadBytes: 8 * 1024 * 1024
+        )
+        #expect(narrowedReceive.maximumPayloadBytes == 8 * 1024 * 1024)
+        #expect(narrowedReceive.receivePayloadCapacity == 4_096)
+
+        for invalid in [0, 8 * 1024 * 1024 + 1, 64 * 1024 * 1024] {
+            #expect(throws: ZenohBindingConfigurationError.maximumPayloadBytesOutOfRange) {
+                try ZenohBindingConfiguration(maximumPayloadBytes: invalid)
+            }
+        }
+        #expect(throws: ZenohBindingConfigurationError.receivePayloadCapacityOutOfRange) {
+            try ZenohBindingConfiguration(receivePayloadCapacity: 4_097, maximumPayloadBytes: 4_096)
+        }
     }
 
     @Test("rejects invalid endpoint bytes and endpoint length")
@@ -118,6 +142,7 @@ struct ZenohBindingConfigurationTests {
             "maximumExternalRoutes",
             "receiveKeyCapacity",
             "receivePayloadCapacity",
+            "maximumPayloadBytes",
         ])
     }
 

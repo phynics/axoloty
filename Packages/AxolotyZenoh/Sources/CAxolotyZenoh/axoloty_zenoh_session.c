@@ -5,6 +5,7 @@
 
 #include <assert.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zenoh.h>
@@ -21,12 +22,13 @@ struct axoloty_zenoh_receive_frame {
     uint32_t key_length;
     uint32_t payload_length;
     uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES];
-    uint8_t payload[AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES];
+    uint8_t *payload;
 };
 
 struct axoloty_zenoh_subscription {
     z_owned_subscriber_t zenoh_subscriber;
     bool active;
+    uint32_t max_payload_bytes;
     uint32_t key_length;
     uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES];
     atomic_uint receive_enqueue_position;
@@ -47,10 +49,69 @@ struct axoloty_zenoh_session {
     z_owned_session_t zenoh_session;
     atomic_bool reserved;
     atomic_bool open;
+    uint32_t max_payload_bytes;
+    atomic_uint ready_sample_count;
+    atomic_uint peak_ready_sample_count;
+    atomic_uint_fast64_t ready_sample_bytes;
+    atomic_uint_fast64_t peak_ready_sample_bytes;
     struct axoloty_zenoh_subscription subscribers[AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
 };
 
 static struct axoloty_zenoh_session g_sessions[AXOLOTY_ZENOH_MAX_SESSIONS];
+static atomic_uint_fast64_t g_active_allocations = 0;
+static atomic_uint_fast64_t g_active_allocated_bytes = 0;
+static atomic_uint_fast64_t g_total_allocations = 0;
+static atomic_uint_fast64_t g_total_releases = 0;
+
+static void axoloty_zenoh_record_peak_u32(atomic_uint *peak, uint32_t candidate) {
+    unsigned current = atomic_load_explicit(peak, memory_order_relaxed);
+    while (candidate > current) {
+        if (atomic_compare_exchange_weak_explicit(peak,
+                                                  &current,
+                                                  candidate,
+                                                  memory_order_acq_rel,
+                                                  memory_order_relaxed)) {
+            return;
+        }
+    }
+}
+
+static void axoloty_zenoh_record_peak_u64(atomic_uint_fast64_t *peak, uint64_t candidate) {
+    uint64_t current = atomic_load_explicit(peak, memory_order_relaxed);
+    while (candidate > current) {
+        if (atomic_compare_exchange_weak_explicit(peak,
+                                                  &current,
+                                                  candidate,
+                                                  memory_order_acq_rel,
+                                                  memory_order_relaxed)) {
+            return;
+        }
+    }
+}
+
+static void axoloty_zenoh_release_heap_allocation(uint8_t *payload, uint32_t length) {
+    if (payload == NULL) {
+        return;
+    }
+    free(payload);
+    atomic_fetch_sub_explicit(&g_active_allocations, 1, memory_order_acq_rel);
+    atomic_fetch_sub_explicit(&g_active_allocated_bytes, (uint64_t)length, memory_order_acq_rel);
+    atomic_fetch_add_explicit(&g_total_releases, 1, memory_order_relaxed);
+}
+
+static void axoloty_zenoh_charge_ready_sample(struct axoloty_zenoh_session *slot, uint32_t payload_length) {
+    uint32_t count = (uint32_t)atomic_fetch_add_explicit(&slot->ready_sample_count, 1, memory_order_acq_rel) + 1u;
+    axoloty_zenoh_record_peak_u32(&slot->peak_ready_sample_count, count);
+    uint64_t bytes = atomic_fetch_add_explicit(&slot->ready_sample_bytes,
+                                               (uint64_t)payload_length,
+                                               memory_order_acq_rel) + (uint64_t)payload_length;
+    axoloty_zenoh_record_peak_u64(&slot->peak_ready_sample_bytes, bytes);
+}
+
+static void axoloty_zenoh_uncharge_ready_sample(struct axoloty_zenoh_session *slot, uint32_t payload_length) {
+    atomic_fetch_sub_explicit(&slot->ready_sample_count, 1, memory_order_acq_rel);
+    atomic_fetch_sub_explicit(&slot->ready_sample_bytes, (uint64_t)payload_length, memory_order_acq_rel);
+}
 
 // `z_open()` is synchronous and safe to run concurrently across distinct
 // `zenoh-c` sessions; each host binding holds only its per-instance lock across
@@ -95,12 +156,21 @@ static unsigned axoloty_zenoh_advance_subscriber_generation(struct axoloty_zenoh
     return generation;
 }
 
-static void axoloty_zenoh_reset_receive_queue(struct axoloty_zenoh_subscription *subscription) {
+static void axoloty_zenoh_reset_receive_queue(struct axoloty_zenoh_session *slot,
+                                              struct axoloty_zenoh_subscription *subscription) {
     atomic_store_explicit(&subscription->receive_enqueue_position, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->receive_dequeue_position, 0, memory_order_relaxed);
     for (unsigned index = 0; index < AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY; index++) {
-        subscription->receive_queue[index].valid = false;
-        atomic_store_explicit(&subscription->receive_queue[index].sequence, index, memory_order_relaxed);
+        struct axoloty_zenoh_receive_frame *frame = &subscription->receive_queue[index];
+        if (frame->valid) {
+            axoloty_zenoh_uncharge_ready_sample(slot, frame->payload_length);
+        }
+        axoloty_zenoh_release_heap_allocation(frame->payload, frame->payload_length);
+        frame->payload = NULL;
+        frame->valid = false;
+        frame->key_length = 0;
+        frame->payload_length = 0;
+        atomic_store_explicit(&frame->sequence, index, memory_order_relaxed);
     }
     atomic_store_explicit(&subscription->pending_full_results, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->pending_oversized_results, 0, memory_order_relaxed);
@@ -249,11 +319,20 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
 
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
                                           axoloty_zenoh_session_t **out_session) {
+    return axoloty_zenoh_open_with_payload_limit(config, AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES, out_session);
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_open_with_payload_limit(const axoloty_zenoh_config_t *config,
+                                                             uint32_t max_payload_bytes,
+                                                             axoloty_zenoh_session_t **out_session) {
     if (out_session == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     *out_session = NULL;
     if (config == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    if (max_payload_bytes == 0 || max_payload_bytes > AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     if (config->mode != AXOLOTY_ZENOH_MODE_CLIENT && config->mode != AXOLOTY_ZENOH_MODE_PEER) {
@@ -283,11 +362,17 @@ axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
         atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
+    slot->max_payload_bytes = max_payload_bytes;
+    atomic_store_explicit(&slot->ready_sample_count, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->peak_ready_sample_count, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->ready_sample_bytes, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->peak_ready_sample_bytes, 0, memory_order_relaxed);
     for (unsigned index = 0; index < AXOLOTY_ZENOH_MAX_SUBSCRIBERS; index++) {
         struct axoloty_zenoh_subscription *subscription = &slot->subscribers[index];
         subscription->active = false;
+        subscription->max_payload_bytes = max_payload_bytes;
         subscription->key_length = 0;
-        axoloty_zenoh_reset_receive_queue(subscription);
+        axoloty_zenoh_reset_receive_queue(slot, subscription);
         axoloty_zenoh_reset_receive_counters(subscription);
     }
     atomic_store_explicit(&slot->open, true, memory_order_release);
@@ -397,7 +482,7 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     if (payload == NULL && payload_length != 0) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (payload_length > AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES) {
+    if (payload_length > slot->max_payload_bytes) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
     if (z_keyexpr_is_canon((const char *)key, key_length) != Z_OK) {
@@ -428,6 +513,10 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     z_put_options_t options;
     z_put_options_default(&options);
     options.encoding = z_encoding_move(&encoding);
+    if (payload_length > AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES) {
+        // Multi-fragment hosted payloads back-pressure the TX queue instead of dropping fragments mid-frame.
+        options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+    }
     z_result_t result = z_put(
         z_session_loan(&slot->zenoh_session),
         z_keyexpr_loan(&key_expr),
@@ -447,10 +536,10 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
     // before indexing fixed registries, including for a future pico backend.
     assert(session_index < AXOLOTY_ZENOH_MAX_SESSIONS);
     assert(subscriber_index < AXOLOTY_ZENOH_MAX_SUBSCRIBERS);
-    struct axoloty_zenoh_subscription *subscription =
-        &g_sessions[session_index].subscribers[subscriber_index];
-    atomic_fetch_add_explicit(&subscription->active_callbacks, 1, memory_order_acquire);
-    if (!atomic_load_explicit(&subscription->callback_enabled, memory_order_acquire) ||
+    struct axoloty_zenoh_session *slot = &g_sessions[session_index];
+    struct axoloty_zenoh_subscription *subscription = &slot->subscribers[subscriber_index];
+    atomic_fetch_add_explicit(&subscription->active_callbacks, 1, memory_order_seq_cst);
+    if (!atomic_load_explicit(&subscription->callback_enabled, memory_order_seq_cst) ||
         atomic_load_explicit(&subscription->generation, memory_order_acquire) != generation) {
         atomic_fetch_sub_explicit(&subscription->active_callbacks, 1, memory_order_release);
         return;
@@ -464,7 +553,8 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
     size_t payload_length = z_bytes_len(sample_payload);
 
     if (key_length == 0 || key_length > AXOLOTY_ZENOH_MAX_KEY_BYTES ||
-        payload_length > AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES) {
+        payload_length > (size_t)UINT32_MAX ||
+        payload_length > (size_t)subscription->max_payload_bytes) {
         atomic_fetch_add_explicit(&subscription->pending_oversized_results, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&subscription->oversized_frames, 1, memory_order_release);
         goto callback_done;
@@ -505,19 +595,44 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
             position = atomic_load_explicit(&subscription->receive_enqueue_position, memory_order_relaxed);
         }
     }
-    memcpy(frame->key, z_string_data(key_string), key_length);
-    struct z_bytes_reader_t reader = z_bytes_get_reader(sample_payload);
-    size_t copied = z_bytes_reader_read(&reader, frame->payload, payload_length);
-    if (copied != payload_length) {
-        frame->valid = false;
-        atomic_fetch_add_explicit(&subscription->pending_oversized_results, 1, memory_order_relaxed);
-        atomic_fetch_add_explicit(&subscription->oversized_frames, 1, memory_order_release);
-        atomic_store_explicit(&frame->sequence, position + 1, memory_order_release);
-        goto callback_done;
+    if (frame->payload != NULL) {
+        axoloty_zenoh_release_heap_allocation(frame->payload, frame->payload_length);
+        frame->payload = NULL;
     }
+    uint8_t *owned_payload = NULL;
+    if (payload_length > 0) {
+        owned_payload = malloc(payload_length);
+        if (owned_payload == NULL) {
+            frame->valid = false;
+            frame->key_length = 0;
+            frame->payload_length = 0;
+            atomic_fetch_add_explicit(&subscription->pending_full_results, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&subscription->dropped_frames, 1, memory_order_release);
+            atomic_store_explicit(&frame->sequence, position + 1, memory_order_release);
+            goto callback_done;
+        }
+        atomic_fetch_add_explicit(&g_active_allocations, 1, memory_order_acq_rel);
+        atomic_fetch_add_explicit(&g_active_allocated_bytes, (uint64_t)payload_length, memory_order_acq_rel);
+        atomic_fetch_add_explicit(&g_total_allocations, 1, memory_order_relaxed);
+        struct z_bytes_reader_t reader = z_bytes_get_reader(sample_payload);
+        size_t copied = z_bytes_reader_read(&reader, owned_payload, payload_length);
+        if (copied != payload_length) {
+            axoloty_zenoh_release_heap_allocation(owned_payload, (uint32_t)payload_length);
+            frame->valid = false;
+            frame->key_length = 0;
+            frame->payload_length = 0;
+            atomic_fetch_add_explicit(&subscription->pending_oversized_results, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&subscription->oversized_frames, 1, memory_order_release);
+            atomic_store_explicit(&frame->sequence, position + 1, memory_order_release);
+            goto callback_done;
+        }
+    }
+    memcpy(frame->key, z_string_data(key_string), key_length);
+    frame->payload = owned_payload;
     frame->valid = true;
     frame->key_length = (uint32_t)key_length;
     frame->payload_length = (uint32_t)payload_length;
+    axoloty_zenoh_charge_ready_sample(slot, (uint32_t)payload_length);
     atomic_store_explicit(&frame->sequence, position + 1, memory_order_release);
 callback_done:
     atomic_fetch_sub_explicit(&subscription->active_callbacks, 1, memory_order_release);
@@ -566,7 +681,8 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
     while (session != &g_sessions[session_index]) {
         session_index++;
     }
-    axoloty_zenoh_reset_receive_queue(subscription);
+    subscription->max_payload_bytes = slot->max_payload_bytes;
+    axoloty_zenoh_reset_receive_queue(slot, subscription);
     axoloty_zenoh_reset_receive_counters(subscription);
     unsigned generation = axoloty_zenoh_advance_subscriber_generation(subscription);
     uintptr_t callback_token = axoloty_zenoh_subscription_token(session_index, subscriber_index, generation);
@@ -574,7 +690,7 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
     z_closure_sample(&callback, axoloty_zenoh_receive_sample, NULL, (void *)callback_token);
     z_subscriber_options_t options;
     z_subscriber_options_default(&options);
-    atomic_store_explicit(&subscription->callback_enabled, true, memory_order_release);
+    atomic_store_explicit(&subscription->callback_enabled, true, memory_order_seq_cst);
     z_result_t result = z_declare_subscriber(
         z_session_loan(&slot->zenoh_session),
         &subscription->zenoh_subscriber,
@@ -584,10 +700,11 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
     );
     z_keyexpr_drop(z_keyexpr_move(&key_expr));
     if (result != Z_OK) {
-        atomic_store_explicit(&subscription->callback_enabled, false, memory_order_release);
+        atomic_store_explicit(&subscription->callback_enabled, false, memory_order_seq_cst);
         (void)axoloty_zenoh_advance_subscriber_generation(subscription);
         while (atomic_load_explicit(&subscription->active_callbacks, memory_order_acquire) != 0) {
         }
+        axoloty_zenoh_reset_receive_queue(slot, subscription);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
     memcpy(subscription->key, key, key_length);
@@ -598,15 +715,16 @@ axoloty_zenoh_result_t axoloty_zenoh_subscribe(const axoloty_zenoh_session_t *se
 }
 
 static axoloty_zenoh_result_t axoloty_zenoh_remove_subscription(
+    struct axoloty_zenoh_session *slot,
     struct axoloty_zenoh_subscription *subscription) {
-    atomic_store_explicit(&subscription->callback_enabled, false, memory_order_release);
+    atomic_store_explicit(&subscription->callback_enabled, false, memory_order_seq_cst);
     (void)axoloty_zenoh_advance_subscriber_generation(subscription);
     z_subscriber_drop(z_subscriber_move(&subscription->zenoh_subscriber));
     while (atomic_load_explicit(&subscription->active_callbacks, memory_order_acquire) != 0) {
     }
     subscription->active = false;
     subscription->key_length = 0;
-    axoloty_zenoh_reset_receive_queue(subscription);
+    axoloty_zenoh_reset_receive_queue(slot, subscription);
     return AXOLOTY_ZENOH_OK;
 }
 
@@ -621,7 +739,21 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
     }
     struct axoloty_zenoh_subscription *subscription = axoloty_zenoh_subscription_slot(session, handle);
     return subscription == NULL ? AXOLOTY_ZENOH_INVALID_ARGUMENT :
-        axoloty_zenoh_remove_subscription(subscription);
+        axoloty_zenoh_remove_subscription(slot, subscription);
+}
+
+static axoloty_zenoh_result_t axoloty_zenoh_next_notification_or_empty(
+    struct axoloty_zenoh_subscription *subscription) {
+    if (axoloty_zenoh_consume_pending_result(&subscription->pending_full_results)) {
+        return AXOLOTY_ZENOH_QUEUE_FULL;
+    }
+    if (axoloty_zenoh_consume_pending_result(&subscription->pending_oversized_results)) {
+        return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
+    }
+    if (axoloty_zenoh_consume_pending_result(&subscription->pending_unsupported_results)) {
+        return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
+    }
+    return AXOLOTY_ZENOH_QUEUE_EMPTY;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session,
@@ -651,18 +783,13 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
             &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
         unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
         if (sequence != position + 1) {
-            if (axoloty_zenoh_consume_pending_result(&subscription->pending_full_results)) {
-                return AXOLOTY_ZENOH_QUEUE_FULL;
-            }
-            if (axoloty_zenoh_consume_pending_result(&subscription->pending_oversized_results)) {
-                return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
-            }
-            if (axoloty_zenoh_consume_pending_result(&subscription->pending_unsupported_results)) {
-                return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
-            }
-            return AXOLOTY_ZENOH_QUEUE_EMPTY;
+            return axoloty_zenoh_next_notification_or_empty(subscription);
         }
         if (!frame->valid) {
+            axoloty_zenoh_release_heap_allocation(frame->payload, frame->payload_length);
+            frame->payload = NULL;
+            frame->key_length = 0;
+            frame->payload_length = 0;
             atomic_store_explicit(&frame->sequence, position + AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY,
                                   memory_order_release);
             atomic_store_explicit(&subscription->receive_dequeue_position, position + 1, memory_order_relaxed);
@@ -673,13 +800,133 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
             return AXOLOTY_ZENOH_INVALID_ARGUMENT;
         }
         if (frame->key_length > 0) memcpy(key, frame->key, frame->key_length);
-        if (frame->payload_length > 0) memcpy(payload, frame->payload, frame->payload_length);
+        if (frame->payload_length > 0 && frame->payload != NULL) {
+            memcpy(payload, frame->payload, frame->payload_length);
+        }
         *out_key_length = frame->key_length;
         *out_payload_length = frame->payload_length;
+        axoloty_zenoh_uncharge_ready_sample(slot, frame->payload_length);
+        axoloty_zenoh_release_heap_allocation(frame->payload, frame->payload_length);
+        frame->payload = NULL;
+        frame->valid = false;
+        frame->key_length = 0;
+        frame->payload_length = 0;
         atomic_store_explicit(&frame->sequence, position + AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY,
                               memory_order_release);
         atomic_store_explicit(&subscription->receive_dequeue_position, position + 1, memory_order_relaxed);
         return AXOLOTY_ZENOH_OK;
+    }
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_poll_sample(const axoloty_zenoh_session_t *session,
+                                                 const axoloty_zenoh_subscription_t *handle,
+                                                 axoloty_zenoh_sample_t *out_sample) {
+    if (out_sample == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    out_sample->key_length = 0;
+    out_sample->payload_length = 0;
+    out_sample->payload = NULL;
+    struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
+    if (slot == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
+        return AXOLOTY_ZENOH_NOT_OPEN;
+    }
+    struct axoloty_zenoh_subscription *subscription = axoloty_zenoh_subscription_slot(session, handle);
+    if (subscription == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    for (;;) {
+        unsigned position = atomic_load_explicit(&subscription->receive_dequeue_position, memory_order_relaxed);
+        struct axoloty_zenoh_receive_frame *frame =
+            &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
+        unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
+        if (sequence != position + 1) {
+            return axoloty_zenoh_next_notification_or_empty(subscription);
+        }
+        if (!frame->valid) {
+            axoloty_zenoh_release_heap_allocation(frame->payload, frame->payload_length);
+            frame->payload = NULL;
+            frame->key_length = 0;
+            frame->payload_length = 0;
+            atomic_store_explicit(&frame->sequence, position + AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY,
+                                  memory_order_release);
+            atomic_store_explicit(&subscription->receive_dequeue_position, position + 1, memory_order_relaxed);
+            continue;
+        }
+        if (frame->key_length > 0) {
+            memcpy(out_sample->key, frame->key, frame->key_length);
+        }
+        out_sample->key_length = frame->key_length;
+        out_sample->payload_length = frame->payload_length;
+        out_sample->payload = frame->payload;
+        axoloty_zenoh_uncharge_ready_sample(slot, frame->payload_length);
+        frame->payload = NULL;
+        frame->valid = false;
+        frame->key_length = 0;
+        frame->payload_length = 0;
+        atomic_store_explicit(&frame->sequence, position + AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY,
+                              memory_order_release);
+        atomic_store_explicit(&subscription->receive_dequeue_position, position + 1, memory_order_relaxed);
+        return AXOLOTY_ZENOH_OK;
+    }
+}
+
+void axoloty_zenoh_sample_release(axoloty_zenoh_sample_t *sample) {
+    if (sample == NULL) {
+        return;
+    }
+    axoloty_zenoh_release_heap_allocation(sample->payload, sample->payload_length);
+    sample->payload = NULL;
+    sample->key_length = 0;
+    sample->payload_length = 0;
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_memory_stats(const axoloty_zenoh_session_t *session,
+                                                  axoloty_zenoh_memory_stats_t *out_stats) {
+    if (out_stats == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    memset(out_stats, 0, sizeof(*out_stats));
+    struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
+    if (slot == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
+        return AXOLOTY_ZENOH_NOT_OPEN;
+    }
+    out_stats->ready_sample_count =
+        (uint32_t)atomic_load_explicit(&slot->ready_sample_count, memory_order_acquire);
+    out_stats->peak_ready_sample_count =
+        (uint32_t)atomic_load_explicit(&slot->peak_ready_sample_count, memory_order_acquire);
+    out_stats->ready_sample_bytes =
+        atomic_load_explicit(&slot->ready_sample_bytes, memory_order_acquire);
+    out_stats->peak_ready_sample_bytes =
+        atomic_load_explicit(&slot->peak_ready_sample_bytes, memory_order_acquire);
+    axoloty_zenoh_process_allocation_stats(&out_stats->active_allocations,
+                                           &out_stats->active_allocated_bytes,
+                                           &out_stats->total_allocations,
+                                           &out_stats->total_releases);
+    return AXOLOTY_ZENOH_OK;
+}
+
+void axoloty_zenoh_process_allocation_stats(uint64_t *out_active_allocations,
+                                            uint64_t *out_active_bytes,
+                                            uint64_t *out_total_allocations,
+                                            uint64_t *out_total_releases) {
+    if (out_active_allocations != NULL) {
+        *out_active_allocations = atomic_load_explicit(&g_active_allocations, memory_order_acquire);
+    }
+    if (out_active_bytes != NULL) {
+        *out_active_bytes = atomic_load_explicit(&g_active_allocated_bytes, memory_order_acquire);
+    }
+    if (out_total_allocations != NULL) {
+        *out_total_allocations = atomic_load_explicit(&g_total_allocations, memory_order_acquire);
+    }
+    if (out_total_releases != NULL) {
+        *out_total_releases = atomic_load_explicit(&g_total_releases, memory_order_acquire);
     }
 }
 

@@ -28,6 +28,40 @@ public enum ZenohRouterCountResult: Equatable {
     case failure(ZenohResult)
 }
 
+#if !hasFeature(Embedded)
+/// Per-session ready-sample queue and process-wide C allocation statistics.
+public struct ZenohSessionMemoryStats: Equatable, Sendable {
+    /// Frames currently queued in the session's receive rings.
+    public let readySampleCount: Int
+    /// Peak frames simultaneously queued in the session's receive rings.
+    public let peakReadySampleCount: Int
+    /// Payload bytes currently queued in the session's receive rings.
+    public let readySampleBytes: Int
+    /// Peak payload bytes simultaneously queued in the session's receive rings.
+    public let peakReadySampleBytes: Int
+    /// Live C façade payload allocations across the process.
+    public let activeAllocations: UInt64
+    /// Live C façade payload bytes across the process.
+    public let activeAllocatedBytes: UInt64
+    /// Cumulative C façade payload allocations performed across the process.
+    public let totalAllocations: UInt64
+    /// Cumulative C façade payload releases performed across the process.
+    public let totalReleases: UInt64
+}
+
+/// Process-wide C façade allocation counters, readable even after close.
+public struct ZenohProcessAllocationStats: Equatable, Sendable {
+    /// Live C façade payload allocations across the process.
+    public let activeAllocations: UInt64
+    /// Live C façade payload bytes across the process.
+    public let activeAllocatedBytes: UInt64
+    /// Cumulative C façade payload allocations performed across the process.
+    public let totalAllocations: UInt64
+    /// Cumulative C façade payload releases performed across the process.
+    public let totalReleases: UInt64
+}
+#endif
+
 /// A synchronous owner for one C façade session handle.
 ///
 /// Session lifecycle, subscription, and polling calls must be serialized. The
@@ -37,10 +71,12 @@ public struct ZenohSession: ~Copyable {
     public static let maximumSubscriberCount = Int(AXOLOTY_ZENOH_MAX_SUBSCRIBERS)
 
     private var handle: OpaquePointer?
+    private var maximumPayloadBytes: Int
 
     /// Creates a closed session value.
     public init() {
         handle = nil
+        maximumPayloadBytes = 0
     }
 
     /// Closes an unclosed handle and discards the result.
@@ -57,6 +93,18 @@ public struct ZenohSession: ~Copyable {
     /// - Returns: A structured result. The session is open only on success.
     public mutating func open(configuration: ZenohConfiguration) -> ZenohResult {
         guard handle == nil else { return .invalidArgument }
+        guard configuration.maximumPayloadBytes > 0 else { return .invalidArgument }
+        #if hasFeature(Embedded)
+        guard configuration.maximumPayloadBytes == ZenohFrameStorage.payloadCapacity else {
+            return .invalidArgument
+        }
+        #else
+        guard configuration.maximumPayloadBytes <= ZenohFrameStorage.hostedReferencePayloadCapacity,
+              let payloadLimit = UInt32(exactly: configuration.maximumPayloadBytes) else {
+            return .invalidArgument
+        }
+        #endif
+
         var cSession: OpaquePointer?
         var cConfiguration = axoloty_zenoh_config_t(
             mode: configuration.mode == .client ? AXOLOTY_ZENOH_MODE_CLIENT : AXOLOTY_ZENOH_MODE_PEER,
@@ -67,19 +115,32 @@ public struct ZenohSession: ~Copyable {
 
         let result: axoloty_zenoh_result_t
         if let endpoint = configuration.connectEndpoint {
-            guard endpoint.length <= Int(AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES) else { return .invalidArgument }
-            result = endpoint.withBytes { bytes, length in
+            guard endpoint.length >= 0,
+                  endpoint.length <= Int(AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES),
+                  let endpointLength = UInt32(exactly: endpoint.length) else {
+                return .invalidArgument
+            }
+            result = endpoint.withBytes { bytes, _ in
                 cConfiguration.connect_endpoint = bytes.assumingMemoryBound(to: UInt8.self)
-                cConfiguration.connect_endpoint_length = UInt32(length)
+                cConfiguration.connect_endpoint_length = endpointLength
+                #if hasFeature(Embedded)
                 return axoloty_zenoh_open(&cConfiguration, &cSession)
+                #else
+                return axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+                #endif
             }
         } else {
+            #if hasFeature(Embedded)
             result = axoloty_zenoh_open(&cConfiguration, &cSession)
+            #else
+            result = axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+            #endif
         }
 
         let translated = ZenohResult(cResult: result)
         if translated == .success {
             handle = cSession
+            maximumPayloadBytes = configuration.maximumPayloadBytes
         }
         return translated
     }
@@ -92,6 +153,7 @@ public struct ZenohSession: ~Copyable {
         guard let handle else { return .notOpen }
         let result = ZenohResult(cResult: axoloty_zenoh_close(handle))
         self.handle = nil
+        maximumPayloadBytes = 0
         return result
     }
 
@@ -117,18 +179,22 @@ public struct ZenohSession: ~Copyable {
     /// - Returns: A structured façade result.
     public func publish(key: ByteSlice, payload: ByteSlice) -> ZenohResult {
         guard let handle else { return .notOpen }
-        guard key.length <= ZenohFrameStorage.keyCapacity,
-              payload.length <= ZenohFrameStorage.payloadCapacity else {
+        guard key.length > 0,
+              key.length <= ZenohFrameStorage.keyCapacity,
+              payload.length >= 0,
+              payload.length <= maximumPayloadBytes,
+              let keyLength = UInt32(exactly: key.length),
+              let payloadLength = UInt32(exactly: payload.length) else {
             return .invalidArgument
         }
-        return key.withBytes { keyBytes, keyLength in
-            payload.withBytes { payloadBytes, payloadLength in
+        return key.withBytes { keyBytes, _ in
+            payload.withBytes { payloadBytes, _ in
                 ZenohResult(cResult: axoloty_zenoh_publish(
                     handle,
                     keyBytes.assumingMemoryBound(to: UInt8.self),
-                    UInt32(keyLength),
+                    keyLength,
                     payloadLength == 0 ? nil : payloadBytes.assumingMemoryBound(to: UInt8.self),
-                    UInt32(payloadLength)
+                    payloadLength
                 ))
             }
         }
@@ -140,13 +206,17 @@ public struct ZenohSession: ~Copyable {
     /// - Returns: A handle for the subscription, or its structured failure.
     public func subscribe(key: ByteSlice) -> ZenohSubscriptionResult {
         guard let handle else { return .result(.notOpen) }
-        guard key.length <= ZenohFrameStorage.keyCapacity else { return .result(.invalidArgument) }
-        return key.withBytes { bytes, length in
+        guard key.length > 0,
+              key.length <= ZenohFrameStorage.keyCapacity,
+              let keyLength = UInt32(exactly: key.length) else {
+            return .result(.invalidArgument)
+        }
+        return key.withBytes { bytes, _ in
             var subscription: OpaquePointer?
             let result = ZenohResult(cResult: axoloty_zenoh_subscribe(
                 handle,
                 bytes.assumingMemoryBound(to: UInt8.self),
-                UInt32(length),
+                keyLength,
                 &subscription
             ))
             if result == .success, let subscription {
@@ -165,7 +235,7 @@ public struct ZenohSession: ~Copyable {
         return ZenohResult(cResult: axoloty_zenoh_unsubscribe(handle, subscription.handle))
     }
 
-    /// Copies the oldest frame from one subscription into caller-owned storage.
+    /// Polls the oldest frame from one subscription into caller-owned storage.
     ///
     /// - Parameters:
     ///   - subscription: A live handle returned by ``subscribe(key:)``.
@@ -176,6 +246,7 @@ public struct ZenohSession: ~Copyable {
         into storage: inout ZenohFrameStorage
     ) -> ZenohPollResult {
         guard let handle else { return .result(.notOpen) }
+        #if hasFeature(Embedded)
         var keyLength: UInt32 = 0
         var payloadLength: UInt32 = 0
         let result = storage.withMutableBuffers { keyBuffer, payloadBuffer in
@@ -194,6 +265,60 @@ public struct ZenohSession: ~Copyable {
         guard translated == .success else { return .result(translated) }
         storage.setLengths(key: Int(keyLength), payload: Int(payloadLength))
         return .frame(ZenohFrame(keyLength: Int(keyLength), payloadLength: Int(payloadLength)))
+        #else
+        storage.release()
+        var sample = axoloty_zenoh_sample_t()
+        let result = axoloty_zenoh_poll_sample(handle, subscription.handle, &sample)
+        let translated = ZenohResult(cResult: result)
+        guard translated == .success else {
+            axoloty_zenoh_sample_release(&sample)
+            return .result(translated)
+        }
+        let frame = ZenohFrame(keyLength: Int(sample.key_length), payloadLength: Int(sample.payload_length))
+        storage.storeOwnedSample(sample)
+        return .frame(frame)
+        #endif
     }
+
+    #if !hasFeature(Embedded)
+    /// Reads ready-sample queue and process-wide allocation statistics for this session.
+    public func memoryStats() -> ZenohSessionMemoryStats? {
+        guard let handle else { return nil }
+        var stats = axoloty_zenoh_memory_stats_t()
+        guard axoloty_zenoh_memory_stats(handle, &stats) == AXOLOTY_ZENOH_OK else {
+            return nil
+        }
+        return ZenohSessionMemoryStats(
+            readySampleCount: Int(stats.ready_sample_count),
+            peakReadySampleCount: Int(stats.peak_ready_sample_count),
+            readySampleBytes: Int(stats.ready_sample_bytes),
+            peakReadySampleBytes: Int(stats.peak_ready_sample_bytes),
+            activeAllocations: stats.active_allocations,
+            activeAllocatedBytes: stats.active_allocated_bytes,
+            totalAllocations: stats.total_allocations,
+            totalReleases: stats.total_releases
+        )
+    }
+
+    /// Reads process-wide C façade allocation counters.
+    public static func processAllocationStats() -> ZenohProcessAllocationStats {
+        var activeAllocations: UInt64 = 0
+        var activeBytes: UInt64 = 0
+        var totalAllocations: UInt64 = 0
+        var totalReleases: UInt64 = 0
+        axoloty_zenoh_process_allocation_stats(
+            &activeAllocations,
+            &activeBytes,
+            &totalAllocations,
+            &totalReleases
+        )
+        return ZenohProcessAllocationStats(
+            activeAllocations: activeAllocations,
+            activeAllocatedBytes: activeBytes,
+            totalAllocations: totalAllocations,
+            totalReleases: totalReleases
+        )
+    }
+    #endif
 }
 #endif
