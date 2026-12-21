@@ -154,9 +154,13 @@ extension ProtocolExecutor {
         _ operation: RuntimeOperation,
         nowMS: UInt32,
         maximumActionCount: Int,
+        releaseCapacity: Int = RuntimeActionSink.releaseCapacity,
         consumeAcceptedActions: () -> Void
     ) -> ProtocolProcessOutcome {
-        actionSink.prepare(maximumActionCount: maximumActionCount)
+        actionSink.prepare(
+            maximumActionCount: maximumActionCount,
+            releaseCapacity: operation.capability == .deadvertise ? releaseCapacity : nil
+        )
         let operationNameBytes: [UInt8] = operation.operationName.map { Array($0.utf8) } ?? []
         return operation.payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .rejected(.malformedPayload) }

@@ -11,12 +11,22 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Added
 
+- Static bindings can pass external IO values to
+  `StaticRuntime.receive(externalRoute:payload:nowMS:)` with an optional
+  binding classifier and route byte budget (#1104).
+
 - The portable codec, processor and nested validators can share an explicit
   frame bound (#1089). Existing compositions keep their 2,048-byte default.
   See [API migration guidance](docs/API.md#configuring-a-portable-frame-bound).
   Runtime and transport limits remain unchanged.
 
 ### Changed
+
+- Profile IO values reach only profile associations. Forward external
+  values through the external ingress API. Unmatched values are ignored.
+  Observe Associate events for foreign pairs, which no longer occupy local
+  routing slots. See [IO routing and migration](docs/wire-compatibility.md#io-association-scope-and-routing)
+  (#1104).
 
 - IO endpoint Advertise and Deadvertise now use the runtime source. Update
   topic filters and use the payload's object ID to identify each endpoint.
@@ -32,6 +42,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
+- Local and peer withdrawals now release IO associations once the last
+  owner withdraws. A peer actor leaving a shared external route keeps the
+  local actor subscribed. Host and static runtimes reserve space for a full
+  release batch. See [static storage measurements](docs/performance-budgets.md#static-association-release-storage)
+  before sizing firmware (#1095).
 - `MQTTBinding` now records oversized `coaty/3` topics (such as 300-byte topics)
   in `oversizedSamples` before runtime admission instead of admitting them up
   to 512 bytes (#1109).

@@ -228,13 +228,39 @@ budget.
 The quoted 3x difference between CBOR and JSON `State` initialization is not
 visible in this receive path. The processor layout is profile-independent;
 `wireCodec` selects the reader and writer but adds no per-profile state.
-`StaticRuntime<2, 512>`, the sensor-node runtime, is 6,881 bytes on x86_64.
+At the time of the #1061 measurements, the sensor-node configuration
+`StaticRuntime<2, 512>` occupied 6,881 bytes on x86_64.
 The reported 15 KB CBOR peak is about two runtime temporaries, while the
 5.2 KB JSON peak is below one runtime. That is consistent with a materialized
 copy (for example a missed move elision around the
 [`State.runtime` initializer](https://github.com/phynics/axoloty-embedded/blob/main/Applications/sensor-node/main/SensorNodeApplication.swift)),
 but it is unconfirmed; check the embedded toolchain with a stack-painted
 `State` initialization that does not call `receive`.
+
+### Static association release storage
+
+[Issue #1095](https://github.com/phynics/axoloty/issues/1095) covers a
+withdrawal that releases every association at once. The static runtime
+holds one triggering action plus a removal and a possible external route
+deactivation for each row. The two actions for a row share its route.
+The payload arena stays the same size.
+
+The pinned Linux x86-64 build measured the following `MemoryLayout.size`
+values in bytes. The comparison uses `e93838fb` as the starting point and
+2,048-byte payloads throughout.
+
+| Association slots | Before | After | Increase |
+| ---: | ---: | ---: | ---: |
+| 1 | 9,593 | 10,409 | 816 |
+| 16 | 85,673 | 94,529 | 8,856 |
+| 64 | 329,129 | 363,713 | 34,584 |
+
+For 16 rows the extra 17 action slots occupy 4,760 bytes and the additional
+route storage occupies 4,096 bytes. The smaller `StaticRuntime<2, 512>`
+configuration now occupies 8,337 bytes. Reproduce the layouts with
+`make test-one FILTER=payloadLayoutMeasurements`. These figures measure
+the Linux value layout. ESP32-C6 memory use and peak stack require separate
+device measurements in `axoloty-embedded`.
 
 ### Size limits
 

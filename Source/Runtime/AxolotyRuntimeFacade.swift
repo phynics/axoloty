@@ -16,7 +16,12 @@ enum RuntimeQueuedTransportEffect: Sendable {
     case typedIoPublication(OwnedProtocolPublication, token: RuntimeTypedIoPublicationToken)
     case presencePublication(OwnedProtocolPublication, token: RuntimePresencePublicationToken, completesBatch: Bool)
     case externalRouteActivated(OwnedExternalRouteTransition)
-    case externalRouteDeactivated(OwnedExternalRouteTransition)
+    case externalRouteDeactivated(OwnedExternalRouteTransition, isRelease: Bool = false)
+
+    var isRelease: Bool {
+        if case .externalRouteDeactivated(_, let release) = self { return release }
+        return false
+    }
 
     var isReplayable: Bool {
         switch self {
@@ -44,7 +49,7 @@ enum RuntimeQueuedTransportEffect: Sendable {
         case let .publish(publication), let .typedIoPublication(publication, _), let .presencePublication(publication, _, _):
             return .publish(try RuntimeOutboundMessage(publication, namespace: namespace, profile: profile, maximumPayloadBytes: maximumPayloadBytes))
         case let .externalRouteActivated(transition): return .externalRouteActivated(transition)
-        case let .externalRouteDeactivated(transition): return .externalRouteDeactivated(transition)
+        case let .externalRouteDeactivated(transition, _): return .externalRouteDeactivated(transition)
         }
     }
 }

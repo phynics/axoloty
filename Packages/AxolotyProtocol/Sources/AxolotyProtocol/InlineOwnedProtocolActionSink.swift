@@ -11,6 +11,72 @@ import AxolotyWire
 /// This makes the sink suitable for runtimes that return to their caller
 /// between protocol processing and action delivery.
 public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapacity: Int>: ~Copyable, ProtocolActionSink {
+    private var storage = InlineOwnedActionStorage<capacity, payloadCapacity, 0, 0>()
+
+    /// Creates an empty owning action sink.
+    public init() {}
+
+    /// Number of actions currently retained by the sink.
+    public var count: Int { storage.count }
+    /// Maximum unique primary-payload bytes retained between drains.
+    public var maximumPayloadBytes: Int { storage.maximumPayloadBytes }
+    /// Maximum unique topic and route bytes retained between drains.
+    public var maximumRouteBytes: Int { ProtocolBufferConfig.maxRetainedRouteBytes }
+    /// Number of unreserved action slots.
+    public var remainingCapacity: Int { storage.remainingCapacity }
+
+    /// Reserves a complete atomic operation.
+    /// - Parameter actionCount: Number of actions the processor will append.
+    /// - Returns: Whether all requested slots were reserved.
+    public mutating func preflight(actionCount: Int) -> Bool {
+        storage.preflight(actionCount: actionCount)
+    }
+
+    /// Deep-copies a preflighted action, rolling back the batch on failure.
+    /// - Parameter action: The action whose bytes remain caller-owned.
+    /// - Returns: Whether the complete action was copied.
+    public mutating func append(_ action: BorrowedProtocolAction) -> Bool {
+        storage.append(action)
+    }
+
+    /// Visits one action through call-scoped borrowed views.
+    /// - Parameters:
+    ///   - index: Zero-based retained action index.
+    ///   - body: Nonescaping visitor. All views expire when it returns.
+    /// - Returns: Whether the index identified a retained action.
+    public borrowing func visit(at index: Int, _ body: (BorrowedProtocolAction) -> Void) -> Bool {
+        storage.visit(at: index, body)
+    }
+
+    /// Removes all retained actions and outstanding reservations.
+    public mutating func removeAll() { storage.removeAll() }
+}
+
+/// Backing storage shared with the static runtime. Swift value generics
+/// require separate inline banks for the trigger and the extra lifecycle
+/// actions. The standalone sink specializes both additional banks to zero.
+@_spi(AxolotyRuntimeAdapter)
+public struct InlineOwnedActionStorage<
+    let capacity: Int, let payloadCapacity: Int, let extra: Int, let trigger: Int
+>: ~Copyable, ProtocolActionSink {
+    private var additional: InlineArray<extra, InlineOwnedProtocolActionSlot?>
+    private var triggerSlots: InlineArray<trigger, InlineOwnedProtocolActionSlot?>
+    private var releaseRoutes: InlineArray<extra, ProtocolRouteStorage>
+    private var slotCount: Int { capacity + extra + trigger }
+
+    private subscript(index: Int) -> InlineOwnedProtocolActionSlot? {
+        get {
+            if index < capacity { return slots[index] }
+            if index < capacity + extra { return additional[index - capacity] }
+            return triggerSlots[index - capacity - extra]
+        }
+        set {
+            if index < capacity { slots[index] = newValue }
+            else if index < capacity + extra { additional[index - capacity] = newValue }
+            else { triggerSlots[index - capacity - extra] = newValue }
+        }
+    }
+
     private var slots: InlineArray<capacity, InlineOwnedProtocolActionSlot?>
     private var payloads: InlineArray<payloadCapacity, UInt8>
     private var routes: ProtocolRetainedRouteStorage
@@ -25,6 +91,9 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
     /// Creates an empty owning action sink.
     public init() {
         slots = InlineArray(repeating: nil)
+        additional = InlineArray(repeating: nil)
+        triggerSlots = InlineArray(repeating: nil)
+        releaseRoutes = InlineArray(repeating: ProtocolRouteStorage(repeating: 0))
         payloads = InlineArray(repeating: 0)
         routes = ProtocolRetainedRouteStorage(repeating: 0)
         payloadBytesUsed = 0
@@ -40,11 +109,9 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
     public var count: Int { used }
     /// Maximum unique primary-payload bytes retained between drains.
     public var maximumPayloadBytes: Int { payloadCapacity }
-    /// Maximum unique topic and route bytes retained between drains.
-    public var maximumRouteBytes: Int { ProtocolBufferConfig.maxRetainedRouteBytes }
 
     /// Number of unreserved action slots.
-    public var remainingCapacity: Int { capacity - used - reserved }
+    public var remainingCapacity: Int { slotCount - used - reserved }
 
     /// Reserves the complete action count for one atomic processor operation.
     ///
@@ -54,7 +121,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
     ///   reservation leaves the sink unchanged.
     public mutating func preflight(actionCount: Int) -> Bool {
         guard reserved == 0, actionCount >= 0,
-              actionCount <= capacity - used else { return false }
+              actionCount <= slotCount - used else { return false }
         batchStartUsed = used
         batchPayloadBytesUsed = payloadBytesUsed
         batchRouteBytesUsed = routeBytesUsed
@@ -72,8 +139,13 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
     ///   preflight, including its retained bytes.
     public mutating func append(_ action: BorrowedProtocolAction) -> Bool {
         guard reserved > 0 else { return false }
-        guard used < capacity,
+        guard used < slotCount,
               var slot = InlineOwnedProtocolActionSlot(copying: action) else {
+            rollbackBatch()
+            return false
+        }
+        // Lifecycle headroom does not expand ordinary publication fan-out.
+        if case .publish = action, used - batchStartUsed >= capacity {
             rollbackBatch()
             return false
         }
@@ -93,7 +165,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
         }
         switch action {
         case .externalRouteActivated(let transition), .externalRouteDeactivated(let transition):
-            guard let retained = retainRoute(transition.route) else {
+            guard let retained = retainRoute(transition.route, lifecycle: true) else {
                 rollbackBatch()
                 return false
             }
@@ -124,7 +196,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
             if let secondary = Self.secondaryBytes(of: action), Self.equal(secondary, route) {
                 retained = (slot.secondaryOffset, slot.secondaryLength)
             } else {
-                retained = retainRoute(route)
+                retained = retainRoute(route, lifecycle: true)
             }
             guard let retained else {
                 rollbackBatch()
@@ -132,14 +204,14 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
             }
             slot.setQuaternary(offset: retained.offset, length: retained.length)
         }
-        slots[used] = slot
+        self[used] = slot
         used += 1
         reserved -= 1
         return true
     }
 
     private mutating func rollbackBatch() {
-        for index in batchStartUsed..<used { slots[index] = nil }
+        for index in batchStartUsed..<used { self[index] = nil }
         used = batchStartUsed
         payloadBytesUsed = batchPayloadBytesUsed
         routeBytesUsed = batchRouteBytesUsed
@@ -157,12 +229,14 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
         at index: Int,
         _ body: (BorrowedProtocolAction) -> Void
     ) -> Bool {
-        guard index >= 0, index < used, let slot = slots[index] else {
+        guard index >= 0, index < used, let slot = self[index] else {
             return false
         }
         withUnsafeBytes(of: payloads) { payloadBytes in
             withUnsafeBytes(of: routes) { routeBytes in
-                slot.visit(primaryBytes: payloadBytes, routeBytes: routeBytes, body)
+                withUnsafeBytes(of: releaseRoutes) { releaseBytes in
+                    slot.visit(primaryBytes: payloadBytes, routeBytes: routeBytes, releaseBytes: releaseBytes, body)
+                }
             }
         }
         return true
@@ -170,7 +244,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
 
     /// Removes all retained actions and outstanding reservations.
     public mutating func removeAll() {
-        for index in 0..<used { slots[index] = nil }
+        for index in 0..<used { self[index] = nil }
         used = 0
         reserved = 0
         payloadBytesUsed = 0
@@ -185,7 +259,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
         if bytes.length == 0 { return (0, 0) }
 
         for index in 0..<used {
-            guard let slot = slots[index], slot.primaryLength == bytes.length else { continue }
+            guard let slot = self[index], slot.primaryLength == bytes.length else { continue }
             var equal = true
             for byteIndex in 0..<bytes.length where
                 payloads[slot.primaryOffset + byteIndex] != bytes.byte(at: byteIndex)
@@ -210,7 +284,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
               bytes.length <= ProtocolBufferConfig.maxRouteBytes else { return nil }
 
         for index in 0..<used {
-            guard let slot = slots[index] else { continue }
+            guard let slot = self[index] else { continue }
             if routeEquals(bytes, offset: slot.secondaryOffset, length: slot.secondaryLength) {
                 return (slot.secondaryOffset, slot.secondaryLength)
             }
@@ -231,12 +305,13 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
     }
 
     private mutating func retainRoute(
-        _ snapshot: BorrowedProtocolRouteSnapshot
+        _ snapshot: BorrowedProtocolRouteSnapshot,
+        lifecycle: Bool = false
     ) -> (offset: Int, length: Int)? {
         guard snapshot.length > 0,
               snapshot.length <= ProtocolBufferConfig.maxRouteBytes else { return nil }
         for index in 0..<used {
-            guard let slot = slots[index] else { continue }
+            guard let slot = self[index] else { continue }
             if routeEquals(snapshot, offset: slot.secondaryOffset, length: slot.secondaryLength) {
                 return (slot.secondaryOffset, slot.secondaryLength)
             }
@@ -244,8 +319,19 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
                 return (slot.quaternaryOffset, slot.quaternaryLength)
             }
         }
-        guard snapshot.length <= ProtocolBufferConfig.maxRetainedRouteBytes - routeBytesUsed else {
-            return nil
+        let limit = ProtocolBufferConfig.maxRetainedRouteBytes
+        if snapshot.length > limit - routeBytesUsed {
+            // Keep each snapshot contiguous. A release has at most one unique
+            // route per row. Its deactivation and report share the same bytes.
+            let offset = max(routeBytesUsed, limit) - limit
+            guard lifecycle, snapshot.length <= extra * ProtocolBufferConfig.maxRouteBytes - offset else {
+                return nil
+            }
+            withUnsafeMutableBytes(of: &releaseRoutes) { bytes in
+                for index in 0..<snapshot.length { bytes[offset + index] = snapshot.byte(at: index) ?? 0 }
+            }
+            routeBytesUsed = limit + offset + snapshot.length
+            return (limit + offset, snapshot.length)
         }
         let offset = routeBytesUsed
         for index in 0..<snapshot.length {
@@ -260,7 +346,7 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
         offset: Int,
         length: Int
     ) -> Bool {
-        guard length == bytes.length else { return false }
+        guard length == bytes.length, offset < ProtocolBufferConfig.maxRetainedRouteBytes else { return false }
         for index in 0..<length where routes[offset + index] != bytes.byte(at: index) {
             return false
         }
@@ -273,6 +359,13 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
         length: Int
     ) -> Bool {
         guard length == snapshot.length else { return false }
+        if offset >= ProtocolBufferConfig.maxRetainedRouteBytes {
+            let start = offset - ProtocolBufferConfig.maxRetainedRouteBytes
+            return withUnsafeBytes(of: releaseRoutes) { bytes in
+                for index in 0..<length where bytes[start + index] != snapshot.byte(at: index) { return false }
+                return true
+            }
+        }
         for index in 0..<length where routes[offset + index] != snapshot.byte(at: index) {
             return false
         }
@@ -342,6 +435,7 @@ private struct InlineOwnedProtocolActionSlot {
     private var actorID: UUID16
     private var associationChange: ProtocolIoAssociationChange
     private var associationRoutePresent: Bool
+    private var associationRouteClassification: ProtocolRouteClassification = .unrelated
     private(set) var primaryOffset: Int
     private(set) var primaryLength: Int
     private(set) var secondaryOffset: Int
@@ -399,7 +493,7 @@ private struct InlineOwnedProtocolActionSlot {
             sourceID = transition.sourceID
             actorID = transition.actorID
             associationChange = transition.change
-            routeClassification = transition.routeClassification
+            associationRouteClassification = transition.routeClassification
             guard copy(delivery: transition.delivery) else { return nil }
             if let route = transition.route {
                 guard route.length <= ProtocolBufferConfig.maxRouteBytes else { return nil }
@@ -438,6 +532,7 @@ private struct InlineOwnedProtocolActionSlot {
     borrowing func visit(
         primaryBytes: UnsafeRawBufferPointer,
         routeBytes: UnsafeRawBufferPointer,
+        releaseBytes: UnsafeRawBufferPointer,
         _ body: (BorrowedProtocolAction) -> Void
     ) {
         let snapshot = copy self
@@ -447,17 +542,14 @@ private struct InlineOwnedProtocolActionSlot {
                 offset: snapshot.primaryOffset,
                 length: snapshot.primaryLength
             )
-            let secondarySlice = Self.slice(
-                routeBytes,
-                offset: snapshot.secondaryOffset,
-                length: snapshot.secondaryLength
-            )
+            func routeSlice(offset: Int, length: Int) -> ByteSlice {
+                let limit = ProtocolBufferConfig.maxRetainedRouteBytes
+                if offset >= limit { return Self.slice(releaseBytes, offset: offset - limit, length: length) }
+                return Self.slice(routeBytes, offset: offset, length: length)
+            }
+            let secondarySlice = routeSlice(offset: snapshot.secondaryOffset, length: snapshot.secondaryLength)
             let tertiarySlice = Self.slice(tertiaryBytes, length: snapshot.tertiaryLength)
-            let quaternarySlice = Self.slice(
-                routeBytes,
-                offset: snapshot.quaternaryOffset,
-                length: snapshot.quaternaryLength
-            )
+            let quaternarySlice = routeSlice(offset: snapshot.quaternaryOffset, length: snapshot.quaternaryLength)
             body(snapshot.materialize(
                 primary: primarySlice,
                 secondary: secondarySlice,
@@ -548,7 +640,7 @@ private struct InlineOwnedProtocolActionSlot {
                 actorID: actorID,
                 change: associationChange,
                 route: route,
-                routeClassification: routeClassification
+                routeClassification: associationRouteClassification
             ))
         case .externalRouteActivated:
             return .externalRouteActivated(BorrowedExternalRouteTransition(

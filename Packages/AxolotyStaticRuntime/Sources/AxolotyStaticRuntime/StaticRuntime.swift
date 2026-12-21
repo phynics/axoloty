@@ -125,7 +125,8 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     let registryID: ObjectID
     var processor: ProtocolProcessor<capacity>
     var subscriptions: ProtocolSubscriptionRegistry<capacity>
-    var sink: InlineOwnedProtocolActionSink<capacity, payloadCapacity>
+    // One triggering frame plus a removal and possible deactivation per row.
+    var sink: InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>
     let routeClassifier: ExactProtocolRouteClassifier
     let presencePolicy: ProtocolPresencePolicy
     let wireProfile: WireProfile
@@ -185,7 +186,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
             maximumPendingCorrelations: maximumPendingCorrelations
         )
         self.subscriptions = ProtocolSubscriptionRegistry<capacity>()
-        self.sink = InlineOwnedProtocolActionSink<capacity, payloadCapacity>()
+        self.sink = InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>()
         self.ioRegistry = StaticIoEndpointRegistry()
         self.receiveContext = nil
     }
@@ -218,7 +219,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
             preconditionFailure("unreachable: invalid presence composition (\(error))")
         }
         self.subscriptions = ProtocolSubscriptionRegistry<capacity>()
-        self.sink = InlineOwnedProtocolActionSink<capacity, payloadCapacity>()
+        self.sink = InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>()
         self.ioRegistry = StaticIoEndpointRegistry()
         self.receiveContext = nil
     }
@@ -270,17 +271,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         _ frame: BorrowedProtocolFrame,
         nowMS: UInt32
     ) -> ProtocolProcessOutcome {
-        guard sink.count == 0 else { return .rejected(.capacityExceeded) }
-        sink.removeAll()
-        let outcome = processor.processInbound(.profile(frame), nowMS: nowMS, classifier: routeClassifier, sink: &sink)
-        if case .rejected = outcome { sink.removeAll() }
-        if case .accepted = outcome {
-            receiveContext = StaticIoReceiveContext(
-                receivedAtMS: nowMS,
-                associationGeneration: processor.state.generation
-            )
-        }
-        return outcome
+        receive(frame, nowMS: nowMS, classifier: routeClassifier)
     }
 
     /// Parses one caller-owned topic and payload synchronously, then routes
@@ -315,9 +306,62 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         nowMS: UInt32,
         classifier: Classifier
     ) -> ProtocolProcessOutcome {
+        receiveInput(.profile(frame), nowMS: nowMS, classifier: classifier)
+    }
+
+    /// Receives an external IO value using the runtime's exact route classifier.
+    ///
+    /// - Parameters:
+    ///   - externalRoute: Exact route borrowed for this call.
+    ///   - payload: Application bytes borrowed for this call.
+    ///   - nowMS: Monotonic receive time in milliseconds.
+    ///   - maximumTopicLength: Binding's route byte budget, capped by protocol storage.
+    /// - Returns: The processor outcome, or a capacity rejection for an undrained batch.
+    public mutating func receive(
+        externalRoute: ByteSlice,
+        payload: ByteSlice,
+        nowMS: UInt32,
+        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
+    ) -> ProtocolProcessOutcome {
+        receive(
+            externalRoute: externalRoute, payload: payload, nowMS: nowMS,
+            classifier: routeClassifier, maximumTopicLength: maximumTopicLength
+        )
+    }
+
+    /// Receives an external IO value using the binding's association classifier.
+    ///
+    /// - Parameters:
+    ///   - externalRoute: Exact route borrowed for this call.
+    ///   - payload: Application bytes borrowed for this call.
+    ///   - nowMS: Monotonic receive time in milliseconds.
+    ///   - classifier: The route policy used to admit the corresponding Associate.
+    ///   - maximumTopicLength: Binding's route byte budget, capped by protocol storage.
+    /// - Returns: The processor outcome, or a capacity rejection for an undrained batch.
+    public mutating func receive<Classifier: ProtocolRouteClassifier>(
+        externalRoute: ByteSlice,
+        payload: ByteSlice,
+        nowMS: UInt32,
+        classifier: Classifier,
+        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
+    ) -> ProtocolProcessOutcome {
+        receiveInput(
+            .externalIo(route: externalRoute, payload: payload), nowMS: nowMS,
+            classifier: classifier, maximumTopicLength: maximumTopicLength
+        )
+    }
+
+    private mutating func receiveInput<Classifier: ProtocolRouteClassifier>(
+        _ input: BorrowedProtocolInput,
+        nowMS: UInt32,
+        classifier: Classifier,
+        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
+    ) -> ProtocolProcessOutcome {
         guard sink.count == 0 else { return .rejected(.capacityExceeded) }
         sink.removeAll()
-        let outcome = processor.processInbound(.profile(frame), nowMS: nowMS, classifier: classifier, sink: &sink)
+        let outcome = processor.processInbound(
+            input, nowMS: nowMS, classifier: classifier, maximumTopicLength: maximumTopicLength, sink: &sink
+        )
         if case .rejected = outcome { sink.removeAll() }
         if case .accepted = outcome {
             receiveContext = StaticIoReceiveContext(
@@ -466,10 +510,10 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
 
 }
 
-/// The fixed profile used by the static device agent.
-/// A one-slot saturation and atomicity preset.
+/// A one-object saturation and atomicity preset.
 ///
-/// Because its retained action sink holds at most one action, a canonical
+/// Lifecycle batches can retain three actions. Ordinary publication fan-out
+/// remains limited to one slot, so a canonical
 /// Advertise (single `ADV:<coreType>` publication) fits, whereas a
 /// non-canonical Advertise (two publications: `ADV:<coreType>` and
 /// `ADV::<objectType>`) is rejected atomically with

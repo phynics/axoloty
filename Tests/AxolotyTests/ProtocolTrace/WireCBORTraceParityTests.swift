@@ -226,19 +226,10 @@ struct WireCBORTraceParityTests {
         ))
 
         let ioValue = try loadGolden(manifest, id: "iovalue-array")
-        cases.append(ParityCase(
-            id: "iov",
-            families: [.ioValue],
-            trace: ProtocolTrace(
-                id: "wire-cbor-iov",
-                description: "IO value array payload",
-                initialState: TraceState(),
-                steps: [
-                    step(sequence: 1, family: .ioValue, direction: .inbound, payload: ioValue.json)
-                ]
-            ),
-            cborBySequence: [1: ioValue.cbor]
-        ))
+        let ioTrace = ProtocolTraceCorpus.ioValueTrace(id: "wire-cbor-iov", fixture: "iovalue-array", payload: ioValue.json)
+        var ioBytes = TracePayloadCBOR.overrides(for: ioTrace, profileRoutePrefix: "axoloty/1")
+        ioBytes[3] = ioValue.cbor
+        cases.append(ParityCase(id: "iov", families: [.ioValue], trace: ioTrace, cborBySequence: ioBytes))
 
         // An orphan response has no pending request. Both profiles must reject
         // it with a structured correlation mismatch and leave state unchanged.
@@ -788,12 +779,12 @@ extension WireCBORTraceParityTests {
 
             let value: [UInt8] = profile == .coaty3JSON ? Array("true".utf8) : [0xf5]
             #expect(await host.receive(.externalIo(route: String(describing: route), payload: value, nowMS: 3)) == .accepted)
-            // Static external ingress uses the binding's processor and owning sink.
             let outcome = value.withUnsafeBufferPointer { bytes in
-                runtime.processor.processInbound(.externalIo(
-                    route: ByteSlice(bytes: route.utf8Start, length: route.utf8CodeUnitCount),
-                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
-                ), nowMS: 3, classifier: runtime.routeClassifier, sink: &runtime.sink)
+                runtime.receive(
+                    externalRoute: ByteSlice(bytes: route.utf8Start, length: route.utf8CodeUnitCount),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count),
+                    nowMS: 3
+                )
             }
             #expect(outcome == .accepted)
             let delivered = await compareActionsAndState(host, &runtime)
@@ -813,6 +804,119 @@ extension WireCBORTraceParityTests {
             #expect(removed == .accepted)
             let final = await compareActionsAndState(host, &runtime)
             #expect(final.state.activeObjectIDs.isEmpty)
+            #expect(final.state.associationSourceIDs.isEmpty)
+            #expect(final.actions.count == 3)
+            guard final.actions.count == 3, case .publish = final.actions.first,
+                  case .externalRouteDeactivated(let deactivated) = final.actions[1],
+                  case .associationChanged(let released) = final.actions[2] else {
+                Issue.record("expected local publication, deactivation, and release")
+                return
+            }
+            #expect(deactivated.actorID == actor)
+            #expect(released.change == .removed)
+            #expect(released.sourceID == source)
+
+            #expect(await host.publish(.deadvertise(withdrawal)) == .rejected(.protocol(.malformedFrame)))
+            let repeated = withdrawal.withUnsafeBufferPointer { bytes in
+                runtime.send(.deadvertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+            }
+            #expect(repeated == .rejected(.malformedFrame))
+            let rejected = await compareActionsAndState(host, &runtime)
+            #expect(rejected.actions.isEmpty)
+            #expect(rejected.state == final.state)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test("One source on profile and external routes delivers once per local actor",
+          arguments: [WireProfile.coaty3JSON, .axoloty1CBOR])
+    func mixedIoRoutes(profile: WireProfile) async {
+        do {
+            let host = AxolotyRuntime(
+                definition: try RuntimeBuilder(sourceID: .zero, namespace: "mixed").finish(),
+                transport: TestTransport(wireProfile: profile)
+            )
+            try await host.start()
+            defer { await host.stop() }
+            let external: StaticString = "external/a"
+            var runtime = StaticRuntime<4, 512>(
+                definition: try StaticRuntimeDefinition(registryID: ObjectID(uuid: .zero), wireCodec: WireCodec(profile: profile)),
+                routeClassifier: ExactProtocolRouteClassifier(externalRoute: external)
+            )
+            let prefix = profile == .coaty3JSON ? "coaty/3/mixed" : "axoloty/1/mixed"
+            let source = try #require(UUID16(parsing: "33333333-3333-4333-8333-333333333333"))
+            let profileActor = try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111"))
+            let externalActor = try #require(UUID16(parsing: "22222222-2222-4222-8222-222222222222"))
+            let topic = "\(prefix)/IOV/\(CoatyRoute.uuidString(source))"
+            // Identities alone never establish locality, even for a pair that will become local.
+            let foreign = try OwnedAssociateWireData(
+                profile: profile, ioSourceId: source, ioActorId: externalActor,
+                associatingRoute: Array(String(describing: external).utf8), isExternalRoute: true, updateRate: nil
+            )
+            let observed = await receiveBoth(
+                host, &runtime, topic: "\(prefix)/ASC:context/\(CoatyRoute.uuidString(.zero))",
+                payload: try OwnedWireEvent.associate(foreign).encodedBytes(capacity: 512)
+            )
+            #expect(observed.state.associationSourceIDs.isEmpty)
+            #expect(observed.actions.count == 1)
+            guard case .deliver(let event) = observed.actions.first else {
+                Issue.record("Expected only a foreign Associate event")
+                return
+            }
+            #expect(event.routingKey.capability == .associate)
+            #expect(event.deliveryKey == .capability(.associate))
+            #expect(event.routeClassification == .external)
+            for actor in [externalActor, profileActor] {
+                let json = #"{"objectId":"\#(CoatyRoute.uuidString(actor))","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor","valueType":"com.example.Bool"}"#
+                let metadata = try Array(json.utf8).withUnsafeBufferPointer { bytes in
+                    try BoundedIoBytes<2048>(copying: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count))
+                }
+                let advertisement = try runtimeAdvertisePayload(objectBytes: metadata, profile: profile)
+                #expect(await host.publish(.advertise(advertisement)) == .accepted)
+                let sent = advertisement.withUnsafeBufferPointer { bytes in
+                    runtime.send(.advertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+                }
+                #expect(sent == .accepted)
+                _ = await compareActionsAndState(host, &runtime)
+                // TestTransport classifies the coaty/ prefix as the profile route on both codecs.
+                let route = actor == externalActor ? String(describing: external) : "coaty/3/mixed/IOV/\(CoatyRoute.uuidString(source))"
+                let association = try OwnedAssociateWireData(
+                    profile: profile, ioSourceId: source, ioActorId: actor,
+                    associatingRoute: Array(route.utf8), isExternalRoute: actor == externalActor, updateRate: nil
+                )
+                await receiveBoth(host, &runtime, topic: "\(prefix)/ASC:context/\(CoatyRoute.uuidString(.zero))",
+                                  payload: try OwnedWireEvent.associate(association).encodedBytes(capacity: 512))
+            }
+
+            let value: [UInt8] = profile == .coaty3JSON ? Array("true".utf8) : [0xf5]
+            let first = await receiveBoth(host, &runtime, topic: topic, payload: value)
+            #expect(first.actions.count == 1)
+            guard case .deliver(let delivery) = first.actions.first else {
+                Issue.record("Missing profile delivery")
+                return
+            }
+            #expect(delivery.deliveryKey == .ioActor(profileActor))
+            #expect(delivery.routeClassification == .coaty)
+            #expect(delivery.payload == value)
+
+            #expect(await host.receive(.externalIo(route: String(describing: external), payload: value, nowMS: 3)) == .accepted)
+            let outcome = value.withUnsafeBufferPointer { bytes in
+                runtime.receive(
+                    externalRoute: ByteSlice(bytes: external.utf8Start, length: external.utf8CodeUnitCount),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count), nowMS: 3
+                )
+            }
+            #expect(outcome == .accepted)
+            let second = await compareActionsAndState(host, &runtime)
+            #expect(second.actions.count == 1)
+            guard case .deliver(let externalDelivery) = second.actions.first else {
+                Issue.record("Missing external delivery")
+                return
+            }
+            #expect(externalDelivery.deliveryKey == .ioActor(externalActor))
+            #expect(externalDelivery.routeClassification == .external)
+            #expect(externalDelivery.payload == value)
         } catch {
             Issue.record(error)
         }

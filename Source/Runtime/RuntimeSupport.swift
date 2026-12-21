@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 import ErrorKit
 import Foundation
@@ -18,6 +18,54 @@ extension OwnedProtocolAction {
     var isPublication: Bool {
         if case .publish = self { return true }
         return false
+    }
+}
+
+/// A single synchronous processor call borrows these slots. A withdrawal or
+/// owner change can emit one trigger, one removal and one unsubscribe per row.
+/// Only unsubscribes need additional space in the outbound pump.
+struct RuntimeActionSink: ProtocolActionSink {
+    static let releaseCapacity = ProtocolBufferConfig.Preset.hostDefault
+    private static let actionCapacity = 1 + 2 * releaseCapacity
+    private var actions = ReusableProtocolActionSink(capacity: actionCapacity)
+    private var remainingReleases: Int?
+
+    private(set) var releaseBlocked = false
+    var rejectedActionCount: Int? { actions.rejectedActionCount }
+    var isReleaseBatch: Bool { remainingReleases != nil }
+    var count: Int { actions.count }
+    var remainingCapacity: Int { actions.remainingCapacity }
+    var maximumPayloadBytes: Int { actions.maximumPayloadBytes }
+    subscript(index: Int) -> BorrowedProtocolAction? { actions[index] }
+
+    mutating func prepare(maximumActionCount: Int, releaseCapacity: Int? = nil) {
+        releaseBlocked = false
+        remainingReleases = releaseCapacity
+        actions.prepare(maximumActionCount: isReleaseBatch ? Self.actionCapacity : maximumActionCount)
+    }
+
+    mutating func preflight(actionCount: Int) -> Bool {
+        actions.preflight(actionCount: actionCount)
+    }
+
+    mutating func append(_ action: BorrowedProtocolAction) -> Bool {
+        // The processor preflights the combined action count. Only the actual
+        // transitions tell us how many rows held a transport reference. Roll
+        // back the entire borrow on overflow, before the processor commits.
+        if case .externalRouteDeactivated = action, let available = remainingReleases {
+            guard available > 0 else {
+                removeAll()
+                releaseBlocked = true
+                return false
+            }
+            remainingReleases = available - 1
+        }
+        return actions.append(action)
+    }
+
+    mutating func removeAll() {
+        actions.removeAll()
+        remainingReleases = nil
     }
 }
 

@@ -6,7 +6,7 @@ import AxolotyWire
 public enum ProtocolProcessOutcome: Sendable, Equatable {
     /// The operation was accepted and appended to the sink.
     case accepted
-    /// The route is unrelated to this binding.
+    /// No action applies, for example when an IO value has no matching association.
     case ignored
     /// The operation was rejected without state mutation.
     case rejected(ProtocolError.Code)

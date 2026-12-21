@@ -137,6 +137,15 @@ extension ProtocolProcessorTests {
         }
     }
 
+    private static func advertiseLocalActor(into processor: inout ProtocolProcessor<4>) {
+        do {
+            let payload = try advertisePayload(objectID: actor, leaseMS: nil, ownerEpoch: nil, coreType: "IoActor")
+            #expect(sendAdvertise(payload, from: other, into: &processor, nowMS: 0).0 == .accepted)
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     private static func associate(
         _ payload: [UInt8],
         from source: String,
@@ -194,6 +203,7 @@ extension ProtocolProcessorTests {
     @Test("a same-epoch refresh renews without an action or generation change")
     func presenceRenewKeepsStateAndRows() throws {
         var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
         let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 10_000, ownerEpoch: 7)
         let first = try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100)
         #expect(first.0 == .accepted && first.1 == 1)
@@ -210,6 +220,7 @@ extension ProtocolProcessorTests {
     @Test("a changed epoch re-announces, delivers, and releases rows")
     func presenceReannounceReleasesRows() throws {
         var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
         let first = try Self.advertisePayload(objectID: Self.peer, leaseMS: 10_000, ownerEpoch: 1)
         #expect(try Self.advertise(first, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
         let association = try Self.associatePayload(sourceID: Self.peer, actorID: Self.actor)
@@ -220,12 +231,13 @@ extension ProtocolProcessorTests {
         #expect(reannounce.0 == .accepted)
         #expect(reannounce.1 == 2)
         #expect(processor.state.activeAssociations == 0)
-        #expect(processor.state.activeObjects == 1)
+        #expect(processor.state.activeObjects == 2)
     }
 
     @Test("a short sink rejects a re-announce without mutation")
     func presenceReannounceRejectsWithShortSink() throws {
         var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
         let first = try Self.advertisePayload(objectID: Self.peer, leaseMS: 10_000, ownerEpoch: 1)
         #expect(try Self.advertise(first, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
         let association = try Self.associatePayload(sourceID: Self.peer, actorID: Self.actor)
@@ -246,6 +258,7 @@ extension ProtocolProcessorTests {
     @Test("expiry removes one peer object and leaves rows")
     func presenceExpiryRemovesOneObject() throws {
         var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
         let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
         #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
         let association = try Self.associatePayload(sourceID: Self.peer, actorID: Self.actor)
@@ -256,7 +269,7 @@ extension ProtocolProcessorTests {
         let expired = try #require(expiredValue)
         #expect(expired.sourceID == UUID16(parsing: Self.peer))
         #expect(expired.objectID == UUID16(parsing: Self.peer))
-        #expect(processor.state.activeObjects == 0)
+        #expect(processor.state.activeObjects == 1)
         #expect(processor.state.activeAssociations == 1)
         #expect(processor.expirePresence(nowMS: 1_100) == nil)
     }
@@ -426,6 +439,7 @@ extension ProtocolProcessorTests {
     @Test("an external row makes a re-announce release three actions")
     func presenceReannounceExternalRow() throws {
         var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
         let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
         #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
         let association = try Self.associatePayload(
@@ -459,6 +473,59 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 0)
     }
 
+    @Test("a peer actor re-announce releases only its row on a shared external route")
+    func peerActorReannounceKeepsLocalSubscription() throws {
+        var processor = try Self.makePresenceProcessor()
+        for (id, role) in [(Self.other, "IoSource"), (Self.actor, "IoActor")] {
+            let local = try Self.advertisePayload(objectID: id, leaseMS: 1_000, ownerEpoch: 1, coreType: role)
+            #expect(Self.sendAdvertise(local, from: id, into: &processor, nowMS: 99).0 == .accepted)
+        }
+        let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1, coreType: "IoActor")
+        #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
+        for actor in [Self.actor, Self.peer] {
+            let association = try Self.associatePayload(
+                sourceID: Self.other, actorID: actor, route: "external/io-a", external: true
+            )
+            #expect(try Self.associateExternal(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
+        }
+        let reannounce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 2, coreType: "IoActor")
+        let before = processor.state
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
+            var small = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &small) == .rejected(.capacityExceeded))
+            #expect(small.count == 0)
+            #expect(processor.state == before)
+
+            var sink = InlineProtocolActionSink<2>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &sink) == .accepted)
+            #expect(sink.count == 2)
+            guard case .deliver = sink[0], case .associationChanged(let release) = sink[1] else {
+                Issue.record("expected delivery and peer release only")
+                return
+            }
+            #expect(release.actorID == UUID16(parsing: Self.peer))
+            #expect(release.change == .removed)
+        }
+        #expect(processor.state.activeAssociations == 1)
+        #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.actor)!).hasAssociations)
+    }
+
+    @Test("a peer epoch change cannot release a different owner's same-ID association")
+    func presenceReannounceWithSurvivingOwner() {
+        var processor = try! Self.makePresenceProcessor()
+        let announce = try! Self.advertisePayload(objectID: Self.other, leaseMS: 1_000, ownerEpoch: 1)
+        #expect(Self.sendAdvertise(announce, from: Self.other, into: &processor, nowMS: 99).0 == .accepted)
+        #expect(try! Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
+        let association = try! Self.associatePayload(sourceID: Self.other, actorID: Self.actor)
+        #expect(try! Self.associate(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
+        let changed = try! Self.advertisePayload(objectID: Self.other, leaseMS: 1_000, ownerEpoch: 2)
+        let result = try! Self.advertise(changed, from: Self.peer, into: &processor, nowMS: 200)
+        #expect(result.0 == .accepted)
+        #expect(result.1 == 1)
+        #expect(processor.state.activeObjects == 2)
+        #expect(processor.state.activeAssociations == 1)
+    }
+
     @Test("a local Advertise into a full suspended all-local table is rejected")
     func presenceSuspendedNoVictim() throws {
         var processor = try Self.makePresenceProcessor()
@@ -483,6 +550,7 @@ extension ProtocolProcessorTests {
     @Test("an unleased rollback clears the lease and releases rows")
     func presenceUnleasedRollback() throws {
         var processor = try Self.makePresenceProcessor()
+        Self.advertiseLocalActor(into: &processor)
         let leased = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1)
         #expect(try Self.advertise(leased, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
         let association = try Self.associatePayload(sourceID: Self.peer, actorID: Self.actor)
@@ -491,7 +559,7 @@ extension ProtocolProcessorTests {
         let rollback = try Self.advertise(bare, from: Self.peer, into: &processor, nowMS: 200)
         #expect(rollback.0 == .accepted && rollback.1 == 2)
         #expect(processor.state.activeAssociations == 0)
-        #expect(processor.state.activeObjects == 1)
+        #expect(processor.state.activeObjects == 2)
         #expect(processor.expirePresence(nowMS: 1_000_000) == nil)
     }
 

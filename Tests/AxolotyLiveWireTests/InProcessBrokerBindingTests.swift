@@ -25,6 +25,64 @@ struct InProcessBrokerBindingTests {
     private static let externalRoute = "axoloty/live/external"
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func peerWithdrawalKeepsLocalMQTTSubscription() async {
+        let broker = TestMQTTBroker()
+        do {
+            let port = try broker.start()
+            defer { broker.stop() }
+            let namespace = "release-\(port)"
+            let host = AxolotyRuntime(
+                definition: try RuntimeBuilder(sourceID: Self.sourceID, namespace: namespace).finish(),
+                transport: try makeBinding(port: port)
+            )
+            try await withTimeout("shared route start") { try await host.start() }
+            defer { await host.stop() }
+            let source = "66666666-6666-4666-8666-666666666666"
+            let peer = Self.peerIDString
+            let local = Self.fixtureID
+            func advertisement(_ id: String, _ role: String) -> [UInt8] {
+                Array("""
+                {"object":{"objectId":"\(id)","coreType":"\(role)","objectType":"coaty.\(role)","name":"endpoint"}}
+                """.utf8)
+            }
+            #expect(await host.publish(.advertise(advertisement(source, "IoSource"))) == .accepted)
+            #expect(await host.publish(.advertise(advertisement(local, "IoActor"))) == .accepted)
+            #expect(await host.receive(.profile(
+                route: "coaty/3/\(namespace)/ADV:IoActor/\(peer)", payload: advertisement(peer, "IoActor"), nowMS: 1
+            )) == .accepted)
+            for actor in [local, peer] {
+                let association = """
+                {"ioSourceId":"\(source)","ioActorId":"\(actor)","associatingRoute":"\(Self.externalRoute)"}
+                """
+                #expect(await host.receive(.profile(
+                    route: "coaty/3/\(namespace)/ASC:ctx/\(peer)", payload: Array(association.utf8), nowMS: 2
+                )) == .accepted)
+            }
+            try await waitUntil("local route subscribed") {
+                broker.subscriptions().contains { $0.filter == Self.externalRoute }
+            }
+            #expect(await host.conformanceObservation().state.associationSourceIDs.count == 2)
+            #expect(await host.receive(.profile(
+                route: "coaty/3/\(namespace)/DAD/\(peer)", payload: Array("{\"objectIds\":[\"\(peer)\"]}".utf8), nowMS: 3
+            )) == .accepted)
+            #expect(await host.conformanceObservation().state.associationSourceIDs == [Self.sourceID])
+
+            // The outbound pump sends this value after any unsubscribe from the withdrawal.
+            let value = Array("true".utf8)
+            #expect(await host.publish(.ioValue(value)) == .accepted)
+            try await waitUntil("surviving actor receives MQTT loopback") {
+                await host.conformanceObservation().actions.contains { action in
+                    guard case .deliver(let delivery) = action else { return false }
+                    return delivery.deliveryKey == .ioActor(UUID16(parsing: local)!) && delivery.payload == value
+                }
+            }
+            #expect(broker.subscriptions().contains { $0.filter == Self.externalRoute })
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
     func bindingLifecycleAgainstInProcessBroker() async throws {
         let timeout = Duration.seconds(15)
         let firstBroker = TestMQTTBroker()

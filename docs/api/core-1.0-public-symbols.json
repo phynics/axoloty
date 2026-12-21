@@ -15014,6 +15014,20 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:20AxolotyStaticRuntime0bC0V7receive13externalRoute7payload5nowMS10classifier18maximumTopicLength0A8Protocol0N14ProcessOutcomeO0A4Wire9ByteSliceV_AOs6UInt32Vqd__SitAJ0nF10ClassifierRd__lF",
+          "name": "receive(externalRoute:payload:nowMS:classifier:maximumTopicLength:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive<Classifier>(externalRoute: ByteSlice, payload: ByteSlice, nowMS: UInt32, classifier: Classifier, maximumTopicLength: Int = WireBufferConfig.maxTopicLength) -> ProtocolProcessOutcome where Classifier : ProtocolRouteClassifier",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0bC0V7receive13externalRoute7payload5nowMS18maximumTopicLength0A8Protocol0M14ProcessOutcomeO0A4Wire9ByteSliceV_ANs6UInt32VSitF",
+          "name": "receive(externalRoute:payload:nowMS:maximumTopicLength:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive(externalRoute: ByteSlice, payload: ByteSlice, nowMS: UInt32, maximumTopicLength: Int = WireBufferConfig.maxTopicLength) -> ProtocolProcessOutcome",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:20AxolotyStaticRuntime0bC0V7receive5topic7payload5nowMS0A8Protocol0I14ProcessOutcomeO0A4Wire9ByteSliceV_AMs6UInt32VtF",
           "name": "receive(topic:payload:nowMS:)",
           "kind": "swift.method",

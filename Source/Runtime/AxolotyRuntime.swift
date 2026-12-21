@@ -98,13 +98,12 @@ actor ProtocolExecutor {
     /// The binding's single wire profile, read once at composition time.
     let wireProfile: WireProfile
     var processor: ProtocolProcessor<64>
-    var actionSink = ReusableProtocolActionSink(capacity: 64)
+    var actionSink = RuntimeActionSink()
     /// Actions retained for ``conformanceObservation()``. Every other buffer
     /// owned by this executor is capacity-bounded; this one must be too, or a
     /// production runtime that never calls the conformance SPI accumulates one
     /// copied action per dispatched action for the life of the instance. Bound
-    /// it to the same dispatch capacity used for the live action sink rather
-    /// than an invented constant, and drop the oldest entry once full so a
+    /// it to the configured dispatch capacity and drop the oldest entry so a
     /// draining consumer still observes the most recent activity.
     var conformanceActions: [OwnedProtocolAction] = []
     /// One-way operations accepted while the transport is reconnecting.
@@ -145,8 +144,14 @@ actor ProtocolExecutor {
     /// until the task has joined. Recovery replays eligible effects from the
     /// queue before admitting new work.
     private var pendingOutboundEffects: [RuntimeHeld<RuntimeQueuedTransportEffect>] = []
+    /// Release effects share FIFO ordering with ordinary work,
+    /// but have one reserved slot per association in the host processor.
+    private var pendingReleases = 0
+    private var remainingReleaseCapacity: Int {
+        RuntimeActionSink.releaseCapacity - pendingReleases
+    }
     private var remainingOutboundCapacity: Int {
-        definition.capacities.dispatch - pendingOutboundEffects.count
+        definition.capacities.dispatch - (pendingOutboundEffects.count - pendingReleases)
     }
     /// Exact external routes the transport has confirmed as active.
     ///
@@ -226,7 +231,6 @@ actor ProtocolExecutor {
         self.processor.localSourceID = definition.sourceID
         self.eventRegistrations = definition.registrations.eventRegistrations
         self.typedIoState = RuntimeTypedIoState(registrations: definition.registrations)
-        self.actionSink = ReusableProtocolActionSink(capacity: definition.capacities.dispatch)
         if capacities.hosted != nil {
             let events = RuntimeHostedEvents<RuntimeEvent>(capacity: capacities.stream, keepNewest: true)
             self.eventStream = { events.stream() }
@@ -417,6 +421,7 @@ actor ProtocolExecutor {
         }
         pendingOutboundEffects.removeAll()
         outboundQueued = 0
+        pendingReleases = 0
         localPresence.removeAll()
         if definition.capacities.hosted != nil {
             for registration in eventRegistrations { registration.continuation.finish() }
@@ -1228,6 +1233,7 @@ actor ProtocolExecutor {
     private func transportEffectCompleted(_ queuedEffect: RuntimeQueuedTransportEffect, delivered: Bool) {
         pendingOutboundEffects.removeFirst()
         if queuedEffect.isPublication { outboundQueued -= 1 }
+        if queuedEffect.isRelease { pendingReleases -= 1 }
         switch queuedEffect {
         case .publish:
             break
@@ -1241,7 +1247,7 @@ actor ProtocolExecutor {
             }
         case let .externalRouteActivated(transition):
             if delivered { transportExternalRoutes.append(transition) }
-        case let .externalRouteDeactivated(transition):
+        case let .externalRouteDeactivated(transition, _):
             if delivered, let index = transportExternalRoutes.firstIndex(of: transition) {
                 transportExternalRoutes.remove(at: index)
             }
@@ -1254,7 +1260,7 @@ actor ProtocolExecutor {
 
     private func installOutboundPump() {
         let outboundPipe = AsyncStream<Int>.makeStream(
-            bufferingPolicy: .bufferingOldest(definition.capacities.dispatch)
+            bufferingPolicy: .bufferingOldest(definition.capacities.dispatch + RuntimeActionSink.releaseCapacity)
         )
         outboundContinuation = outboundPipe.continuation
         let epoch = transportEpoch
@@ -1319,6 +1325,7 @@ actor ProtocolExecutor {
             // Only prune once no send can still acknowledge the queue head.
             // Never let an uncertain request consume capacity until reconnect.
             pendingOutboundEffects.removeAll { !$0.value.isReplayable }
+            pendingReleases = 0
             outboundQueued = pendingOutboundEffects.count(where: \.value.isPublication)
         }
     }
@@ -1425,7 +1432,8 @@ actor ProtocolExecutor {
         let outcome = processOutboundOperation(
             held.value,
             nowMS: processorNowMS,
-            maximumActionCount: maximumActionCount
+            maximumActionCount: maximumActionCount,
+            releaseCapacity: remainingReleaseCapacity
         ) {
             if !withdrawals.isEmpty {
                 localPresence.removeAll {
@@ -1659,6 +1667,7 @@ actor ProtocolExecutor {
             case .rejected(.capacityExceeded):
                 // Only a failed sink preflight can improve as sends complete.
                 // A full object table, for example, must not starve the tail.
+                if actionSink.releaseBlocked && pendingReleases > 0 { return }
                 if let needed = actionSink.rejectedActionCount,
                    needed <= definition.capacities.dispatch, !pendingOutboundEffects.isEmpty {
                     return
@@ -1698,11 +1707,15 @@ actor ProtocolExecutor {
                         )
                         let capability = borrowed.routingKey.capability
                         let sourceID = borrowed.routingKey.sourceID
-                        actionSink.removeAll()
                         let maximumActionCount = capability == .associate
                             ? min(definition.capacities.dispatch, remainingOutboundCapacity + 1)
                             : remainingOutboundCapacity
-                        actionSink.prepare(maximumActionCount: maximumActionCount)
+                        let mayRelease = capability == .deadvertise
+                            || (capability == .advertise && presencePolicy == .enabled)
+                        actionSink.prepare(
+                            maximumActionCount: maximumActionCount,
+                            releaseCapacity: mayRelease ? remainingReleaseCapacity : nil
+                        )
                         let processorNowMS = presencePolicy == .enabled && capability == .advertise
                             ? UInt32(truncatingIfNeeded: presenceClock.nowMS())
                             : nowMS
@@ -1795,15 +1808,6 @@ actor ProtocolExecutor {
         lease: RuntimeFrameLease?,
         presence: (token: RuntimePresencePublicationToken, isAnnouncement: Bool)? = nil
     ) {
-        guard actionSink.count <= definition.capacities.dispatch else {
-            emitAdmission(
-                .dispatch,
-                capacity: definition.capacities.dispatch,
-                detail: "dispatch queue is full"
-            )
-            actionSink.removeAll()
-            return
-        }
         var effects: [RuntimeQueuedTransportEffect] = []
         effects.reserveCapacity(actionSink.count)
         var changedSourceIDs: Set<ObjectID> = []
@@ -1854,7 +1858,7 @@ actor ProtocolExecutor {
             case .externalRouteActivated(let transition):
                 effects.append(.externalRouteActivated(transition.owned()))
             case .externalRouteDeactivated(let transition):
-                effects.append(.externalRouteDeactivated(transition.owned()))
+                effects.append(.externalRouteDeactivated(transition.owned(), isRelease: actionSink.isReleaseBatch))
             }
         }
         actionSink.removeAll()
@@ -2030,7 +2034,9 @@ actor ProtocolExecutor {
 
     private func enqueueTransportEffects(_ effects: [RuntimeHeld<RuntimeQueuedTransportEffect>]) {
         guard !effects.isEmpty else { return }
-        guard effects.count <= remainingOutboundCapacity,
+        let releases = effects.count(where: \.value.isRelease)
+        guard releases <= remainingReleaseCapacity,
+              effects.count - releases <= remainingOutboundCapacity,
               case .enqueued? = outboundContinuation?.yield(effects.count) else {
             // A preflighted action batch fits both the retained queue and the
             // pump. Fail if a caller violates that admission contract.
@@ -2048,6 +2054,7 @@ actor ProtocolExecutor {
             return
         }
         pendingOutboundEffects.append(contentsOf: effects)
+        pendingReleases += releases
         outboundQueued += effects.count(where: \.value.isPublication)
     }
 
@@ -2066,6 +2073,7 @@ actor ProtocolExecutor {
         let effects = pendingOutboundEffects.filter { $0.value.isReplayable }
         pendingOutboundEffects.removeAll(keepingCapacity: true)
         outboundQueued = 0
+        pendingReleases = 0
         enqueueTransportEffects(effects)
     }
 

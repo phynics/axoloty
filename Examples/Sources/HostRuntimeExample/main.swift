@@ -23,7 +23,11 @@ struct HostRuntimeExample {
 
     static func main() async throws {
         if CommandLine.arguments.contains("--help") {
-            print("Usage: HostRuntimeExample (requires a local MQTT broker on port 1883)")
+            print("Usage: HostRuntimeExample [--operations] (requires a local MQTT broker on port 1883)")
+            return
+        }
+        if CommandLine.arguments.contains("--operations") {
+            try await SensorExample.run()
             return
         }
 
