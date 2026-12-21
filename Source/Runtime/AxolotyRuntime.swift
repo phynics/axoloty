@@ -122,7 +122,7 @@ actor ProtocolExecutor {
     /// until the task has joined. Recovery replays eligible effects from the
     /// queue before admitting new work.
     private var pendingOutboundEffects: [RuntimeQueuedTransportEffect] = []
-    /// Release effects share FIFO ordering and replay with ordinary work,
+    /// Release effects share FIFO ordering with ordinary work,
     /// but have one reserved slot per association in the host processor.
     private var pendingReleases = 0
     private var remainingReleaseCapacity: Int {
@@ -1949,8 +1949,10 @@ actor ProtocolExecutor {
         let effects = pendingOutboundEffects.filter { effect in
             switch effect {
             case let .publish(publication): return publication.routingKey.capability.isOneWay
-            case .presencePublication: return false
-            case .typedIoPublication, .externalRouteActivated, .externalRouteDeactivated: return true
+            case .typedIoPublication: return true
+            // The processor has reset its associations. A retained session
+            // already released each confirmed route during soft recovery.
+            case .presencePublication, .externalRouteActivated, .externalRouteDeactivated: return false
             }
         }
         pendingOutboundEffects.removeAll(keepingCapacity: true)
