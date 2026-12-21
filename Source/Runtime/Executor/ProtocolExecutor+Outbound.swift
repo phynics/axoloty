@@ -151,6 +151,7 @@ extension ProtocolExecutor {
         _ operation: RuntimeOperation,
         nowMS: UInt32,
         maximumActionCount: Int,
+        releaseCapacity: Int = RuntimeActionSink.releaseCapacity,
         consumeAcceptedActions: () -> Void
     ) -> ProtocolProcessOutcome {
         let operationNameBytes: [UInt8] = operation.operationName.map { Array($0.utf8) } ?? []
@@ -179,7 +180,10 @@ extension ProtocolExecutor {
                 } catch {
                     return .rejected(error.code)
                 }
-                actionSink.prepare(maximumActionCount: maximumActionCount)
+                actionSink.prepare(
+                    maximumActionCount: maximumActionCount,
+                    releaseCapacity: operation.capability == .deadvertise ? releaseCapacity : nil
+                )
                 let outcome = processor.processOutbound(
                     local,
                     nowMS: nowMS,

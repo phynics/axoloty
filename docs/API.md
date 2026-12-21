@@ -192,6 +192,15 @@ Application event streams are registered before startup and use one bounded
 protocol input. If its bounded queue is full, the runtime reports a structured
 overload failure and stops rather than continuing with a gap.
 
+A host withdrawal or presence re-announcement can produce up to 129
+synchronous actions for 64 association rows. A local Deadvertise publication
+uses one ordinary dispatch slot. The outbound queue reserves up to 64
+additional slots for external route deactivations from these releases.
+Removing a row without a transport effect uses no queue space. If the
+required slots are unavailable, the runtime rejects the operation before
+changing any rows. Graceful stop drains the queue before sending its own
+withdrawals directly.
+
 ## Soft-state presence
 
 Soft-state presence is opt-in on `axoloty/1` and absent from `coaty/3`. Pass a
@@ -296,6 +305,14 @@ those capacities with the 2,048-byte payload limit, and `AxolotyStaticRuntime`
 aliases `StaticRuntimeESP32C6`. Static handlers are noncapturing thin functions
 with caller-owned numeric context handles; no task, actor, Foundation value, or
 growable collection is part of the static runtime.
+
+A static withdrawal or presence re-announce can retain one triggering
+action and up to two actions per association row. The presets therefore
+hold up to 3, 33 and 129 lifecycle actions respectively. They share a
+single payload arena. The 2,048-byte topic and route arena is supplemented
+for lifecycle actions by 256 bytes per row, so distinct maximum-length
+routes fit alongside the triggering topic. Ordinary publication limits
+and the standalone `InlineOwnedProtocolActionSink` bounds are unchanged.
 
 ## Borrowed-value lifetime rules
 

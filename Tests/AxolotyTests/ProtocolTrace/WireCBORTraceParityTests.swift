@@ -804,6 +804,26 @@ extension WireCBORTraceParityTests {
             #expect(removed == .accepted)
             let final = await compareActionsAndState(host, &runtime)
             #expect(final.state.activeObjectIDs.isEmpty)
+            #expect(final.state.associationSourceIDs.isEmpty)
+            #expect(final.actions.count == 3)
+            guard final.actions.count == 3, case .publish = final.actions.first,
+                  case .externalRouteDeactivated(let deactivated) = final.actions[1],
+                  case .associationChanged(let released) = final.actions[2] else {
+                Issue.record("expected local publication, deactivation, and release")
+                return
+            }
+            #expect(deactivated.actorID == actor)
+            #expect(released.change == .removed)
+            #expect(released.sourceID == source)
+
+            #expect(await host.publish(.deadvertise(withdrawal)) == .rejected(.protocol(.malformedFrame)))
+            let repeated = withdrawal.withUnsafeBufferPointer { bytes in
+                runtime.send(.deadvertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+            }
+            #expect(repeated == .rejected(.malformedFrame))
+            let rejected = await compareActionsAndState(host, &runtime)
+            #expect(rejected.actions.isEmpty)
+            #expect(rejected.state == final.state)
         } catch {
             Issue.record(error)
         }

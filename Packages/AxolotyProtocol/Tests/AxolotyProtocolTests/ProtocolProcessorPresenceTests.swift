@@ -473,6 +473,59 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeAssociations == 0)
     }
 
+    @Test("a peer actor re-announce releases only its row on a shared external route")
+    func peerActorReannounceKeepsLocalSubscription() throws {
+        var processor = try Self.makePresenceProcessor()
+        for (id, role) in [(Self.other, "IoSource"), (Self.actor, "IoActor")] {
+            let local = try Self.advertisePayload(objectID: id, leaseMS: 1_000, ownerEpoch: 1, coreType: role)
+            #expect(Self.sendAdvertise(local, from: id, into: &processor, nowMS: 99).0 == .accepted)
+        }
+        let announce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 1, coreType: "IoActor")
+        #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
+        for actor in [Self.actor, Self.peer] {
+            let association = try Self.associatePayload(
+                sourceID: Self.other, actorID: actor, route: "external/io-a", external: true
+            )
+            #expect(try Self.associateExternal(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
+        }
+        let reannounce = try Self.advertisePayload(objectID: Self.peer, leaseMS: 1_000, ownerEpoch: 2, coreType: "IoActor")
+        let before = processor.state
+        try Self.withCBORFrame(topic: "axoloty/1/presence/ADV:CoatyObject/\(Self.peer)", payload: reannounce) { frame in
+            var small = InlineProtocolActionSink<1>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &small) == .rejected(.capacityExceeded))
+            #expect(small.count == 0)
+            #expect(processor.state == before)
+
+            var sink = InlineProtocolActionSink<2>()
+            #expect(processor.processInbound(.profile(frame), nowMS: 200, sink: &sink) == .accepted)
+            #expect(sink.count == 2)
+            guard case .deliver = sink[0], case .associationChanged(let release) = sink[1] else {
+                Issue.record("expected delivery and peer release only")
+                return
+            }
+            #expect(release.actorID == UUID16(parsing: Self.peer))
+            #expect(release.change == .removed)
+        }
+        #expect(processor.state.activeAssociations == 1)
+        #expect(processor.ioAssociationState(forActor: UUID16(parsing: Self.actor)!).hasAssociations)
+    }
+
+    @Test("a peer epoch change cannot release a different owner's same-ID association")
+    func presenceReannounceWithSurvivingOwner() {
+        var processor = try! Self.makePresenceProcessor()
+        let announce = try! Self.advertisePayload(objectID: Self.other, leaseMS: 1_000, ownerEpoch: 1)
+        #expect(Self.sendAdvertise(announce, from: Self.other, into: &processor, nowMS: 99).0 == .accepted)
+        #expect(try! Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
+        let association = try! Self.associatePayload(sourceID: Self.other, actorID: Self.actor)
+        #expect(try! Self.associate(association, from: Self.peer, into: &processor, nowMS: 101) == .accepted)
+        let changed = try! Self.advertisePayload(objectID: Self.other, leaseMS: 1_000, ownerEpoch: 2)
+        let result = try! Self.advertise(changed, from: Self.peer, into: &processor, nowMS: 200)
+        #expect(result.0 == .accepted)
+        #expect(result.1 == 1)
+        #expect(processor.state.activeObjects == 2)
+        #expect(processor.state.activeAssociations == 1)
+    }
+
     @Test("a local Advertise into a full suspended all-local table is rejected")
     func presenceSuspendedNoVictim() throws {
         var processor = try Self.makePresenceProcessor()

@@ -278,8 +278,8 @@ public enum ProtocolIoAssociationChange: Sendable, Equatable {
     case updated
     /// An existing association was removed.
     ///
-    /// A removal caused by an inbound Deadvertise reports the Deadvertise
-    /// frame as its delivery context, not a forged Associate frame.
+    /// A withdrawal or presence re-announce reports the triggering
+    /// Deadvertise or Advertise as its delivery context.
     case removed
 }
 
@@ -288,9 +288,8 @@ public struct BorrowedIoAssociationTransition: ~Sendable {
     /// The delivery context for the explaining frame.
     ///
     /// This is the Associate frame for an establishment, update, or
-    /// disassociation. It is the Deadvertise frame that removed an association
-    /// endpoint for a release, so runtimes must not dispatch that transition as
-    /// a wire Association event.
+    /// disassociation. A release carries the triggering Deadvertise or
+    /// presence Advertise. A local withdrawal has no inbound topic.
     public let delivery: BorrowedProtocolDelivery
     /// The source endpoint identity.
     public let sourceID: UUID16
@@ -335,7 +334,7 @@ public struct BorrowedIoAssociationTransition: ~Sendable {
 
 /// An owned association transition.
 public struct OwnedIoAssociationTransition: Sendable, Equatable {
-    /// The copied delivery context for the Associate frame.
+    /// The copied delivery context for the triggering frame or local withdrawal.
     public let delivery: OwnedProtocolDelivery
     /// The source endpoint identity.
     public let sourceID: UUID16
