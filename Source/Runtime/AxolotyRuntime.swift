@@ -1368,6 +1368,7 @@ actor ProtocolExecutor {
         let offlineOneWay = state == .reconnecting && operation.capability.isOneWay && operation.correlationID == nil
         if offlineOneWay || (outboundBudget != nil && admitsLocalWork(duringModuleShutdown: duringModuleShutdown)),
            operation.payload.count > definition.capacities.protocolMaximumPayloadBytes {
+            outboundBudget?.recordOversize()
             emit(.init(kind: .capacityExceeded, detail: "outbound frame exceeds configured capacity"))
             return rejectRequest(operation, .capacityExceeded)
         }

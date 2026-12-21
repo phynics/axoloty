@@ -136,6 +136,11 @@ extension AxolotyRuntimeTests {
             var diagnostics = await runtime.diagnostics().makeAsyncIterator()
             await transport.deliver(.profile(route: retentionRoute, payload: [UInt8](repeating: 0, count: 4097), nowMS: 0))
             while try await nextValue(&diagnostics).kind != .capacityExceeded {}
+            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.rejections == 1)
+            let oversized = [UInt8](repeating: 0, count: 4097)
+            #expect(await runtime.publish(.channel(identifier: "probe", payload: oversized)) == .rejected(.capacityExceeded))
+            #expect(await runtime.diagnosticsSnapshot().outboundRetention?.sizeRejections == 1)
+            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.sizeRejections == 1)
             #expect(await runtime.state() == .running)
             let frame = RuntimeInboundFrame.profile(route: retentionRoute, payload: controlFrame, nowMS: 1)
             await transport.deliver(frame)
@@ -191,6 +196,7 @@ extension AxolotyRuntimeTests {
             #expect(usage?.frames == 1)
             #expect(usage?.bytes == controlFrame.count)
             #expect(usage?.rejections == 1)
+            #expect(usage?.byteRejections == 1)
             await transport.releasePublication()
             await runtime.stop()
             #expect(await runtime.diagnosticsSnapshot().outboundRetention?.frames == 0)
@@ -288,12 +294,14 @@ extension AxolotyRuntimeTests {
             #expect(held.count == 64)
             #expect(held.allSatisfy { $0.value.payload.capacity < 128 })
             #expect(operation.retained(in: budget) == nil)
+            #expect(budget.snapshot.countRejections == 1)
             #expect(budget.snapshot.frames == 64)
             #expect(budget.snapshot.bytes == 64 * controlFrame.count)
             held.removeAll()
             #expect(budget.snapshot.bytes == 0)
             #expect(budget.reserve(.max) == nil)
             #expect(budget.reserve(-1) == nil)
+            #expect(budget.snapshot.sizeRejections == 2)
             #expect(budget.snapshot.frames == 0)
         } catch { Issue.record(error) }
     }
@@ -316,6 +324,75 @@ extension AxolotyRuntimeTests {
             #expect(await runtime.diagnosticsSnapshot().outboundRetention?.frames == 0)
             #expect(delivered.value == replacement)
             await runtime.close()
+        } catch { Issue.record(error) }
+    }
+}
+
+extension AxolotyRuntimeTests {
+    @Test("Cancelling a waiting general reader finishes the shared stream while selectors remain live")
+    func retentionSharedCancellation() async {
+        do {
+            var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: runtimeRetentionTrial())
+            let probe = try builder.events(matching: .channel(identifier: "probe"))
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+            try await runtime.start()
+            defer { await runtime.close() }
+            let peer = await runtime.events()
+            let started = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
+            let reader = Task {
+                var iterator = await runtime.events().makeAsyncIterator()
+                started.continuation.yield(())
+                return await iterator.next()
+            }
+            var signal = started.stream.makeAsyncIterator()
+            try await nextValue(&signal)
+            reader.cancel()
+            #expect(await reader.value == nil)
+            let later = await runtime.events()
+            #expect(await runtime.publish(.channel(identifier: "probe", payload: controlFrame)) == .accepted)
+            for stream in [peer, later] {
+                let value = try await withTimeout("shared stream cancellation") {
+                    var iterator = stream.makeAsyncIterator()
+                    return await iterator.next()
+                }
+                #expect(value == nil)
+            }
+            var selector = probe.makeAsyncIterator()
+            #expect(try await nextValue(&selector).value == controlFrame)
+            #expect(await runtime.state() == .running)
+        } catch { Issue.record(error) }
+    }
+
+    @Test("All 64 publication targets share the admitted reference frame")
+    func retentionTargetProjection() {
+        do {
+            let key = try ProtocolRoutingKey(capability: .ioValue, sourceID: .zero)
+            let payload = [UInt8](repeating: 0x61, count: RuntimeHostedLimits.reference)
+            let routes = try (0..<64).map { index in
+                try Array("external/\(index)".utf8).withUnsafeBufferPointer { bytes in
+                    try #require(BorrowedProtocolRouteSnapshot(slice: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+                }
+            }
+            let start = ContinuousClock.now
+            let publications = payload.withUnsafeBufferPointer { buffer in
+                let bytes = ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+                return routes.compactMap { route -> OwnedProtocolPublication? in
+                    let action = BorrowedProtocolAction.publish(BorrowedProtocolPublication(
+                        routingKey: key, target: .associationRoute(route: route, kind: .external), payload: bytes
+                    ))
+                    guard case .publish(let publication) = action.owned(sharing: payload) else { return nil }
+                    return publication
+                }
+            }
+            print("projection routes=\(publications.count) size=\(payload.count) elapsed=\(start.duration(to: .now))")
+            #expect(publications.count == routes.count)
+            for (index, publication) in publications.enumerated() {
+                #expect(publication.target == .associationRoute(route: routes[index].owned(), kind: .external))
+                let shared = payload.withUnsafeBufferPointer { original in
+                    publication.payload.withUnsafeBufferPointer { $0.baseAddress == original.baseAddress }
+                }
+                #expect(shared)
+            }
         } catch { Issue.record(error) }
     }
 }

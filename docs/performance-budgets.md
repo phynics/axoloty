@@ -300,7 +300,10 @@ retained allocation. Each direction has its own pool of 64 frames and
 128 MiB. A reservation follows the array until its final runtime owner lets
 go. Duplicate references do not add charges. Route metadata, allocator
 rounding, parser state, encoding scratch and external owners contribute to
-RSS outside those totals.
+RSS outside those totals. Each direction counts rejected frame sizes,
+frame-count saturation and retained-byte saturation separately. An oversized
+ingress route also counts as a size rejection. If both limits are exhausted
+within a direction, the frame-count check takes precedence.
 
 | Owner | Trial accounting and release |
 |---|---|
@@ -311,16 +314,36 @@ RSS outside those totals.
 | Local presence | An application advertisement retains its encoded envelope through refresh and recovery, until withdrawal or teardown. Repeated declarations share the existing record. Declarations leave at least one frame and up to 128 bytes for a single withdrawal. Other live work can still exert backpressure. |
 | Runtime lifecycle | Identity names have a 128-byte bound and endpoint metadata uses 2,048-byte storage. At most 64 such objects feed the bounded lifecycle announcements. Their generated envelopes, last will and withdrawals have independent bounds. They can run while the data pool is full. |
 
+The general runtime event stream has one shared queue. Cancelling a waiting
+reader finishes that queue for current and future readers. Each builder event
+registration has its own queue and remains independent of general readers.
+
+After a transport reset, the old pump joins before the runtime prunes request
+and external subscription effects, even if reconnect was cancelled. A retained
+session releases each active route reference once. The offline queue retries
+a rejected operation when pending sends can free the required action slots.
+A protocol table limit cannot be resolved by draining the pump.
+
 The host writer retries only on overflow. Scratch starts at up to 128 bytes,
 grows by at most a factor of two and stops at the selected frame limit.
 Compacting a successful result can briefly hold scratch plus one output.
-The processor borrows the admitted frame. Materializing a publication target
-through its owned projection currently makes one temporary payload copy per
-action, sequentially. The parser sizes above apply. A Swift process allocation
-failure can terminate the process. Reservations bound admitted payloads and
-do not provide a recoverable system allocator.
+The processor borrows the admitted frame. The host projects route metadata
+and shares the admitted payload across the publication batch. The parser
+sizes above apply. A Swift process allocation failure can terminate the
+process. Reservations bound admitted payloads and do not provide a
+recoverable system allocator.
 
-On a shared x86-64 Linux host, the pinned Swift 6.4.3 debug test process
+`make test-one FILTER=retentionTargetProjection` projects a 64 MiB payload
+onto 64 distinct external routes. The test checks each route and verifies
+that every publication uses the original array storage. On the shared Linux
+debug host, one sample took 1.88 s with the previous per-target payload copy
+and another took 0.34 ms with the route-only projection. These timings cover
+action materialization only. They exclude protocol processing, transport
+delivery and initial frame allocation. They are diagnostic samples without
+a timing threshold.
+
+The initial trial at `30d3c43c` still copied the payload once per publication
+target. On a shared x86-64 Linux host, the pinned Swift 6.4.3 debug test process
 ran the 8 MiB increment first, then the reference in a fresh process.
 Each round blocked a large test-transport send, submitted an equally large
 inbound Channel, admitted a Discover, canceled its local tracking, and

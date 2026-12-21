@@ -219,7 +219,9 @@ public final class AxolotyRuntime: Sendable {
         await executor.cancel(correlationID: correlationID)
     }
 
-    /// Returns the bounded runtime event stream.
+    /// Returns the bounded runtime event stream. Readers compete for one queue.
+    /// Cancelling a waiting reader finishes this stream for all readers, including
+    /// subsequent calls. Builder event registrations have independent queues.
     public func events() async -> AsyncStream<RuntimeEvent> {
         await executor.events()
     }

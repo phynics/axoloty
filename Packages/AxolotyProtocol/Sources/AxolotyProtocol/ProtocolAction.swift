@@ -189,17 +189,21 @@ public struct BorrowedProtocolPublication: ~Sendable {
         }
     }
 
+    /// Copies only the route metadata, decoding any JSON filter escapes.
+    /// - Returns: A target independent of the borrowed payload and route.
+    @_spi(AxolotyRuntimeAdapter)
+    public borrowing func ownedTarget() -> OwnedProtocolPublishTarget {
+        if case .profile(_, let kind) = target {
+            return withDecodedFilter { .profile(eventTypeFilter: $0?.ownedBytes(), filterKind: kind) }
+        }
+        return target.owned()
+    }
+
     /// Copies the complete publication context, decoding any JSON filter escapes.
     public borrowing func owned() -> OwnedProtocolPublication {
-        let ownedTarget: OwnedProtocolPublishTarget
-        if case .profile(_, let kind) = target {
-            ownedTarget = withDecodedFilter { .profile(eventTypeFilter: $0?.ownedBytes(), filterKind: kind) }
-        } else {
-            ownedTarget = target.owned()
-        }
-        return OwnedProtocolPublication(
+        OwnedProtocolPublication(
             routingKey: routingKey,
-            target: ownedTarget,
+            target: ownedTarget(),
             payload: payload.ownedBytes(),
             isApplicationDelivery: isApplicationDelivery
         )

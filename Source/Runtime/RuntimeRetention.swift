@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 import Synchronization
 
@@ -27,7 +27,10 @@ struct RuntimeFrameUsage: Sendable, Equatable {
     var bytes = 0
     var peakFrames = 0
     var peakBytes = 0
-    var rejections: UInt64 = 0
+    var sizeRejections: UInt64 = 0
+    var countRejections: UInt64 = 0
+    var byteRejections: UInt64 = 0
+    var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
 }
 
 /// One atomic admission point per direction, also callable on a transport thread.
@@ -39,11 +42,23 @@ final class RuntimeFrameBudget: Sendable {
 
     var snapshot: RuntimeFrameUsage { usage.withLock { $0 } }
 
+    /// Includes frames rejected at a route or payload boundary before any reservation.
+    func recordOversize() {
+        usage.withLock { $0.sizeRejections &+= 1 }
+    }
+
     func reserve(_ count: Int) -> RuntimeFrameLease? {
         usage.withLock { state in
-            guard count >= 0, count <= limits.maximumPayloadBytes,
-                  state.frames < limits.frames, count <= limits.bytes - state.bytes else {
-                state.rejections &+= 1
+            guard count >= 0, count <= limits.maximumPayloadBytes else {
+                state.sizeRejections &+= 1
+                return nil
+            }
+            guard state.frames < limits.frames else {
+                state.countRejections &+= 1
+                return nil
+            }
+            guard count <= limits.bytes - state.bytes else {
+                state.byteRejections &+= 1
                 return nil
             }
             state.frames += 1
@@ -110,6 +125,7 @@ enum RuntimeIngress: Sendable {
         switch frame {
         case .profile(let route, let bytes, let now), .externalIo(let route, let bytes, let now):
             guard route.utf8.count <= maximumRouteBytes, bytes.count <= budget.limits.maximumPayloadBytes else {
+                budget.recordOversize()
                 self = .oversized
                 return
             }
@@ -141,10 +157,8 @@ extension BorrowedProtocolAction {
                 route: change.route?.owned(), routeClassification: change.routeClassification
             ))
         case .publish(let publication):
-            // Only the protocol knows how to unescape a payload-derived filter.
-            // Its owned projection makes one transient frame copy here.
             return .publish(OwnedProtocolPublication(
-                routingKey: publication.routingKey, target: publication.owned().target,
+                routingKey: publication.routingKey, target: publication.ownedTarget(),
                 payload: payload, isApplicationDelivery: publication.isApplicationDelivery
             ))
         case .externalRouteActivated, .externalRouteDeactivated:

@@ -144,3 +144,34 @@ extension AxolotyRuntimeTests {
         } catch { Issue.record(error) }
     }
 }
+
+extension AxolotyRuntimeTests {
+    @Test("An offline dual advertisement retries after a single remaining slot becomes two")
+    func retentionTransientReplay() async {
+        let transport = TestTransport()
+        do {
+            let limits = try runtimeRetentionTrial(dispatch: 2)
+            let builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: limits)
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+            defer {
+                await transport.releasePublication()
+                await runtime.close()
+            }
+            try await runtime.start()
+            await transport.reportFailure()
+            try await waitUntil("suspended") { await runtime.state() == .reconnecting }
+            let payload = Array(#"{"privateData":{}}"#.utf8)
+            let object = Array(#"{"object":{"objectId":"66666666-6666-4666-8666-666666666666","coreType":"CoatyObject","objectType":"test.Fixture","name":"retry"}}"#.utf8)
+            #expect(await runtime.publish(.channel(identifier: "before", payload: payload)) == .accepted)
+            #expect(await runtime.publish(.advertise(object)) == .accepted)
+            await transport.blockNextPublication()
+            await runtime.reconnect()
+            try await waitUntil("first publication blocks one slot") { await transport.waitingForPublication() }
+            #expect(await runtime.diagnosticsSnapshot().activeObjects == 0)
+            #expect(await runtime.diagnosticsSnapshot().outboundRetention?.frames == 2)
+            await transport.releasePublication()
+            try await waitUntil("both advertisement topics") { await transport.deliveredMessages().count == 3 }
+            #expect(await runtime.diagnosticsSnapshot().activeObjects == 1)
+        } catch { Issue.record(error) }
+    }
+}
