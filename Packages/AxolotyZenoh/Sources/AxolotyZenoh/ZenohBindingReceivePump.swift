@@ -11,6 +11,14 @@ struct ZenohReceiveDrain {
     let failure: RuntimeTransportFailure?
     let recovered: Bool
     let isActive: Bool
+    let hasMoreQueuedWork: Bool
+}
+
+private enum ZenohSubscriptionPollStep {
+    case empty
+    case frame(RuntimeInboundFrame, payloadBytes: Int)
+    case continuePolling
+    case failure(RuntimeTransportFailure)
 }
 
 extension ZenohBinding {
@@ -20,14 +28,28 @@ extension ZenohBinding {
     /// scheduled 10 ms pump interval.
     @discardableResult
     func drainReceiveQueues() -> Bool {
+        drainReceiveQueuesStep().isActive
+    }
+
+    func drainReceiveQueuesStep() -> ZenohReceiveDrain {
         let outcome = stateLock.withLock { drainReceiveQueuesLocked() }
-        guard let callback = outcome.callback else { return false }
-        for frame in outcome.frames { callback(frame) }
+        guard let callback = outcome.callback else { return outcome }
+        defer {
+            if !outcome.frames.isEmpty {
+                stateLock.withLock {
+                    pollBatchFrames = 0
+                    pollBatchBytes = 0
+                }
+            }
+        }
+        for frame in outcome.frames {
+            callback(frame)
+        }
         if let failure = outcome.failure {
             reportFailure(failure)
         }
         if outcome.recovered { reportRecovery() }
-        return outcome.isActive
+        return outcome
     }
 
     func startReceivePumpLocked() {
@@ -39,15 +61,23 @@ extension ZenohBinding {
                 } catch {
                     return
                 }
-                guard !Task.isCancelled else { return }
-                guard self?.drainReceiveQueues() == true else { return }
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    let step = self.drainReceiveQueuesStep()
+                    guard step.isActive else { return }
+                    guard step.hasMoreQueuedWork else { break }
+                    await Task.yield()
+                }
             }
         }
     }
 
     private func drainReceiveQueuesLocked() -> ZenohReceiveDrain {
-        guard started, let callback = receive else {
-            return ZenohReceiveDrain(callback: nil, frames: [], failure: nil, recovered: false, isActive: false)
+        guard started, !stopping, let callback = receive else {
+            return ZenohReceiveDrain(
+                callback: nil, frames: [], failure: nil,
+                recovered: false, isActive: false, hasMoreQueuedWork: false
+            )
         }
         let subscriptions = profileSubscriptions + externalSubscriptions.map(\.subscription)
         let routeState = ZenohInboundRouteState(
@@ -60,25 +90,70 @@ extension ZenohBinding {
         let connectivity = pollRouterConnectivityLocked()
         var failure = connectivity.failure
         var isActive = true
+        var batchBytes = 0
+        var hasMoreQueuedWork = false
+        let batchByteLimit = pollBatchByteLimit
 
-        for subscription in subscriptions {
-            if let pollFailure = pollSubscription(
-                subscription,
-                routeState: routeState,
-                storage: &storage,
-                frames: &frames
-            ) {
-                failure = pollFailure
-                isActive = false
-                break
+        if !subscriptions.isEmpty {
+            let startCursor = nextSubscriptionCursor % subscriptions.count
+            var activeFlags = Array(repeating: true, count: subscriptions.count)
+            var nextCursor = startCursor
+
+            drainLoop: for _ in 0..<ZenohBindingSupport.receivePumpDrainLimit {
+                var madeProgress = false
+                for offset in 0..<subscriptions.count {
+                    let index = (startCursor + offset) % subscriptions.count
+                    guard activeFlags[index] else { continue }
+                    if !frames.isEmpty, batchBytes >= batchByteLimit {
+                        hasMoreQueuedWork = true
+                        nextCursor = index
+                        break drainLoop
+                    }
+                    switch pollSingleEvent(
+                        subscriptions[index],
+                        routeState: routeState,
+                        storage: &storage
+                    ) {
+                    case .empty:
+                        activeFlags[index] = false
+                    case .continuePolling:
+                        madeProgress = true
+                        nextCursor = (index + 1) % subscriptions.count
+                    case let .frame(inbound, payloadBytes):
+                        madeProgress = true
+                        frames.append(inbound)
+                        batchBytes += payloadBytes
+                        nextCursor = (index + 1) % subscriptions.count
+                    case let .failure(pollFailure):
+                        failure = pollFailure
+                        isActive = false
+                        break drainLoop
+                    }
+                }
+                if !madeProgress { break }
+            }
+            nextSubscriptionCursor = nextCursor
+            if !hasMoreQueuedWork, isActive, activeFlags.contains(true) {
+                hasMoreQueuedWork = true
             }
         }
+
+        if let stats = session.memoryStats() {
+            peakReadySampleFrames = max(peakReadySampleFrames, stats.peakReadySampleCount)
+            peakReadySampleBytes = max(peakReadySampleBytes, stats.peakReadySampleBytes)
+        }
+        pollBatchFrames = frames.count
+        pollBatchBytes = batchBytes
+        peakPollBatchFrames = max(peakPollBatchFrames, frames.count)
+        peakPollBatchBytes = max(peakPollBatchBytes, batchBytes)
+
         return ZenohReceiveDrain(
             callback: callback,
             frames: frames,
             failure: failure,
             recovered: connectivity.recovered,
-            isActive: isActive
+            isActive: isActive,
+            hasMoreQueuedWork: hasMoreQueuedWork
         )
     }
 
@@ -120,55 +195,53 @@ extension ZenohBinding {
         )
     }
 
-    private func pollSubscription(
+    private func pollSingleEvent(
         _ subscription: Int,
         routeState: ZenohInboundRouteState,
-        storage: inout ZenohFrameStorage,
-        frames: inout [RuntimeInboundFrame]
-    ) -> RuntimeTransportFailure? {
-        for _ in 0..<ZenohBindingSupport.receivePumpDrainLimit {
-            switch session.poll(subscription, into: &storage) {
-            case let .frame(frame):
-                guard frame.keyLength <= configuration.receiveKeyCapacity,
-                      frame.payloadLength <= configuration.receivePayloadCapacity else {
-                    diagnostics?.recordOversizedSample()
-                    continue
-                }
-                if let inbound = copyFrame(frame, from: storage, routeState: routeState) {
-                    frames.append(inbound)
-                    diagnostics?.recordReceivedFrame()
-                } else {
-                    diagnostics?.recordReceiveDrop()
-                }
-            case .result(.queueEmpty):
-                return nil
-            case .result(.queueFull):
-                diagnostics?.recordReceiveDrop()
-                continue
-            case .result(.frameTooLarge):
+        storage: inout ZenohFrameStorage
+    ) -> ZenohSubscriptionPollStep {
+        switch session.poll(subscription, into: &storage) {
+        case let .frame(frame):
+            guard frame.keyLength <= configuration.receiveKeyCapacity,
+                  frame.payloadLength <= configuration.receivePayloadCapacity else {
+                storage.release()
                 diagnostics?.recordOversizedSample()
-                continue
-            case .result(.unsupportedEncoding):
-                // Advisory Zenoh `Encoding` divergence: the frame was already
-                // delivered, so this is a diagnostic and not a receive drop.
-                continue
-            case let .result(result):
-                return ZenohBindingSupport.failure(for: ZenohBindingSupport.error(
-                    for: result,
-                    operation: "Zenoh receive poll"
-                ))
+                return .continuePolling
             }
+            if let inbound = takeFrame(frame, from: &storage, routeState: routeState) {
+                diagnostics?.recordReceivedFrame()
+                return .frame(inbound, payloadBytes: frame.payloadLength)
+            } else {
+                diagnostics?.recordReceiveDrop()
+                return .continuePolling
+            }
+        case .result(.queueEmpty):
+            return .empty
+        case .result(.queueFull):
+            diagnostics?.recordReceiveDrop()
+            return .continuePolling
+        case .result(.frameTooLarge):
+            diagnostics?.recordOversizedSample()
+            return .continuePolling
+        case .result(.unsupportedEncoding):
+            // Advisory Zenoh `Encoding` divergence: the frame was already
+            // delivered, so this is a diagnostic and not a receive drop.
+            return .continuePolling
+        case let .result(result):
+            return .failure(ZenohBindingSupport.failure(for: ZenohBindingSupport.error(
+                for: result,
+                operation: "Zenoh receive poll"
+            )))
         }
-        return nil
     }
 
-    private func copyFrame(
+    private func takeFrame(
         _ frame: ZenohFrame,
-        from storage: ZenohFrameStorage,
+        from storage: inout ZenohFrameStorage,
         routeState: ZenohInboundRouteState
     ) -> RuntimeInboundFrame? {
-        let key = storage.withKeyBytes(Self.copyBytes)
-        let payload = storage.withPayloadBytes(Self.copyBytes)
+        let key = storage.withKeyBytes { $0.ownedBytes() }
+        let payload = storage.takePayloadBytes()
         guard frame.keyLength == key.count, frame.payloadLength == payload.count else { return nil }
         return ZenohBindingSupport.inboundFrame(
             routeBytes: key,
@@ -176,10 +249,6 @@ extension ZenohBinding {
             nowMS: clock(),
             routeState: routeState
         )
-    }
-
-    private static func copyBytes(_ slice: ByteSlice) -> [UInt8] {
-        (0..<slice.length).map { slice.byte(at: $0)! }
     }
 }
 #endif

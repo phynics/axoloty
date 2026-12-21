@@ -15,6 +15,15 @@ a minor release.
 
 ### Added
 
+- Experimental `AxolotyZenoh` hosted bindings can opt into
+  `ZenohBindingConfiguration.maximumPayloadBytes` up to 8 MiB (`8_388_608`
+  bytes; preserving the 2,048-byte default), conform to
+  `RuntimeHostedTransport` for pre-startup `AxolotyRuntime` composition
+  checks, use actual-length C sample allocations with atomic release across
+  poll/unsubscribe/close instead of fixed 2,048-byte ring slots, and report
+  ready-sample and poll-batch retention independently via
+  `ZenohBinding.retentionSnapshot()` with round-robin receive polling (#1093).
+
 - `StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
   `StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>` additively
   separate static frame capacity from local IO value storage (#1094), saving

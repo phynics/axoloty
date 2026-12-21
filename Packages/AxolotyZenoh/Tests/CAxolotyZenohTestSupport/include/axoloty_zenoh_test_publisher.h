@@ -48,6 +48,18 @@ int32_t axoloty_zenoh_test_publisher_put_unlabeled(void *publisher,
 /// Closes and releases a test publisher returned by open.
 void axoloty_zenoh_test_publisher_close(void *publisher);
 
+/// Measures RSS and latency for receiving ``count`` peer samples of
+/// ``payload_length`` bytes using either retained ``z_owned_sample_t`` handles
+/// (`retain_handle == 1`) or immediate actual-length ``malloc`` copies
+/// (`retain_handle == 0`), holding ``count`` samples before releasing them.
+/// Returns 0 on success, nonzero on failure.
+int32_t axoloty_zenoh_test_compare_sample_ownership(size_t payload_length,
+                                                    size_t count,
+                                                    int32_t retain_handle,
+                                                    uint64_t *out_callback_ns,
+                                                    uint64_t *out_release_ns,
+                                                    uint64_t *out_peak_rss_kib);
+
 #ifdef __cplusplus
 }
 #endif

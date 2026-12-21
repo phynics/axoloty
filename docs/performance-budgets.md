@@ -492,6 +492,44 @@ for filter in hostedSustainedIncrement hostedIncrementPressure hostedSustainedRe
 done
 ```
 
+#### Zenoh hosted sample qualification
+
+Issue [#1093](https://github.com/phynics/axoloty/issues/1093) qualified bounded
+actual-length C sample ownership and host receive-pump accounting in
+`AxolotyZenoh` (experimental) against pinned `zenoh-c` 1.10.0 and `zenohd`
+1.10.0 on the Linux x86-64 development container (`zenoh-offline` and
+`zenoh-live` tiers). The ready-sample queue in `CAxolotyZenoh` and poll batches
+in `ZenohBinding` are accounted outside `RuntimeFrameBudget`.
+
+1. **Retained `z_owned_sample_t` handles vs. actual-length owned `malloc`
+   copies** (`compareRetainedHandlesVsOwnedCopies`, 2 peer samples per strategy):
+   - At **8 MiB** (`8,388,608` B): retained handles spent `6,286 ns` in callback
+     and `5,797,349 ns` in read/drop (`VmRSS` `192,088 KiB`), whereas actual-length
+     copies spent `5,538,443 ns` copying in callback and `1,603,445 ns` releasing
+     (`VmRSS` `157,652 KiB`).
+   - At **64 MiB** (`67,108,864` B): retained handles spent `3,842 ns` in
+     callback and `64,728,586 ns` in read/drop (`VmRSS` `228,900 KiB`), whereas
+     actual-length copies spent `71,176,029 ns` in callback and `11,299,194 ns`
+     releasing (`VmRSS` `296,852 KiB`).
+   - Copying into an actual-length owned allocation in the C callback trades a
+     bounded callback copy for immediate release of Zenoh's RX/defragmentation
+     buffers and deterministic zeroing on poll, `unsubscribe`, or `close`.
+2. **Live `zenohd` 8 MiB and 64 MiB exact/over-limit, small-op progress, and
+   teardown** (`ZenohLiveIntegrationTests`, exact CBOR Channel frame + concurrent
+   control Channel frame + `+1` byte C peer rejection):
+
+| Limit | Control elapsed | Total elapsed | Peak ready bytes | Peak batch bytes | Start VmRSS | Mid VmRSS | End VmRSS | Process VmHWM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 MiB (`8,388,608` B) | 47.1 ms | 89.1 ms | 8,388,626 | 8,388,608 | 53,868 KiB | 119,624 KiB | 119,624 KiB | 119,624 KiB |
+| 64 MiB ref (`67,108,864` B) | 291.9 ms | 623.8 ms | 67,108,882 | 67,108,864 | 103,480 KiB | 367,276 KiB | 347,504 KiB | 497,968 KiB |
+
+Re-run offline and live Zenoh qualification with `make test-tier TIER=zenoh-offline`
+and `CONTAINER_NETWORK=host make test-tier TIER=zenoh-live`. Both limits rejected
+`+1`-byte outbound publishes synchronously (`capacityExceeded`) and `+1`-byte
+inbound frames before C heap allocation (`oversizedSamples >= 1`), recovered
+across router restart (`recovers an 8 MiB hosted runtime and binding across router kill and restart`),
+and returned runtime ingress/outbound retention counters to zero at shutdown.
+
 ### Hosted MQTT qualification (#1091)
 
 `MQTTBinding` conforms to `RuntimeHostedTransport`, keeps the 2,048-byte

@@ -636,6 +636,60 @@ struct ZenohBindingTests {
         #expect(snapshot.publishedFrames >= 1)
     }
 
+    @Test("exposes binding payload capacity through RuntimeHostedTransport and rejects mismatches before startup")
+    func rejectsPayloadCapacityMismatchesBeforeStartup() async throws {
+        let session = RecordingZenohSession()
+        let defaultBinding = try makeBinding(session: session)
+        #expect(defaultBinding.maximumPayloadBytes == 2_048)
+
+        let hostedLimits = try RuntimeHostedLimits(maximumPayloadBytes: 2_049)
+        let hostedCapacities = RuntimeCapacities(hosted: hostedLimits, base: try RuntimeCapacities())
+        let hostedRuntime = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: "hosted", capacities: hostedCapacities).finish(),
+            transport: defaultBinding
+        )
+        await #expect(throws: AxolotyError.self) { try await hostedRuntime.start() }
+        #expect(session.operations.isEmpty)
+        await hostedRuntime.close()
+
+        let narrowSession = RecordingZenohSession()
+        let narrowBinding = try makeBinding(
+            configuration: try ZenohBindingConfiguration(receivePayloadCapacity: 2_047),
+            session: narrowSession
+        )
+        #expect(narrowBinding.maximumPayloadBytes == 2_047)
+        let commonRuntime = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: "common").finish(),
+            transport: narrowBinding
+        )
+        await #expect(throws: AxolotyError.self) { try await commonRuntime.start() }
+        #expect(narrowSession.operations.isEmpty)
+        await commonRuntime.close()
+
+        let matchedSession = RecordingZenohSession()
+        let eightMiB = 8 * 1024 * 1024
+        let matchedBinding = try makeBinding(
+            configuration: try ZenohBindingConfiguration(maximumPayloadBytes: eightMiB),
+            session: matchedSession
+        )
+        #expect(matchedBinding.maximumPayloadBytes == eightMiB)
+        let matchedCapacities = RuntimeCapacities(
+            hosted: try RuntimeHostedLimits(maximumPayloadBytes: eightMiB),
+            base: try RuntimeCapacities()
+        )
+        let matchedRuntime = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: "hosted", capacities: matchedCapacities).finish(),
+            transport: matchedBinding
+        )
+        try await matchedRuntime.start()
+        #expect(matchedSession.lastOpenedMaximumPayloadBytes == eightMiB)
+        await matchedRuntime.close()
+
+        let referenceConfig = try ZenohBindingConfiguration.qualificationReference()
+        #expect(referenceConfig.maximumPayloadBytes == 64 * 1024 * 1024)
+        #expect(referenceConfig.receivePayloadCapacity == 64 * 1024 * 1024)
+    }
+
     @Test("two real façade peer bindings open, publish, and close concurrently")
     func concurrentFacadeBindingsOpenPublishAndClose() async throws {
         let firstConfig = try ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: false)
@@ -728,6 +782,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private var nextID = 0
     private var queuedPolls: [Int: [PollEntry]] = [:]
     private var _pollCount = 0
+    private var _lastOpenedMaximumPayloadBytes: Int?
     private var _mutateQueuedBytesAfterPoll = false
     private var _closeResult: ZenohResult = .success
     private var _publishResult: ZenohResult = .success
@@ -738,6 +793,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
 
     var operations: [Operation] { lock.withLock { _operations } }
     var pollCount: Int { lock.withLock { _pollCount } }
+    var lastOpenedMaximumPayloadBytes: Int? { lock.withLock { _lastOpenedMaximumPayloadBytes } }
     var mutateQueuedBytesAfterPoll: Bool {
         get { lock.withLock { _mutateQueuedBytesAfterPoll } }
         set { lock.withLock { _mutateQueuedBytesAfterPoll = newValue } }
@@ -772,8 +828,14 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         case result(ZenohResult)
     }
 
-    func open(endpoint: [UInt8], mode: ZenohBindingMode, multicastScoutingEnabled: Bool) -> ZenohResult {
+    func open(
+        endpoint: [UInt8],
+        mode: ZenohBindingMode,
+        multicastScoutingEnabled: Bool,
+        maximumPayloadBytes: Int
+    ) -> ZenohResult {
         lock.withLock {
+            _lastOpenedMaximumPayloadBytes = maximumPayloadBytes
             _operations.append(.open(endpoint, mode: mode, multicastScoutingEnabled: multicastScoutingEnabled))
             return .success
         }
@@ -853,11 +915,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
             case let .frame(source):
                 let key = source.key
                 let payload = source.payload
-                storage.withMutableBuffers { keyBuffer, payloadBuffer in
-                    for (index, byte) in key.enumerated() { keyBuffer[index] = byte }
-                    for (index, byte) in payload.enumerated() { payloadBuffer[index] = byte }
-                }
-                storage.setLengths(key: key.count, payload: payload.count)
+                storage.storeMockFrame(key: key, payload: payload)
                 if _mutateQueuedBytesAfterPoll {
                     source.key = Array(repeating: 0, count: key.count)
                     source.payload = Array(repeating: 0, count: payload.count)
@@ -1013,9 +1071,10 @@ private final class BlockingOpenZenohSession: ZenohBindingSession, @unchecked Se
     func open(
         endpoint: [UInt8],
         mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool
+        multicastScoutingEnabled: Bool,
+        maximumPayloadBytes: Int
     ) -> ZenohResult {
-        _ = (endpoint, mode, multicastScoutingEnabled)
+        _ = (endpoint, mode, multicastScoutingEnabled, maximumPayloadBytes)
         openEntered.signal()
         _ = openRelease.wait(timeout: .now() + .seconds(10))
         return .success

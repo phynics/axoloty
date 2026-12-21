@@ -209,9 +209,9 @@ struct AxolotyZenohCoreTests {
         #expect(receiver.close() == .success)
     }
 
-    @Test("storage capacities match fixed receive bounds and reject oversized publish views")
+    @Test("storage capacities match default receive bounds without inline payload slots and reject oversized publish views")
     func fixedStorageBounds() {
-        #expect(MemoryLayout<ZenohFrameStorage>.size >= 2304)
+        #expect(MemoryLayout<ZenohFrameStorage>.size < ZenohFrameStorage.payloadCapacity)
         #expect(ZenohFrameStorage.keyCapacity == Int(AXOLOTY_ZENOH_MAX_KEY_BYTES))
         #expect(ZenohFrameStorage.payloadCapacity == Int(AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES))
 
@@ -283,6 +283,288 @@ struct AxolotyZenohCoreTests {
 
     private func withSlice<R>(_ value: StaticString, _ body: (ByteSlice) -> R) -> R {
         body(ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount))
+    }
+
+    @Test("hosted 8 MiB limit accepts exact frames, rejects +1 byte, and releases C allocations on poll")
+    func hosted8MiBOwnershipAndBounds() async throws {
+        try await exerciseHostedCoreRoundTrip(limit: 8 * 1024 * 1024)
+    }
+
+    @Test("hosted 64 MiB reference limit accepts exact frames, rejects +1 byte, and releases after close")
+    func hosted64MiBReferenceAndPostCloseRelease() async throws {
+        try await exerciseHostedCoreRoundTrip(limit: ZenohFrameStorage.hostedReferencePayloadCapacity)
+    }
+
+    @Test("unsubscribe and close release unpolled actual-length C sample allocations")
+    func unsubscribeAndCloseReleaseUnpolledSamples() async throws {
+        let initial = ZenohSession.processAllocationStats()
+        #expect(initial.activeAllocations == 0)
+        #expect(initial.activeAllocatedBytes == 0)
+
+        var receiver = ZenohSession()
+        let config = ZenohConfiguration(
+            mode: .peer,
+            multicastScoutingEnabled: true,
+            maximumPayloadBytes: 8 * 1024 * 1024
+        )
+        #expect(receiver.open(configuration: config) == .success)
+        let sub1Result = withSlice("axoloty/core/cleanup/one/**") { receiver.subscribe(key: $0) }
+        let sub2Result = withSlice("axoloty/core/cleanup/two/**") { receiver.subscribe(key: $0) }
+        guard case let .subscribed(sub1) = sub1Result,
+              case let .subscribed(sub2) = sub2Result else {
+            Issue.record("Could not declare cleanup subscriptions")
+            _ = receiver.close()
+            return
+        }
+
+        guard let publisher = axoloty_zenoh_test_publisher_open() else {
+            Issue.record("Could not open test publisher")
+            _ = receiver.close()
+            return
+        }
+        defer { axoloty_zenoh_test_publisher_close(publisher) }
+
+        let ping1 = Array("axoloty/core/cleanup/one/ping".utf8)
+        let ping2 = Array("axoloty/core/cleanup/two/ping".utf8)
+        let pingByte: [UInt8] = [0x01]
+        var sub1Matched = false
+        var sub2Matched = false
+        let readyDeadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < readyDeadline, !(sub1Matched && sub2Matched) {
+            if !sub1Matched {
+                ping1.withUnsafeBufferPointer { kb in
+                    pingByte.withUnsafeBufferPointer { pb in
+                        _ = axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count)
+                    }
+                }
+                var tmp = ZenohFrameStorage()
+                if case .frame = receiver.poll(from: sub1, into: &tmp) {
+                    sub1Matched = true
+                }
+            }
+            if !sub2Matched {
+                ping2.withUnsafeBufferPointer { kb in
+                    pingByte.withUnsafeBufferPointer { pb in
+                        _ = axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count)
+                    }
+                }
+                var tmp = ZenohFrameStorage()
+                if case .frame = receiver.poll(from: sub2, into: &tmp) {
+                    sub2Matched = true
+                }
+            }
+            if !(sub1Matched && sub2Matched) {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        #expect(sub1Matched && sub2Matched)
+        for subscription in [sub1, sub2] {
+            while true {
+                var tmp = ZenohFrameStorage()
+                if receiver.poll(from: subscription, into: &tmp) == .result(.queueEmpty) { break }
+            }
+        }
+
+        let key1 = Array("axoloty/core/cleanup/one/data".utf8)
+        let key2 = Array("axoloty/core/cleanup/two/data".utf8)
+        let payloadSize = 512 * 1024
+        let payload = [UInt8](repeating: 0x3C, count: payloadSize)
+
+        key1.withUnsafeBufferPointer { kb in
+            payload.withUnsafeBufferPointer { pb in
+                #expect(axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count) == 0)
+            }
+        }
+        key2.withUnsafeBufferPointer { kb in
+            payload.withUnsafeBufferPointer { pb in
+                #expect(axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count) == 0)
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while ContinuousClock.now < deadline {
+            if (receiver.memoryStats()?.readySampleBytes ?? 0) >= 2 * payloadSize { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let beforeUnsubscribeStats = receiver.memoryStats()
+        let beforeUnsubscribe = try #require(beforeUnsubscribeStats)
+        #expect(beforeUnsubscribe.readySampleCount >= 2)
+        #expect(beforeUnsubscribe.readySampleBytes >= 2 * payloadSize)
+
+        // Unsubscribing sub1 releases sub1's queued sample while keeping sub2 queued.
+        #expect(receiver.unsubscribe(sub1) == .success)
+        let afterUnsubscribeStats = receiver.memoryStats()
+        let afterUnsubscribe = try #require(afterUnsubscribeStats)
+        #expect(afterUnsubscribe.readySampleCount >= 1)
+        #expect(afterUnsubscribe.readySampleBytes >= payloadSize)
+
+        // Closing the session releases remaining unpolled sub2 sample(s).
+        _ = sub2
+        #expect(receiver.close() == .success)
+        let finalStats = ZenohSession.processAllocationStats()
+        #expect(finalStats.activeAllocations == 0)
+        #expect(finalStats.activeAllocatedBytes == 0)
+    }
+
+    @Test("compares retained sample handles vs actual-length owned copies on pinned zenoh-c")
+    func compareRetainedHandlesVsOwnedCopies() {
+        for payloadSize in [8 * 1024 * 1024, 64 * 1024 * 1024] {
+            var retainedCb: UInt64 = 0
+            var retainedRel: UInt64 = 0
+            var retainedRss: UInt64 = 0
+            let retainedRc = axoloty_zenoh_test_compare_sample_ownership(
+                payloadSize,
+                2,
+                1,
+                &retainedCb,
+                &retainedRel,
+                &retainedRss
+            )
+            var copiedCb: UInt64 = 0
+            var copiedRel: UInt64 = 0
+            var copiedRss: UInt64 = 0
+            let copiedRc = axoloty_zenoh_test_compare_sample_ownership(
+                payloadSize,
+                2,
+                0,
+                &copiedCb,
+                &copiedRel,
+                &copiedRss
+            )
+            #expect(retainedRc == 0)
+            #expect(copiedRc == 0)
+            print("ZENOH_OWNERSHIP_COMPARE bytes=\(payloadSize) retained_cb_ns=\(retainedCb) retained_rel_ns=\(retainedRel) retained_rss_kib=\(retainedRss) copied_cb_ns=\(copiedCb) copied_rel_ns=\(copiedRel) copied_rss_kib=\(copiedRss)")
+        }
+    }
+
+    private func exerciseHostedCoreRoundTrip(limit: Int) async throws {
+        var receiver = ZenohSession()
+        let config = ZenohConfiguration(
+            mode: .peer,
+            multicastScoutingEnabled: true,
+            maximumPayloadBytes: limit
+        )
+        #expect(receiver.open(configuration: config) == .success)
+        let subResult = withSlice("axoloty/core/hosted/**") { receiver.subscribe(key: $0) }
+        guard case let .subscribed(subscription) = subResult else {
+            Issue.record("Could not declare hosted Core subscription")
+            #expect(receiver.close() == .success)
+            return
+        }
+
+        // Outbound one-byte-over rejection without reading past caller slice.
+        let oversizedOut = withSlice("axoloty/core/hosted/over") { key in
+            let tooLong = ByteSlice(bytes: UnsafePointer<UInt8>(bitPattern: 1)!, length: limit + 1)
+            return receiver.publish(key: key, payload: tooLong)
+        }
+        #expect(oversizedOut == .invalidArgument)
+
+        guard let publisher = axoloty_zenoh_test_publisher_open() else {
+            Issue.record("Could not open test publisher")
+            #expect(receiver.close() == .success)
+            return
+        }
+        defer { axoloty_zenoh_test_publisher_close(publisher) }
+
+        // First complete multicast scouting with a 1-byte readiness ping so only one large exactPayload enters transit.
+        let pingKey = Array("axoloty/core/hosted/ping".utf8)
+        let pingPayload: [UInt8] = [0xAA]
+        let readyDeadline = ContinuousClock.now + .seconds(15)
+        var ready = false
+        while ContinuousClock.now < readyDeadline {
+            pingKey.withUnsafeBufferPointer { kb in
+                pingPayload.withUnsafeBufferPointer { pb in
+                    #expect(axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count) == 0)
+                }
+            }
+            var pingStorage = ZenohFrameStorage()
+            if case .frame = receiver.poll(from: subscription, into: &pingStorage) {
+                ready = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(ready)
+
+        // Drain any extra readiness pings before publishing the exact-limit payload once.
+        while true {
+            var drain = ZenohFrameStorage()
+            if receiver.poll(from: subscription, into: &drain) == .result(.queueEmpty) {
+                break
+            }
+        }
+
+        let key = Array("axoloty/core/hosted/exact".utf8)
+        var exactPayload = [UInt8](repeating: 0x4B, count: limit)
+        exactPayload[0] = 0x11
+        exactPayload[limit - 1] = 0x99
+
+        key.withUnsafeBufferPointer { kb in
+            exactPayload.withUnsafeBufferPointer { pb in
+                #expect(axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count) == 0)
+            }
+        }
+
+        let deadline = ContinuousClock.now + .seconds(20)
+        var stats: ZenohSessionMemoryStats?
+        while ContinuousClock.now < deadline {
+            stats = receiver.memoryStats()
+            if (stats?.readySampleBytes ?? 0) >= limit { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect((stats?.readySampleBytes ?? 0) >= limit)
+
+        // Poll into latestStorage until exactPayload arrives; break immediately so latestStorage keeps ownership.
+        var latestStorage = ZenohFrameStorage()
+        var polledExact = false
+        while true {
+            let poll = receiver.poll(from: subscription, into: &latestStorage)
+            if case let .frame(frame) = poll {
+                if frame.payloadLength == limit {
+                    latestStorage.withPayloadBytes { slice in
+                        #expect(slice.length == limit)
+                        #expect(slice.byte(at: 0) == 0x11)
+                        #expect(slice.byte(at: limit - 1) == 0x99)
+                    }
+                    polledExact = true
+                    break
+                }
+            } else if poll == .result(.queueEmpty) {
+                break
+            }
+        }
+        #expect(polledExact)
+
+        // One-byte-over inbound frame is rejected without allocating a C sample.
+        let beforeOver = ZenohSession.processAllocationStats()
+        let overPayload = [UInt8](repeating: 0x5E, count: limit + 1)
+        key.withUnsafeBufferPointer { kb in
+            overPayload.withUnsafeBufferPointer { pb in
+                #expect(axoloty_zenoh_test_publisher_put(publisher, kb.baseAddress, kb.count, pb.baseAddress, pb.count) == 0)
+            }
+        }
+        var gotTooLarge = false
+        for _ in 0..<1500 {
+            var tmp = ZenohFrameStorage()
+            let poll = receiver.poll(from: subscription, into: &tmp)
+            if poll == .result(.frameTooLarge) {
+                gotTooLarge = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(gotTooLarge)
+        let afterOver = ZenohSession.processAllocationStats()
+        #expect(afterOver.totalAllocations == beforeOver.totalAllocations)
+
+        // Close session while latestStorage still holds the polled C sample,
+        // then drop latestStorage and prove the C allocation is freed.
+        #expect(receiver.close() == .success)
+        #expect(ZenohSession.processAllocationStats().activeAllocations == 1)
+        #expect(ZenohSession.processAllocationStats().activeAllocatedBytes == UInt64(limit))
+        latestStorage.release()
+        #expect(ZenohSession.processAllocationStats().activeAllocations == 0)
+        #expect(ZenohSession.processAllocationStats().activeAllocatedBytes == 0)
     }
 
 }

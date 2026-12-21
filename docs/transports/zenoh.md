@@ -1,7 +1,7 @@
 # Use Zenoh with Axoloty
 
 This guide connects two Axoloty host runtimes through `zenohd`. It uses the
-`AxolotyZenoh` adapter and does not require calls to Zenoh's C API.
+experimental `AxolotyZenoh` adapter and does not require calls to Zenoh's C API.
 
 ## Keep the three layers separate
 
@@ -77,22 +77,50 @@ drains on other bindings in the same process.
 
 The binding's receive queues hold up to four frames per subscription. This is a
 fixed façade bound and cannot be configured. It accepts keys up to 256 UTF-8
-bytes and payloads up to 2,048 bytes. Configuration can lower the key and
-payload limits. Frames above either configured limit are dropped and counted in
-`oversizedSamples`. Zenoh `Encoding` is advisory, so a sample whose label is
-not `application/cbor` is still admitted and decoded by route; the binding
-does not count the label divergence and never treats it as a drop. External
-routes admit any encoding, because the route prefix is the authoritative
-profile signal and external payloads are application-defined. Neither limit can
-be raised above the façade maximum. The façade reserves two
-of eight subscriber slots for profile subscriptions, so the binding supports at
-most six exact
-external routes. A route containing `*` is not exact and is rejected.
+bytes and defaults to 2,048-byte payloads to match the common communication
+environment. On host platforms, opt-in configurations may set
+`ZenohBindingConfiguration.maximumPayloadBytes` up to 8 MiB (`8_388_608` bytes;
+with an internal 64 MiB qualification reference ceiling from
+[ADR 0017](../adr/0017-configurable-payload-limits.md)):
 
-The hosted target in [ADR 0017](../adr/0017-configurable-payload-limits.md)
-exceeds the current façade's 2,048-byte slots.
-[#1093](https://github.com/phynics/axoloty/issues/1093) tracks Zenoh sample
-ownership and qualification for larger frames.
+- **Actual-length owned C sample storage**: On host builds, the C façade replaces
+  fixed 2,048-byte slot arrays with actual-length heap allocations copied in the
+  `zenoh-c` receive callback (`z_bytes_reader_read`), releasing Zenoh's internal
+  receive and defragmentation storage before the callback returns and freeing each
+  sample atomically on poll, `axoloty_zenoh_sample_release`, `unsubscribe`, or
+  `close`.
+- **Reliable multi-fragment host publishing**: Outbound host payloads above
+  2,048 bytes publish with `Z_CONGESTION_CONTROL_BLOCK` so multi-fragment
+  transfers back-pressure the TX queue instead of dropping fragments under burst
+  load; payloads up to 2,048 bytes retain the default TX behavior.
+- **Pre-startup capacity enforcement**: `ZenohBinding` conforms to
+  `RuntimeHostedTransport`, so `AxolotyRuntime.start()` rejects a composition
+  whose protocol limit exceeds `ZenohBindingConfiguration.maximumPayloadBytes` or
+  `receivePayloadCapacity` before connecting.
+- **Independent storage accounting and fairness**: Ready-sample queues inside the
+  C façade (`peakReadySampleFrames` / `peakReadySampleBytes`) and in-flight
+  receive-pump batches (`pollBatchFrames` / `pollBatchBytes`, bounded
+  independently of `RuntimeFrameBudget`) are tracked via
+  `ZenohBinding.retentionSnapshot()`. The receive pump drains active
+  subscriptions round-robin and yields after hitting its batch byte limit so
+  small control traffic makes progress alongside large transfers.
+
+Configuration can lower `receiveKeyCapacity` and `receivePayloadCapacity`, but
+neither can exceed the session's `maximumPayloadBytes`. Frames above either
+configured limit are dropped without allocating a C sample buffer and counted in
+`oversizedSamples`. Zenoh `Encoding` is advisory, so a sample whose label is not
+`application/cbor` is still admitted and decoded by route; the binding does not
+count the label divergence and never treats it as a drop. External routes admit
+any encoding, because the route prefix is the authoritative profile signal and
+external payloads are application-defined. The façade reserves two of eight
+subscriber slots for profile subscriptions, so the binding supports at most six
+exact external routes. A route containing `*` is not exact and is rejected.
+
+Note that the `AxolotyZenoh` binding remains **experimental** in this release;
+see [ADR 0017](../adr/0017-configurable-payload-limits.md) and
+[#1093](https://github.com/phynics/axoloty/issues/1093) for qualification scope
+and [`docs/performance-budgets.md`](../performance-budgets.md#zenoh-hosted-sample-qualification)
+for measured memory and latency behavior.
 
 The binding has no lifecycle last will. The runtime passes an MQTT-compatible
 last will: the identity's Deadvertise on its `DAD` route. `ZenohBinding`

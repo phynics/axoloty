@@ -78,8 +78,11 @@ typedef enum {
 /// The largest key expression the façade accepts, in bytes.
 #define AXOLOTY_ZENOH_MAX_KEY_BYTES 256
 
-/// The largest publication payload the façade accepts, in bytes.
+/// The largest publication payload the façade accepts by default, in bytes.
 #define AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES 2048
+
+/// The largest hosted reference payload the C façade accepts, in bytes (64 MiB).
+#define AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES 67108864
 
 /// The fixed number of inbound frames held per subscription.
 #define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY 4
@@ -123,7 +126,44 @@ typedef struct axoloty_zenoh_session axoloty_zenoh_session_t;
 /// session close. No Zenoh-owned or Zenoh-loaned type crosses this boundary.
 typedef struct axoloty_zenoh_subscription axoloty_zenoh_subscription_t;
 
-/// Opens a session from a bounded configuration.
+/// An owned inbound sample transferred across the C/Swift boundary.
+///
+/// When ``payload_length`` is nonzero, ``payload`` points to an exact-length
+/// heap allocation owned by the caller until released with
+/// ``axoloty_zenoh_sample_release``. When ``payload_length`` is zero,
+/// ``payload`` is `NULL`.
+typedef struct axoloty_zenoh_sample_t {
+    /// Number of valid key bytes in ``key``.
+    uint32_t key_length;
+    /// Number of valid payload bytes at ``payload``.
+    uint32_t payload_length;
+    /// Copied canonical key-expression bytes.
+    uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES];
+    /// Owned actual-length payload allocation, or `NULL` when empty or released.
+    uint8_t *payload;
+} axoloty_zenoh_sample_t;
+
+/// Bounded façade memory and allocation accounting for one session.
+typedef struct axoloty_zenoh_memory_stats_t {
+    /// Frames currently queued in the session's receive rings.
+    uint32_t ready_sample_count;
+    /// Peak frames simultaneously queued in the session's receive rings.
+    uint32_t peak_ready_sample_count;
+    /// Payload bytes currently queued in the session's receive rings.
+    uint64_t ready_sample_bytes;
+    /// Peak payload bytes simultaneously queued in the session's receive rings.
+    uint64_t peak_ready_sample_bytes;
+    /// Live C façade payload allocations across the process (queued + polled).
+    uint64_t active_allocations;
+    /// Live C façade payload bytes across the process (queued + polled).
+    uint64_t active_allocated_bytes;
+    /// Cumulative C façade payload allocations performed across the process.
+    uint64_t total_allocations;
+    /// Cumulative C façade payload releases performed across the process.
+    uint64_t total_releases;
+} axoloty_zenoh_memory_stats_t;
+
+/// Opens a session from a bounded configuration using the 2,048-byte common payload limit.
 ///
 /// The configuration and its endpoint bytes are borrowed only for this call.
 /// On success ``out_session`` receives a handle that must be released with
@@ -142,6 +182,21 @@ typedef struct axoloty_zenoh_subscription axoloty_zenoh_subscription_t;
 ///   or ``AXOLOTY_ZENOH_TRANSPORT_ERROR`` when Zenoh cannot open the session.
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
                                           axoloty_zenoh_session_t **out_session);
+
+/// Opens a session with an explicit per-frame payload ceiling.
+///
+/// Calling ``axoloty_zenoh_open`` is equivalent to passing
+/// ``AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES``. Values from `1` through
+/// ``AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES`` are accepted.
+///
+/// - Parameters:
+///   - config: Borrowed configuration. Must not be `NULL`.
+///   - max_payload_bytes: Maximum accepted payload length in both directions.
+///   - out_session: Receives the open session handle. Must not be `NULL`.
+/// - Returns: ``AXOLOTY_ZENOH_OK`` or the structured façade error.
+axoloty_zenoh_result_t axoloty_zenoh_open_with_payload_limit(const axoloty_zenoh_config_t *config,
+                                                             uint32_t max_payload_bytes,
+                                                             axoloty_zenoh_session_t **out_session);
 
 /// Closes a session and releases its Zenoh state.
 ///
@@ -312,6 +367,51 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
                                           uint8_t *payload,
                                           uint32_t payload_capacity,
                                           uint32_t *out_payload_length);
+
+/// Polls the oldest frame from one subscription, transferring ownership of its
+/// actual-length payload allocation to ``out_sample``.
+///
+/// On ``AXOLOTY_ZENOH_OK``, the caller owns ``out_sample->payload`` and must
+/// release it with ``axoloty_zenoh_sample_release`` even if the session is
+/// later closed. On any non-OK result, ``out_sample`` is zeroed with a `NULL`
+/// payload pointer. Notification ordering matches ``axoloty_zenoh_poll``.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - subscription: A live handle returned by ``axoloty_zenoh_subscribe``.
+///   - out_sample: Receives the owned sample metadata and payload pointer.
+/// - Returns: ``AXOLOTY_ZENOH_OK`` with one owned sample, or the polling
+///   notification/error result.
+axoloty_zenoh_result_t axoloty_zenoh_poll_sample(const axoloty_zenoh_session_t *session,
+                                                 const axoloty_zenoh_subscription_t *subscription,
+                                                 axoloty_zenoh_sample_t *out_sample);
+
+/// Releases the heap payload owned by ``sample`` and resets it to empty.
+///
+/// Safe to call on a zero-length sample, an already-released sample, or `NULL`.
+/// Does not require the originating session to remain open.
+///
+/// - Parameter sample: Sample previously populated by ``axoloty_zenoh_poll_sample``.
+void axoloty_zenoh_sample_release(axoloty_zenoh_sample_t *sample);
+
+/// Reads ready-sample queue accounting for ``session`` and process-wide
+/// allocation totals.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - out_stats: Receives the snapshot. Must not be `NULL`.
+/// - Returns: ``AXOLOTY_ZENOH_OK``, ``AXOLOTY_ZENOH_NOT_OPEN``, or
+///   ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+axoloty_zenoh_result_t axoloty_zenoh_memory_stats(const axoloty_zenoh_session_t *session,
+                                                  axoloty_zenoh_memory_stats_t *out_stats);
+
+/// Reads process-wide live and cumulative C façade payload allocations.
+///
+/// Any output pointer may be `NULL` if that counter is not needed.
+void axoloty_zenoh_process_allocation_stats(uint64_t *out_active_allocations,
+                                            uint64_t *out_active_bytes,
+                                            uint64_t *out_total_allocations,
+                                            uint64_t *out_total_releases);
 
 /// Reads the number of currently queued frames (0 through queue capacity).
 ///

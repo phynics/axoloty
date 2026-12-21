@@ -23,20 +23,30 @@ public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
     case receiveKeyCapacityOutOfRange
     /// The receive payload capacity is outside the supported range.
     case receivePayloadCapacityOutOfRange
+    /// The binding maximum payload size is outside the supported public range.
+    case maximumPayloadBytesOutOfRange
 }
 
 /// Bounded host Zenoh runtime binding settings.
 ///
 /// Zenoh's synchronous session-open API does not expose a meaningful deadline
 /// that the binding can enforce without adding its own clock or background
-/// task, so this configuration does not include a timeout. Received key and
-/// payload limits may reduce the façade's fixed per-frame capacities but cannot
-/// exceed them. The receive queue has a fixed depth of four frames per
-/// subscription. Two façade subscriber slots are reserved for profile-interest
-/// shapes.
+/// task, so this configuration does not include a timeout. The default payload
+/// limit remains 2,048 bytes to match the common communication environment.
+/// Opt-in hosted configurations may raise ``maximumPayloadBytes`` up to 8 MiB
+/// (`8 * 1024 * 1024` bytes); the façade allocates actual-length owned buffers
+/// per queued sample instead of fixed per-slot arrays. The receive queue has a
+/// fixed depth of four frames per subscription. Two façade subscriber slots are
+/// reserved for profile-interest shapes.
 /// ``maximumExternalRouteCapacity`` derives the remaining route slots from the
 /// façade limit.
 public struct ZenohBindingConfiguration: Sendable, Equatable {
+    /// The common default payload limit in bytes (2,048).
+    public static let defaultPayloadCapacity = ZenohFrameStorage.payloadCapacity
+    /// The public hosted payload ceiling in bytes (8 MiB).
+    public static let maximumHostedPayloadBytes = 8 * 1024 * 1024
+    /// Internal ADR 0017 reference ceiling for qualification (64 MiB).
+    static let qualificationReferencePayloadBytes = ZenohFrameStorage.hostedReferencePayloadCapacity
     /// The external-route capacity after reserving two profile-interest slots.
     public static let maximumExternalRouteCapacity = ZenohSession.maximumSubscriberCount - 2
 
@@ -58,6 +68,9 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     public let receiveKeyCapacity: Int
     /// The maximum payload size admitted from received frames, in bytes.
     public let receivePayloadCapacity: Int
+    /// The maximum payload size configured on the Zenoh session for both
+    /// outbound publications and inbound façade admission, in bytes.
+    public let maximumPayloadBytes: Int
 
     /// The client-mode endpoint used when the caller omits one.
     public static let defaultClientConnectEndpoint = "tcp/127.0.0.1:7447"
@@ -85,7 +98,10 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ///   - receiveKeyCapacity: Maximum admitted received key bytes. Must be in
     ///     `1...256`.
     ///   - receivePayloadCapacity: Maximum admitted received payload bytes.
-    ///     Must be in `1...2048`.
+    ///     Defaults to `maximumPayloadBytes` and must be in
+    ///     `1...maximumPayloadBytes`.
+    ///   - maximumPayloadBytes: Maximum session payload size in bytes.
+    ///     Defaults to 2,048 bytes and must be in `1...8_388_608` (8 MiB).
     /// - Throws: A ``ZenohBindingConfigurationError`` identifying the invalid
     ///   setting.
     public init(
@@ -95,7 +111,55 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
-        receivePayloadCapacity: Int = ZenohFrameStorage.payloadCapacity
+        receivePayloadCapacity: Int? = nil,
+        maximumPayloadBytes: Int = ZenohBindingConfiguration.defaultPayloadCapacity
+    ) throws(ZenohBindingConfigurationError) {
+        try self.init(
+            mode: mode,
+            connectEndpoint: connectEndpoint,
+            multicastScoutingEnabled: multicastScoutingEnabled,
+            maximumProfileKeyBytes: maximumProfileKeyBytes,
+            maximumExternalRoutes: maximumExternalRoutes,
+            receiveKeyCapacity: receiveKeyCapacity,
+            receivePayloadCapacity: receivePayloadCapacity,
+            maximumPayloadBytes: maximumPayloadBytes,
+            payloadUpperBound: Self.maximumHostedPayloadBytes
+        )
+    }
+
+    static func qualificationReference(
+        mode: ZenohBindingMode = .client,
+        connectEndpoint: String? = nil,
+        multicastScoutingEnabled: Bool? = nil,
+        maximumProfileKeyBytes: Int = 256,
+        maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
+        receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
+        receivePayloadCapacity: Int? = nil,
+        maximumPayloadBytes: Int = ZenohBindingConfiguration.qualificationReferencePayloadBytes
+    ) throws(ZenohBindingConfigurationError) -> Self {
+        try Self(
+            mode: mode,
+            connectEndpoint: connectEndpoint,
+            multicastScoutingEnabled: multicastScoutingEnabled,
+            maximumProfileKeyBytes: maximumProfileKeyBytes,
+            maximumExternalRoutes: maximumExternalRoutes,
+            receiveKeyCapacity: receiveKeyCapacity,
+            receivePayloadCapacity: receivePayloadCapacity,
+            maximumPayloadBytes: maximumPayloadBytes,
+            payloadUpperBound: Self.qualificationReferencePayloadBytes
+        )
+    }
+
+    private init(
+        mode: ZenohBindingMode,
+        connectEndpoint: String?,
+        multicastScoutingEnabled: Bool?,
+        maximumProfileKeyBytes: Int,
+        maximumExternalRoutes: Int,
+        receiveKeyCapacity: Int,
+        receivePayloadCapacity: Int?,
+        maximumPayloadBytes: Int,
+        payloadUpperBound: Int
     ) throws(ZenohBindingConfigurationError) {
         let resolvedEndpoint = connectEndpoint ?? Self.defaultConnectEndpoint(for: mode)
         let resolvedScouting = multicastScoutingEnabled ?? Self.defaultMulticastScouting(for: mode)
@@ -114,7 +178,11 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         guard (1...ZenohFrameStorage.keyCapacity).contains(receiveKeyCapacity) else {
             throw .receiveKeyCapacityOutOfRange
         }
-        guard (1...ZenohFrameStorage.payloadCapacity).contains(receivePayloadCapacity) else {
+        guard (1...payloadUpperBound).contains(maximumPayloadBytes) else {
+            throw .maximumPayloadBytesOutOfRange
+        }
+        let resolvedReceivePayloadCapacity = receivePayloadCapacity ?? maximumPayloadBytes
+        guard (1...maximumPayloadBytes).contains(resolvedReceivePayloadCapacity) else {
             throw .receivePayloadCapacityOutOfRange
         }
         self.mode = mode
@@ -123,7 +191,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         self.maximumProfileKeyBytes = maximumProfileKeyBytes
         self.maximumExternalRoutes = maximumExternalRoutes
         self.receiveKeyCapacity = receiveKeyCapacity
-        self.receivePayloadCapacity = receivePayloadCapacity
+        self.receivePayloadCapacity = resolvedReceivePayloadCapacity
+        self.maximumPayloadBytes = maximumPayloadBytes
     }
 
     private static func defaultConnectEndpoint(for mode: ZenohBindingMode) -> String {

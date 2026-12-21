@@ -7,14 +7,53 @@ import AxolotyWire
 import AxolotyZenohCore
 import Foundation
 
+/// Bounded façade and receive-pump sample retention counters for ``ZenohBinding``.
+///
+/// These counters account for sample storage outside the host runtime's shared
+/// ``RuntimeHostedLimits`` ingress and outbound pools: ready samples waiting
+/// inside the C façade's per-subscription receive rings, and the active or peak
+/// Swift receive-pump poll batch prior to runtime admission.
+public struct ZenohBindingRetentionSnapshot: Sendable, Equatable {
+    /// Frames currently queued inside the C façade's receive rings.
+    public var readySampleFrames: Int
+    /// Payload bytes currently queued inside the C façade's receive rings.
+    public var readySampleBytes: Int
+    /// Peak frames simultaneously queued inside the C façade's receive rings.
+    public var peakReadySampleFrames: Int
+    /// Peak payload bytes simultaneously queued inside the C façade's receive rings.
+    public var peakReadySampleBytes: Int
+    /// Frames currently held by the active Swift receive-pump poll batch.
+    public var pollBatchFrames: Int
+    /// Payload bytes currently held by the active Swift receive-pump poll batch.
+    public var pollBatchBytes: Int
+    /// Peak frames simultaneously held by a single Swift poll batch.
+    public var peakPollBatchFrames: Int
+    /// Peak payload bytes simultaneously held by a single Swift poll batch.
+    public var peakPollBatchBytes: Int
+    /// Configured byte ceiling for one Swift receive-pump poll batch.
+    public var pollBatchByteLimit: Int
+    /// Live C façade payload allocations across the process.
+    public var activeCSampleAllocations: UInt64
+    /// Live C façade payload bytes across the process.
+    public var activeCSampleBytes: UInt64
+}
+
 /// The host runtime transport backed by one serialized Zenoh façade session.
 ///
 /// This binding owns publication, subscription lifecycle, and one bounded
-/// receive pump for the façade's per-subscription queues.
-public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
+/// receive pump for the façade's per-subscription queues. It conforms to
+/// ``RuntimeHostedTransport`` so ``AxolotyRuntime`` validates payload capacity
+/// before startup; the default ceiling remains 2,048 bytes and hosted opt-in
+/// supports up to 8 MiB.
+public final class ZenohBinding: RuntimeHostedTransport, @unchecked Sendable {
     /// Optional transport features implemented by this Zenoh adapter.
     public var capabilities: RuntimeTransportCapabilities {
         [.recoveryNotifications, .activityCounters, .profileInterest, .externalRouteSubscriptions]
+    }
+
+    /// Immutable maximum encoded payload in bytes supported in both directions.
+    public var maximumPayloadBytes: Int {
+        min(configuration.maximumPayloadBytes, configuration.receivePayloadCapacity)
     }
 
     // Each binding serializes its own lifecycle, subscription state, callbacks,
@@ -42,6 +81,13 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     var hasObservedRouter = false
     var routerLossBeganAtNanoseconds: UInt64?
     var routerLossReported = false
+    var nextSubscriptionCursor = 0
+    var pollBatchFrames = 0
+    var pollBatchBytes = 0
+    var peakPollBatchFrames = 0
+    var peakPollBatchBytes = 0
+    var peakReadySampleFrames = 0
+    var peakReadySampleBytes = 0
 
     /// A one-second debounce filters short topology changes while remaining
     /// faster than operational retry windows. It is well above the 10 ms poll
@@ -68,7 +114,10 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   - maximumProfileKeyBytes: Maximum profile key length.
     ///   - maximumExternalRoutes: Maximum exact external routes.
     ///   - receiveKeyCapacity: Maximum received key length.
-    ///   - receivePayloadCapacity: Maximum received payload length.
+    ///   - receivePayloadCapacity: Maximum received payload length. Defaults to
+    ///     `maximumPayloadBytes`.
+    ///   - maximumPayloadBytes: Maximum session payload length in bytes.
+    ///     Defaults to 2,048 bytes and supports up to 8 MiB (`8 * 1024 * 1024`).
     /// - Throws: ``AxolotyError/invalidConfiguration(option:reason:)`` when a
     ///   setting is outside the validated Zenoh bounds.
     public convenience init(
@@ -78,7 +127,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
-        receivePayloadCapacity: Int = ZenohFrameStorage.payloadCapacity
+        receivePayloadCapacity: Int? = nil,
+        maximumPayloadBytes: Int = ZenohBindingConfiguration.defaultPayloadCapacity
     ) throws(AxolotyError) {
         let configuration: ZenohBindingConfiguration
         do {
@@ -89,7 +139,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 maximumProfileKeyBytes: maximumProfileKeyBytes,
                 maximumExternalRoutes: maximumExternalRoutes,
                 receiveKeyCapacity: receiveKeyCapacity,
-                receivePayloadCapacity: receivePayloadCapacity
+                receivePayloadCapacity: receivePayloadCapacity,
+                maximumPayloadBytes: maximumPayloadBytes
             )
         } catch {
             throw ZenohBindingSupport.runtimeError(for: error)
@@ -162,6 +213,36 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         try performLocked(effect)
     }
 
+    /// Returns a snapshot of ready-sample and poll-batch retention outside
+    /// the host runtime's shared ``RuntimeHostedLimits`` pools.
+    public func retentionSnapshot() -> ZenohBindingRetentionSnapshot {
+        stateLock.withLock {
+            let stats = session.memoryStats()
+            let processStats = ZenohSession.processAllocationStats()
+            if let stats {
+                peakReadySampleFrames = max(peakReadySampleFrames, stats.peakReadySampleCount)
+                peakReadySampleBytes = max(peakReadySampleBytes, stats.peakReadySampleBytes)
+            }
+            return ZenohBindingRetentionSnapshot(
+                readySampleFrames: stats?.readySampleCount ?? 0,
+                readySampleBytes: stats?.readySampleBytes ?? 0,
+                peakReadySampleFrames: peakReadySampleFrames,
+                peakReadySampleBytes: peakReadySampleBytes,
+                pollBatchFrames: pollBatchFrames,
+                pollBatchBytes: pollBatchBytes,
+                peakPollBatchFrames: peakPollBatchFrames,
+                peakPollBatchBytes: peakPollBatchBytes,
+                pollBatchByteLimit: pollBatchByteLimit,
+                activeCSampleAllocations: processStats.activeAllocations,
+                activeCSampleBytes: processStats.activeAllocatedBytes
+            )
+        }
+    }
+
+    var pollBatchByteLimit: Int {
+        max(configuration.receivePayloadCapacity, ZenohBindingSupport.defaultPollBatchByteLimit)
+    }
+
     /// Stops and joins the receive pump, then closes the session and releases
     /// subscription and callback state.
     ///
@@ -180,6 +261,10 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         pump.cancel()
         await pump.value
         stateLock.withLock {
+            if let stats = session.memoryStats() {
+                peakReadySampleFrames = max(peakReadySampleFrames, stats.peakReadySampleCount)
+                peakReadySampleBytes = max(peakReadySampleBytes, stats.peakReadySampleBytes)
+            }
             activeNamespace = nil
             profileSubscriptions.removeAll(keepingCapacity: true)
             externalSubscriptions.removeAll(keepingCapacity: true)
@@ -188,6 +273,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             hasObservedRouter = false
             routerLossBeganAtNanoseconds = nil
             routerLossReported = false
+            nextSubscriptionCursor = 0
+            pollBatchFrames = 0
+            pollBatchBytes = 0
             _ = session.close()
             stopping = false
         }
@@ -289,7 +377,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 session.open(
                     endpoint: endpoint,
                     mode: configuration.mode,
-                    multicastScoutingEnabled: configuration.multicastScoutingEnabled
+                    multicastScoutingEnabled: configuration.multicastScoutingEnabled,
+                    maximumPayloadBytes: configuration.maximumPayloadBytes
                 ),
                 operation: "Zenoh session open"
             )
@@ -316,8 +405,14 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
         switch effect {
         case let .publish(message):
+            guard message.payload.count <= configuration.maximumPayloadBytes else {
+                throw AxolotyError.invalidArgument(
+                    argument: "payload",
+                    reason: "must not exceed \(configuration.maximumPayloadBytes) bytes"
+                )
+            }
             try ZenohBindingSupport.requireSuccess(
-                session.publish(route: Array(message.route.utf8), payload: Array(message.payload)),
+                session.publish(route: Array(message.route.utf8), payload: message.payload),
                 operation: "Zenoh publication"
             )
             diagnostics?.recordPublishedFrame()

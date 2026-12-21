@@ -9,10 +9,11 @@ import Glibc
 import Darwin
 #endif
 
-import Axoloty
+@testable import Axoloty
 import AxolotyWire
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 @testable import AxolotyZenoh
+@testable import AxolotyZenohCore
 @testable import AxolotyProtocolTraceTestSupport
 
 @Suite(
@@ -263,6 +264,98 @@ struct ZenohLiveIntegrationTests {
         await observerBinding.stop()
     }
 
+    @Test("qualifies 8 MiB exact, +1 over-limit, small-op progress, and teardown through zenohd")
+    func hosted8MiBRoundTripControlProgressAndShutdown() async throws {
+        try await exerciseLiveHostedQualification(limit: 8 * 1024 * 1024, useReferenceConfig: false)
+    }
+
+    @Test("qualifies 64 MiB reference exact, +1 over-limit, small-op progress, and teardown through zenohd")
+    func hosted64MiBQualificationAndCleanup() async throws {
+        try await exerciseLiveHostedQualification(
+            limit: ZenohFrameStorage.hostedReferencePayloadCapacity,
+            useReferenceConfig: true
+        )
+    }
+
+    @Test("recovers an 8 MiB hosted runtime and binding across router kill and restart")
+    func hosted8MiBRouterRestartRecovery() async throws {
+        let routerPath = try #require(ProcessInfo.processInfo.environment["AXOLOTY_ZENOH_LIVE_ROUTER"])
+        let port = try findUnusedLoopbackPort()
+        let dedicatedEndpoint = "tcp/127.0.0.1:\(port)"
+        let initialRouter = try startDedicatedRouter(at: routerPath, endpoint: dedicatedEndpoint)
+        var restartedRouter: Process?
+        defer {
+            if initialRouter.isRunning { kill(initialRouter.processIdentifier, SIGKILL) }
+            initialRouter.waitUntilExit()
+            if let restartedRouter {
+                if restartedRouter.isRunning { kill(restartedRouter.processIdentifier, SIGKILL) }
+                restartedRouter.waitUntilExit()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+
+        let eightMiB = 8 * 1024 * 1024
+        let namespace = "live-restart-8m-\(UUID().uuidString.lowercased())"
+        let limits = try RuntimeHostedLimits(maximumPayloadBytes: eightMiB)
+        let capacities = RuntimeCapacities(hosted: limits, base: try RuntimeCapacities())
+        let senderBinding = try ZenohBinding(connectEndpoint: dedicatedEndpoint, maximumPayloadBytes: eightMiB)
+        let receiverBinding = try ZenohBinding(connectEndpoint: dedicatedEndpoint, maximumPayloadBytes: eightMiB)
+
+        let sender = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: capacities).finish(),
+            transport: senderBinding
+        )
+        var receiverBuilder = try RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: capacities)
+        let inboundChannel = try receiverBuilder.events(matching: .channel(identifier: "recovery"))
+        let receiver = AxolotyRuntime(definition: try receiverBuilder.finish(), transport: receiverBinding)
+
+        try await sender.start()
+        try await receiver.start()
+        var iterator = inboundChannel.makeAsyncIterator()
+        try await waitFor("8 MiB bindings connected to dedicated router") {
+            bindingObservedRouter(senderBinding) && bindingRouterCount(receiverBinding) > 0
+        }
+
+        kill(initialRouter.processIdentifier, SIGKILL)
+        initialRouter.waitUntilExit()
+        let enteredRecovery = await eventually { await sender.state() == .reconnecting }
+        #expect(enteredRecovery)
+
+        let replacement = try startDedicatedRouter(at: routerPath, endpoint: dedicatedEndpoint)
+        restartedRouter = replacement
+        let recovered = await eventually {
+            await sender.state() == .running && bindingRouterCount(senderBinding) > 0 && bindingRouterCount(receiverBinding) > 0
+        }
+        #expect(recovered)
+
+        let payload = hostedChannelCBORFrame(count: eightMiB)
+        #expect(payload.count == eightMiB)
+        // Wait for router subscription propagation after restart using a tiny ready ping.
+        let readyPayload: [UInt8] = [0xA1, 0x6B] + Array("privateData".utf8) + [0xA1, 0x65] + Array("ready".utf8) + [0xF5]
+        let pinger = Task {
+            while !Task.isCancelled {
+                _ = await sender.publish(.channel(identifier: "recovery", payload: readyPayload))
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        defer { pinger.cancel() }
+        let readyEvent = try await waitForLiveEvent(&iterator, matching: readyPayload, timeout: .seconds(15))
+        #expect(readyEvent.value == readyPayload)
+        pinger.cancel()
+
+        let deliveredTask = Task { try await waitForLiveEvent(&iterator, matching: payload, timeout: .seconds(45)) }
+        let receipt = await sender.publish(.channel(identifier: "recovery", payload: payload))
+        #expect(receipt == .accepted)
+        let event = try await deliveredTask.value
+        #expect(event.value.count == eightMiB)
+
+        await sender.stop()
+        await receiver.stop()
+        #expect(senderBinding.retentionSnapshot().activeCSampleAllocations == 0)
+        #expect(receiverBinding.retentionSnapshot().readySampleBytes == 0)
+        #expect(receiverBinding.retentionSnapshot().pollBatchBytes == 0)
+    }
+
     @Test("the runtime enters soft recovery and resumes after router restart")
     func routerRestartRecovery() async throws {
         let namespace = "restart-\(UUID().uuidString.lowercased())"
@@ -465,15 +558,218 @@ struct ZenohLiveIntegrationTests {
         binding.stateLock.withLock { binding.hasObservedRouter }
     }
 
-    private func makeCPeer(mode: String, route: String) throws -> (Process, Pipe) {
+    private func makeCPeer(mode: String, route: String, sizeBytes: Int? = nil) throws -> (Process, Pipe) {
         let executable = try #require(ProcessInfo.processInfo.environment["AXOLOTY_ZENOH_LIVE_C_PEER"])
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = [mode, endpoint, route]
+        var arguments = [mode, endpoint, route]
+        if let sizeBytes {
+            arguments.append(String(sizeBytes))
+        }
+        process.arguments = arguments
         let outputPipe = Pipe()
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
         return (process, outputPipe)
+    }
+
+    private func exerciseLiveHostedQualification(limit: Int, useReferenceConfig: Bool) async throws {
+        let namespace = "live-hosted-\(limit)-\(UUID().uuidString.lowercased())"
+        let limits = useReferenceConfig
+            ? RuntimeHostedLimits.qualificationReference
+            : try RuntimeHostedLimits(maximumPayloadBytes: limit)
+        let capacities = RuntimeCapacities(hosted: limits, base: try RuntimeCapacities())
+
+        let senderConfig = useReferenceConfig
+            ? try ZenohBindingConfiguration.qualificationReference(connectEndpoint: endpoint)
+            : try ZenohBindingConfiguration(connectEndpoint: endpoint, maximumPayloadBytes: limit)
+        let receiverConfig = useReferenceConfig
+            ? try ZenohBindingConfiguration.qualificationReference(connectEndpoint: endpoint)
+            : try ZenohBindingConfiguration(connectEndpoint: endpoint, maximumPayloadBytes: limit)
+
+        let senderBinding = ZenohBinding(configuration: senderConfig)
+        let receiverBinding = ZenohBinding(configuration: receiverConfig)
+
+        let sender = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: capacities).finish(),
+            transport: senderBinding
+        )
+        var receiverBuilder = try RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: capacities)
+        let largeStream = try receiverBuilder.events(matching: .channel(identifier: "large"))
+        let smallStream = try receiverBuilder.events(matching: .channel(identifier: "control"))
+        let externalOversizedRoute = "external/live/hosted-over/\(UUID().uuidString.lowercased())"
+        let receiver = AxolotyRuntime(definition: try receiverBuilder.finish(), transport: receiverBinding)
+
+        let rssStart = liveMemoryLine()
+        try await sender.start()
+        try await receiver.start()
+        var largeIterator = largeStream.makeAsyncIterator()
+        var smallIterator = smallStream.makeAsyncIterator()
+
+        try await waitFor("hosted Zenoh bindings connected to zenohd") {
+            bindingRouterCount(senderBinding) > 0 && bindingRouterCount(receiverBinding) > 0
+        }
+        try await receiverBinding.perform(.externalRouteActivated(OwnedExternalRouteTransition(
+            sourceID: .zero,
+            actorID: .zero,
+            route: Array(externalOversizedRoute.utf8)
+        )))
+
+        // 1. Outbound one-byte-over rejection.
+        let exactPayload = hostedChannelCBORFrame(count: limit)
+        let overPayload = hostedChannelCBORFrame(count: limit + 1)
+        #expect(exactPayload.count == limit)
+        #expect(overPayload.count == limit + 1)
+        #expect(await sender.publish(.channel(identifier: "large", payload: overPayload)) == .rejected(.capacityExceeded))
+
+        // 2. Inbound one-byte-over rejection from independent C peer through zenohd.
+        let allocBeforeOver = ZenohSession.processAllocationStats().totalAllocations
+        let overDeadline = ContinuousClock.now + .seconds(20)
+        var observedOversized: UInt64 = 0
+        while ContinuousClock.now < overDeadline {
+            let (overPeer, _) = try makeCPeer(mode: "oversized", route: externalOversizedRoute, sizeBytes: limit + 1)
+            overPeer.standardOutput = FileHandle.nullDevice
+            try overPeer.run()
+            try await waitForProcessExit(overPeer, description: "hosted oversized C peer", timeout: .seconds(30))
+            #expect(overPeer.terminationStatus == 0)
+            if await eventually(timeout: .seconds(1), condition: {
+                let count = await receiver.diagnosticsSnapshot().oversizedSamples
+                observedOversized = count
+                return count >= 1
+            }) {
+                break
+            }
+        }
+        #expect(observedOversized >= 1)
+        #expect(ZenohSession.processAllocationStats().totalAllocations == allocBeforeOver)
+
+        // Ensure profile subscriptions have propagated through zenohd before sending the single large frame.
+        let readyPayload: [UInt8] = [0xA1, 0x6B] + Array("privateData".utf8) + [0xA1, 0x65] + Array("ready".utf8) + [0xF5]
+        let pinger = Task {
+            while !Task.isCancelled {
+                _ = await sender.publish(.channel(identifier: "control", payload: readyPayload))
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        defer { pinger.cancel() }
+        let readyEvent = try await waitForLiveEvent(&smallIterator, matching: readyPayload, timeout: .seconds(15))
+        #expect(readyEvent.value == readyPayload)
+        pinger.cancel()
+
+        // 3. Exact-limit round-trip + concurrent small control message progress.
+        let smallPayload: [UInt8] = [0xA1, 0x6B] + Array("privateData".utf8) + [0xA1, 0x62, 0x6F, 0x6B, 0xF5]
+        let roundStart = ContinuousClock.now
+        let largeWaiter = Task { try await waitForLiveEvent(&largeIterator, matching: exactPayload, timeout: .seconds(60)) }
+        let smallWaiter = Task { try await waitForLiveEvent(&smallIterator, matching: smallPayload, timeout: .seconds(45)) }
+
+        #expect(await sender.publish(.channel(identifier: "large", payload: exactPayload)) == .accepted)
+        let controlStart = ContinuousClock.now
+        #expect(await sender.publish(.channel(identifier: "control", payload: smallPayload)) == .accepted)
+
+        let deliveredSmall = try await smallWaiter.value
+        let controlElapsed = controlStart.duration(to: .now)
+        let deliveredLarge = try await largeWaiter.value
+        let totalElapsed = roundStart.duration(to: .now)
+
+        #expect(deliveredSmall.value == smallPayload)
+        #expect(deliveredLarge.value.count == limit)
+        #expect(deliveredLarge.value.first == exactPayload.first)
+        #expect(deliveredLarge.value.last == exactPayload.last)
+
+        let rssMid = liveMemoryLine()
+        let receiverRetention = receiverBinding.retentionSnapshot()
+        #expect(receiverRetention.peakPollBatchBytes <= receiverRetention.pollBatchByteLimit)
+
+        await sender.stop()
+        await receiver.stop()
+
+        let senderDiag = await sender.diagnosticsSnapshot()
+        let receiverDiag = await receiver.diagnosticsSnapshot()
+        #expect(senderDiag.outboundRetention?.bytes == 0)
+        #expect(receiverDiag.ingressRetention?.bytes == 0)
+        let finalRetention = receiverBinding.retentionSnapshot()
+        #expect(finalRetention.readySampleFrames == 0)
+        #expect(finalRetention.readySampleBytes == 0)
+        #expect(finalRetention.pollBatchFrames == 0)
+        #expect(finalRetention.pollBatchBytes == 0)
+        #expect(finalRetention.activeCSampleAllocations == 0)
+        #expect(finalRetention.activeCSampleBytes == 0)
+        let rssEnd = liveMemoryLine()
+        print("ZENOH_LIVE_HOSTED limit=\(limit) controlElapsed=\(controlElapsed) totalElapsed=\(totalElapsed) peakReadyBytes=\(finalRetention.peakReadySampleBytes) peakBatchBytes=\(finalRetention.peakPollBatchBytes) start=(\(rssStart)) mid=(\(rssMid)) end=(\(rssEnd))")
+    }
+
+    private func hostedChannelCBORFrame(count: Int) -> [UInt8] {
+        // map(1) + "privateData"(12) + map(1) + "blob"(5) + bstr32(5) = 24 bytes header.
+        let headerBytes = 24
+        let blobLength = max(0, count - headerBytes)
+        var frame = [UInt8](repeating: 0x61, count: headerBytes + blobLength)
+        let prefix: [UInt8] = [0xA1, 0x6B] + Array("privateData".utf8) + [0xA1, 0x64] + Array("blob".utf8) + [0x5A] +
+            [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: blobLength >> $0) }
+        frame.replaceSubrange(0..<prefix.count, with: prefix)
+        return frame
+    }
+
+    private func waitForLiveEvent(
+        _ iterator: inout RuntimeEventStream.AsyncIterator,
+        matching expectedPayload: [UInt8],
+        timeout: Duration
+    ) async throws -> RuntimeEventValue {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            guard let event = await iterator.next() else {
+                throw ZenohLiveTestFailure.timeout("event stream closed before delivery")
+            }
+            if event.value == expectedPayload {
+                return event
+            }
+        }
+        throw ZenohLiveTestFailure.timeout("channel delivery")
+    }
+
+    private func liveMemoryLine() -> String {
+        #if os(Linux)
+        guard let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) else { return "" }
+        return status.split(separator: "\n")
+            .filter { $0.hasPrefix("VmRSS:") || $0.hasPrefix("VmHWM:") }
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .joined(separator: " ")
+        #else
+        return ""
+        #endif
+    }
+
+    private func findUnusedLoopbackPort() throws -> UInt16 {
+        let sock = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        guard sock >= 0 else { throw ZenohLiveTestFailure.timeout("socket allocation") }
+        defer { close(sock) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(sock, $0, length)
+            }
+        }
+        guard bound == 0 else { throw ZenohLiveTestFailure.timeout("ephemeral port bind") }
+        let read = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(sock, $0, &length)
+            }
+        }
+        guard read == 0 else { throw ZenohLiveTestFailure.timeout("getsockname") }
+        return UInt16(bigEndian: addr.sin_port)
+    }
+
+    private func startDedicatedRouter(at path: String, endpoint: String) throws -> Process {
+        let router = Process()
+        router.executableURL = URL(fileURLWithPath: path)
+        router.arguments = ["-l", endpoint]
+        router.standardOutput = FileHandle.nullDevice
+        router.standardError = FileHandle.nullDevice
+        try router.run()
+        return router
     }
 }
 
