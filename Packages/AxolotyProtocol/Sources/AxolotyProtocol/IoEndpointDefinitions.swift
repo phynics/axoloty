@@ -155,8 +155,13 @@ private func endpointSnapshot<Schema: ObjectSchema, let payloadCapacity: Int>(
 ) throws(ProtocolError) -> (id: ObjectID, bytes: BoundedIoBytes<payloadCapacity>) {
     var identifier: ObjectID?
     var snapshot: BoundedIoBytes<payloadCapacity>?
+    var copyError: ProtocolError?
     object.withEncodedBytes { bytes in
-        snapshot = try? BoundedIoBytes<payloadCapacity>(copying: bytes)
+        do throws(ProtocolError) {
+            snapshot = try BoundedIoBytes<payloadCapacity>(copying: bytes)
+        } catch {
+            copyError = error
+        }
         identifier = bytes.withBytes { pointer, length in
             let reader = WireCodec(profile: .coaty3JSON).reader(
                 bytes: pointer.assumingMemoryBound(to: UInt8.self),
@@ -165,6 +170,7 @@ private func endpointSnapshot<Schema: ObjectSchema, let payloadCapacity: Int>(
             return reader.readUUID("objectId").map(ObjectID.init(uuid:))
         }
     }
+    if let copyError { throw copyError }
     guard let identifier, let snapshot else { throw ProtocolError(.malformedPayload) }
     return (identifier, snapshot)
 }
