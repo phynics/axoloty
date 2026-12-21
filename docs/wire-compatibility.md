@@ -21,7 +21,7 @@ Reference versions must be pinned before captured fixtures become normative:
 | Decentralized logging | Not tested | Not tested | Not tested | Not tested | No gate (not implemented) |
 | SensorThings | Fixture-backed | Fixture-backed | Not tested | Not tested | G5 |
 | Topics above 256 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
-| Runtime payloads above 2,048 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
+| Common runtime payloads above 2,048 bytes | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Intentional divergence: rejected by Axoloty | Intentional divergence: Axoloty does not emit | Boundary fixtures and ESP32 vectors |
 
 ### `axoloty/1` CBOR profile
 
@@ -415,8 +415,10 @@ routes occupy the arena once instead of once per action slot.
 
 Coaty and the pinned CoatyJS reference implementation define no 2,048-byte
 event-payload limit. The common composition uses that limit for the complete
-encoded payload, excluding the route. The host and static runtimes reject
-larger frames. Axoloty does not fragment or reassemble oversized messages.
+encoded payload, excluding the route. Static runtimes and the bundled host
+bindings reject larger frames. A [hosted configuration](API.md#hosted-frame-admission)
+requires a compatible adapter to exceed that ceiling. Axoloty does not
+fragment or reassemble oversized messages.
 
 The [portable codec and processor](API.md#configuring-a-portable-frame-bound)
 can share a different finite bound. Oversized frames fail before protocol

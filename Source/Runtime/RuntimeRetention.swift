@@ -4,33 +4,59 @@
 import AxolotyWire
 import Synchronization
 
-/// Internal qualification policy only. No binding is qualified to select it.
-struct RuntimeHostedLimits: Sendable, Equatable {
+/// Encoded frame and retention limits for one hosted runtime.
+///
+/// Ingress and outbound each have an independent pool with these limits.
+/// Shared payload storage counts once per pool until the final runtime hold
+/// ends. Application and transport storage and encoder scratch are separate.
+public struct RuntimeHostedLimits: Sendable, Equatable {
     static let reference = 64 * 1024 * 1024
-    let maximumPayloadBytes: Int
-    let frames: Int
-    let bytes: Int
+    /// Largest encoded payload in bytes, including the event envelope.
+    public let maximumPayloadBytes: Int
+    /// Maximum simultaneously retained payload allocations per direction.
+    public let maximumRetainedFrames: Int
+    /// Maximum sum of retained payload lengths in bytes per direction.
+    public let maximumRetainedBytes: Int
 
-    init(maximumPayloadBytes: Int, frames: Int = 64, bytes: Int = 128 * 1024 * 1024) throws(AxolotyError) {
+    /// Creates a bounded host policy without allocating the specified storage.
+    ///
+    /// - Parameters:
+    ///   - maximumPayloadBytes: Encoded frame limit, from one byte through 64 MiB.
+    ///   - maximumRetainedFrames: Per-direction allocation count, from 1 through 64.
+    ///   - maximumRetainedBytes: Per-direction byte budget, from one full frame through 128 MiB.
+    /// - Throws: ``AxolotyError`` if a limit is outside its range.
+    public init(
+        maximumPayloadBytes: Int, maximumRetainedFrames: Int = 64, maximumRetainedBytes: Int = 134_217_728
+    ) throws(AxolotyError) {
         guard (1...Self.reference).contains(maximumPayloadBytes),
-              (1...64).contains(frames), (maximumPayloadBytes...134_217_728).contains(bytes) else {
+              (1...64).contains(maximumRetainedFrames),
+              (maximumPayloadBytes...134_217_728).contains(maximumRetainedBytes) else {
             throw .invalidArgument(argument: "hosted", reason: "invalid frame or retention budget")
         }
         self.maximumPayloadBytes = maximumPayloadBytes
-        self.frames = frames
-        self.bytes = bytes
+        self.maximumRetainedFrames = maximumRetainedFrames
+        self.maximumRetainedBytes = maximumRetainedBytes
     }
 }
 
-struct RuntimeFrameUsage: Sendable, Equatable {
-    var frames = 0
-    var bytes = 0
-    var peakFrames = 0
-    var peakBytes = 0
-    var sizeRejections: UInt64 = 0
-    var countRejections: UInt64 = 0
-    var byteRejections: UInt64 = 0
-    var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
+/// A snapshot of one direction's hosted payload reservations since initialization.
+public struct RuntimeFrameUsage: Sendable, Equatable {
+    /// Number of distinct payload allocations currently reserved.
+    public internal(set) var frames = 0
+    /// Sum of encoded bytes currently reserved.
+    public internal(set) var bytes = 0
+    /// Largest simultaneous reservation count.
+    public internal(set) var peakFrames = 0
+    /// Largest simultaneous reservation total in bytes.
+    public internal(set) var peakBytes = 0
+    /// Rejections for an oversized encoded frame or ingress route.
+    public internal(set) var sizeRejections: UInt64 = 0
+    /// Rejections for exceeding the retained count, including withdrawal headroom.
+    public internal(set) var countRejections: UInt64 = 0
+    /// Rejections for exceeding the byte budget, including withdrawal headroom.
+    public internal(set) var byteRejections: UInt64 = 0
+    /// Total size, count and byte rejections. A rejected reservation counts once.
+    public var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
 }
 
 /// One atomic admission point per direction, also callable on a transport thread.
@@ -55,15 +81,15 @@ final class RuntimeFrameBudget: Sendable {
                 state.sizeRejections &+= 1
                 return nil
             }
-            let leavesFrame = declarations.map { $0.frames + 1 < limits.frames } ?? true
-            guard state.frames < limits.frames, leavesFrame else {
+            let leavesFrame = declarations.map { $0.frames + 1 < limits.maximumRetainedFrames } ?? true
+            guard state.frames < limits.maximumRetainedFrames, leavesFrame else {
                 state.countRejections &+= 1
                 return nil
             }
             let leavesBytes = declarations.map {
-                count <= limits.bytes - $0.bytes - min(128, limits.maximumPayloadBytes)
+                count <= limits.maximumRetainedBytes - $0.bytes - min(128, limits.maximumPayloadBytes)
             } ?? true
-            guard count <= limits.bytes - state.bytes, leavesBytes else {
+            guard count <= limits.maximumRetainedBytes - state.bytes, leavesBytes else {
                 state.byteRejections &+= 1
                 return nil
             }

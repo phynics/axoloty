@@ -81,7 +81,9 @@ func runtimeRetentionTrial(
 ) throws(AxolotyError) -> RuntimeCapacities {
     do {
         return RuntimeCapacities(
-            hosted: try RuntimeHostedLimits(maximumPayloadBytes: limit, frames: frames, bytes: bytes),
+            hosted: try RuntimeHostedLimits(
+                maximumPayloadBytes: limit, maximumRetainedFrames: frames, maximumRetainedBytes: bytes
+            ),
             base: try RuntimeCapacities(dispatch: dispatch)
         )
     } catch { throw .caught(error) }
@@ -91,7 +93,7 @@ let retentionRoute = "coaty/3/test/CHN:probe/00000000-0000-4000-8000-00000000000
 private let controlFrame = Array(#"{"privateData":{}}"#.utf8)
 
 extension AxolotyRuntimeTests {
-    @Test("The trial is internal, legacy constructors reject larger frames, and small encodings stay small")
+    @Test("Legacy constructors reject larger frames and small hosted encodings stay small")
     func retentionEncoding() {
         #expect(throws: AxolotyError.self) { try RuntimeCapacities(protocolMaximumPayloadBytes: 2_049) }
         #expect(throws: AxolotyError.self) { try RuntimeHostedLimits(maximumPayloadBytes: Int.max) }

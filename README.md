@@ -216,7 +216,9 @@ registration) with bounded capacities:
   example `StaticRuntime<16, 128>`. The legacy capacity remains the default.
   [ADR 0017](docs/adr/0017-configurable-payload-limits.md) defines a
   64 MiB hosted target. The [portable codec and processor](docs/API.md#configuring-a-portable-frame-bound)
-  accept an explicit bound. Current runtimes still reject frames above 2,048 bytes.
+  accept an explicit bound. [Hosted runtimes](docs/API.md#hosted-frame-admission)
+  can opt into larger frames with a compatible adapter. The bundled MQTT
+  and Zenoh adapters retain the common limit.
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.

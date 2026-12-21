@@ -266,7 +266,7 @@ device measurements in `axoloty-embedded`.
 
 | Input | Limit | Behavior |
 |-------|-------|----------|
-| Payload | The portable codec and processor default to 2,048 bytes. The public runtime accepts at most 2,048 bytes. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
+| Payload | The portable codec and processor default to 2,048 bytes. The common runtime accepts at most 2,048 bytes. Hosted admission checks the adapter and the configured frame and retention limits. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
 | Topic | Axoloty limit: 256 bytes | Accepted at 256 bytes and rejected at 257 bytes. MQTT and Coaty do not impose this ceiling, so this is an intentional compatibility divergence. |
 
 [ADR 0017](adr/0017-configurable-payload-limits.md) requires separate
@@ -315,11 +315,11 @@ The samples above cover large strings and do not bound worst-case latency.
 
 ### Hosted runtime retention trial (#1090)
 
-The public runtime still admits at most 2,048 bytes. The larger configuration
-is internal to the host runtime for qualification with a test transport.
-It does not qualify a binding, broker, platform, deployment or consumer.
-[ADR 0017](adr/0017-configurable-payload-limits.md) requires owner approval
-of the API and budget scope before enabling a hosted composition.
+The [hosted configuration](API.md#hosted-frame-admission) opts into
+per-direction accounting. Existing 1.x configurations keep the 2,048-byte
+ceiling. These measurements use a test adapter. They qualify no broker,
+platform, deployment or shipping transport. The binding and isolation gates
+in [ADR 0017](adr/0017-configurable-payload-limits.md) still apply.
 
 The trial counts one frame and its encoded payload length per distinct
 retained allocation. Each direction has its own pool of 64 frames and

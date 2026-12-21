@@ -33,7 +33,8 @@ enum SetupFailureStage: String, CaseIterable, Sendable {
     }
 }
 
-actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
+actor TestTransport: RuntimeHostedTransport, RuntimeTransportContractFixture {
+    nonisolated let maximumPayloadBytes: Int
     nonisolated var transport: any AxolotyRuntimeTransport { self }
     nonisolated let wireProfile: WireProfile
     nonisolated var capabilities: RuntimeTransportCapabilities {
@@ -45,6 +46,8 @@ actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
     private var transportDiagnostics: RuntimeTransportDiagnostics?
     private var sent: [RuntimeOutboundMessage] = []
     private var delivered: [RuntimeOutboundMessage] = []
+    private(set) var lastReturnAt: ContinuousClock.Instant?
+    private(set) var advertisementCount = 0
     private(set) var lifecycle: [String] = []
     private(set) var deactivationPublicationCounts: [Int] = []
     private(set) var contractProfileSubscriptions: [String] = []
@@ -64,7 +67,11 @@ actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
     private var contractExternalRoutes: Set<String> = []
     private var contractStartCount = 0
 
-    init(failing failureStage: SetupFailureStage? = nil, wireProfile: WireProfile = .coaty3JSON) {
+    init(
+        failing failureStage: SetupFailureStage? = nil, wireProfile: WireProfile = .coaty3JSON,
+        maximumPayloadBytes: Int = RuntimeHostedLimits.reference
+    ) {
+        self.maximumPayloadBytes = maximumPayloadBytes
         self.failureStage = failureStage
         self.wireProfile = wireProfile
     }
@@ -124,6 +131,8 @@ actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
                 throw AxolotyError.network(error: TestTransportFailure(), reason: "test advertisement failed")
             }
             delivered.append(message)
+            if message.route.contains("/RTN/") { lastReturnAt = .now }
+            if isAdvertiseRoute(message.route) { advertisementCount += 1 }
             transportDiagnostics?.recordPublishedFrame()
         case .externalRouteActivated(let transition):
             let route = String(decoding: transition.route, as: UTF8.self)

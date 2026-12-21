@@ -88,7 +88,7 @@ adapter reports `.recoveryNotifications`. Failures thrown by `start`,
 
 The runtime awaits each effect before it offers the next. Adapters must preserve
 that order when applying effects to their carrier. Publication routes are
-already resolved. `RuntimeOutboundMessage` rejects an empty route, a route
+already resolved. The public `RuntimeOutboundMessage` initializer rejects an empty route, a route
 longer than `WireBufferConfig.maxTopicLength`, and a payload longer than
 `WireBufferConfig.maxPayloadSize`. `RuntimeTransportLastWill` applies the same
 bounds to its `topic` and `payload`. `OwnedExternalRouteTransition` rejects
@@ -270,9 +270,55 @@ JSON needs 32 bytes of container scratch, supplied inline or through
 Keep the input pinned while using a reader or its fields. The route bound
 remains 256 bytes. Object and endpoint storage retain their own limits.
 
-This portable API does not enable larger frames in the host runtime, static
-runtime, MQTT or Zenoh. See [ADR 0017](adr/0017-configurable-payload-limits.md)
-for the remaining ownership, transport and deployment requirements.
+A portable codec setting alone leaves all runtime and transport limits intact.
+
+## Hosted frame admission
+
+For a separate hosted instance, explicitly replace the base payload ceiling
+and select retention limits. This example starts with the 8 MiB increment.
+The supplied adapter must support that encoded size in both directions.
+
+```swift
+let limits = try RuntimeHostedLimits(maximumPayloadBytes: 8 * 1024 * 1024)
+let capacities = RuntimeCapacities(hosted: limits, base: try RuntimeCapacities())
+let builder = try RuntimeBuilder(sourceID: sourceID, namespace: "hosted", capacities: capacities)
+let runtime = AxolotyRuntime(definition: try builder.finish(), transport: adapter)
+try await runtime.start()
+```
+
+The original initializer still rejects values above 2,048 bytes. The
+hosted initializer replaces the base payload limit, including a smaller
+custom value. It preserves the 256-byte route ceiling, any lower route
+bound, protocol capabilities and all slot counts. Object storage, typed IO
+encoding and static storage keep their own bounds.
+
+An adapter opts in by conforming to `RuntimeHostedTransport` and declaring an
+immutable `maximumPayloadBytes`. Startup rejects a mismatch before installing
+callbacks or opening a connection. An undeclared adapter has the common
+2,048-byte ceiling. The runtime can hand the adapter larger publications
+and wills under the declared policy. Direct calls to the original message
+and will initializers retain the 1.x limits. Neither bundled adapter opts
+in. A declaration alone provides no evidence about a remote peer, broker or
+router. Separate the common and hosted environments as described in
+[ADR 0017](adr/0017-configurable-payload-limits.md).
+
+Each direction independently allows up to `maximumRetainedFrames` (default
+64) and `maximumRetainedBytes` (default 128 MiB). The encoded frame limit
+is required and can reach 64 MiB. Smaller budgets must fit one full frame.
+A shared payload counts once until its last runtime owner releases it.
+Application data after delivery, transport buffers, allocator overhead and
+encoding scratch add to process memory. See the
+[ownership table and measurements](performance-budgets.md#hosted-runtime-retention-trial-1090).
+
+Read `diagnosticsSnapshot().ingressRetention` and `.outboundRetention` for
+current and peak reservations and separate size, count and byte rejections.
+Both are `nil` on legacy instances. Outbound saturation rejects admission.
+A full transport ingress queue or exhausted ingress pool fails the runtime.
+Oversized frames are rejected separately. Keep consuming event streams or
+release them. An unread stream can hold the last reservation. Cancelling
+a waiting general event reader finishes the shared general queue. Each
+builder registration has its own queue. Hosted shutdown discards unread
+values, and application-held values remain valid.
 
 ## Static runtime
 

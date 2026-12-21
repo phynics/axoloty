@@ -136,3 +136,100 @@ private func reportMemory(_ profile: WireProfile, size: Int, phase: String) {
     print("mixed \(profile) size=\(size) \(phase) \(memory.joined(separator: " "))")
     #endif
 }
+
+// Run each size in a separate process so VmHWM has a useful starting point.
+// The ordinary suite runs the shorter boundary and blocked-send cases above.
+extension AxolotyRuntimeTests {
+    @Test("Sustained hosted traffic at 8 MiB", .enabled(if: sustainedTrafficEnabled))
+    func hostedSustainedIncrement() async {
+        await exerciseSustainedTraffic(limit: 8 * 1024 * 1024)
+    }
+
+    @Test("Sustained hosted traffic at 64 MiB", .enabled(if: sustainedTrafficEnabled))
+    func hostedSustainedReference() async {
+        await exerciseSustainedTraffic(limit: RuntimeHostedLimits.reference)
+    }
+
+    private func exerciseSustainedTraffic(limit: Int) async {
+        for profile in WireProfile.allCases {
+            do {
+                let capacities = try runtimeRetentionTrial(limit: limit)
+                let cbor = profile == .axoloty1CBOR
+                var builder = cbor
+                    ? try RuntimeBuilder(
+                        identity: RuntimeIdentity(id: .zero, name: "load"), namespace: "test",
+                        capacities: capacities, presence: RuntimePresenceConfiguration(leaseMS: 1_000)
+                    )
+                    : try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: capacities)
+                var values = try builder.events(matching: .channel(identifier: "probe")).makeAsyncIterator()
+                let transport = TestTransport(wireProfile: profile, maximumPayloadBytes: limit)
+                let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+                try await runtime.start()
+                defer { await runtime.close() }
+                let route = cbor ? "axoloty/1/test/CHN:probe/00000000-0000-4000-8000-000000000001" : retentionRoute
+                let empty: [UInt8] = cbor ? [0xA0] : Array("{}".utf8)
+                let reply: [UInt8] = cbor ? [0xA1, 0x66] + Array("result".utf8) + [1] : Array(#"{"result":1}"#.utf8)
+                var latencies: [Duration] = []
+                reportMemory(profile, size: limit, phase: "before")
+                var encoded = try channelFrame(profile, count: limit)
+                let start = ContinuousClock.now
+                var reconnected = false
+                // One minute per profile, with a fixed upper bound on timing samples.
+                for index in 0..<65_536 {
+                    let suffix = String(format: "%012d", index + 1)
+                    let id = try #require(UUID16(parsing: "00000000-0000-4000-8000-\(suffix)"))
+                    // Build the next full frame while this one passes through both directions.
+                    async let next = channelFrame(profile, count: limit)
+                    try #require(await runtime.publish(.channel(identifier: "outbound", payload: encoded)) == .accepted)
+                    let began = ContinuousClock.now
+                    await transport.deliver(.profile(route: route, payload: encoded, nowMS: UInt32(index)))
+                    try #require(await runtime.request(.discover(correlationID: id, payload: empty, timeoutMS: nil)) == .accepted)
+                    try #require(await runtime.cancel(correlationID: id))
+                    try #require(await runtime.respond(.returnEvent(correlationID: id, payload: reply)) == .accepted)
+                    let value = try await nextValue(&values, timeout: .seconds(60))
+                    try #require(value.value.count == limit)
+                    try await waitUntil("response handoff and release", timeout: .seconds(60), pollInterval: .milliseconds(1)) {
+                        let snapshot = await runtime.diagnosticsSnapshot()
+                        return snapshot.ingressRetention?.frames == 0 && snapshot.outboundRetention?.frames == 0
+                    }
+                    let delivered = try #require(await transport.lastReturnAt)
+                    try #require(delivered >= began)
+                    latencies.append(began.duration(to: delivered))
+                    let sizes = await transport.takePublicationSizes()
+                    #expect(sizes.count(where: { $0 == limit }) == 1)
+                    encoded = try await next
+                    if !reconnected, start.duration(to: .now) >= .seconds(30) {
+                        reconnected = true
+                        reportMemory(profile, size: limit, phase: "midpoint")
+                        await runtime.reconnect()
+                        try #require(await runtime.state() == .running)
+                    }
+                    if start.duration(to: .now) >= .seconds(60) { break }
+                }
+                let rounds = latencies.count
+                let elapsed = start.duration(to: .now)
+                #expect(elapsed >= .seconds(60))
+                #expect(reconnected)
+                let advertisements = await transport.advertisementCount
+                if cbor { #expect(advertisements > 2) }
+                await runtime.close()
+                let snapshot = await runtime.diagnosticsSnapshot()
+                #expect(snapshot.pendingRequests == 0)
+                #expect(snapshot.ingressRetention?.bytes == 0)
+                #expect(snapshot.outboundRetention?.bytes == 0)
+                #expect(snapshot.ingressRetention?.rejections == 0)
+                #expect(snapshot.outboundRetention?.rejections == 0)
+                #expect(snapshot.ingressSaturation == 0)
+                #expect(snapshot.dispatchSaturation == 0)
+                #expect(snapshot.transportFailures == 0)
+                latencies.sort()
+                reportMemory(profile, size: limit, phase: "after")
+                print("sustained \(profile) size=\(limit) rounds=\(rounds) elapsed=\(elapsed) " +
+                      "median=\(latencies[(rounds - 1) / 2]) p95=\(latencies[(95 * rounds - 1) / 100]) " +
+                      "max=\(latencies[rounds - 1]) advertisements=\(advertisements)")
+            } catch { Issue.record(error) }
+        }
+    }
+}
+
+private let sustainedTrafficEnabled = ProcessInfo.processInfo.environment["AXOLOTY_HOSTED_STRESS"] == "1"
