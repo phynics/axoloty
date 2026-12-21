@@ -370,6 +370,36 @@ for lifecycle actions by 256 bytes per row, so distinct maximum-length
 routes fit alongside the triggering topic. Ordinary publication limits
 and the standalone `InlineOwnedProtocolActionSink` bounds are unchanged.
 
+### Separated frame and IO value capacity
+
+`StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
+`StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>` additively
+separate encoded protocol frame admission (`frameCapacity`, up to 8 MiB) from
+local typed IO endpoint object snapshots and pending latest-value slots
+(`ioValueCapacity`, up to `min(frameCapacity, 2048)`). Frozen
+`StaticRuntime<capacity, payloadCapacity>` and
+`StaticRuntimeDefinition<payloadCapacity>` keep their two-parameter signatures
+and 2,048-byte ceiling unchanged.
+
+```swift
+let definition = try StaticFramedRuntimeDefinition<8056, 512>(
+    registryID: registryID,
+    wireCodec: WireCodec(profile: .coaty3JSON)
+)
+var runtime = StaticFramedRuntime<16, 8056, 512>(
+    definition: definition,
+    routeClassifier: ExactProtocolRouteClassifier(externalRoute: "external/io")
+)
+```
+
+Only the retained-action payload arena scales with `frameCapacity`; protocol
+state, subscriptions, route storage, endpoint object snapshots, and pending IO
+slots stay bounded by `capacity` and `ioValueCapacity`. Local IO registration
+and `publishIoValue` reject values over `ioValueCapacity` atomically with
+`capacityExceeded`, while inbound `IOV` deliveries exceeding `ioValueCapacity`
+are skipped at the local `StaticIoActor` dispatch boundary. See
+[separated static frame/IO layout measurements](performance-budgets.md#separated-static-frame-and-io-storage-1094).
+
 ## Borrowed-value lifetime rules
 
 Wire views such as `ByteSlice` and `TopicView` borrow externally owned bytes for

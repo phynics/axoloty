@@ -262,6 +262,42 @@ configuration now occupies 8,337 bytes. Reproduce the layouts with
 the Linux value layout. ESP32-C6 memory use and peak stack require separate
 device measurements in `axoloty-embedded`.
 
+### Separated static frame and IO storage (#1094)
+
+`StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` separates
+encoded frame admission and the single retained-action payload arena
+(`frameCapacity`) from local IO endpoint object bytes and pending latest
+slots (`ioValueCapacity`). On the pinned Linux x86-64 debug build,
+configuring 8,056-byte frames with 512-byte local IO values grows by one
+frame delta (`8,056 - 512 = 7,544` bytes) over `<capacity, 512>` instead of
+multiplying across `1 + 2 * capacity` payload arrays (`5` arrays at
+`capacity = 2`, `33` arrays at `capacity = 16`):
+
+| Configuration | `MemoryLayout.size` | vs `<capacity, 512>` | Saved vs monolithic `<capacity, 8056>` |
+| --- | ---: | ---: | ---: |
+| `StaticRuntime<2, 512>` | 8,337 | — | — |
+| `StaticRuntime<2, 2048>` | 16,017 | +7,680 | — |
+| `StaticFramedRuntime<2, 8056, 512>` | 15,881 | +7,544 | 30,176 (vs 46,057) |
+| `StaticRuntime<16, 512>` | 43,841 | — | — |
+| `StaticRuntime<16, 2048>` | 94,529 | +50,688 | — |
+| `StaticFramedRuntime<16, 8056, 512>` | 51,385 | +7,544 | 241,408 (vs 292,793) |
+
+Component `MemoryLayout.size` breakdown for `8,056`-byte frames and `512`-byte IO values:
+
+| Component | `capacity = 2` | `capacity = 16` |
+| --- | ---: | ---: |
+| `ProtocolProcessor<capacity>` (protocol state + routes) | 882 | 6,594 |
+| `ProtocolSubscriptionRegistry<capacity>` | 368 | 2,944 |
+| `InlineOwnedActionStorage<capacity, 8056, capacity, 1>` (actions + routes + 8,056 B payload arena) | 12,072 | 23,496 |
+| `StaticIoEndpointRegistry<capacity, 512>` (endpoint snapshots + pending IO slots) | 2,256 | 18,048 |
+
+JSON parsing uses 32 bytes of stack container scratch (`InlineWireParserWorkspace<32>`)
+and CBOR uses fixed container/key stacks independent of `frameCapacity`. Endpoint
+advertisement assembly uses `2 * ioValueCapacity` stack scratch (1,024 bytes at
+`512`). Reproduce these layout checks with `make test-one FILTER=storageFootprintAndDimensionAccounting`.
+Device heap, peak stack, and carrier partial-reception behavior for 8,056-byte
+frames remain part of `phynics/axoloty-embedded#154`.
+
 ### Size limits
 
 | Input | Limit | Behavior |

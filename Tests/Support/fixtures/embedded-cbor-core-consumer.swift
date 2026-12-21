@@ -80,9 +80,31 @@ struct EmbeddedCBORCoreConsumerProbe {
             externalRoute: route, payload: probeBytes("1"), nowMS: 2, maximumTopicLength: route.length - 1
         ) == .rejected(.capacityExceeded))
         precondition(runtime.state == before && runtime.actionCount == 0)
+        checkFramedRuntime(operationPayload, source: source)
         checkFamilyExchanges(operationPayload, source: source)
         checkJSONOnlyFailures()
     }
+}
+
+private func checkFramedRuntime(_ advertise: [UInt8], source: UUID16) {
+    var framed = try! StaticFramedRuntime<2, 8056, 512>(
+        registryID: ObjectID(uuid: source),
+        wireCodec: WireCodec(profile: .axoloty1CBOR)
+    )
+    precondition(framed.maximumFrameBytes == 8056)
+    precondition(framed.maximumIoValueBytes == 512)
+    precondition(MemoryLayout<StaticFramedRuntime<2, 8056, 512>>.size < MemoryLayout<StaticRuntime<2, 512>>.size + 8056)
+    let result = advertise.withUnsafeBufferPointer { buffer in
+        let operation = try! ProtocolLocalOperation(
+            capability: .advertise,
+            sourceID: source,
+            payload: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+        )
+        return framed.send(operation)
+    }
+    precondition(result == .accepted)
+    precondition(framed.state.activeObjects == 1)
+    _ = framed.drain { _ in }
 }
 
 private func checkJSONOnlyFailures() {

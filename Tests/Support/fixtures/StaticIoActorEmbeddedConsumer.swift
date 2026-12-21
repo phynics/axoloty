@@ -47,3 +47,7 @@ enum EmbeddedProbeActor {
 func embeddedMacroEntry() -> StaticIoHandlerEntry {
     EmbeddedProbeActor.staticIoHandlerEntry
 }
+
+func embeddedFramedRuntimeSize() -> Int {
+    MemoryLayout<StaticFramedRuntime<2, 8056, 512>>.size
+}

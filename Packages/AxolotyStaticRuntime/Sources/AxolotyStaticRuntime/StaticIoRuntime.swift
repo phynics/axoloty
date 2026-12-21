@@ -4,11 +4,6 @@ import AxolotyObjectModel
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
-struct StaticIoReceiveContext {
-    let receivedAtMS: UInt32
-    let associationGeneration: UInt32
-}
-
 extension StaticRuntime {
     /// Publishes one typed IO value through active associations.
     ///
@@ -22,62 +17,7 @@ extension StaticRuntime {
         from source: IoSource<Value>,
         nowMS: UInt32
     ) -> IoPublicationReceipt {
-        guard let slot = ioRegistry.sourceSlot(for: source, registryID: registryID),
-              let record = ioRegistry.endpoint(at: slot) else {
-            return .rejected(.invalidEndpoint)
-        }
-        let encoded: BoundedIoBytes<payloadCapacity>
-        do throws(ProtocolError) {
-            encoded = try encodeIoValue(value, representation: record.representation)
-        } catch {
-            return .rejected(.malformedPayload)
-        }
-
-        let association = processor.ioAssociationState(forSource: record.id.uuid)
-        guard association.hasAssociations else {
-            ioRegistry.clearSourceTransportState(at: slot)
-            return .notAssociated
-        }
-        let decision = record.machine.decision(
-            policy: record.publication,
-            association: association,
-            nowMS: nowMS
-        )
-        switch decision {
-        case .notAssociated:
-            ioRegistry.clearSourceTransportState(at: slot)
-            return .notAssociated
-        case .throttled:
-            return .throttled
-        case .replaceLatest:
-            ioRegistry.replacePending(at: slot, with: encoded)
-            return .queuedLatest
-        case .emitCurrent:
-            if sink.count != 0 || record.inFlight {
-                if case .latest = record.publication {
-                    ioRegistry.replacePending(at: slot, with: encoded)
-                    return .queuedLatest
-                }
-                return .rejected(.capacityExceeded)
-            }
-            let outcome = encoded.withBytes { bytes in
-                send(.ioValue(sourceID: record.id.uuid, payload: bytes), nowMS: nowMS)
-            }
-            switch outcome {
-            case .accepted:
-                ioRegistry.commitEmission(at: slot, nowMS: nowMS)
-                return .published
-            case .ignored:
-                ioRegistry.clearSourceTransportState(at: slot)
-                return .notAssociated
-            case .rejected(let code):
-                if code == .capacityExceeded, case .latest = record.publication {
-                    ioRegistry.replacePending(at: slot, with: encoded)
-                    return .queuedLatest
-                }
-                return .rejected(code)
-            }
-        }
+        core.publishIoValue(value, from: source, nowMS: nowMS)
     }
 
     /// Returns the processor-owned source association projection.
@@ -88,11 +28,7 @@ extension StaticRuntime {
     public borrowing func ioAssociationState<Value: IoEndpointValue>(
         of source: IoSource<Value>
     ) throws(ProtocolError) -> IoAssociationState {
-        guard let slot = ioRegistry.sourceSlot(for: source, registryID: registryID),
-              let record = ioRegistry.endpoint(at: slot) else {
-            throw ProtocolError(.invalidEndpoint)
-        }
-        return processor.ioAssociationState(forSource: record.id.uuid)
+        try core.ioAssociationState(of: source)
     }
 
     /// Returns the processor-owned actor association projection.
@@ -103,11 +39,7 @@ extension StaticRuntime {
     public borrowing func ioAssociationState<Value: IoEndpointValue>(
         of actor: IoActor<Value>
     ) throws(ProtocolError) -> IoAssociationState {
-        guard let slot = ioRegistry.actorSlot(for: actor, registryID: registryID),
-              let record = ioRegistry.endpoint(at: slot) else {
-            throw ProtocolError(.invalidEndpoint)
-        }
-        return processor.ioAssociationState(forActor: record.id.uuid)
+        try core.ioAssociationState(of: actor)
     }
 
     /// Visits the current source projection when its generation changed.
@@ -123,10 +55,7 @@ extension StaticRuntime {
         after generation: UInt32,
         _ body: (borrowing IoAssociationState) -> Void
     ) throws(ProtocolError) -> Bool {
-        let state = try ioAssociationState(of: source)
-        guard state.generation != generation else { return false }
-        body(state)
-        return true
+        try core.visitIoAssociationState(of: source, after: generation, body)
     }
 
     /// Visits the current actor projection when its generation changed.
@@ -142,10 +71,7 @@ extension StaticRuntime {
         after generation: UInt32,
         _ body: (borrowing IoAssociationState) -> Void
     ) throws(ProtocolError) -> Bool {
-        let state = try ioAssociationState(of: actor)
-        guard state.generation != generation else { return false }
-        body(state)
-        return true
+        try core.visitIoAssociationState(of: actor, after: generation, body)
     }
 
     /// Flushes pending latest values in stable source-slot order.
@@ -154,51 +80,7 @@ extension StaticRuntime {
     /// - Returns: The number of source values accepted for publication.
     @discardableResult
     public mutating func flushIo(nowMS: UInt32) -> Int {
-        var emitted = 0
-        for slot in 0..<capacity {
-            guard let record = ioRegistry.endpoint(at: slot),
-                  record.role == .source,
-                  let pending = ioRegistry.pending(at: slot) else { continue }
-            let association = processor.ioAssociationState(forSource: record.id.uuid)
-            guard association.hasAssociations else {
-                ioRegistry.clearSourceTransportState(at: slot)
-                continue
-            }
-            switch record.machine.decision(
-                policy: record.publication,
-                association: association,
-                nowMS: nowMS
-            ) {
-            case .notAssociated:
-                ioRegistry.clearSourceTransportState(at: slot)
-            case .throttled, .replaceLatest:
-                continue
-            case .emitCurrent:
-                guard !record.inFlight, sink.count == 0 else {
-                    return emitted
-                }
-                let outcome = pending.withBytes { bytes in
-                    send(.ioValue(sourceID: record.id.uuid, payload: bytes), nowMS: nowMS)
-                }
-                switch outcome {
-                case .accepted:
-                    ioRegistry.commitEmission(at: slot, nowMS: nowMS)
-                    emitted += 1
-                case .ignored:
-                    ioRegistry.clearSourceTransportState(at: slot)
-                case .rejected:
-                    return emitted
-                }
-            }
-        }
-        return emitted
-    }
-
-    private borrowing func requireIoRegistrationSupport() throws(ProtocolError) {
-        // Endpoint snapshots and their Advertise envelopes require coaty/3.
-        guard wireProfile == .coaty3JSON else {
-            throw ProtocolError(.unsupportedCapability)
-        }
+        core.flushIo(nowMS: nowMS)
     }
 
     /// Registers a typed, fixed-representation IO source.
@@ -215,21 +97,7 @@ extension StaticRuntime {
         as valueType: Value.Type,
         publication: IoPublicationPolicy = .immediate
     ) throws(ProtocolError) -> IoSource<Value> {
-        try requireIoRegistrationSupport()
-        _ = valueType
-        let definition = try BoundedIoSourceEndpointDefinition<payloadCapacity>(
-            metadata: metadata,
-            representation: Value.representation,
-            publication: publication
-        )
-        let registration = try registerSource(definition)
-        return IoSource(
-            registryID: registryID,
-            slot: UInt16(registration.slot),
-            generation: registration.generation,
-            id: registration.id,
-            representation: registration.representation
-        )
+        try core.registerIoSource(metadata: metadata, as: valueType, publication: publication)
     }
 
     /// Registers a source whose dynamic representation is fixed by the caller.
@@ -246,19 +114,10 @@ extension StaticRuntime {
         representation: IoValueRepresentation,
         publication: IoPublicationPolicy = .immediate
     ) throws(ProtocolError) -> IoSource<DynamicIoValue> {
-        try requireIoRegistrationSupport()
-        let definition = try BoundedIoSourceEndpointDefinition<payloadCapacity>(
+        try core.registerDynamicIoSource(
             metadata: metadata,
             representation: representation,
             publication: publication
-        )
-        let registration = try registerSource(definition)
-        return IoSource(
-            registryID: registryID,
-            slot: UInt16(registration.slot),
-            generation: registration.generation,
-            id: registration.id,
-            representation: registration.representation
         )
     }
 
@@ -276,22 +135,10 @@ extension StaticRuntime {
         handler: StaticIoHandler<Handler>,
         recommendedUpdateRateMS: UInt32? = nil
     ) throws(ProtocolError) -> IoActor<Handler.Value> {
-        try requireIoRegistrationSupport()
-        guard let representation = Handler.Value.fixedRepresentation else {
-            throw ProtocolError(.invalidEndpoint)
-        }
-        let definition = try BoundedIoActorEndpointDefinition<payloadCapacity>(
+        try core.registerIoActor(
             metadata: metadata,
-            representation: representation,
+            handler: handler,
             recommendedUpdateRateMS: recommendedUpdateRateMS
-        )
-        let registration = try registerActor(definition, handler: handler)
-        return IoActor(
-            registryID: registryID,
-            slot: UInt16(registration.slot),
-            generation: registration.generation,
-            id: registration.id,
-            representation: registration.representation
         )
     }
 
@@ -311,98 +158,12 @@ extension StaticRuntime {
         handler: StaticIoHandler<Handler>,
         recommendedUpdateRateMS: UInt32? = nil
     ) throws(ProtocolError) -> IoActor<DynamicIoValue> where Handler.Value == DynamicIoValue {
-        try requireIoRegistrationSupport()
-        let definition = try BoundedIoActorEndpointDefinition<payloadCapacity>(
+        try core.registerDynamicIoActor(
             metadata: metadata,
             representation: representation,
+            handler: handler,
             recommendedUpdateRateMS: recommendedUpdateRateMS
         )
-        let registration = try registerActor(definition, handler: handler)
-        return IoActor(
-            registryID: registryID,
-            slot: UInt16(registration.slot),
-            generation: registration.generation,
-            id: registration.id,
-            representation: registration.representation
-        )
-    }
-
-    private mutating func registerSource(
-        _ definition: consuming BoundedIoSourceEndpointDefinition<payloadCapacity>
-    ) throws(ProtocolError) -> (slot: Int, generation: UInt32, id: ObjectID, representation: IoValueRepresentation) {
-        guard sink.count == 0, receiveContext == nil else {
-            throw ProtocolError(.capacityExceeded)
-        }
-        guard let slot = ioRegistry.firstFreeSlot() else {
-            throw ProtocolError(.capacityExceeded)
-        }
-        guard !ioRegistry.contains(id: definition.id),
-              let generation = ioRegistry.generation(at: slot) else {
-            throw ProtocolError(.invalidEndpoint)
-        }
-        let objectBytes = try copyEndpointBytes(from: definition)
-        let advertise = try makeAdvertisePayload(copying: objectBytes)
-        let endpointID = definition.id
-        let representation = definition.representation
-        let publication = definition.publication
-        try submitAdvertise(payload: advertise)
-        ioRegistry.commitSource(
-            at: slot,
-            id: endpointID,
-            generation: generation,
-            representation: representation,
-            objectBytes: objectBytes,
-            publication: publication
-        )
-        return (slot, generation, endpointID, representation)
-    }
-
-    private mutating func registerActor<Handler: StaticIoActorHandler>(
-        _ definition: consuming BoundedIoActorEndpointDefinition<payloadCapacity>,
-        handler: StaticIoHandler<Handler>
-    ) throws(ProtocolError) -> (slot: Int, generation: UInt32, id: ObjectID, representation: IoValueRepresentation) {
-        guard sink.count == 0, receiveContext == nil else {
-            throw ProtocolError(.capacityExceeded)
-        }
-        guard let slot = ioRegistry.firstFreeSlot() else {
-            throw ProtocolError(.capacityExceeded)
-        }
-        guard !ioRegistry.contains(id: definition.id),
-              let generation = ioRegistry.generation(at: slot) else {
-            throw ProtocolError(.invalidEndpoint)
-        }
-        let objectBytes = try copyEndpointBytes(from: definition)
-        let advertise = try makeAdvertisePayload(copying: objectBytes)
-        let endpointID = definition.id
-        let representation = definition.representation
-        let context = handler.context
-        let entry = handler.entry
-        try submitAdvertise(payload: advertise)
-        ioRegistry.commitActor(
-            at: slot,
-            id: endpointID,
-            generation: generation,
-            representation: representation,
-            objectBytes: objectBytes,
-            entry: entry,
-            context: context
-        )
-        return (slot, generation, endpointID, representation)
-    }
-
-    private mutating func submitAdvertise(
-        payload: BoundedIoBytes<payloadCapacity>
-    ) throws(ProtocolError) {
-        let outcome = payload.withBytes { bytes in
-            send(.advertise(sourceID: registryID.uuid, payload: bytes))
-        }
-        guard case .accepted = outcome else {
-            switch outcome {
-            case .rejected(let code): throw ProtocolError(code)
-            case .ignored: throw ProtocolError(.malformedPayload)
-            case .accepted: return
-            }
-        }
     }
 
     /// Replays a retained source Advertise operation through the ordinary path.
@@ -412,11 +173,7 @@ extension StaticRuntime {
     public mutating func replayIoAdvertisement<Value: IoEndpointValue>(
         for source: IoSource<Value>
     ) throws(ProtocolError) {
-        guard sink.count == 0, receiveContext == nil else { throw ProtocolError(.capacityExceeded) }
-        guard let slot = ioRegistry.sourceSlot(for: source, registryID: registryID),
-              let record = ioRegistry.endpoint(at: slot) else { throw ProtocolError(.invalidEndpoint) }
-        let advertise = try makeAdvertisePayload(copying: record.objectBytes)
-        try submitAdvertise(payload: advertise)
+        try core.replayIoAdvertisement(for: source)
     }
 
     /// Replays a retained actor Advertise operation through the ordinary path.
@@ -426,133 +183,6 @@ extension StaticRuntime {
     public mutating func replayIoAdvertisement<Value: IoEndpointValue>(
         for actor: IoActor<Value>
     ) throws(ProtocolError) {
-        guard sink.count == 0, receiveContext == nil else { throw ProtocolError(.capacityExceeded) }
-        guard let slot = ioRegistry.actorSlot(for: actor, registryID: registryID),
-              let record = ioRegistry.endpoint(at: slot) else { throw ProtocolError(.invalidEndpoint) }
-        let advertise = try makeAdvertisePayload(copying: record.objectBytes)
-        try submitAdvertise(payload: advertise)
+        try core.replayIoAdvertisement(for: actor)
     }
-}
-
-func dispatchStaticIoDelivery<let capacity: Int, let payloadCapacity: Int>(
-    _ delivery: borrowing BorrowedProtocolDelivery,
-    registry: borrowing StaticIoEndpointRegistry<capacity, payloadCapacity>,
-    receiveContext: StaticIoReceiveContext?
-) {
-        guard case .ioActor(let actorUUID) = delivery.deliveryKey,
-              let routeKind: IoRouteKind = {
-                  switch delivery.routeClassification {
-                  case .coaty: return .coaty
-                  case .external: return .external
-                  case .unrelated: return nil
-                  }
-              }(),
-              let context = receiveContext,
-              let slot = registry.actorSlot(forID: ObjectID(uuid: actorUUID)),
-              let actorRecord = registry.endpoint(at: slot),
-              let actor = registry.actor(at: slot),
-              actorRecord.role == .actor,
-              actorRecord.id.uuid == actorUUID,
-              let entry = actor.entry else { return }
-        entry.invoke(
-            context: actor.context,
-            payload: delivery.payload,
-            representation: actorRecord.representation,
-            sourceID: delivery.routingKey.sourceID,
-            actorID: actorUUID,
-            receivedAtMS: context.receivedAtMS,
-            associationGeneration: context.associationGeneration,
-            routeKind: routeKind
-        )
-}
-
-private func makeAdvertisePayload<let payloadCapacity: Int>(
-    copying objectBytes: borrowing BoundedIoBytes<payloadCapacity>
-) throws(ProtocolError) -> BoundedIoBytes<payloadCapacity> {
-    var objectStorage = InlineArray<payloadCapacity, UInt8>(repeating: 0)
-    var objectLength = 0
-    objectBytes.withBytes { bytes in
-        objectLength = bytes.length
-        for index in 0..<bytes.length {
-            objectStorage[index] = bytes.byte(at: index) ?? 0
-        }
-    }
-    var storage = InlineArray<payloadCapacity, UInt8>(repeating: 0)
-    var length = 0
-    var failed = false
-    withUnsafeMutableBytes(of: &storage) { rawBuffer in
-        var writer = WireWriter(
-            buffer: rawBuffer.baseAddress!.assumingMemoryBound(to: UInt8.self),
-            capacity: rawBuffer.count
-        )
-        do throws(WireEncodeError) {
-            try writer.beginObject()
-            try writer.writeKey("object")
-            var objectError: WireEncodeError?
-            withUnsafeBytes(of: objectStorage) { rawObject in
-                let bytes = ByteSlice(
-                    bytes: rawObject.baseAddress!.assumingMemoryBound(to: UInt8.self),
-                    length: objectLength
-                )
-                do throws(WireEncodeError) {
-                    try writer.writeRawValue(bytes)
-                } catch {
-                    objectError = error
-                }
-            }
-            if let objectError { throw objectError }
-            try writer.endObject()
-            length = writer.position
-        } catch {
-            failed = true
-        }
-    }
-    guard !failed else { throw ProtocolError(.capacityExceeded) }
-    var result: BoundedIoBytes<payloadCapacity>?
-    withUnsafeBytes(of: storage) { rawBuffer in
-        result = try? BoundedIoBytes<payloadCapacity>(copying: ByteSlice(
-            bytes: rawBuffer.baseAddress!.assumingMemoryBound(to: UInt8.self),
-            length: length
-        ))
-    }
-    guard let result else { throw ProtocolError(.capacityExceeded) }
-    return result
-}
-
-private func copyEndpointBytes<let payloadCapacity: Int>(
-    from definition: borrowing BoundedIoSourceEndpointDefinition<payloadCapacity>
-) throws(ProtocolError) -> BoundedIoBytes<payloadCapacity> {
-    var result: BoundedIoBytes<payloadCapacity>?
-    definition.withObjectBytes { bytes in
-        result = try? BoundedIoBytes<payloadCapacity>(copying: bytes)
-    }
-    guard let result else { throw ProtocolError(.capacityExceeded) }
-    return result
-}
-
-private func copyEndpointBytes<let payloadCapacity: Int>(
-    from definition: borrowing BoundedIoActorEndpointDefinition<payloadCapacity>
-) throws(ProtocolError) -> BoundedIoBytes<payloadCapacity> {
-    var result: BoundedIoBytes<payloadCapacity>?
-    definition.withObjectBytes { bytes in
-        result = try? BoundedIoBytes<payloadCapacity>(copying: bytes)
-    }
-    guard let result else { throw ProtocolError(.capacityExceeded) }
-    return result
-}
-
-private func encodeIoValue<Value: IoEndpointValue, let payloadCapacity: Int>(
-    _ value: borrowing Value,
-    representation: IoValueRepresentation
-) throws(ProtocolError) -> BoundedIoBytes<payloadCapacity> {
-    var result: BoundedIoBytes<payloadCapacity>?
-    do {
-        try value.withEncodedIoPayload(representation: representation) { bytes in
-            result = try? BoundedIoBytes<payloadCapacity>(copying: bytes)
-        }
-    } catch {
-        throw ProtocolError(.malformedPayload)
-    }
-    guard let result else { throw ProtocolError(.malformedPayload) }
-    return result
 }
