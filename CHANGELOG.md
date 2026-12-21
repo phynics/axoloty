@@ -15,6 +15,13 @@ a minor release.
 
 ### Added
 
+- `StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
+  `StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>` additively
+  separate static frame capacity from local IO value storage (#1094), saving
+  30,176 B at `capacity = 2` and 241,408 B at `capacity = 16` for 8,056-byte
+  frames with 512-byte local IO values while keeping frozen
+  `StaticRuntime<capacity, payloadCapacity>` unchanged.
+
 - Static bindings can pass external IO values to
   `StaticRuntime.receive(externalRoute:payload:nowMS:)` with an optional
   binding classifier and route byte budget (#1104).

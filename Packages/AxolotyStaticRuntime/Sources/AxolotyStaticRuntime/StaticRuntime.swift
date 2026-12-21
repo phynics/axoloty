@@ -122,16 +122,12 @@ public struct StaticRuntimeDefinition<let payloadCapacity: Int>: ~Copyable {
 /// task, actor, Foundation value, or heap-backed registry is part of this
 /// runtime.
 public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copyable {
-    let registryID: ObjectID
-    var processor: ProtocolProcessor<capacity>
-    var subscriptions: ProtocolSubscriptionRegistry<capacity>
-    // One triggering frame plus a removal and possible deactivation per row.
-    var sink: InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>
-    let routeClassifier: ExactProtocolRouteClassifier
-    let presencePolicy: ProtocolPresencePolicy
-    let wireProfile: WireProfile
-    var ioRegistry: StaticIoEndpointRegistry<capacity, payloadCapacity>
-    var receiveContext: StaticIoReceiveContext?
+    var core: StaticRuntimeCore<capacity, payloadCapacity, payloadCapacity>
+
+    var registryID: ObjectID { core.registryID }
+    var ioRegistry: StaticIoEndpointRegistry<capacity, payloadCapacity> {
+        _read { yield core.ioRegistry }
+    }
 
     /// Creates a runtime with a sealed capability profile and fixed limits.
     ///
@@ -172,23 +168,17 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         guard maximumPendingCorrelations <= capacity else {
             throw ProtocolCapacityError(.exceedsMaximum, parameter: "maximumPendingCorrelations")
         }
-        self.registryID = registryID
-        self.routeClassifier = ExactProtocolRouteClassifier(
-            externalRoute: "external/wire-compat-v1/io-external-1"
-        )
-        self.presencePolicy = .disabled
-        self.wireProfile = wireCodec.profile
-        self.processor = ProtocolProcessor<capacity>(
+        self.core = StaticRuntimeCore(
+            registryID: registryID,
             capabilities: capabilities,
-            wireCodec: wireCodec,
-            maximumPayloadBytes: payloadCapacity,
             maximumObjects: maximumObjects,
-            maximumPendingCorrelations: maximumPendingCorrelations
+            maximumPendingCorrelations: maximumPendingCorrelations,
+            wireCodec: wireCodec,
+            routeClassifier: ExactProtocolRouteClassifier(
+                externalRoute: "external/wire-compat-v1/io-external-1"
+            ),
+            presencePolicy: .disabled
         )
-        self.subscriptions = ProtocolSubscriptionRegistry<capacity>()
-        self.sink = InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>()
-        self.ioRegistry = StaticIoEndpointRegistry()
-        self.receiveContext = nil
     }
 
     /// Consumes fixed configuration and binds one exact route classifier.
@@ -200,39 +190,26 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         let maximumPendingCorrelations = definition.maximumPendingCorrelations ?? capacity
         precondition(maximumObjects >= 0 && maximumObjects <= capacity)
         precondition(maximumPendingCorrelations >= 0 && maximumPendingCorrelations <= capacity)
-        self.registryID = definition.registryID
-        self.routeClassifier = routeClassifier
-        self.presencePolicy = definition.presencePolicy
-        self.wireProfile = definition.wireCodec.profile
-        do {
-            self.processor = try ProtocolProcessor<capacity>(
-                capabilities: definition.capabilities,
-                wireCodec: definition.wireCodec,
-                maximumPayloadBytes: payloadCapacity,
-                maximumObjects: maximumObjects,
-                maximumPendingCorrelations: maximumPendingCorrelations,
-                presencePolicy: definition.presencePolicy
-            )
-        } catch {
-            // Unreachable: the definition's throwing initializer rejects
-            // enabled presence on non-axoloty/1 before a definition exists.
-            preconditionFailure("unreachable: invalid presence composition (\(error))")
-        }
-        self.subscriptions = ProtocolSubscriptionRegistry<capacity>()
-        self.sink = InlineOwnedActionStorage<capacity, payloadCapacity, capacity, 1>()
-        self.ioRegistry = StaticIoEndpointRegistry()
-        self.receiveContext = nil
+        self.core = StaticRuntimeCore(
+            registryID: definition.registryID,
+            capabilities: definition.capabilities,
+            maximumObjects: maximumObjects,
+            maximumPendingCorrelations: maximumPendingCorrelations,
+            wireCodec: definition.wireCodec,
+            routeClassifier: routeClassifier,
+            presencePolicy: definition.presencePolicy
+        )
     }
 
     /// The processor's fixed-storage state observation.
-    public var state: ProtocolStateSnapshot { processor.state }
+    public var state: ProtocolStateSnapshot { core.state }
 
     /// Copies the identity-bearing processor state into caller-owned storage.
     ///
     /// This projection is intended for bounded diagnostics and conformance
     /// traces. It does not expose the processor or retain any borrowed value.
     public func copyState(into projection: inout ProtocolFixedStateSnapshot<capacity>) {
-        processor.copyState(into: &projection)
+        core.copyState(into: &projection)
     }
 
     /// Payload storage ceiling. An explicit codec limit can lower admission.
@@ -246,12 +223,12 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         key: ByteSlice? = nil,
         handler: ProtocolHandlerEntry
     ) throws(ProtocolError) -> ProtocolSubscriptionToken {
-        try subscriptions.register(selector: selector, key: key, handler: handler)
+        try core.register(selector: selector, key: key, handler: handler)
     }
 
     /// Removes a previously registered handler.
     public mutating func unregister(_ token: ProtocolSubscriptionToken) -> ProtocolUnregisterOutcome {
-        subscriptions.unregister(token)
+        core.unregister(token)
     }
 
     /// Processes one local operation and retains its action until ``drain``.
@@ -259,11 +236,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         _ operation: ProtocolLocalOperation,
         nowMS: UInt32 = 0
     ) -> ProtocolProcessOutcome {
-        guard sink.count == 0 else { return .rejected(.capacityExceeded) }
-        sink.removeAll()
-        let outcome = processor.processOutbound(operation, nowMS: nowMS, classifier: routeClassifier, sink: &sink)
-        if case .rejected = outcome { sink.removeAll() }
-        return outcome
+        core.send(operation, nowMS: nowMS)
     }
 
     /// Processes one inbound frame and retains its action until ``drain``.
@@ -271,7 +244,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         _ frame: BorrowedProtocolFrame,
         nowMS: UInt32
     ) -> ProtocolProcessOutcome {
-        receive(frame, nowMS: nowMS, classifier: routeClassifier)
+        core.receive(frame, nowMS: nowMS)
     }
 
     /// Parses one caller-owned topic and payload synchronously, then routes
@@ -282,22 +255,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         payload: ByteSlice,
         nowMS: UInt32
     ) -> ProtocolProcessOutcome {
-        var result: ProtocolProcessOutcome = .rejected(.malformedFrame)
-        topic.withBytes { pointer, length in
-            payload.withBytes { payloadPointer, payloadLength in
-                let view = TopicView(topicBytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-                do throws(ProtocolError) {
-                    let frame = try BorrowedProtocolFrame(
-                        topic: view,
-                        payload: ByteSlice(bytes: payloadPointer.assumingMemoryBound(to: UInt8.self), length: payloadLength)
-                    )
-                    result = self.receive(frame, nowMS: nowMS)
-                } catch {
-                    result = .rejected(error.code)
-                }
-            }
-        }
-        return result
+        core.receive(topic: topic, payload: payload, nowMS: nowMS)
     }
 
     /// Processes one inbound frame with a binding-owned route classifier.
@@ -306,7 +264,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         nowMS: UInt32,
         classifier: Classifier
     ) -> ProtocolProcessOutcome {
-        receiveInput(.profile(frame), nowMS: nowMS, classifier: classifier)
+        core.receive(frame, nowMS: nowMS, classifier: classifier)
     }
 
     /// Receives an external IO value using the runtime's exact route classifier.
@@ -323,9 +281,11 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         nowMS: UInt32,
         maximumTopicLength: Int = WireBufferConfig.maxTopicLength
     ) -> ProtocolProcessOutcome {
-        receive(
-            externalRoute: externalRoute, payload: payload, nowMS: nowMS,
-            classifier: routeClassifier, maximumTopicLength: maximumTopicLength
+        core.receive(
+            externalRoute: externalRoute,
+            payload: payload,
+            nowMS: nowMS,
+            maximumTopicLength: maximumTopicLength
         )
     }
 
@@ -345,31 +305,13 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         classifier: Classifier,
         maximumTopicLength: Int = WireBufferConfig.maxTopicLength
     ) -> ProtocolProcessOutcome {
-        receiveInput(
-            .externalIo(route: externalRoute, payload: payload), nowMS: nowMS,
-            classifier: classifier, maximumTopicLength: maximumTopicLength
+        core.receive(
+            externalRoute: externalRoute,
+            payload: payload,
+            nowMS: nowMS,
+            classifier: classifier,
+            maximumTopicLength: maximumTopicLength
         )
-    }
-
-    private mutating func receiveInput<Classifier: ProtocolRouteClassifier>(
-        _ input: BorrowedProtocolInput,
-        nowMS: UInt32,
-        classifier: Classifier,
-        maximumTopicLength: Int = WireBufferConfig.maxTopicLength
-    ) -> ProtocolProcessOutcome {
-        guard sink.count == 0 else { return .rejected(.capacityExceeded) }
-        sink.removeAll()
-        let outcome = processor.processInbound(
-            input, nowMS: nowMS, classifier: classifier, maximumTopicLength: maximumTopicLength, sink: &sink
-        )
-        if case .rejected = outcome { sink.removeAll() }
-        if case .accepted = outcome {
-            receiveContext = StaticIoReceiveContext(
-                receivedAtMS: nowMS,
-                associationGeneration: processor.state.generation
-            )
-        }
-        return outcome
     }
 
     /// Processes one local operation with a binding-owned route classifier.
@@ -378,21 +320,17 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         nowMS: UInt32 = 0,
         classifier: Classifier
     ) -> ProtocolProcessOutcome {
-        guard sink.count == 0 else { return .rejected(.capacityExceeded) }
-        sink.removeAll()
-        let outcome = processor.processOutbound(operation, nowMS: nowMS, classifier: classifier, sink: &sink)
-        if case .rejected = outcome { sink.removeAll() }
-        return outcome
+        core.send(operation, nowMS: nowMS, classifier: classifier)
     }
 
     /// Expires all requests whose caller-supplied deadlines have elapsed.
     public mutating func expire(nowMS: UInt32) -> Bool {
-        processor.expire(nowMS: nowMS)
+        core.expire(nowMS: nowMS)
     }
 
     /// Cancels one local request without emitting a wire operation.
     public mutating func cancel(correlationID: UUID16) -> Bool {
-        processor.cancel(correlationID: correlationID)
+        core.cancel(correlationID: correlationID)
     }
 
     /// Removes the first expired leased peer object.
@@ -404,11 +342,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     /// - Parameter nowMS: Caller-supplied monotonic time in milliseconds.
     /// - Returns: The removed source and object identities, or `nil`.
     public mutating func expirePresence(nowMS: UInt32) -> (sourceID: UUID16, objectID: UUID16)? {
-        guard let expired = processor.expirePresence(nowMS: nowMS) else { return nil }
-        if let slot = ioRegistry.sourceSlot(forID: ObjectID(uuid: expired.sourceID)) {
-            ioRegistry.clearSourceTransportState(at: slot)
-        }
-        return expired
+        core.expirePresence(nowMS: nowMS)
     }
 
     /// Suspends presence for an interrupted static transport.
@@ -418,11 +352,7 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     /// released; drain before calling if the batch must be delivered. A
     /// presence-disabled runtime treats this as a no-op.
     public mutating func suspendPresence() {
-        guard presencePolicy == .enabled else { return }
-        processor.suspendPresence()
-        sink.removeAll()
-        ioRegistry.clearAllTransportState()
-        receiveContext = nil
+        core.suspendPresence()
     }
 
     /// Re-bases retained peers after the static transport is usable again.
@@ -433,16 +363,12 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     ///
     /// - Parameter nowMS: Caller-supplied monotonic time in milliseconds.
     public mutating func resumePresence(nowMS: UInt32) {
-        guard presencePolicy == .enabled else { return }
-        processor.resumePresence(nowMS: nowMS)
+        core.resumePresence(nowMS: nowMS)
     }
 
     /// Clears transport-local state so a reconnect can replay local state.
     public mutating func resetTransport() {
-        processor.resetTransport()
-        sink.removeAll()
-        ioRegistry.clearAllTransportState()
-        receiveContext = nil
+        core.resetTransport()
     }
 
     /// Copies one active actor route into caller-owned transport storage.
@@ -451,11 +377,11 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         to output: UnsafeMutablePointer<UInt8>,
         capacity outputCapacity: Int
     ) -> Int? {
-        processor.copyActorRoute(actorId: actorId, to: output, capacity: outputCapacity)
+        core.copyActorRoute(actorId: actorId, to: output, capacity: outputCapacity)
     }
 
     /// Number of actions waiting for synchronous delivery.
-    public var actionCount: Int { sink.count }
+    public var actionCount: Int { core.actionCount }
 
     /// Delivers and removes all retained actions through call-scoped borrows.
     ///
@@ -463,51 +389,8 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     /// is never retained by the runtime.
     @discardableResult
     public mutating func drain(_ body: (BorrowedProtocolAction) -> Void) -> Int {
-        let count = sink.count
-        var cleanupSources = InlineArray<capacity, Bool>(repeating: false)
-        for index in 0..<count {
-            _ = sink.visit(at: index) { action in
-                body(action)
-                switch action {
-                case .deliver(let delivery):
-                    _ = subscriptions.dispatch(action)
-                    dispatchStaticIoDelivery(
-                        delivery,
-                        registry: ioRegistry,
-                        receiveContext: receiveContext
-                    )
-                case .associationChanged(let transition):
-                    // A Deadvertise that removes an association endpoint also
-                    // reports the released slots, but its delivery is that
-                    // Deadvertise frame. Only a wire Associate frame is an
-                    // Association event; dispatch the synthesized release to
-                    // the source-state cleanup below, never a second time to
-                    // Deadvertise subscribers.
-                    if transition.delivery.routingKey.capability == .associate {
-                        _ = subscriptions.dispatch(action)
-                    }
-                    let sourceID = transition.sourceID
-                    if let slot = ioRegistry.sourceSlot(forID: ObjectID(uuid: sourceID)) {
-                        cleanupSources[slot] = true
-                    }
-                case .publish, .externalRouteActivated, .externalRouteDeactivated:
-                    break
-                }
-            }
-        }
-        for slot in 0..<capacity where cleanupSources[slot] {
-            guard let record = ioRegistry.endpoint(at: slot),
-                  !processor.ioAssociationState(forSource: record.id.uuid).hasAssociations else {
-                continue
-            }
-            ioRegistry.clearSourceTransportState(at: slot)
-        }
-        sink.removeAll()
-        ioRegistry.clearInFlight()
-        receiveContext = nil
-        return count
+        core.drain(body)
     }
-
 }
 
 /// A one-object saturation and atomicity preset.

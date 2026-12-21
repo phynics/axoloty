@@ -14958,6 +14958,405 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V",
+          "name": "StaticFramedRuntime",
+          "kind": "swift.struct",
+          "declaration": "struct StaticFramedRuntime<let capacity : Int, let frameCapacity : Int, let ioValueCapacity : Int>",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V10definition15routeClassifierACyxq_q0_GAA0bdC10DefinitionVyq_q0_G_0A8Protocol05Exacti5RouteG0Vtcfc",
+          "name": "init(definition:routeClassifier:)",
+          "kind": "swift.init",
+          "declaration": "init(definition: consuming StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>, routeClassifier: ExactProtocolRouteClassifier)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V10registryID12capabilities14maximumObjects0H19PendingCorrelations9wireCodecACyxq_q0_G0A11ObjectModel0nF0V_0A8Protocol0P12CapabilitiesVS2i0A4Wire0rM0VtAM0P13CapacityErrorVYKcfc",
+          "name": "init(registryID:capabilities:maximumObjects:maximumPendingCorrelations:wireCodec:)",
+          "kind": "swift.init",
+          "declaration": "init(registryID: ObjectID, capabilities: ProtocolCapabilities = .coatyCore3, maximumObjects: Int = capacity, maximumPendingCorrelations: Int = capacity, wireCodec: WireCodec = WireCodec(profile: .coaty3JSON)) throws(ProtocolCapacityError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V10unregistery0A8Protocol0F17UnregisterOutcomeOAE0F17SubscriptionTokenVF",
+          "name": "unregister(_:)",
+          "kind": "swift.method",
+          "declaration": "mutating func unregister(_ token: ProtocolSubscriptionToken) -> ProtocolUnregisterOutcome",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V11actionCountSivp",
+          "name": "actionCount",
+          "kind": "swift.property",
+          "declaration": "var actionCount: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V14copyActorRoute7actorId2to8capacitySiSg0A4Wire6UUID16V_Spys5UInt8VGSitF",
+          "name": "copyActorRoute(actorId:to:capacity:)",
+          "kind": "swift.method",
+          "declaration": "func copyActorRoute(actorId: UUID16, to output: UnsafeMutablePointer<UInt8>, capacity outputCapacity: Int) -> Int?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V14expirePresence5nowMS0A4Wire6UUID16V8sourceID_AH06objectL0tSgs6UInt32V_tF",
+          "name": "expirePresence(nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func expirePresence(nowMS: UInt32) -> (sourceID: UUID16, objectID: UUID16)?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V14publishIoValue_4from5nowMS0A8Protocol0F18PublicationReceiptOqd___AG0F6SourceVyqd__Gs6UInt32VtAG0f8EndpointG0Rd__lF",
+          "name": "publishIoValue(_:from:nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func publishIoValue<Value>(_ value: borrowing Value, from source: IoSource<Value>, nowMS: UInt32) -> IoPublicationReceipt where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V14resetTransportyyF",
+          "name": "resetTransport()",
+          "kind": "swift.method",
+          "declaration": "mutating func resetTransport()",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V14resumePresence5nowMSys6UInt32V_tF",
+          "name": "resumePresence(nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func resumePresence(nowMS: UInt32)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V15registerIoActor8metadata7handler23recommendedUpdateRateMS0A8Protocol0fG0Vy5ValueQyd__G0A11ObjectModel07BoundedP0VyAH0fG8MetadataV$2047_$23_Gn_AA0bF7HandlerVyqd__Gs6UInt32VSgtAH0N5ErrorVYKAA0bfgT0Rd__lF",
+          "name": "registerIoActor(metadata:handler:recommendedUpdateRateMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func registerIoActor<Handler>(metadata: consuming Object<IoActorMetadata>, handler: StaticIoHandler<Handler>, recommendedUpdateRateMS: UInt32? = nil) throws(ProtocolError) -> IoActor<Handler.Value> where Handler : StaticIoActorHandler",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V15suspendPresenceyyF",
+          "name": "suspendPresence()",
+          "kind": "swift.method",
+          "declaration": "mutating func suspendPresence()",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V16registerIoSource8metadata2as11publication0A8Protocol0fG0Vyqd__G0A11ObjectModel07BoundedL0VyAH0fG8MetadataV$2047_$23_Gn_qd__mAH0F17PublicationPolicyOtAH0K5ErrorVYKAH0F5ValueRd__lF",
+          "name": "registerIoSource(metadata:as:publication:)",
+          "kind": "swift.method",
+          "declaration": "mutating func registerIoSource<Value>(metadata: consuming Object<IoSourceMetadata>, as valueType: Value.Type, publication: IoPublicationPolicy = .immediate) throws(ProtocolError) -> IoSource<Value> where Value : IoValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V17maximumFrameBytesSivp",
+          "name": "maximumFrameBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumFrameBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V17maximumFrameBytesSivpZ",
+          "name": "maximumFrameBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumFrameBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V18ioAssociationState2of0A8Protocol02IofG0VAF0J5ActorVyqd__G_tAF0I5ErrorVYKAF0J13EndpointValueRd__lF",
+          "name": "ioAssociationState(of:)",
+          "kind": "swift.method",
+          "declaration": "borrowing func ioAssociationState<Value>(of actor: IoActor<Value>) throws(ProtocolError) -> IoAssociationState where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V18ioAssociationState2of0A8Protocol02IofG0VAF0J6SourceVyqd__G_tAF0I5ErrorVYKAF0J13EndpointValueRd__lF",
+          "name": "ioAssociationState(of:)",
+          "kind": "swift.method",
+          "declaration": "borrowing func ioAssociationState<Value>(of source: IoSource<Value>) throws(ProtocolError) -> IoAssociationState where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V19maximumIoValueBytesSivp",
+          "name": "maximumIoValueBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumIoValueBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V19maximumIoValueBytesSivpZ",
+          "name": "maximumIoValueBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumIoValueBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumPayloadBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V19maximumPayloadBytesSivpZ",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumPayloadBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V21replayIoAdvertisement3fory0A8Protocol0F5ActorVyqd__G_tAF0I5ErrorVYKAF0F13EndpointValueRd__lF",
+          "name": "replayIoAdvertisement(for:)",
+          "kind": "swift.method",
+          "declaration": "mutating func replayIoAdvertisement<Value>(for actor: IoActor<Value>) throws(ProtocolError) where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V21replayIoAdvertisement3fory0A8Protocol0F6SourceVyqd__G_tAF0I5ErrorVYKAF0F13EndpointValueRd__lF",
+          "name": "replayIoAdvertisement(for:)",
+          "kind": "swift.method",
+          "declaration": "mutating func replayIoAdvertisement<Value>(for source: IoSource<Value>) throws(ProtocolError) where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V22registerDynamicIoActor8metadata14representation7handler23recommendedUpdateRateMS0A8Protocol0gH0VyAI0fG5ValueOG0A11ObjectModel07BoundedR0VyAI0gH8MetadataV$2047_$23_Gn_AI0gQ14RepresentationOAA0bG7HandlerVyqd__Gs6UInt32VSgtAI0P5ErrorVYKAA0bghW0Rd__AM0Q0Rtd__lF",
+          "name": "registerDynamicIoActor(metadata:representation:handler:recommendedUpdateRateMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func registerDynamicIoActor<Handler>(metadata: consuming Object<IoActorMetadata>, representation: IoValueRepresentation, handler: StaticIoHandler<Handler>, recommendedUpdateRateMS: UInt32? = nil) throws(ProtocolError) -> IoActor<DynamicIoValue> where Handler : StaticIoActorHandler, Handler.Value == DynamicIoValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V23registerDynamicIoSource8metadata14representation11publication0A8Protocol0gH0VyAH0fG5ValueOG0A11ObjectModel07BoundedN0VyAH0gH8MetadataV$2047_$23_Gn_AH0gM14RepresentationOAH0G17PublicationPolicyOtAH0L5ErrorVYKF",
+          "name": "registerDynamicIoSource(metadata:representation:publication:)",
+          "kind": "swift.method",
+          "declaration": "mutating func registerDynamicIoSource(metadata: consuming Object<IoSourceMetadata>, representation: IoValueRepresentation, publication: IoPublicationPolicy = .immediate) throws(ProtocolError) -> IoSource<DynamicIoValue>",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V23visitIoAssociationState2of5after_Sb0A8Protocol0F5ActorVyqd__G_s6UInt32VyAG0fgH0VXEtAG0K5ErrorVYKAG0F13EndpointValueRd__lF",
+          "name": "visitIoAssociationState(of:after:_:)",
+          "kind": "swift.method",
+          "declaration": "borrowing func visitIoAssociationState<Value>(of actor: IoActor<Value>, after generation: UInt32, _ body: (borrowing IoAssociationState) -> Void) throws(ProtocolError) -> Bool where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V23visitIoAssociationState2of5after_Sb0A8Protocol0F6SourceVyqd__G_s6UInt32VyAG0fgH0VXEtAG0K5ErrorVYKAG0F13EndpointValueRd__lF",
+          "name": "visitIoAssociationState(of:after:_:)",
+          "kind": "swift.method",
+          "declaration": "borrowing func visitIoAssociationState<Value>(of source: IoSource<Value>, after generation: UInt32, _ body: (borrowing IoAssociationState) -> Void) throws(ProtocolError) -> Bool where Value : IoEndpointValue",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V4send_5nowMS0A8Protocol0H14ProcessOutcomeOAF0H14LocalOperationO_s6UInt32VtF",
+          "name": "send(_:nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func send(_ operation: ProtocolLocalOperation, nowMS: UInt32 = 0) -> ProtocolProcessOutcome",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V4send_5nowMS10classifier0A8Protocol0I14ProcessOutcomeOAG0I14LocalOperationO_s6UInt32Vqd__tAG0I15RouteClassifierRd__lF",
+          "name": "send(_:nowMS:classifier:)",
+          "kind": "swift.method",
+          "declaration": "mutating func send<Classifier>(_ operation: ProtocolLocalOperation, nowMS: UInt32 = 0, classifier: Classifier) -> ProtocolProcessOutcome where Classifier : ProtocolRouteClassifier",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V5drainySiy0A8Protocol08BorrowedF6ActionOXEF",
+          "name": "drain(_:)",
+          "kind": "swift.method",
+          "declaration": "@discardableResult mutating func drain(_ body: (BorrowedProtocolAction) -> Void) -> Int",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V5state0A8Protocol0F13StateSnapshotVvp",
+          "name": "state",
+          "kind": "swift.property",
+          "declaration": "var state: ProtocolStateSnapshot { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V6cancel13correlationIDSb0A4Wire6UUID16V_tF",
+          "name": "cancel(correlationID:)",
+          "kind": "swift.method",
+          "declaration": "mutating func cancel(correlationID: UUID16) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V6expire5nowMSSbs6UInt32V_tF",
+          "name": "expire(nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func expire(nowMS: UInt32) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V7flushIo5nowMSSis6UInt32V_tF",
+          "name": "flushIo(nowMS:)",
+          "kind": "swift.method",
+          "declaration": "@discardableResult mutating func flushIo(nowMS: UInt32) -> Int",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V7receive13externalRoute7payload5nowMS10classifier18maximumTopicLength0A8Protocol0O14ProcessOutcomeO0A4Wire9ByteSliceV_AOs6UInt32Vqd__SitAJ0oG10ClassifierRd__lF",
+          "name": "receive(externalRoute:payload:nowMS:classifier:maximumTopicLength:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive<Classifier>(externalRoute: ByteSlice, payload: ByteSlice, nowMS: UInt32, classifier: Classifier, maximumTopicLength: Int = WireBufferConfig.maxTopicLength) -> ProtocolProcessOutcome where Classifier : ProtocolRouteClassifier",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V7receive13externalRoute7payload5nowMS18maximumTopicLength0A8Protocol0N14ProcessOutcomeO0A4Wire9ByteSliceV_ANs6UInt32VSitF",
+          "name": "receive(externalRoute:payload:nowMS:maximumTopicLength:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive(externalRoute: ByteSlice, payload: ByteSlice, nowMS: UInt32, maximumTopicLength: Int = WireBufferConfig.maxTopicLength) -> ProtocolProcessOutcome",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V7receive5topic7payload5nowMS0A8Protocol0J14ProcessOutcomeO0A4Wire9ByteSliceV_AMs6UInt32VtF",
+          "name": "receive(topic:payload:nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive(topic: ByteSlice, payload: ByteSlice, nowMS: UInt32) -> ProtocolProcessOutcome",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V7receive_5nowMS0A8Protocol0H14ProcessOutcomeOAF08BorrowedH5FrameV_s6UInt32VtF",
+          "name": "receive(_:nowMS:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive(_ frame: BorrowedProtocolFrame, nowMS: UInt32) -> ProtocolProcessOutcome",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V7receive_5nowMS10classifier0A8Protocol0I14ProcessOutcomeOAG08BorrowedI5FrameV_s6UInt32Vqd__tAG0I15RouteClassifierRd__lF",
+          "name": "receive(_:nowMS:classifier:)",
+          "kind": "swift.method",
+          "declaration": "mutating func receive<Classifier>(_ frame: BorrowedProtocolFrame, nowMS: UInt32, classifier: Classifier) -> ProtocolProcessOutcome where Classifier : ProtocolRouteClassifier",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V8register8selector3key7handler0A8Protocol0I17SubscriptionTokenVAH0iJ8SelectorO_0A4Wire9ByteSliceVSgAH0I12HandlerEntryVtAH0I5ErrorVYKF",
+          "name": "register(selector:key:handler:)",
+          "kind": "swift.method",
+          "declaration": "mutating func register(selector: ProtocolSubscriptionSelector, key: ByteSlice? = nil, handler: ProtocolHandlerEntry) throws(ProtocolError) -> ProtocolSubscriptionToken",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC0V9copyState4intoy0A8Protocol0h5FixedF8SnapshotVyxGz_tF",
+          "name": "copyState(into:)",
+          "kind": "swift.method",
+          "declaration": "func copyState(into projection: inout ProtocolFixedStateSnapshot<capacity>)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV",
+          "name": "StaticFramedRuntimeDefinition",
+          "kind": "swift.struct",
+          "declaration": "struct StaticFramedRuntimeDefinition<let frameCapacity : Int, let ioValueCapacity : Int>",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV10registryID0A11ObjectModel0hG0Vvp",
+          "name": "registryID",
+          "kind": "swift.property",
+          "declaration": "let registryID: ObjectID",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV10registryID12capabilities14maximumObjects0I19PendingCorrelations9wireCodec14presencePolicyACyxq_G0A11ObjectModel0qG0V_0A8Protocol0S12CapabilitiesVSiSgAQ0A4Wire0uN0VAN0s8PresenceP0OtAA0bcE5ErrorOYKcfc",
+          "name": "init(registryID:capabilities:maximumObjects:maximumPendingCorrelations:wireCodec:presencePolicy:)",
+          "kind": "swift.init",
+          "declaration": "init(registryID: ObjectID, capabilities: ProtocolCapabilities = .coatyCore3, maximumObjects: Int? = nil, maximumPendingCorrelations: Int? = nil, wireCodec: WireCodec = WireCodec(profile: .coaty3JSON), presencePolicy: ProtocolPresencePolicy) throws(StaticRuntimeDefinitionError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV10registryID12capabilities14maximumObjects0I19PendingCorrelations9wireCodecACyxq_G0A11ObjectModel0oG0V_0A8Protocol0Q12CapabilitiesVSiSgAP0A4Wire0sN0VtAM0Q13CapacityErrorVYKcfc",
+          "name": "init(registryID:capabilities:maximumObjects:maximumPendingCorrelations:wireCodec:)",
+          "kind": "swift.init",
+          "declaration": "init(registryID: ObjectID, capabilities: ProtocolCapabilities = .coatyCore3, maximumObjects: Int? = nil, maximumPendingCorrelations: Int? = nil, wireCodec: WireCodec = WireCodec(profile: .coaty3JSON)) throws(ProtocolCapacityError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV12capabilities0A8Protocol0G12CapabilitiesVvp",
+          "name": "capabilities",
+          "kind": "swift.property",
+          "declaration": "let capabilities: ProtocolCapabilities",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV14maximumObjectsSiSgvp",
+          "name": "maximumObjects",
+          "kind": "swift.property",
+          "declaration": "let maximumObjects: Int?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV14presencePolicy0A8Protocol0h8PresenceG0Ovp",
+          "name": "presencePolicy",
+          "kind": "swift.property",
+          "declaration": "let presencePolicy: ProtocolPresencePolicy",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV17maximumFrameBytesSivp",
+          "name": "maximumFrameBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumFrameBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV17maximumFrameBytesSivpZ",
+          "name": "maximumFrameBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumFrameBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV19maximumIoValueBytesSivp",
+          "name": "maximumIoValueBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumIoValueBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV19maximumIoValueBytesSivpZ",
+          "name": "maximumIoValueBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumIoValueBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumPayloadBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV19maximumPayloadBytesSivpZ",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumPayloadBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV26maximumPendingCorrelationsSiSgvp",
+          "name": "maximumPendingCorrelations",
+          "kind": "swift.property",
+          "declaration": "let maximumPendingCorrelations: Int?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV26maximumSupportedFrameBytesSivpZ",
+          "name": "maximumSupportedFrameBytes",
+          "kind": "swift.type.property",
+          "declaration": "static var maximumSupportedFrameBytes: Int { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20AxolotyStaticRuntime0b6FramedC10DefinitionV9wireCodec0A4Wire0hG0Vvp",
+          "name": "wireCodec",
+          "kind": "swift.property",
+          "declaration": "let wireCodec: WireCodec",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:20AxolotyStaticRuntime0bC0V",
           "name": "StaticRuntime",
           "kind": "swift.struct",
