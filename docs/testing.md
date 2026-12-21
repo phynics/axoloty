@@ -66,12 +66,15 @@ make test-tier TIER=ci
 make explain TIER=ci
 ```
 
-`make verify` runs the ordinary pre-PR plan from the manifest. `make verify-ci`
-runs the mandatory CI plan and support gates. Use
+`make verify` runs the ordinary pre-PR plan from the manifest. The full local
+`make test-tier TIER=ci` selects the same plan; run one, not both, for a given
+revision. `make verify-ci` runs the mandatory CI plan and support gates. Use
 `AXOLOTY_OUTPUT=json` for parseable manifests or `AXOLOTY_OUTPUT=human` for
 streaming progress and summaries. `FILTER` is passed as one argv element, never
-through a shell command string. `make explain` never executes a command and
-prints the graph, durations, deadlines, policies, locks/lanes, and artifacts.
+through a shell command string. `make explain` prints the graph, durations,
+deadlines, policies, locks/lanes, and artifacts without running plan nodes.
+The Make wrapper can still build the pinned image and bootstrap tooling. For
+read-only inspection without that setup, read the [test manifest](../Tests/Support/test-tiers.json).
 `axoloty-tool wire verify` checks offline wire fixtures without a broker. Use
 `make test-tier TIER=wire` for live CoatyJS interoperability. For the other
 tooling plans, use
@@ -160,11 +163,11 @@ manifest belongs to exactly one narrower category and to `release`.
 `make test-one FILTER=...` runs one bounded suite or filter. There are no
 per-subject Make targets: a single suite is reached through `test-one`, and a
 group of them through its category. `make explain TIER=...` prints a
-category's commands, policies, locks, and artifacts without executing
-anything.
+category's commands, policies, locks, and artifacts without executing its
+plan nodes.
 
 `test-one` searches the root package first, then the package alternates the
-manifest declares for `Tools` and `Apps`; the root package already builds the
+manifest declares (currently `Tools`); the root package already builds the
 portable `Packages/*` test targets by path. A filter the manifest places in a
 package is tried there directly, and an unlisted filter falls through until a
 package runs a test. When no package selects a test, the command names every

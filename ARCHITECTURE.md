@@ -9,7 +9,7 @@ epics, and the 0.8 firmware split
 released. Their history is in [`docs/ROADMAP.md`](./docs/ROADMAP.md),
 [`docs/releases/`](./docs/releases/), and git.
 
-## Current implementation (1.2.0)
+## Released baseline (1.2.0) and changes on `main`
 
 The released implementation consists of the root `Axoloty` host library, the
 Foundation-free `AxolotyWire`, `AxolotyObjectModel`, `AxolotyProtocol`, and
@@ -67,7 +67,8 @@ class, and permitted/forbidden imports for each target it covers.
 against it, so a new cross-target dependency in a covered target is a policy
 change rather than a silent one.
 
-This section is the source of truth for what exists today. It must be updated whenever a gate changes the implemented package graph or removes a legacy path.
+This section describes the shipped package graph. Note unreleased differences
+explicitly when a change alters that graph or removes a legacy path.
 
 `AxolotyTooling` owns the release-evidence boundary: typed, exact-subject
 envelopes rehash their declared artifacts, and a release is certified only by
@@ -157,16 +158,18 @@ JSON and CBOR validate borrowed input in place. JSON uses a bounded
 container stack and the pinned `_JSONCore` tokenizer for numbers and
 literals. The wire layer validates strings directly at any byte alignment.
 
-[ADR 0017](./docs/adr/0017-configurable-payload-limits.md) retains the
-2,048-byte common default and defines an opt-in hosted environment.
-A hosted runtime accepts an explicit ceiling up to 8 MiB. It checks the
-transport declaration before startup and accounts for retained payloads
-in independent ingress and outbound pools.
-The [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
-describes their lifetime. `MQTTBinding` declares its payload capacity via
-`RuntimeHostedTransport` (defaulting to 2,048 bytes and configurable up to
-8 MiB); deployment isolation (#1124) and Zenoh capacity qualification (#1093)
-remain separate.
+Unreleased on `main`, [ADR 0017](./docs/adr/0017-configurable-payload-limits.md)
+adds opt-in hosted admission without changing the common default. The runtime
+checks the transport declaration before startup and accounts for retained
+payloads in independent ingress and outbound pools. The
+[ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
+describes their lifetime. MQTT and experimental host Zenoh both implement
+`RuntimeHostedTransport`. `StaticFramedRuntime` lets an opt-in static
+composition size frames and local IO values independently, without changing
+`StaticRuntime`. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
+for exact limits. Per-binding evidence does not establish mixed-deployment
+isolation ([#1124](https://github.com/phynics/axoloty/issues/1124)) or certify
+new firmware layouts.
 
 ## Embedded consumer boundary
 

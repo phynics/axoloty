@@ -37,8 +37,9 @@ a minor release.
 
 - [Hosted frame admission](docs/API.md#hosted-frame-admission) adds explicit
   frame limits up to 8 MiB, retention limits, usage counters and a transport capacity
-  declaration (#1090). The original constructors and the bundled Zenoh binding
-  retain their 2,048-byte limits.
+  declaration (#1090). The original constructors retain their 2,048-byte
+  defaults. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
+  for binding opt-in and release status.
 
 - `MQTTBinding` conforms to `RuntimeHostedTransport`, exposes
   `maximumPayloadBytes`, and adds

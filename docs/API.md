@@ -272,12 +272,28 @@ remains 256 bytes. Object and endpoint storage retain their own limits.
 
 A portable codec setting alone leaves all runtime and transport limits intact.
 
+## Frame capacity by version
+
+Limits below are for the complete encoded frame, including its protocol
+envelope but excluding the route and transport packet overhead.
+
+| Composition | Released 1.2.0 | Unreleased on `main` |
+| --- | --- | --- |
+| Common runtime and default MQTT or experimental host Zenoh binding | 2,048 bytes | Unchanged |
+| Hosted runtime with explicitly configured MQTT or experimental host Zenoh | No hosted opt-in | Up to 8 MiB, with matching runtime and binding limits |
+| Frozen `StaticRuntime` | Up to 2,048 bytes | Unchanged |
+| Opt-in `StaticFramedRuntime` | Not available | Frame capacity up to 8 MiB, local IO values up to the lesser of frame capacity and 2,048 bytes; device qualification is separate |
+
+The 64 MiB hosted reference remains internal qualification, not a public
+limit. Binding qualification is separate from common/hosted deployment
+isolation ([#1124](https://github.com/phynics/axoloty/issues/1124)).
+
 ## Hosted frame admission
 
-For a separate hosted instance, explicitly replace the base payload ceiling
-and select retention limits. The first public increment supports encoded
-payloads up to 8 MiB, including the envelope.
-The supplied adapter must support that encoded size in both directions.
+Unreleased on `main`. For a separate hosted instance, explicitly replace the
+base payload ceiling and select retention limits. Use the
+[frame capacity table](#frame-capacity-by-version) and an adapter that supports
+the configured encoded size in both directions.
 
 ```swift
 let limits = try RuntimeHostedLimits(maximumPayloadBytes: 8 * 1024 * 1024)
@@ -312,10 +328,12 @@ profile or external routes in `oversizedSamples` before copying the payload
 into a Swift `[UInt8]`. Because pinned `mqtt-nio` 2.13.0 buffers the full MQTT
 packet before delivering it to the listener and MQTT 3.1.1 has no
 Maximum Packet Size negotiation, deployments must enforce broker packet-size
-limits and isolate publishers. The experimental `AxolotyZenoh` adapter still
-retains the 2,048-byte limit until #1093. A declaration alone provides no
-evidence about a remote peer, broker or router. Separate the common and hosted
-environments as described in [ADR 0017](adr/0017-configurable-payload-limits.md).
+limits and isolate publishers. Experimental `AxolotyZenoh` also conforms to
+`RuntimeHostedTransport`; see the [Zenoh configuration guide](transports/zenoh.md)
+for the host limit and its receive-storage requirements. A declaration alone
+provides no evidence about a remote peer, broker or router. Separate the
+common and hosted environments as described in
+[ADR 0017](adr/0017-configurable-payload-limits.md).
 
 Each direction independently allows up to `maximumRetainedFrames` (default
 64) and `maximumRetainedBytes` (default 128 MiB). The encoded frame limit
@@ -385,7 +403,7 @@ and the standalone `InlineOwnedProtocolActionSink` bounds are unchanged.
 
 ### Separated frame and IO value capacity
 
-`StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
+Unreleased on `main`. `StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
 `StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>` additively
 separate encoded protocol frame admission (`frameCapacity`, up to 8 MiB) from
 local typed IO endpoint object snapshots and pending latest-value slots
