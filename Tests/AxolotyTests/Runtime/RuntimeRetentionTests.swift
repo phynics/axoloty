@@ -396,3 +396,62 @@ extension AxolotyRuntimeTests {
         } catch { Issue.record(error) }
     }
 }
+
+extension AxolotyRuntimeTests {
+    @Test("Presence counts an oversized object or envelope exactly once", arguments: [false, true])
+    func retentionPresenceSize(objectFits: Bool) async {
+        do {
+            let id = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000042"))
+            let object = try RuntimeWirePayload.cborIdentityObject(RuntimeIdentity(id: id, name: "peer"))
+            let builder = try RuntimeBuilder(
+                sourceID: .zero, namespace: "test",
+                capacities: runtimeRetentionTrial(limit: object.count - (objectFits ? 0 : 1)),
+                presence: RuntimePresenceConfiguration(leaseMS: 1_000)
+            )
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport(wireProfile: .axoloty1CBOR))
+            try await runtime.start()
+            defer { await runtime.close() }
+            #expect(await runtime.advertise(objectID: id, object: [0xA0], leaseMS: 1_000) == .rejected(.malformedPayload))
+            #expect(await runtime.advertise(objectID: id, object: object, leaseMS: 1_000) == .rejected(.capacityExceeded))
+            let usage = try #require(await runtime.diagnosticsSnapshot().outboundRetention)
+            #expect(usage.sizeRejections == 1)
+            #expect(usage.rejections == 1)
+            #expect(usage.peakFrames == 0)
+        } catch { Issue.record(error) }
+    }
+
+    @Test("Presence counts the limit that protected withdrawal capacity", arguments: [false, true])
+    func retentionPresenceHeadroom(countLimited: Bool) async {
+        do {
+            let first = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000042"))
+            let second = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000043"))
+            let object = try RuntimeWirePayload.cborIdentityObject(RuntimeIdentity(id: first, name: "peer"))
+            let other = try RuntimeWirePayload.cborIdentityObject(RuntimeIdentity(id: second, name: "peer"))
+            let length = try RuntimeWirePayload.advertiseEnvelope(
+                object: object, leaseMS: 1_000, ownerEpoch: 1, profile: .axoloty1CBOR
+            ).count
+            // The byte-limited case misses the 128-byte withdrawal reserve by one.
+            let budget = 2 * length + (countLimited ? 128 : 127)
+            let builder = try RuntimeBuilder(
+                sourceID: .zero, namespace: "test",
+                capacities: runtimeRetentionTrial(limit: budget, frames: countLimited ? 2 : 3, bytes: budget),
+                presence: RuntimePresenceConfiguration(leaseMS: 1_000)
+            )
+            let runtime = AxolotyRuntime(
+                definition: try builder.finish(), transport: TestTransport(wireProfile: .axoloty1CBOR),
+                presence: RuntimePresenceEnvironment(ownerEpoch: 1)
+            )
+            try await runtime.start()
+            defer { await runtime.close() }
+            try #require(await runtime.advertise(objectID: first, object: object, leaseMS: 1_000) == .accepted)
+            #expect(await runtime.advertise(objectID: first, object: object, leaseMS: 1_000) == .accepted)
+            #expect(await runtime.advertise(objectID: second, object: other, leaseMS: 1_000) == .rejected(.capacityExceeded))
+            let usage = try #require(await runtime.diagnosticsSnapshot().outboundRetention)
+            #expect(usage.countRejections == (countLimited ? 1 : 0))
+            #expect(usage.byteRejections == (countLimited ? 0 : 1))
+            #expect(usage.rejections == 1)
+            #expect(usage.peakFrames == 1)
+            #expect(usage.bytes == length)
+        } catch { Issue.record(error) }
+    }
+}

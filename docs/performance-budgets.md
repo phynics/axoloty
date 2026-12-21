@@ -303,7 +303,10 @@ rounding, parser state, encoding scratch and external owners contribute to
 RSS outside those totals. Each direction counts rejected frame sizes,
 frame-count saturation and retained-byte saturation separately. An oversized
 ingress route also counts as a size rejection. If both limits are exhausted
-within a direction, the frame-count check takes precedence.
+within a direction, the frame-count check takes precedence. A managed presence
+object or encoded envelope over the limit counts as a size rejection. An
+application declaration that would consume withdrawal space counts once
+against the frame or byte limit that prevented admission.
 
 | Owner | Trial accounting and release |
 |---|---|

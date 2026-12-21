@@ -588,7 +588,10 @@ actor ProtocolExecutor {
             return .rejected(.malformedPayload)
         }
         let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
-        guard object.count <= maximumPayloadBytes else { return .rejected(.capacityExceeded) }
+        guard object.count <= maximumPayloadBytes else {
+            outboundBudget?.recordOversize()
+            return .rejected(.capacityExceeded)
+        }
         let encodedID = object.withUnsafeBufferPointer { buffer -> UUID16? in
             guard let base = buffer.baseAddress else { return nil }
             return frameCodec.reader(bytes: base, length: buffer.count).readUUID("objectId")
@@ -608,7 +611,9 @@ actor ProtocolExecutor {
                 capacity: maximumPayloadBytes
             )
         } catch {
-            return .rejected(error.code == .capacityExceeded ? .capacityExceeded : .malformedPayload)
+            guard error.code == .capacityExceeded else { return .rejected(.malformedPayload) }
+            outboundBudget?.recordOversize()
+            return .rejected(.capacityExceeded)
         }
         if let held = localPresence.first(where: { $0.objectID == objectID }) {
             return held.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
@@ -617,21 +622,17 @@ actor ProtocolExecutor {
             return .rejected(.capacityExceeded)
         }
         let intervalMS = presenceRefreshIntervalMS(leaseMS: leaseMS)
-        // Long-lived declarations alone must never exhaust the pool. Leave
-        // room for a single bounded withdrawal even after all sends finish.
-        if let limits = outboundBudget?.limits {
+        let lease: RuntimeFrameLease?
+        if let outboundBudget {
             let declarations = localPresence.filter { $0.owner == .application }
             let heldBytes = declarations.reduce(0) { $0 + $1.envelope.count }
-            guard declarations.count + 1 < limits.frames,
-                  envelope.count <= limits.bytes - heldBytes - min(128, maximumPayloadBytes) else {
+            lease = outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
+            guard lease != nil else {
                 recordOutboundPressure()
                 return .rejected(.capacityExceeded)
             }
-        }
-        let lease = outboundBudget?.reserve(envelope.count)
-        guard outboundBudget == nil || lease != nil else {
-            recordOutboundPressure()
-            return .rejected(.capacityExceeded)
+        } else {
+            lease = nil
         }
         let record = LocalPresenceRecord(
             sourceID: definition.sourceID,

@@ -47,17 +47,23 @@ final class RuntimeFrameBudget: Sendable {
         usage.withLock { $0.sizeRejections &+= 1 }
     }
 
-    func reserve(_ count: Int) -> RuntimeFrameLease? {
+    /// Application presence declarations must leave room for one withdrawal
+    /// after transient sends drain. Charge only the first failing limit.
+    func reserve(_ count: Int, declarations: (frames: Int, bytes: Int)? = nil) -> RuntimeFrameLease? {
         usage.withLock { state in
             guard count >= 0, count <= limits.maximumPayloadBytes else {
                 state.sizeRejections &+= 1
                 return nil
             }
-            guard state.frames < limits.frames else {
+            let leavesFrame = declarations.map { $0.frames + 1 < limits.frames } ?? true
+            guard state.frames < limits.frames, leavesFrame else {
                 state.countRejections &+= 1
                 return nil
             }
-            guard count <= limits.bytes - state.bytes else {
+            let leavesBytes = declarations.map {
+                count <= limits.bytes - $0.bytes - min(128, limits.maximumPayloadBytes)
+            } ?? true
+            guard count <= limits.bytes - state.bytes, leavesBytes else {
                 state.byteRejections &+= 1
                 return nil
             }
