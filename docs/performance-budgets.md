@@ -340,14 +340,16 @@ On this build, `MemoryLayout.stride` measured 1,056 bytes for the reader,
 96 for the JSON scanner and 8,200 for the optional direct-array index
 (512 ranges). JSON uses 32 bytes of delimiter scratch. The legacy embedded
 workspace still provides 2,056 bytes. CBOR uses a 768-byte container stack
-and 264 bytes of key marks, with no external scratch. None scale with frame
+and 272 bytes of key marks, with no external scratch. None scale with frame
 length. These are component sizes. Peak stack, process memory, scheduling
 and binding capacity require separate measurements under ADR 0017.
 
 Ordered CBOR keys beyond the bitmap can be checked against the greatest
-prior key. Unordered keys can still require quadratic comparisons in the
-number of pairs. Prefix walks skip already validated text by length.
-The samples above cover large strings and do not bound worst-case latency.
+prior key. An unordered key is compared with every earlier key, so the check
+has a fixed work limit for each top-level field. About 1,300 unordered integer
+keys fit. A map beyond the limit fails with `payloadExceedsLimit`. Prefix walks
+skip already validated text by length. The samples above cover large strings
+and do not bound worst-case latency.
 
 ### Hosted runtime retention (#1090)
 
