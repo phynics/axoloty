@@ -39,12 +39,15 @@ extension ProtocolExecutor {
     /// waits for the resulting transport effects. Lifecycle sends
     /// must complete before startup/reconnect becomes ready or shutdown removes
     /// subscriptions, while ordinary publications continue through the
-    /// bounded outbound pump.
+    /// bounded outbound pump. Does nothing once another lifecycle transition
+    /// has superseded `epoch`.
     func publishLifecycle(
         _ operation: RuntimeOperation,
+        epoch: UInt64,
         nowMS: UInt32,
         emitApplicationEvents: Bool = true
     ) async throws(AxolotyError) {
+        guard epoch == transportEpoch else { return }
         var effects: [RuntimeQueuedTransportEffect] = []
         let outcome = processOutboundOperation(
             operation,
@@ -80,20 +83,40 @@ extension ProtocolExecutor {
                publication.isApplicationDelivery {
                 emitRegisteredEvents(for: publication, nowMS: nowMS)
             }
-            try await transport.perform(effect.transportEffect(
+            try await performLifecycleEffect(effect.transportEffect(
                 namespace: definition.namespace, profile: wireProfile,
                 maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes
-            ))
+            ), epoch: epoch)
         }
     }
 
-    func publishLifecycleAdvertisement(nowMS: UInt32) async throws {
+    /// Applies one effect outside the outbound pump, after the effect that a
+    /// superseded attempt may still have in flight.
+    func performLifecycleEffect(_ effect: RuntimeTransportEffect, epoch: UInt64) async throws(AxolotyError) {
+        await lifecycleEffectFinished()
+        guard epoch == transportEpoch, !shutdownDeadlinePassed else { return }
+        lifecycleEffectInFlight = true
+        defer {
+            lifecycleEffectInFlight = false
+            for waiter in lifecycleEffectWaiters { waiter.resume() }
+            lifecycleEffectWaiters.removeAll()
+        }
+        try await transport.perform(effect)
+    }
+
+    func lifecycleEffectFinished() async {
+        while lifecycleEffectInFlight {
+            await withCheckedContinuation { lifecycleEffectWaiters.append($0) }
+        }
+    }
+
+    func publishLifecycleAdvertisement(epoch: UInt64, nowMS: UInt32) async throws {
         guard let identity = definition.identity else { return }
         let operation = RuntimeOperation.advertise(
             sourceID: identity.id,
             payload: try RuntimeLifecyclePayload.advertise(identity, profile: wireProfile)
         )
-        try await publishLifecycle(operation, nowMS: nowMS)
+        try await publishLifecycle(operation, epoch: epoch, nowMS: nowMS)
         lifecycleAdvertisementActive = true
     }
 
@@ -127,10 +150,10 @@ extension ProtocolExecutor {
         return try RuntimeTransportLastWill(topic: topic, payload: payload, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
     }
 
-    func publishDeadvertisement(objectID: UUID16, nowMS: UInt32) async throws(AxolotyError) {
+    func publishDeadvertisement(objectID: UUID16, epoch: UInt64, nowMS: UInt32) async throws(AxolotyError) {
         // An explicit withdrawal may have retired this object already.
         // Retrying it would reject and abort the rest of graceful shutdown.
-        guard processor.hasLocalObject(sourceID: definition.sourceID, objectID: objectID) else { return }
+        guard !shutdownDeadlinePassed, processor.hasLocalObject(sourceID: definition.sourceID, objectID: objectID) else { return }
         let payload: [UInt8]
         do {
             payload = try RuntimeWirePayload.deadvertise(uuid: objectID, profile: wireProfile)
@@ -139,14 +162,15 @@ extension ProtocolExecutor {
         }
         try await publishLifecycle(
             .deadvertise(sourceID: definition.sourceID, payload: payload),
+            epoch: epoch,
             nowMS: nowMS,
             emitApplicationEvents: false
         )
     }
 
-    func publishLifecycleDeadvertisement(nowMS: UInt32) async throws(AxolotyError) {
+    func publishLifecycleDeadvertisement(epoch: UInt64, nowMS: UInt32) async throws(AxolotyError) {
         guard lifecycleAdvertisementActive, let identity = definition.identity else { return }
-        try await publishDeadvertisement(objectID: identity.id, nowMS: nowMS)
+        try await publishDeadvertisement(objectID: identity.id, epoch: epoch, nowMS: nowMS)
         lifecycleAdvertisementActive = false
     }
 

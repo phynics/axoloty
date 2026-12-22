@@ -177,6 +177,11 @@ public protocol AxolotyRuntimeTransport: AnyObject, Sendable {
     /// connection behind. A later ``start(receive:lastWill:)`` remains valid;
     /// the adapter may restart on the same instance after this call.
     ///
+    /// The runtime can call this while ``perform(_:)`` or
+    /// ``deactivateProfileInterest(namespace:)`` is still in flight. Closing
+    /// the connection must make that call return or throw, because the runtime
+    /// waits for it before it finishes its own shutdown.
+    ///
     /// The wait is bounded by the carrier, not by a start deadline. The MQTT
     /// adapter can wait for its TCP connect timeout (10 seconds by default)
     /// plus its operation timeout for CONNACK; `connectionTimeoutMS` fails the

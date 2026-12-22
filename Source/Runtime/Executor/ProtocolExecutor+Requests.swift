@@ -317,13 +317,15 @@ extension ProtocolExecutor {
         ))
     }
 
-    func flushOfflineOperations(nowMS: UInt32) {
-        guard state == .running, !offlineOperations.isEmpty, !flushingOfflineOperations else { return }
+    func flushOfflineOperations(nowMS: UInt32, duringShutdown: Bool = false) {
+        guard state == .running || duringShutdown, !offlineOperations.isEmpty, !flushingOfflineOperations else { return }
         flushingOfflineOperations = true
         defer { flushingOfflineOperations = false }
         while let operation = offlineOperations.first {
             guard remainingOutboundCapacity > 0 else { return }
-            let receipt = publish(operation.value, nowMS: nowMS, reservation: operation.lease)
+            let receipt = publish(
+                operation.value, nowMS: nowMS, duringModuleShutdown: duringShutdown, reservation: operation.lease
+            )
             switch receipt {
             case .accepted:
                 offlineOperations.removeFirst()

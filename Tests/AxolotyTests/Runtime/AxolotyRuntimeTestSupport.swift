@@ -310,41 +310,57 @@ actor BlockingStartTransport: AxolotyRuntimeTransport {
     }
 }
 
-actor DrainingTransport: AxolotyRuntimeTransport {
+/// Holds the first publication that `blocks` selects until the test releases
+/// it, or until `stop()` closes the session and fails it.
+actor StuckSendTransport: AxolotyRuntimeTransport {
     nonisolated var capabilities: RuntimeTransportCapabilities { [] }
-    private(set) var sendStarted = false
-    private(set) var didStop = false
-    private var released = false
+    private(set) var calls: [String] = []
+    private(set) var isSending = false
+    private(set) var overlappingSends = 0
+    private var blocks: (@Sendable (RuntimeOutboundMessage) -> Bool)?
+    private var stopped = false
+    private var recovery: (@Sendable () -> Void)?
     private var sendWaiter: CheckedContinuation<Void, Never>?
+
+    init(blocking blocks: @escaping @Sendable (RuntimeOutboundMessage) -> Bool) { self.blocks = blocks }
 
     func start(
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void,
         lastWill: RuntimeTransportLastWill?
-    ) async throws(AxolotyError) { _ = (receive, lastWill) }
+    ) async throws(AxolotyError) {
+        _ = (receive, lastWill)
+        stopped = false
+    }
     func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async {}
+    func setRecoveryHandler(_ handler: @escaping @Sendable () -> Void) async { recovery = handler }
+    func recover() { recovery?() }
 
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
-        switch effect {
-        case .publish: break
-        default: return
+        guard case .publish(let message) = effect else { return }
+        if isSending { overlappingSends += 1 }
+        isSending = true
+        defer { isSending = false }
+        if blocks?(message) == true {
+            blocks = nil
+            await withCheckedContinuation { sendWaiter = $0 }
         }
-        sendStarted = true
-        guard !released else { return }
-        await withCheckedContinuation { continuation in
-            if released {
-                continuation.resume()
-            } else {
-                sendWaiter = continuation
-            }
+        guard !stopped else {
+            throw AxolotyError.network(error: TestTransportFailure(), reason: "test session closed")
         }
+        calls.append(routeEventType(message.route))
     }
 
-    func stop() async { didStop = true }
+    func stop() async {
+        stopped = true
+        calls.append("stop")
+        releaseSend()
+    }
     func activateProfileInterest(namespace: String) async throws(AxolotyError) { _ = namespace }
-    func deactivateProfileInterest(namespace: String) async throws(AxolotyError) { _ = namespace }
+    func deactivateProfileInterest(namespace: String) async throws(AxolotyError) { calls.append("deactivate") }
 
+    func block(_ blocks: @escaping @Sendable (RuntimeOutboundMessage) -> Bool) { self.blocks = blocks }
+    func waitingToSend() -> Bool { sendWaiter != nil }
     func releaseSend() {
-        released = true
         sendWaiter?.resume()
         sendWaiter = nil
     }

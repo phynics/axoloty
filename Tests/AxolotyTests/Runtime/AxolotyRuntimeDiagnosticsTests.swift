@@ -433,37 +433,6 @@ extension AxolotyRuntimeTests {
         await runtime.stop()
     }
 
-    @Test("runtime stop waits for an in-flight transport send")
-    func stopDrainsOutboundPump() async throws {
-        let definition = try makeDefinition()
-        let transport = DrainingTransport()
-        let runtime = AxolotyRuntime(definition: definition, transport: transport)
-        try await runtime.start()
-        #expect(await runtime.publish(.channel(
-            identifier: "drain-publication",
-            payload: Array(#"{"privateData":{"drain":true}}"#.utf8)
-        )) == .accepted)
-        try await waitUntil("outbound transport send to start") {
-            await transport.sendStarted
-        }
-        #expect(await transport.sendStarted)
-
-        let stopping = Task { await runtime.stop() }
-        defer {
-            stopping.cancel()
-            Task { await transport.releaseSend() }
-        }
-        try await waitUntil("transport stop to begin") {
-            await transport.didStop
-        }
-        #expect(await transport.didStop)
-        #expect(await runtime.lifecycleState() == .stopping)
-
-        await transport.releaseSend()
-        await stopping.value
-        #expect(await runtime.lifecycleState() == .stopped)
-    }
-
     @Test("runtime shutdown shields transport cleanup from caller cancellation")
     func shutdownShieldsTransportCleanup() async throws {
         let identity = try RuntimeIdentity(id: .zero, name: "shield-stop")

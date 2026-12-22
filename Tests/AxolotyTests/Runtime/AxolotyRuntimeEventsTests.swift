@@ -237,6 +237,7 @@ extension AxolotyRuntimeTests {
         )
         try await executor.publishLifecycle(
             .advertise(sourceID: nonCanonicalSourceID, payload: nonCanonicalPayload),
+            epoch: await executor.transportEpoch,
             nowMS: 10
         )
 
