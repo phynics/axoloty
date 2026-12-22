@@ -90,7 +90,8 @@ Before each commit or push, verify the worktree and branch. Preserve unrelated c
 - Portable state is finite. Saturation and stale-token rejection are structured and atomic.
 - Preserve the 1.x default frame capacity and firmware storage contracts.
   Require the binding and deployment evidence in ADR 0017 before claiming
-  hosted capacity or isolation.
+  hosted capacity or isolation. Common and hosted runtimes use distinct
+  namespaces; exact external IO routes are not namespace-scoped.
 - Borrowed values stay inside synchronous calls. Materialize owned values before an asynchronous or isolation boundary.
 - Static runtime and transport adapters contain no protocol rule absent from `AxolotyProtocol`.
 - The runtime does not expose a general raw-MQTT application API.

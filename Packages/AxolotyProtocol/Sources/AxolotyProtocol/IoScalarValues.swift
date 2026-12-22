@@ -177,7 +177,7 @@ private func encodeMagnitude(_ value: UInt64, negative: Bool, into output: inout
         magnitude /= 10
     } while magnitude > 0
     if negative { start -= 1; bytes[start] = 45 }
-    try withUnsafeBytes(of: bytes) { (buffer: UnsafeRawBufferPointer) throws(IoValueError) -> Void in
+    try withUnsafeBytes(of: bytes) { (buffer: UnsafeRawBufferPointer) throws(IoValueError) in
         try output.writeRaw(ByteSlice(
             bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self).advanced(by: start),
             length: 21 - start

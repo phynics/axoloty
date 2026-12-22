@@ -198,8 +198,8 @@ public struct PortableObjectSchema<Value: Sendable>: Sendable {
             let presence = field.flags.contains(.presence)
             guard required != optional,
                   field.flags.rawValue & 0xF0 == 0,
-                  (!defaulted || (required && !presence)),
-                  (!presence || (required && !defaulted)) else { throw .invalidFlags }
+                  !defaulted || (required && !presence),
+                  !presence || (required && !defaulted) else { throw .invalidFlags }
             var prior = 0
             while prior < index {
                 if fields[prior].key.semanticEquals(field.key) { throw .duplicateFieldKey }

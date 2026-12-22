@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { validate as validateResourceEvidence } from "../evidence/validate-g6-resource-evidence.mjs";
-import { collectFilterSymbols, collectFilterSymbolsByPackage, discoverSelfTests, discoverTargetSelfTests, expandFilterAlternatives, parseMakeTargets, tierNodeCommandsFrom, validate } from "../validate-test-tiers.mjs";
+import { collectFilterSymbols, collectFilterSymbolsByPackage, discoverSelfTests, discoverTargetSelfTests, expandFilterAlternatives, findUnselectedTests, parseMakeTargets, tierNodeCommandsFrom, validate } from "../validate-test-tiers.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -198,11 +198,13 @@ test("retired make test alias stays removed so no stale integration tier can ret
 
 test("cold semver consumer gates allow a full dual-configuration build", () => {
   const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
-  for (const id of ["checkpoint-semver-consumer", "release-semver-consumer"]) {
-    const node = document.nodes.find(candidate => candidate.id === id);
-    assert.equal(node.timeoutSeconds, 1800, id);
-    assert.equal(node.expectedDurationSeconds, 900, id);
-  }
+  const nodes = document.nodes.filter(candidate =>
+    candidate.command.executable === "Tests/Support/checks/check-axoloty-semver-consumer.sh");
+  assert.deepEqual(nodes.map(node => node.id), ["release-semver-consumer"]);
+  const [node] = nodes;
+  assert.equal(node.timeoutSeconds, 1800);
+  assert.equal(node.expectedDurationSeconds, 900);
+  assert.equal(node.network, "external");
 });
 
 test("cold semver consumer bounds SwiftPM build parallelism", () => {
@@ -295,9 +297,6 @@ test("canonical tooling tests run the entire package once with signal isolation"
   assert.ok(node.resources.includes("swiftpm-build"));
   assert.equal(node.isolation, "separate-process");
   assert.equal(node.lane, "swift-global");
-  for (const id of ["q-command-runner-flake", "q-project-command-flake"]) {
-    assert.deepEqual(document.quarantine.find(entry => entry.id === id).nodeIds, [node.id]);
-  }
 });
 
 test("validator rejects tooling test inclusion and exclusion filters", () => {
@@ -320,6 +319,32 @@ test("validator rejects tooling test inclusion and exclusion filters", () => {
     });
     assert.ok(errors.includes("test-tooling must run the full Tools test target without filters"), JSON.stringify({ argumentsToAdd, filter }));
   }
+});
+
+test("a listed test that no pull-request gate selects is reported", () => {
+  const swiftTest = (id, filter) => ({ id, filter, command: { executable: "swift", arguments: ["test", "--filter", filter] } });
+  const document = {
+    nodes: [
+      swiftTest("unit", "FirstTests|SecondTests"),
+      swiftTest("oracle", "ReleaseOnlyTests"),
+      { id: "script", filter: "ScriptTests", command: { executable: "check.sh", arguments: [] } },
+    ],
+    tiers: [{ id: "ci", nodes: ["unit", "script"] }, { id: "release", nodes: ["unit", "oracle"] }],
+  };
+  const listing = [
+    "Building for debugging...",
+    "warning: no rule to process file 'a.xcstrings'",
+    "Module.FirstTests/covered()",
+    "Module.ReleaseOnlyTests/onlyAtRelease()",
+    "Module.ForgottenTests/neverRuns()",
+    "Module.ScriptTests/notASwiftNode()",
+    "AxolotyLiveWireTests.BrokerTests/needsBroker()",
+  ].join("\n");
+  assert.deepEqual(findUnselectedTests(document, listing), [
+    "Module.ReleaseOnlyTests/onlyAtRelease()",
+    "Module.ForgottenTests/neverRuns()",
+    "Module.ScriptTests/notASwiftNode()",
+  ]);
 });
 
 test("filter discovery records preserve an empty root scratch path", () => {

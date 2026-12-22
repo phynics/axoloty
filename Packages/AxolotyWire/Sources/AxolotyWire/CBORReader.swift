@@ -405,10 +405,12 @@ extension CBORReader {
     ///
     /// Counts arrays, maps and tags from the root. Scalars cost no levels.
     /// A standalone root map retains the field limit. Nested maps are
-    /// checked for duplicate keys without a separate key count limit.
+    /// checked for duplicate keys without a separate key count limit. The
+    /// check has a fixed work limit for unsorted keys that start 2,048 bytes
+    /// or more into the item. Sorted maps do not reach it.
     ///
-    /// - Throws: ``WireDecodeError`` when the item is malformed or exceeds the
-    ///   nesting bound.
+    /// - Throws: ``WireDecodeError`` when the item is malformed, exceeds the
+    ///   nesting bound, or exceeds the work limit for unsorted keys.
     public mutating func skipItem() throws(WireDecodeError) {
         try skipItem(depth: 0)
     }
@@ -576,8 +578,16 @@ extension CBORReader {
     // child maps have closed, so the marks since this map began belong
     // exactly to its earlier keys within that window.
     struct MapKeyStarts {
+        // An unordered map beyond the bitmap compares each key with every
+        // earlier key. The limit stops such a map before its cost becomes
+        // quadratic in the frame size. Sorted keys never use it.
+        static let rescanLimit = 1 << 24
+        // Reading one item costs about as much as comparing eight bytes.
+        static let rescanItemCost = 8
+
         let base: Int
         var words = InlineArray<64, UInt32>(repeating: 0)
+        var rescanWork = 0
 
         var capacity: Int { words.count * 32 }
 
@@ -609,12 +619,14 @@ extension CBORReader {
     }
 
     // Minimal integer and string encodings are prefix-free. Equality of
-    // their encoded bytes includes the major type and length.
+    // their encoded bytes includes the major type and length. Returns the
+    // number of equal bytes before the first difference.
+    @discardableResult
     private static func rejectDuplicate(
         _ bytes: UnsafePointer<UInt8>, previous: Int, key: Range<Int>
-    ) throws(WireDecodeError) {
+    ) throws(WireDecodeError) -> Int {
         for index in 0..<key.count where bytes[previous + index] != bytes[key.lowerBound + index] {
-            return
+            return index
         }
         throw WireDecodeError(.cborDuplicateMapKey, byteOffset: key.lowerBound)
     }
@@ -635,9 +647,13 @@ extension CBORReader {
         var cursor = self
         cursor.offset = first
         while cursor.offset < start {
-            try Self.rejectDuplicate(bytes, previous: cursor.offset, key: start..<offset)
+            keys.rescanWork += try Self.rejectDuplicate(bytes, previous: cursor.offset, key: start..<offset)
             var pending: UInt = 2
             while pending > 0 {
+                keys.rescanWork += MapKeyStarts.rescanItemCost
+                guard keys.rescanWork <= MapKeyStarts.rescanLimit else {
+                    throw WireDecodeError(.payloadExceedsLimit, byteOffset: start)
+                }
                 let head = try cursor.readInitial()
                 pending -= 1
                 let children = try cursor.skipHead(

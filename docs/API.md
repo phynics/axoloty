@@ -285,8 +285,8 @@ envelope but excluding the route and transport packet overhead.
 | Opt-in `StaticFramedRuntime` | Not available | Frame capacity up to 8 MiB, local IO values up to the lesser of frame capacity and 2,048 bytes; device qualification is separate |
 
 The 64 MiB hosted reference remains internal qualification, not a public
-limit. Binding qualification is separate from common/hosted deployment
-isolation ([#1124](https://github.com/phynics/axoloty/issues/1124)).
+limit. To run common and hosted runtimes side by side, follow
+[namespace isolation](#namespace-isolation).
 
 ## Hosted frame admission
 
@@ -335,6 +335,38 @@ provides no evidence about a remote peer, broker or router. Separate the
 common and hosted environments as described in
 [ADR 0017](adr/0017-configurable-payload-limits.md).
 
+### Namespace isolation
+
+Qualified Topology A relies on explicit, immutable namespace selection per
+runtime. Use distinct namespaces for the common 2 KiB and hosted 8 MiB
+environments; each runtime keeps independent discovery, presence, pending
+operations, and transport lifecycle. Profile routes are namespace-scoped on
+both carriers:
+
+- MQTT (`coaty/3`): `coaty/3/<namespace>/+/+` and
+  `coaty/3/<namespace>/+/+/+`.
+- Zenoh (`axoloty/1`): `axoloty/1/<namespace>/*/*` and
+  `axoloty/1/<namespace>/*/*/*`.
+
+A constrained receiver that subscribes only to its namespace, including
+`DSC/*/*` or legacy `#` interest, does not match foreign-namespace profile
+traffic before or after a broker or router restart. A runtime also rejects
+inbound frames above its configured protocol maximum with
+`.capacityExceeded`; `StaticRuntime<16, 2048>` and
+`StaticFramedRuntime<16, 8056, 512>` reject without changing state or actions.
+`AxolotyRuntime.receive(.externalIo(...))` applies the same protocol maximum
+and returns `.rejected(.capacityExceeded)` with a capacity diagnostic when an
+external route payload exceeds it.
+
+Exact external IO routes are outside profile namespace matching. Distinct
+route names isolate; reusing one exact route name in two namespaces lets
+traffic on that route reach both bindings by design. Choose distinct exact
+external route names where namespace isolation is required. Shared route
+names remain bounded by adapter and runtime receive limits. No new route
+grammar, dynamic namespace selection, peer negotiation, or automatic
+forwarding is added. See the
+[Topology A qualification](performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124).
+
 Each direction independently allows up to `maximumRetainedFrames` (default
 64) and `maximumRetainedBytes` (default 128 MiB). The encoded frame limit
 is required. Smaller budgets must fit one full frame. The 64 MiB reference
@@ -373,7 +405,9 @@ only during the synchronous `drain` call.
 `payloadCapacity` is a compile-time value from 0 to 2,048 bytes. This limit
 comes from static storage. Coaty imposes no such limit.
 The hosted target in [ADR 0017](adr/0017-configurable-payload-limits.md)
-leaves the static storage contract unchanged.
+leaves the static storage contract unchanged. A static runtime rejects
+oversized inbound frames, including external IO frames, with
+`.rejected(.capacityExceeded)` without partial state mutation.
 The established presets use 2,048 bytes. Smaller
 deployments can select, for example, `StaticRuntime<16, 128>` to reduce inline
 storage. The former `StaticRuntime<capacity>` spelling migrates to

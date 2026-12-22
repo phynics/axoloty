@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+// swiftlint:disable file_length type_body_length
+
 import Foundation
 
 /// Validates the versioned contract consumed by the standalone Embedded Swift

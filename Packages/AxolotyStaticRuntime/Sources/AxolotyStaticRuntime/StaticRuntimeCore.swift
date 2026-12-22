@@ -9,6 +9,7 @@ struct StaticIoReceiveContext {
     let associationGeneration: UInt32
 }
 
+// swiftlint:disable type_body_length
 /// Shared synchronous runtime storage and dispatch core for both the frozen
 /// two-parameter `StaticRuntime` and the separated-capacity
 /// `StaticFramedRuntime`.
@@ -665,6 +666,7 @@ struct StaticRuntimeCore<
         try submitIoEndpointAdvertise(objectBytes: record.objectBytes)
     }
 }
+// swiftlint:enable type_body_length
 
 func dispatchStaticIoDelivery<let capacity: Int, let ioValueCapacity: Int>(
     _ delivery: borrowing BorrowedProtocolDelivery,

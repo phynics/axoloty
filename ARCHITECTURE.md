@@ -77,7 +77,7 @@ an exact-SHA checkpoint that validates every required domain.
 ### Shared processor
 
 [`Packages/AxolotyProtocol`](./Packages/AxolotyProtocol) owns the fixed-inline
-processor, bounded action sink, handler table, subscription registry, and
+processor, bounded action sink, handler entry, subscription registry, and
 binding-supplied route classifier. `AxolotyWire` contains only syntax, codecs,
 validation, values, errors, and parser workspaces; no router or endpoint state
 lives there. Host and Embedded Swift builds compile the same Foundation-free
@@ -167,9 +167,15 @@ describes their lifetime. MQTT and experimental host Zenoh both implement
 `RuntimeHostedTransport`. `StaticFramedRuntime` lets an opt-in static
 composition size frames and local IO values independently, without changing
 `StaticRuntime`. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
-for exact limits. Per-binding evidence does not establish mixed-deployment
-isolation ([#1124](https://github.com/phynics/axoloty/issues/1124)) or certify
-new firmware layouts.
+for exact limits.
+
+Common and hosted runtimes coexist under Topology A. Each runtime selects one
+immutable namespace and has its own transport lifecycle, discovery, presence,
+and pending operations. Profile routes are namespace-scoped. Exact external IO
+routes are not, so deployments that need isolation must assign distinct
+external route names. The
+[isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
+holds the MQTT and Zenoh evidence. It does not certify new firmware layouts.
 
 ## Embedded consumer boundary
 
@@ -309,7 +315,7 @@ in this convenience package.
 `AxolotyProtocol` owns the closed built-in profile inventory, capabilities,
 routing keys, portable frames, structured protocol errors, fixed-inline
 request/association/subscriber state and subscription registry, protocol
-capacities, route classifiers, handler tables, action sinks, and the shared
+capacities, route classifiers, handler entries, action sinks, and the shared
 inbound/outbound processor. It
 does not own a transport. It imports no MQTT/NIO, host object hierarchy,
 logging, actor, or controller framework.

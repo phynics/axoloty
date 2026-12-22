@@ -216,7 +216,10 @@ registration) with bounded capacities:
   capacity, for example `StaticRuntime<16, 128>`. Hosted opt-in and independent
   static frame sizing are unreleased on `main`. See the
   [frame capacity table](docs/API.md#frame-capacity-by-version) for versioned
-  limits, including the experimental Zenoh binding.
+  limits, including the experimental Zenoh binding. Common and hosted runtimes
+  coexist by using distinct namespaces. Exact external IO routes are not
+  namespace-scoped and need distinct names. See the
+  [isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124).
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.

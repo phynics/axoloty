@@ -44,6 +44,7 @@ public struct AxolotyRepositoryAuthorityReport: Codable, Equatable, Sendable {
     }
 }
 
+// swiftlint:disable type_body_length
 /// Validates the repository's current-version and documentation authority rules.
 public struct AxolotyRepositoryAuthorityValidator: Sendable {
     /// The invariant identifier that no exception may waive.
@@ -803,6 +804,7 @@ public struct AxolotyRepositoryAuthorityValidator: Sendable {
 
     private func isSemver(_ value: String) -> Bool { Semver(value) != nil }
 }
+// swiftlint:enable type_body_length
 
 private struct Semver: Comparable, CustomStringConvertible {
     let major: Int
