@@ -1,6 +1,22 @@
+# Production sources in every package and the tooling. Tests, examples, spikes
+# and benchmarks are outside this gate.
 included:
     - Source
+    - Packages/AxolotyCoatyModels/Sources
+    - Packages/AxolotyIoRouting/Sources
+    - Packages/AxolotyMQTT/Sources
+    - Packages/AxolotyObjectMacros/Sources
+    - Packages/AxolotyObjectModel/Sources
+    - Packages/AxolotyProtocol/Sources
+    - Packages/AxolotyProtocolTraceTestSupport/Sources
+    - Packages/AxolotySensorThings/Sources
+    - Packages/AxolotyStaticRuntime/Sources
+    - Packages/AxolotyTestBroker/Sources
+    - Packages/AxolotyTransportContractTestSupport/Sources
     - Packages/AxolotyWire/Sources
+    - Packages/AxolotyZenoh/Sources
+    - Tools/axoloty-tool
+    - Tools/AxolotyTooling
 
 disabled_rules:
     - trailing_whitespace
@@ -13,11 +29,9 @@ disabled_rules:
     - switch_case_alignment
     - redundant_string_enum_value
 
-# Structural-size rules: kept enabled (warnings still fire at the default
-# warning thresholds) with error thresholds raised just above the current
-# maxima so the existing code passes while significant growth still errors.
-# Splitting MQTTNIOClient / CommunicationManager / ObjectMatcher to fit the
-# default error thresholds is a separate refactor.
+# Structural-size rules: warnings fire at the default thresholds. The error
+# thresholds stop new code from growing past them. A file that already exceeds
+# one disables that rule locally, so the exception is visible where it applies.
 type_body_length:
     error: 500
 function_body_length:

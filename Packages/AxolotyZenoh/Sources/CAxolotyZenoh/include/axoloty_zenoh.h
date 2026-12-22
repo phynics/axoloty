@@ -270,8 +270,9 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
 ///     ``AXOLOTY_ZENOH_MAX_KEY_BYTES``.
 ///   - payload: Borrowed payload bytes. May be `NULL` only when
 ///     `payload_length` is zero.
-///   - payload_length: Number of valid payload bytes, at most
-///     ``AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES``.
+///   - payload_length: Number of valid payload bytes, at most the session's
+///     configured payload limit (see
+///     ``axoloty_zenoh_open_with_payload_limit``).
 /// - Returns: ``AXOLOTY_ZENOH_OK`` when Zenoh accepts the publication;
 ///   ``AXOLOTY_ZENOH_INVALID_ARGUMENT`` for a null, malformed, or oversized
 ///   argument; ``AXOLOTY_ZENOH_NOT_OPEN`` for a closed session; or
@@ -435,8 +436,10 @@ axoloty_zenoh_result_t axoloty_zenoh_dropped_frame_count(const axoloty_zenoh_ses
                                                          const axoloty_zenoh_subscription_t *subscription,
                                                          uint32_t *out_count);
 
-/// Reads the total number of frames dropped because key or payload exceeded
-/// ``AXOLOTY_ZENOH_MAX_KEY_BYTES`` or ``AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES``.
+/// Reads the total number of frames dropped because the key was empty or longer
+/// than ``AXOLOTY_ZENOH_MAX_KEY_BYTES``, or the payload exceeded the session's
+/// configured payload limit (see
+/// ``axoloty_zenoh_open_with_payload_limit``).
 ///
 /// - Parameters:
 ///   - session: An open session.

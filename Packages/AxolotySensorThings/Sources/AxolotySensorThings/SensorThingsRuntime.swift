@@ -496,8 +496,8 @@ public extension RuntimeBuilder {
             let sourceDeadvertise = try orderedSources.map { try encodeDeadvertise(objectID: $0.sensor.envelope.objectID) }
             let thingDeadvertise = try orderedThings.map { try encodeDeadvertise(objectID: $0.key) }
             let sourceResolve = try sourceBytes.map { try encodeResolve(object: $0) }
-            let allObjects = (orderedSources.enumerated().map {
-                ($0.element.sensor.envelope.objectID, $0.element.sensor.encodedBytes)
+            let allObjects = (orderedSources.map {
+                ($0.sensor.envelope.objectID, $0.sensor.encodedBytes)
             } + orderedThings.map { ($0.key, $0.value) })
                 .sorted { $0.0.uuid.isLexicographicallyBefore($1.0.uuid) }
 
@@ -694,7 +694,6 @@ private func rawArrayContains(_ bytes: ByteSlice, _ literal: StaticString) -> Bo
     return false
 }
 
-
 private func invocationPayload(_ invocation: RuntimeInvocation) -> [UInt8] {
     switch invocation.action {
     case let .deliver(delivery): return delivery.payload
@@ -733,7 +732,6 @@ private func decodeSnapshot<Schema: SensorThingsTopLevelSchema>(
     }
     return try result.get()
 }
-
 
 private func encodeDiscover(objectID: ObjectID, objectType: StaticString) throws -> [UInt8] {
     let objectId = Array(CoatyRoute.uuidString(objectID.uuid).utf8)

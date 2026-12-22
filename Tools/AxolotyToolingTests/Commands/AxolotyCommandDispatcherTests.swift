@@ -531,7 +531,7 @@ func checkpointPassesWithoutWireAndZenohLiveBundlesAndRecordsCICoverage() throws
     #expect(wire.note == "covered by CI, see .github/workflows/wire-compatibility.yml; CI run: https://github.com/phynics/axoloty/actions/runs/1")
     let zenohLive = try #require(manifest.releaseGates.first { $0.id == "zenoh-live" })
     #expect(zenohLive.result == .coveredByCI)
-    #expect(zenohLive.note == "covered by CI, see .github/workflows/zenoh-live.yml")
+    #expect(zenohLive.note == "covered by CI, see .github/workflows/zenoh-live-main.yml")
     #expect(!manifest.releaseGates.filter { $0.id == "wire" || $0.id == "zenoh-live" }
         .contains { $0.result == .skipped || $0.result == .failed })
 }

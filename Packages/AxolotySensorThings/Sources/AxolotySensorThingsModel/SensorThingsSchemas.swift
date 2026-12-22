@@ -570,7 +570,6 @@ public struct Thing: SensorThingsTopLevelSchema, Sendable, Equatable {
     }
 }
 
-
 extension UnitOfMeasurement: ObjectFieldDecodable, ObjectFieldEncodable {
     public static func decode(from value: borrowing JSONValueView) throws(ObjectDecodingError) -> Self {
         do { return try value.decode(Self.self) }
