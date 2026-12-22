@@ -22,6 +22,7 @@ public protocol AxolotyLifecycleCommandRunning: AxolotyCheckCommandRunning {
     func run(_ command: AxolotyCommandPlan, context: AxolotyCommandRunContext) -> AxolotyCheckCommandResult
 }
 
+// swiftlint:disable type_body_length
 /// Executes a planned check graph while preserving prerequisite failures.
 public struct AxolotyCheckExecutor: Sendable {
     private let commandRunner: any AxolotyCheckCommandRunning
@@ -85,6 +86,7 @@ public struct AxolotyCheckExecutor: Sendable {
         self.schedulingConfiguration = schedulingConfiguration
     }
 
+    // swiftlint:disable function_body_length
     /// Runs dependency-ready nodes within the configured resource budget.
     ///
     /// A node whose prerequisite failed or was skipped is skipped without
@@ -276,6 +278,7 @@ public struct AxolotyCheckExecutor: Sendable {
         completePlan(results, plan: plan, startedAt: planStartedAt, warning: planWarning)
         return results
     }
+    // swiftlint:enable function_body_length
 
     private func canStart(
         _ node: AxolotyCheckNode,
@@ -642,3 +645,4 @@ public struct AxolotyCheckExecutor: Sendable {
         )
     }
 }
+// swiftlint:enable type_body_length

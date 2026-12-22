@@ -15,8 +15,8 @@ import Darwin
 // sibling AxolotyDebug package; the two are intentionally independent so the
 // harness keeps no dependency on the library or on that package.
 
-/// A signal handler that records and reports SIGINT or SIGTERM interruptions.
 // @unchecked: signal sources and saved POSIX disposition pointers live behind this mutex.
+/// A signal handler that records and reports SIGINT or SIGTERM interruptions.
 final class ServiceSignalHandler: @unchecked Sendable {
     private struct State {
         var interrupted = false
