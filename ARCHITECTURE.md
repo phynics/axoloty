@@ -9,7 +9,7 @@ epics, and the 0.8 firmware split
 released. Their history is in [`docs/ROADMAP.md`](./docs/ROADMAP.md),
 [`docs/releases/`](./docs/releases/), and git.
 
-## Current implementation (1.2.0)
+## Released baseline (1.2.0) and changes on `main`
 
 The released implementation consists of the root `Axoloty` host library, the
 Foundation-free `AxolotyWire`, `AxolotyObjectModel`, `AxolotyProtocol`, and
@@ -67,7 +67,8 @@ class, and permitted/forbidden imports for each target it covers.
 against it, so a new cross-target dependency in a covered target is a policy
 change rather than a silent one.
 
-This section is the source of truth for what exists today. It must be updated whenever a gate changes the implemented package graph or removes a legacy path.
+This section describes the shipped package graph. Note unreleased differences
+explicitly when a change alters that graph or removes a legacy path.
 
 `AxolotyTooling` owns the release-evidence boundary: typed, exact-subject
 envelopes rehash their declared artifacts, and a release is certified only by
@@ -157,25 +158,24 @@ JSON and CBOR validate borrowed input in place. JSON uses a bounded
 container stack and the pinned `_JSONCore` tokenizer for numbers and
 literals. The wire layer validates strings directly at any byte alignment.
 
-[ADR 0017](./docs/adr/0017-configurable-payload-limits.md) retains the
-2,048-byte common default and defines an opt-in hosted environment.
-A hosted runtime accepts an explicit ceiling up to 8 MiB. It checks the
-transport declaration before startup and accounts for retained payloads
-in independent ingress and outbound pools.
-The [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
-describes their lifetime. `MQTTBinding` and the experimental `AxolotyZenoh`
-binding declare their payload capacity via `RuntimeHostedTransport` (defaulting
-to 2,048 bytes and configurable up to 8 MiB). Common and hosted coexistence is
-qualified under Topology A: each runtime selects one immutable namespace, opens
-independent discovery, presence, pending operations, and transport lifecycle,
-and uses namespace-scoped profile routes (`coaty/3/<namespace>/...` and
-`axoloty/1/<namespace>/...`). Exact external IO routes are outside profile
-namespace matching, so deployments requiring isolation must assign distinct
-exact route names; a shared external route name relies on adapter and runtime
-receive limits. The MQTT and Zenoh evidence, before/after restart coverage, and
-the A/B/C/D topology comparison are in
-[common and hosted namespace isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
-(#1124).
+Unreleased on `main`, [ADR 0017](./docs/adr/0017-configurable-payload-limits.md)
+adds opt-in hosted admission without changing the common default. The runtime
+checks the transport declaration before startup and accounts for retained
+payloads in independent ingress and outbound pools. The
+[ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
+describes their lifetime. MQTT and experimental host Zenoh both implement
+`RuntimeHostedTransport`. `StaticFramedRuntime` lets an opt-in static
+composition size frames and local IO values independently, without changing
+`StaticRuntime`. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
+for exact limits.
+
+Common and hosted runtimes coexist under Topology A. Each runtime selects one
+immutable namespace and has its own transport lifecycle, discovery, presence,
+and pending operations. Profile routes are namespace-scoped. Exact external IO
+routes are not, so deployments that need isolation must assign distinct
+external route names. The
+[isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
+holds the MQTT and Zenoh evidence. It does not certify new firmware layouts.
 
 ## Embedded consumer boundary
 
@@ -287,9 +287,11 @@ AxolotyStaticRuntime
 
 Axoloty host runtime ----> AxolotyProtocol
 AxolotyMQTT (adapter) ----> Axoloty, AxolotyProtocol, AxolotyWire
+AxolotyZenoh (adapter) ---> Axoloty, AxolotyProtocol, AxolotyWire, AxolotyZenohCore
 Embedded firmware -------> AxolotyStaticRuntime
 Optional products -------> supported Axoloty runtime and object APIs
-Tools (axoloty-tool/ax), axoloty-debug (axoloty-inspect/axoloty-mcp) -> supported Axoloty runtime APIs
+axoloty-debug (axoloty-inspect/axoloty-mcp) -> supported Axoloty runtime APIs
+Tools (axoloty-tool/ax) --> no Axoloty library target
 ```
 
 `AxolotyWire` owns wire syntax, codecs, validation, low-level object-envelope

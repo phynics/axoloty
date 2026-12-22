@@ -212,20 +212,14 @@ registration) with bounded capacities:
   marks, and backslashes to keep their encoded metadata statically bounded.
 - Default Core frame limit: 2,048 bytes, including the protocol envelope.
   Coaty wire syntax defines no such bound.
-- Static runtimes may select a smaller compile-time frame capacity, for
-  example `StaticRuntime<16, 128>`. The legacy capacity remains the default.
-  [ADR 0017](docs/adr/0017-configurable-payload-limits.md) defines a
-  64 MiB hosted target. The [portable codec and processor](docs/API.md#configuring-a-portable-frame-bound)
-  accept an explicit bound. [Hosted runtimes](docs/API.md#hosted-frame-admission)
-  can opt into frames up to 8 MiB with a compatible adapter. `MQTTBinding`
-  retains the 2,048-byte default and opts into up to 8 MiB via
-  `MQTTBindingConfiguration(maximumPayloadBytes:base:)`; the experimental
-  Zenoh binding also defaults to 2,048 bytes and opts into up to 8 MiB via
-  `ZenohBinding(connectEndpoint:maximumPayloadBytes:)`. Common 2 KiB and hosted
-  8 MiB runtimes coexist by using distinct immutable namespaces (Topology A);
-  exact external IO routes are not namespace-scoped and need distinct names
-  for isolation. See
-  [namespace isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124).
+- In released 1.2.0, `StaticRuntime` can select a smaller compile-time frame
+  capacity, for example `StaticRuntime<16, 128>`. Hosted opt-in and independent
+  static frame sizing are unreleased on `main`. See the
+  [frame capacity table](docs/API.md#frame-capacity-by-version) for versioned
+  limits, including the experimental Zenoh binding. Common and hosted runtimes
+  coexist by using distinct namespaces. Exact external IO routes are not
+  namespace-scoped and need distinct names. See the
+  [isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124).
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.
