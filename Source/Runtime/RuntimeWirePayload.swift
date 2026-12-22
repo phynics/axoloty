@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import AxolotyProtocol
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 
 /// Builds the host runtime's generated wire envelopes through the
 /// profile-aware `AxolotyWire` encoder.

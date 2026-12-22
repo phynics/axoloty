@@ -29,8 +29,10 @@ records the presence fields as the first such `axoloty/1` extension.
 
 The frozen products listed below are versioned together under the repository
 `VERSION`. Their normal-import public API is the set of declarations reachable
-through each published product. Implementation-only `@_spi` declarations are
-not part of this baseline or the compatibility promise.
+through each published product. `@_spi` declarations are not part of this
+baseline or the compatibility promise. `@_spi(AxolotyExperimental)` marks a type
+that consumers may try, such as `StaticFramedRuntime`; it may change or go away
+in any release.
 
 ## Frozen 1.0 products
 
@@ -93,7 +95,7 @@ rejected input is now accepted. The release notes must state the change.
 
 The deprecation window does not apply to:
 
-- experimental products, which may change or be removed in any release;
+- experimental products and `@_spi` declarations, which may change or be removed in any release;
 - unreleased pre-1.0 API, which may change at any minor release;
 - a security fix that cannot wait, which may remove or disable API in a patch
   release with the reason recorded in the release notes.

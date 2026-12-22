@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 
 /// The identity and protocol metadata common to a portable object.
 ///

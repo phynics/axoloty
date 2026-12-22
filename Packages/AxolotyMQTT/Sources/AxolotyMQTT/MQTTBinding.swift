@@ -181,7 +181,7 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
 ///
 /// The binding owns only transport concerns. It copies every callback payload
 /// before handing it to ``AxolotyRuntime`` and never parses protocol families.
-public final class MQTTBinding: RuntimeHostedTransport, @unchecked Sendable {
+public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// Optional transport features implemented by this MQTT adapter.
     public var capabilities: RuntimeTransportCapabilities {
         [.lastWill, .activityCounters, .profileInterest, .externalRouteSubscriptions]

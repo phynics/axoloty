@@ -76,7 +76,7 @@ public struct OwnedAdvertiseWireData: Sendable, Equatable {
     ///   - ownerEpoch: Optional owner incarnation.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong
     ///   shape for `profile`.
-    public init(
+    @_spi(AxolotyRuntimeAdapter) public init(
         codec: WireCodec,
         object: [UInt8],
         privateData: [UInt8]?,
@@ -129,7 +129,7 @@ public struct OwnedDeadvertiseWireData: Sendable, Equatable {
     ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
     ///   - objectIds: The complete encoded array.
     /// - Throws: ``WireDecodeError`` if `objectIds` is malformed or not an array.
-    public init(codec: WireCodec, objectIds: [UInt8]) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, objectIds: [UInt8]) throws(WireDecodeError) {
         try validateOwnedValue(objectIds, codec: codec, field: "objectIds", shape: .array)
         self.init(unchecked: objectIds, profile: codec.profile)
     }
@@ -179,7 +179,7 @@ public struct OwnedChannelWireData: Sendable, Equatable {
     ///   - objects: Optional complete encoded array.
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, object: [UInt8]?, objects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, object: [UInt8]?, objects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(object, codec: codec, field: "object", shape: .object)
         try validateOptionalOwnedValue(objects, codec: codec, field: "objects", shape: .array)
         try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
@@ -241,7 +241,7 @@ public struct OwnedAssociateWireData: Sendable, Equatable {
     ///   - isExternalRoute: Whether the association uses an external route.
     ///   - updateRate: The optional update rate.
     /// - Throws: ``WireDecodeError`` if the route has malformed string content.
-    public init(codec: WireCodec, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(associatingRoute, codec: codec, field: "associatingRoute", shape: .textContent)
         self.init(unchecked: ioSourceId, ioActorId: ioActorId, associatingRoute: associatingRoute, isExternalRoute: isExternalRoute, updateRate: updateRate, profile: codec.profile)
     }
@@ -281,7 +281,7 @@ public struct OwnedIoValueWireData: Sendable, Equatable {
     ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
     ///   - payload: One complete encoded value.
     /// - Throws: ``WireDecodeError`` if `payload` is malformed.
-    public init(codec: WireCodec, payload: [UInt8]) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, payload: [UInt8]) throws(WireDecodeError) {
         try validateOwnedValue(payload, codec: codec, field: "payload")
         self.init(unchecked: payload, profile: codec.profile)
     }
@@ -433,7 +433,7 @@ public struct OwnedDiscoverWireData: Sendable, Equatable {
     ///   - objectTypes: Optional complete encoded array.
     ///   - coreTypes: Optional complete encoded array.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, externalId: [UInt8]?, objectId: [UInt8]?, objectTypes: [UInt8]?, coreTypes: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, externalId: [UInt8]?, objectId: [UInt8]?, objectTypes: [UInt8]?, coreTypes: [UInt8]?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(externalId, codec: codec, field: "externalId", shape: .textContent)
         try validateOptionalOwnedValue(objectId, codec: codec, field: "objectId", shape: .textContent)
         try validateOptionalOwnedValue(objectTypes, codec: codec, field: "objectTypes", shape: .array)
@@ -486,7 +486,7 @@ public struct OwnedResolveWireData: Sendable, Equatable {
     ///   - relatedObjects: Optional complete encoded array.
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, object: [UInt8], relatedObjects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, object: [UInt8], relatedObjects: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
         try validateOwnedValue(object, codec: codec, field: "object", shape: .object)
         try validateOptionalOwnedValue(relatedObjects, codec: codec, field: "relatedObjects", shape: .array)
         try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
@@ -543,7 +543,7 @@ public struct OwnedQueryWireData: Sendable, Equatable {
     ///   - objectFilter: Optional complete encoded object.
     ///   - objectJoinConditions: Optional complete encoded object or array.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, objectTypes: [UInt8]?, coreTypes: [UInt8]?, objectFilter: [UInt8]?, objectJoinConditions: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, objectTypes: [UInt8]?, coreTypes: [UInt8]?, objectFilter: [UInt8]?, objectJoinConditions: [UInt8]?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(objectTypes, codec: codec, field: "objectTypes", shape: .array)
         try validateOptionalOwnedValue(coreTypes, codec: codec, field: "coreTypes", shape: .array)
         try validateOptionalOwnedValue(objectFilter, codec: codec, field: "objectFilter", shape: .object)
@@ -592,7 +592,7 @@ public struct OwnedRetrieveWireData: Sendable, Equatable {
     ///   - objects: The complete encoded array or legacy single object.
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, objects: [UInt8], privateData: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, objects: [UInt8], privateData: [UInt8]?) throws(WireDecodeError) {
         try validateOwnedValue(objects, codec: codec, field: "objects", shape: .objectOrArray)
         try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
         self.init(unchecked: objects, privateData: privateData, profile: codec.profile)
@@ -633,7 +633,7 @@ public struct OwnedUpdateWireData: Sendable, Equatable {
     ///   - codec: Encoding and frame bound used to validate each field. The writer checks the complete envelope.
     ///   - object: The complete encoded object.
     /// - Throws: ``WireDecodeError`` if `object` is malformed or not an object.
-    public init(codec: WireCodec, object: [UInt8]) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, object: [UInt8]) throws(WireDecodeError) {
         try validateOwnedValue(object, codec: codec, field: "object", shape: .object)
         self.init(unchecked: object, profile: codec.profile)
     }
@@ -678,7 +678,7 @@ public struct OwnedCompleteWireData: Sendable, Equatable {
     ///   - object: Optional complete encoded object.
     ///   - privateData: Optional complete encoded private data.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, object: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, object: [UInt8]?, privateData: [UInt8]?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(object, codec: codec, field: "object", shape: .object)
         try validateOptionalOwnedValue(privateData, codec: codec, field: "privateData", shape: .object)
         self.init(unchecked: object, privateData: privateData, profile: codec.profile)
@@ -724,7 +724,7 @@ public struct OwnedCallWireData: Sendable, Equatable {
     ///   - parameters: Optional complete encoded object or array.
     ///   - filter: Optional complete encoded object.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, parameters: [UInt8]?, filter: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, parameters: [UInt8]?, filter: [UInt8]?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(parameters, codec: codec, field: "parameters", shape: .objectOrArray)
         try validateOptionalOwnedValue(filter, codec: codec, field: "filter", shape: .object)
         self.init(unchecked: parameters, filter: filter, profile: codec.profile)
@@ -775,7 +775,7 @@ public struct OwnedReturnWireData: Sendable, Equatable {
     ///   - executionInfo: Optional complete encoded execution information.
     ///   - error: Optional complete encoded remote error.
     /// - Throws: ``WireDecodeError`` if a field is malformed or has the wrong shape.
-    public init(codec: WireCodec, result: [UInt8]?, executionInfo: [UInt8]?, error: [UInt8]?) throws(WireDecodeError) {
+    @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, result: [UInt8]?, executionInfo: [UInt8]?, error: [UInt8]?) throws(WireDecodeError) {
         try validateOptionalOwnedValue(result, codec: codec, field: "result")
         try validateOptionalOwnedValue(executionInfo, codec: codec, field: "executionInfo")
         try validateOptionalOwnedValue(error, codec: codec, field: "error", shape: .object)

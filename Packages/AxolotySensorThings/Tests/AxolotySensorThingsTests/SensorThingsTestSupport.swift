@@ -8,7 +8,7 @@ import Axoloty
 @testable import AxolotySensorThings
 import AxolotySensorThingsModel
 
-actor SensorThingsRecordingTransport: RuntimeHostedTransport {
+actor SensorThingsRecordingTransport: AxolotyRuntimeTransport {
     nonisolated var capabilities: RuntimeTransportCapabilities { [] }
     nonisolated let maximumPayloadBytes = 16_384
     private(set) var publications: [RuntimeOutboundMessage] = []

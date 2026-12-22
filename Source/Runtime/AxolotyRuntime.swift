@@ -309,9 +309,7 @@ actor ProtocolExecutor {
             }
             break
         }
-        let supported = (transport as? any RuntimeHostedTransport)?.maximumPayloadBytes
-            ?? WireBufferConfig.maxPayloadSize
-        guard definition.capacities.protocolMaximumPayloadBytes <= supported else {
+        guard definition.capacities.protocolMaximumPayloadBytes <= transport.maximumPayloadBytes else {
             return .invalidConfiguration(
                 option: "protocolMaximumPayloadBytes",
                 reason: "runtime payload limit exceeds the transport's declared capacity"

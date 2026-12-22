@@ -2,7 +2,7 @@
 
 import AxolotyObjectModel
 import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyTestSupport
 import AxolotyWire
 import Testing

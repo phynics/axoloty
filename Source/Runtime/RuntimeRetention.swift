@@ -4,11 +4,11 @@
 import AxolotyWire
 import Synchronization
 
-/// Encoded frame and retention limits for one hosted runtime.
+/// The payload limit of a runtime that carries messages above 2,048 bytes.
 ///
-/// Ingress and outbound each have an independent pool with these limits.
-/// Shared payload storage counts once per pool until the final runtime hold
-/// ends. Application and transport storage and encoder scratch are separate.
+/// The runtime also bounds the payloads it holds at one time: 64 messages and
+/// 128 MiB for each direction. All scoped requests and observations together can
+/// hold 32 waiting values and 64 MiB. Those bounds are fixed.
 public struct RuntimeHostedLimits: Sendable, Equatable {
     // The larger ADR 0017 reference stays internal for qualification.
     static let reference = 64 * 1024 * 1024
@@ -29,11 +29,19 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
     /// Largest encoded payload in bytes, including the event envelope.
     public let maximumPayloadBytes: Int
     /// Maximum simultaneously retained payload allocations per direction.
-    public let maximumRetainedFrames: Int
+    package let maximumRetainedFrames: Int
     /// Maximum sum of retained payload lengths in bytes per direction.
-    public let maximumRetainedBytes: Int
+    package let maximumRetainedBytes: Int
 
-    /// Creates a bounded host policy without allocating the specified storage.
+    /// Creates a payload limit without allocating storage for it.
+    ///
+    /// - Parameter maximumPayloadBytes: Largest encoded payload, from one byte through 8 MiB.
+    /// - Throws: ``AxolotyError`` if the limit is outside its range.
+    public init(maximumPayloadBytes: Int) throws(AxolotyError) {
+        try self.init(maximumPayloadBytes: maximumPayloadBytes, maximumRetainedFrames: 64)
+    }
+
+    /// Creates a policy with smaller retention bounds for tests.
     ///
     /// - Parameters:
     ///   - maximumPayloadBytes: Encoded frame limit, from one byte through 8 MiB.
@@ -41,8 +49,8 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
     ///     Application presence requires at least two slots to leave room for withdrawal.
     ///   - maximumRetainedBytes: Per-direction byte budget, from one full frame through 128 MiB.
     /// - Throws: ``AxolotyError`` if a limit is outside its range.
-    public init(
-        maximumPayloadBytes: Int, maximumRetainedFrames: Int = 64, maximumRetainedBytes: Int = 134_217_728
+    package init(
+        maximumPayloadBytes: Int, maximumRetainedFrames: Int, maximumRetainedBytes: Int = 134_217_728
     ) throws(AxolotyError) {
         guard (1...(8 * 1024 * 1024)).contains(maximumPayloadBytes),
               (1...64).contains(maximumRetainedFrames),
@@ -68,23 +76,23 @@ extension RuntimeHostedLimits {
 }
 
 /// A snapshot of one direction's hosted payload reservations since initialization.
-public struct RuntimeFrameUsage: Sendable, Equatable {
+package struct RuntimeFrameUsage: Sendable, Equatable {
     /// Number of distinct payload allocations currently reserved.
-    public internal(set) var frames = 0
+    package internal(set) var frames = 0
     /// Sum of encoded bytes currently reserved.
-    public internal(set) var bytes = 0
+    package internal(set) var bytes = 0
     /// Largest simultaneous reservation count.
-    public internal(set) var peakFrames = 0
+    package internal(set) var peakFrames = 0
     /// Largest simultaneous reservation total in bytes.
-    public internal(set) var peakBytes = 0
+    package internal(set) var peakBytes = 0
     /// Rejections for an oversized encoded frame or ingress route.
-    public internal(set) var sizeRejections: UInt64 = 0
+    package internal(set) var sizeRejections: UInt64 = 0
     /// Rejections for exceeding the retained count, including withdrawal headroom.
-    public internal(set) var countRejections: UInt64 = 0
+    package internal(set) var countRejections: UInt64 = 0
     /// Rejections for exceeding the byte budget, including withdrawal headroom.
-    public internal(set) var byteRejections: UInt64 = 0
+    package internal(set) var byteRejections: UInt64 = 0
     /// Total size, count and byte rejections. A rejected reservation counts once.
-    public var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
+    package var rejections: UInt64 { sizeRejections &+ countRejections &+ byteRejections }
 }
 
 /// Capture the failed limit while the reservation is locked. A later snapshot

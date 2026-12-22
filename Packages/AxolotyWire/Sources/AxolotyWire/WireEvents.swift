@@ -82,7 +82,7 @@ public enum BorrowedWireEvent {
     /// - Parameter codec: Codec used to read the complete event.
     /// - Returns: An independent owned event in the same encoding.
     /// - Throws: ``WireDecodeError`` for malformed or oversized fields.
-    public func owned(codec: WireCodec) throws(WireDecodeError) -> OwnedWireEvent {
+    func owned(codec: WireCodec) throws(WireDecodeError) -> OwnedWireEvent {
         func copy(_ value: ByteSlice) throws(WireDecodeError) -> [UInt8] {
             guard value.length <= codec.maximumPayloadBytes else {
                 throw WireDecodeError(.payloadExceedsLimit, byteOffset: value.length)

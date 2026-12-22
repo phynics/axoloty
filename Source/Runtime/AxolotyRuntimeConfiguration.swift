@@ -71,14 +71,16 @@ public struct RuntimeCapacities: Sendable, Equatable {
     public let protocolCapabilities: ProtocolCapabilities
 
     /// Explicit hosted retention policy, or `nil` for the original 1.x configuration.
-    public let hosted: RuntimeHostedLimits?
+    package let hosted: RuntimeHostedLimits?
 
-    /// Replaces the base payload limit and retention policy for a hosted runtime.
-    /// Other limits, including route length and dispatch slots, stay unchanged.
-    /// Above 2,048 bytes startup requires a matching ``RuntimeHostedTransport``.
+    /// Replaces the base payload limit and adds the memory bounds of
+    /// ``RuntimeHostedLimits``. All other limits stay unchanged.
+    ///
+    /// Startup fails if the limit is above
+    /// ``AxolotyRuntimeTransport/maximumPayloadBytes`` of the transport.
     ///
     /// - Parameters:
-    ///   - hosted: Encoded frame and per-direction retention limits.
+    ///   - hosted: The payload limit.
     ///   - base: Source of the unchanged limits and protocol capabilities.
     public init(hosted: RuntimeHostedLimits, base: RuntimeCapacities) {
         self.hosted = hosted

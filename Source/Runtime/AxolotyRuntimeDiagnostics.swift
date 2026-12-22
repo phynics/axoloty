@@ -7,9 +7,9 @@ import AxolotyWire
 /// Coalesced supervision counters for a runtime instance.
 public struct RuntimeDiagnostics: Sendable, Equatable {
     /// Current and peak ingress reservations, or `nil` without a hosted policy.
-    public internal(set) var ingressRetention: RuntimeFrameUsage?
+    package internal(set) var ingressRetention: RuntimeFrameUsage?
     /// Current and peak outbound reservations, or `nil` without a hosted policy.
-    public internal(set) var outboundRetention: RuntimeFrameUsage?
+    package internal(set) var outboundRetention: RuntimeFrameUsage?
     public var ingressSaturation = 0
     public var dispatchSaturation = 0
     public var handlerSaturation = 0

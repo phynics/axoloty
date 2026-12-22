@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-@testable import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) @testable import AxolotyWire
 import Testing
 
 struct WireFrameCapacityTests {

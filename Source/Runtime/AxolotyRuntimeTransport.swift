@@ -86,16 +86,6 @@ public struct RuntimeTransportLastWill: Sendable, Equatable {
     }
 }
 
-/// An adapter that explicitly declares its encoded frame capacity.
-///
-/// Conformance covers both directions, including lifecycle publications. The
-/// adapter owns its transport buffers and must enforce its bound on receive.
-/// This declaration cannot establish broker limits or peer capabilities.
-public protocol RuntimeHostedTransport: AxolotyRuntimeTransport {
-    /// Immutable maximum encoded payload in bytes supported in both directions.
-    var maximumPayloadBytes: Int { get }
-}
-
 /// A transport boundary for the host runtime.
 ///
 /// Implementations own networking and invoke `receive` only with copied,
@@ -110,6 +100,13 @@ public protocol AxolotyRuntimeTransport: AnyObject, Sendable {
     /// Each binding selects exactly one profile at composition time; the
     /// runtime never negotiates or switches profiles per message.
     var wireProfile: WireProfile { get }
+    /// The largest encoded payload in bytes this adapter sends and receives.
+    ///
+    /// The value must not change. The adapter must enforce it on receive.
+    /// Startup fails if the runtime's payload limit is larger. The default is
+    /// `WireBufferConfig.maxPayloadSize`. It says nothing about the limits of
+    /// a broker or a peer.
+    var maximumPayloadBytes: Int { get }
 
     /// Starts the transport and installs the owned-frame receive callback.
     ///
@@ -240,6 +237,8 @@ public extension AxolotyRuntimeTransport {
     /// Uses the sealed `coaty/3` JSON profile for a binding that does not
     /// override its wire selection.
     var wireProfile: WireProfile { .coaty3JSON }
+    /// Carries payloads up to the common 2,048-byte limit.
+    var maximumPayloadBytes: Int { WireBufferConfig.maxPayloadSize }
     /// Classifies every nonempty route as Coaty traffic.
     ///
     /// - Parameter route: A borrowed association route.

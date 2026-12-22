@@ -92,7 +92,7 @@ public struct WireCodec: Sendable, Equatable {
     ///   - length: Number of valid payload bytes.
     ///   - workspace: At least 32 bytes for JSON. CBOR uses no external scratch.
     /// - Returns: A reader whose validation reports capacity or syntax errors.
-    public func reader<Workspace: WireParserWorkspace & ~Copyable>(
+    @_spi(AxolotyRuntimeAdapter) public func reader<Workspace: WireParserWorkspace & ~Copyable>(
         bytes: UnsafePointer<UInt8>, length: Int, workspace: inout Workspace
     ) -> WireReader {
         #if canImport(_JSONCore)

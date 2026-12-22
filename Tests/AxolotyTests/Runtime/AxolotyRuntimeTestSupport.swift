@@ -33,7 +33,7 @@ enum SetupFailureStage: String, CaseIterable, Sendable {
     }
 }
 
-actor TestTransport: RuntimeHostedTransport, RuntimeTransportContractFixture {
+actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
     nonisolated let maximumPayloadBytes: Int
     nonisolated var transport: any AxolotyRuntimeTransport { self }
     nonisolated let wireProfile: WireProfile

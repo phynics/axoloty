@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyObjectModel
+@_spi(AxolotyRuntimeAdapter) import AxolotyObjectModel
 import AxolotyWire
 
 #if canImport(_JSONCore)
@@ -39,7 +39,7 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
     ///   - objectFilter: Complete borrowed JSON filter.
     ///   - maximumPayloadBytes: Frame capacity independent of predicate storage.
     /// - Throws: ``ProtocolError`` on malformed input or insufficient capacity.
-    public init(decoding objectFilter: ByteSlice, maximumPayloadBytes: Int) throws(ProtocolError) {
+    @_spi(AxolotyRuntimeAdapter) public init(decoding objectFilter: ByteSlice, maximumPayloadBytes: Int) throws(ProtocolError) {
         do throws(ObjectError) {
             predicate = try ObjectPredicate(decoding: objectFilter, maximumPayloadBytes: maximumPayloadBytes)
         } catch {
@@ -67,7 +67,7 @@ public struct CoatyFilterAdapter<let nodeCapacity: Int, let pathCapacity: Int, l
     ///   - query: Query containing an optional JSON filter.
     ///   - maximumPayloadBytes: Frame capacity used to validate the filter.
     /// - Throws: ``ProtocolError`` on malformed input or insufficient capacity.
-    public init(query: borrowing QueryWireData, maximumPayloadBytes: Int) throws(ProtocolError) {
+    @_spi(AxolotyRuntimeAdapter) public init(query: borrowing QueryWireData, maximumPayloadBytes: Int) throws(ProtocolError) {
         guard let objectFilter = query.objectFilter else {
             self.init()
             return

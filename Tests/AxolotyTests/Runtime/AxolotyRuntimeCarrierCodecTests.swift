@@ -3,7 +3,7 @@
 import Axoloty
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyTestSupport
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
 import Testing
 

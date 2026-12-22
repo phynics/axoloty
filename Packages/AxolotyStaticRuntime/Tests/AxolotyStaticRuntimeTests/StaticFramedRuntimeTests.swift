@@ -3,7 +3,7 @@
 import Testing
 import AxolotyObjectModel
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
-@testable import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) @testable import AxolotyStaticRuntime
 import AxolotyWire
 
 private func framedID(_ literal: StaticString) -> ObjectID {
@@ -102,25 +102,31 @@ struct StaticFramedRuntimeTests {
         do {
             _ = try StaticFramedRuntimeDefinition<8_388_609, 512>(registryID: framedID(Self.registryUUID))
             Issue.record("frameCapacity above supported maximum was accepted")
-        } catch {
+        } catch .capacity(let error) {
             #expect(error.reason == .exceedsMaximum)
             #expect(error.parameter.description == "frameCapacity")
+        } catch {
+            Issue.record("unexpected error: \(error)")
         }
 
         do {
             _ = try StaticFramedRuntimeDefinition<256, 512>(registryID: framedID(Self.registryUUID))
             Issue.record("ioValueCapacity above frameCapacity was accepted")
-        } catch {
+        } catch .capacity(let error) {
             #expect(error.reason == .exceedsMaximum)
             #expect(error.parameter.description == "ioValueCapacity")
+        } catch {
+            Issue.record("unexpected error: \(error)")
         }
 
         do {
             _ = try StaticFramedRuntimeDefinition<8056, 2049>(registryID: framedID(Self.registryUUID))
             Issue.record("ioValueCapacity above WireBufferConfig.maxPayloadSize was accepted")
-        } catch {
+        } catch .capacity(let error) {
             #expect(error.reason == .exceedsMaximum)
             #expect(error.parameter.description == "ioValueCapacity")
+        } catch {
+            Issue.record("unexpected error: \(error)")
         }
 
         do {
@@ -184,9 +190,6 @@ struct StaticFramedRuntimeTests {
                 registryID: framedID(Self.registryUUID),
                 wireCodec: WireCodec(profile: profile)
             )
-            #expect(runtime.maximumPayloadBytes == 8056)
-            #expect(runtime.maximumFrameBytes == 8056)
-            #expect(runtime.maximumIoValueBytes == 512)
             #expect(StaticFramedRuntime<2, 8056, 512>.maximumFrameBytes == 8056)
             #expect(StaticFramedRuntime<2, 8056, 512>.maximumIoValueBytes == 512)
 

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import AxolotyObjectModel
-import AxolotyProtocol
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Testing
 
 @Suite(.serialized)

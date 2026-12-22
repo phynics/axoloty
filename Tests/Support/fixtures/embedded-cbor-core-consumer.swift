@@ -11,7 +11,7 @@ import AxolotyCoatyModels
 import AxolotyObjectModel
 #endif
 import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyWire
 
 @main
@@ -91,8 +91,8 @@ private func checkFramedRuntime(_ advertise: [UInt8], source: UUID16) {
         registryID: ObjectID(uuid: source),
         wireCodec: WireCodec(profile: .axoloty1CBOR)
     )
-    precondition(framed.maximumFrameBytes == 8056)
-    precondition(framed.maximumIoValueBytes == 512)
+    precondition(StaticFramedRuntime<2, 8056, 512>.maximumFrameBytes == 8056)
+    precondition(StaticFramedRuntime<2, 8056, 512>.maximumIoValueBytes == 512)
     precondition(MemoryLayout<StaticFramedRuntime<2, 8056, 512>>.size < MemoryLayout<StaticRuntime<2, 512>>.size + 8056)
     let result = advertise.withUnsafeBufferPointer { buffer in
         let operation = try! ProtocolLocalOperation(

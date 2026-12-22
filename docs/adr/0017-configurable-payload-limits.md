@@ -4,6 +4,11 @@ status: accepted
 
 # Frame capacity for common and hosted communication
 
+> **Public API superseded.** [ADR 0019](./0019-small-payload-limit-api.md)
+> supersedes the public shape of hosted admission, the capacity diagnostics and
+> the status of the framed static runtime. The limits, budgets, isolation and
+> qualification rules below are unchanged.
+
 The owner accepted the amended design on 2026-12-19 in
 [#1085](https://github.com/phynics/axoloty/issues/1085). At acceptance,
 Core 1.2.0 capped frames at 2,048 bytes. Hosted capacity and
