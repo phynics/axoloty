@@ -558,7 +558,7 @@ envelope but excluding the route and transport packet overhead.
 | Common runtime and default MQTT or experimental host Zenoh binding | 2,048 bytes | Unchanged |
 | Hosted runtime with explicitly configured MQTT or experimental host Zenoh | No hosted opt-in | Up to 8 MiB, with matching runtime and binding limits |
 | Frozen `StaticRuntime` | Up to 2,048 bytes | Unchanged |
-| Opt-in `StaticFramedRuntime` | Not available | Frame capacity up to 8 MiB, local IO values up to the lesser of frame capacity and 2,048 bytes; device qualification is separate |
+| Experimental `StaticFramedRuntime` | Not available | Frame capacity up to 8 MiB, local IO values up to the lesser of frame capacity and 2,048 bytes; device qualification is separate |
 
 The 64 MiB hosted reference remains internal qualification, not a public
 limit. To run common and hosted runtimes side by side, follow
@@ -698,16 +698,18 @@ and the standalone `InlineOwnedProtocolActionSink` bounds are unchanged.
 
 ### Separated frame and IO value capacity
 
-Unreleased on `main`. `StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
-`StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>` additively
-separate encoded protocol frame admission (`frameCapacity`, up to 8 MiB) from
-local typed IO endpoint object snapshots and pending latest-value slots
-(`ioValueCapacity`, up to `min(frameCapacity, 2048)`). Frozen
-`StaticRuntime<capacity, payloadCapacity>` and
-`StaticRuntimeDefinition<payloadCapacity>` keep their two-parameter signatures
-and 2,048-byte ceiling unchanged.
+`StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` is experimental.
+Import it with `@_spi(AxolotyExperimental)`. It is not part of the frozen API
+and may change in any release
+([ADR 0019](adr/0019-small-payload-limit-api.md)).
+
+It sets two limits: `frameCapacity` for encoded frames, up to 8 MiB, and
+`ioValueCapacity` for typed IO endpoint objects and pending values, up to
+`min(frameCapacity, 2048)`.
 
 ```swift
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
+
 let definition = try StaticFramedRuntimeDefinition<8056, 512>(
     registryID: registryID,
     wireCodec: WireCodec(profile: .coaty3JSON)

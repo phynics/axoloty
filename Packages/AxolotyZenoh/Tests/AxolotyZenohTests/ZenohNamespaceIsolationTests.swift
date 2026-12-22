@@ -12,7 +12,7 @@ import Darwin
 @testable import Axoloty
 import AxolotyObjectModel
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyWire
 @testable import AxolotyZenoh
 @testable import AxolotyZenohCore

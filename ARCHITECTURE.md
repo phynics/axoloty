@@ -171,9 +171,11 @@ checks the transport declaration before startup and accounts for retained
 payloads in independent ingress and outbound pools. The
 [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
 describes their lifetime. A transport declares its limit in
-`AxolotyRuntimeTransport.maximumPayloadBytes`. `StaticFramedRuntime` lets an opt-in static
-composition size frames and local IO values independently, without changing
-`StaticRuntime`. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
+`AxolotyRuntimeTransport.maximumPayloadBytes`. The experimental
+`StaticFramedRuntime` sizes frames and local IO values independently, without
+changing `StaticRuntime`. It is available only through
+`@_spi(AxolotyExperimental)`
+([ADR 0019](./docs/adr/0019-small-payload-limit-api.md)). See the [frame capacity table](docs/API.md#frame-capacity-by-version)
 for exact limits.
 
 Common and hosted runtimes coexist under Topology A. Each runtime selects one

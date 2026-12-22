@@ -10,13 +10,7 @@ import AxolotyWire
 /// larger encoded protocol frames (for example, 8,056-byte frames) while
 /// keeping local typed IO endpoint snapshots and pending values bounded to a
 /// smaller byte limit (for example, 512 bytes).
-public struct StaticFramedRuntimeDefinition<let frameCapacity: Int, let ioValueCapacity: Int>: ~Copyable {
-    /// Maximum frame limit accepted by ``StaticFramedRuntimeDefinition`` and ``StaticFramedRuntime``.
-    ///
-    /// Matches the 8 MiB public frame ceiling while leaving 32-bit device targets
-    /// free of integer overflow.
-    public static var maximumSupportedFrameBytes: Int { 8 * 1024 * 1024 }
-
+@_spi(AxolotyExperimental) public struct StaticFramedRuntimeDefinition<let frameCapacity: Int, let ioValueCapacity: Int>: ~Copyable {
     /// Source for IO advertisements and registry identity for handle validation.
     public let registryID: ObjectID
     /// Families enabled for this firmware image.
@@ -40,48 +34,7 @@ public struct StaticFramedRuntimeDefinition<let frameCapacity: Int, let ioValueC
     /// Presence requires `axoloty/1`; the default keeps legacy behavior.
     public let presencePolicy: ProtocolPresencePolicy
 
-    /// Frame payload storage ceiling. An explicit codec limit can lower admission.
-    public var maximumPayloadBytes: Int { frameCapacity }
-    /// Frame payload storage ceiling for this definition specialization.
-    public static var maximumPayloadBytes: Int { frameCapacity }
-    /// Frame payload storage ceiling. An explicit codec limit can lower admission.
-    public var maximumFrameBytes: Int { frameCapacity }
-    /// Frame payload storage ceiling for this definition specialization.
-    public static var maximumFrameBytes: Int { frameCapacity }
-    /// Local typed IO endpoint object and pending-value storage ceiling.
-    public var maximumIoValueBytes: Int { ioValueCapacity }
-    /// Local typed IO endpoint object and pending-value storage ceiling for this specialization.
-    public static var maximumIoValueBytes: Int { ioValueCapacity }
-
     /// Creates a bounded separated-capacity static definition.
-    ///
-    /// - Parameters:
-    ///   - registryID: Source for IO advertisements and registry identity for handle validation.
-    ///   - capabilities: Families accepted by this binding.
-    ///   - maximumObjects: Optional maximum number of simultaneously advertised objects.
-    ///   - maximumPendingCorrelations: Optional maximum number of outstanding request correlations.
-    ///   - wireCodec: The wire profile this binding reads and writes. The
-    ///     default is the sealed `coaty/3` JSON profile.
-    /// - Throws: ``ProtocolCapacityError`` if `frameCapacity` or `ioValueCapacity`
-    ///   is negative, `frameCapacity` exceeds ``maximumSupportedFrameBytes``, or
-    ///   `ioValueCapacity` exceeds `min(frameCapacity, WireBufferConfig.maxPayloadSize)`.
-    public init(
-        registryID: ObjectID,
-        capabilities: ProtocolCapabilities = .coatyCore3,
-        maximumObjects: Int? = nil,
-        maximumPendingCorrelations: Int? = nil,
-        wireCodec: WireCodec = WireCodec(profile: .coaty3JSON)
-    ) throws(ProtocolCapacityError) {
-        try validateFramedCapacities(frameCapacity: frameCapacity, ioValueCapacity: ioValueCapacity)
-        self.registryID = registryID
-        self.capabilities = capabilities
-        self.maximumObjects = maximumObjects
-        self.maximumPendingCorrelations = maximumPendingCorrelations
-        self.wireCodec = wireCodec
-        self.presencePolicy = .disabled
-    }
-
-    /// Creates a bounded separated-capacity static definition with an explicit presence policy.
     ///
     /// Presence requires `axoloty/1`; an invalid combination throws before the
     /// definition exists.
@@ -101,7 +54,7 @@ public struct StaticFramedRuntimeDefinition<let frameCapacity: Int, let ioValueC
         maximumObjects: Int? = nil,
         maximumPendingCorrelations: Int? = nil,
         wireCodec: WireCodec = WireCodec(profile: .coaty3JSON),
-        presencePolicy: ProtocolPresencePolicy
+        presencePolicy: ProtocolPresencePolicy = .disabled
     ) throws(StaticRuntimeDefinitionError) {
         do throws(ProtocolCapacityError) {
             try validateFramedCapacities(frameCapacity: frameCapacity, ioValueCapacity: ioValueCapacity)
@@ -129,7 +82,7 @@ public struct StaticFramedRuntimeDefinition<let frameCapacity: Int, let ioValueC
 /// latest IO slots). Firmware configuring larger frames with small local IO values
 /// pays once for the action arena instead of sizing every endpoint slot to the
 /// frame limit.
-public struct StaticFramedRuntime<
+@_spi(AxolotyExperimental) public struct StaticFramedRuntime<
     let capacity: Int,
     let frameCapacity: Int,
     let ioValueCapacity: Int
@@ -219,17 +172,9 @@ public struct StaticFramedRuntime<
         core.copyState(into: &projection)
     }
 
-    /// Frame payload storage ceiling. An explicit codec limit can lower admission.
-    public var maximumPayloadBytes: Int { frameCapacity }
-    /// Maximum frame payload accepted by this runtime specialization.
-    public static var maximumPayloadBytes: Int { frameCapacity }
-    /// Frame payload storage ceiling. An explicit codec limit can lower admission.
-    public var maximumFrameBytes: Int { frameCapacity }
-    /// Maximum frame payload accepted by this runtime specialization.
+    /// Largest frame payload in bytes. An explicit codec limit can lower admission.
     public static var maximumFrameBytes: Int { frameCapacity }
-    /// Local typed IO endpoint object and pending-value storage ceiling.
-    public var maximumIoValueBytes: Int { ioValueCapacity }
-    /// Local typed IO endpoint object and pending-value storage ceiling for this specialization.
+    /// Largest local typed IO value and endpoint object in bytes.
     public static var maximumIoValueBytes: Int { ioValueCapacity }
 
     /// Registers a synchronous numeric-context handler.
@@ -651,7 +596,7 @@ private func validateFramedCapacities(
     guard frameCapacity >= 0 else {
         throw ProtocolCapacityError(.negativeCapacity, parameter: "frameCapacity")
     }
-    guard frameCapacity <= StaticFramedRuntimeDefinition<0, 0>.maximumSupportedFrameBytes else {
+    guard frameCapacity <= 8 * 1024 * 1024 else {
         throw ProtocolCapacityError(.exceedsMaximum, parameter: "frameCapacity")
     }
     guard ioValueCapacity >= 0 else {

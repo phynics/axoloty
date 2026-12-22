@@ -4,7 +4,7 @@
 @testable import AxolotyMQTT
 import AxolotyObjectModel
 import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyTestBroker
 import AxolotyTestSupport
 @_spi(AxolotyRuntimeAdapter) import AxolotyWire

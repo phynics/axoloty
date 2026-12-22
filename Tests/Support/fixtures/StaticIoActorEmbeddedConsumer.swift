@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import AxolotyProtocol
-import AxolotyStaticRuntime
+@_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyWire
 
 struct EmbeddedProbeValue: BinaryIoValue {
