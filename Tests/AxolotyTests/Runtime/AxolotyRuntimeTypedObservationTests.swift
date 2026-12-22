@@ -306,11 +306,12 @@ extension AxolotyRuntimeTests {
         }
         let runtime = requester.runtime
         let updated = Task { try await runtime.collect(sensors.update(Sensor(id: id)), limit: 2, deadline: soon()) }
-        // A provider receives both routes, so it completes each correlation.
-        try await requester.forward("UPD", 1, to: responder)
-        try await requester.forward("UPD", 2, to: responder)
-        try await responder.forward("CPL", 1, to: requester)
-        try await responder.forward("CPL", 2, to: requester)
+        // A provider receives both routes, so it completes each correlation. The
+        // raw responder runs one handler at a time, so wait for each Complete.
+        for copy in 1...2 {
+            try await requester.forward("UPD", copy, to: responder)
+            try await responder.forward("CPL", copy, to: requester)
+        }
         let replies = try await updated.value
         #expect(replies.completion == .limitReached)
         #expect(try replies.replies.map { try $0.get() } == [Sensor(id: id), Sensor(id: id)])

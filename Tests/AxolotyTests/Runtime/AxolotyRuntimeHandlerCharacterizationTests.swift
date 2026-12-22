@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import Axoloty
+@testable import Axoloty
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyTestSupport
 import AxolotyWire
@@ -541,8 +541,11 @@ extension AxolotyRuntimeTests {
         try await runtime.start()
 
         try #require(await runtime.receive(callFrame(namespace: "cancel-throw", operation: "op.cancel", correlation: 1)) == .accepted)
-        try await waitUntil("first invocation completes") { invocations.withLock { $0 } == 1 }
-        // Slot 0 must be released so a second invocation on handlersInFlight == 1 succeeds.
+        // The slot must be released so a second invocation on handlersInFlight == 1 succeeds.
+        try await waitUntil("first invocation releases its slot") {
+            let activeHandlers = await runtime.executor.activeHandlers
+            return invocations.withLock { $0 } == 1 && activeHandlers == 0
+        }
         try #require(await runtime.receive(callFrame(namespace: "cancel-throw", operation: "op.cancel", correlation: 2)) == .accepted)
         try await waitUntil("second invocation publishes response") { await transport.sentCount() == 1 }
         #expect((await runtime.diagnosticsSnapshot()).diagnosticsEmitted == 0)
