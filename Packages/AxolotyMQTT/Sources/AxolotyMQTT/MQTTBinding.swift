@@ -61,7 +61,8 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     ///   - username: Optional broker credentials.
     ///   - password: Optional broker password.
     ///   - connectionTimeoutMS: Maximum time to wait for the broker to
-    ///     report an online state. Must be in `1...120000`.
+    ///     report an online state. Also limits the TCP connect, which
+    ///     ``MQTTBinding/stop()`` waits for. Must be in `1...120000`.
     ///   - operationTimeoutMS: Maximum time to wait for a broker
     ///     acknowledgement before failing the operation. Must be in
     ///     `1...120000`.

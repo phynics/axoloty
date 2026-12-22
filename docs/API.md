@@ -81,6 +81,46 @@ to subscribe to `coaty/3/<namespace>/+/+` and `coaty/3/<namespace>/+/+/+`.
 `stop()` are useful for callers that own their surrounding task, and `close()`
 permanently closes the instance and finishes its streams.
 
+### Reconnecting
+
+When a running runtime loses its connection, it goes to `.reconnecting`. It
+keeps up to `capacities.dispatch` one-way publications and sends them after the
+reconnect. Open requests end and are never sent again.
+
+`withRunning` reconnects by itself:
+
+- The default policy is `.backoff()`. The first wait is at most 500
+  milliseconds. The wait doubles after each failed attempt, up to 30 seconds,
+  and starts again after a success. Pass
+  `.backoff(initial:maximum:)` to change both values.
+- Pass `reconnect: .manual` to call `reconnect()` yourself.
+- A transport with `.recoveryNotifications`, such as Zenoh, first gets about 10
+  seconds to recover by itself. Then the runtime replaces the connection.
+- A first connection that fails is thrown and not retried, as is a terminal
+  failure.
+
+`start()` and `run()` do not reconnect. Over MQTT the runtime then stays in
+`.reconnecting` until you call `reconnect()`. One call makes one attempt and
+does not throw, so run a loop next to your work:
+
+```swift
+func keepConnected(_ runtime: AxolotyRuntime) async throws {
+    while true {
+        try await Task.sleep(for: .seconds(1))
+        switch await runtime.state() {
+        case .reconnecting: await runtime.reconnect()
+        case .stopped, .failed, .closed: return
+        default: break
+        }
+    }
+}
+```
+
+`stop()`, `close()` and the end of `withRunning` also end an attempt that is
+still connecting. They can wait for the carrier to give up its connect. Over
+MQTT this takes at most `connectionTimeoutMS` plus `operationTimeoutMS` of
+`MQTTBindingConfiguration`, 10 seconds each by default.
+
 ## Host transport interface
 
 `AxolotyRuntimeTransport` is the adapter interface between the host runtime and
@@ -251,9 +291,10 @@ try await runtime.withRunning { running in
 }
 ```
 
-- `withRunning` starts the runtime, runs the body and closes on every exit. A
-  terminal runtime failure cancels the body and is thrown. The body must
-  cooperate with cancellation.
+- `withRunning` starts the runtime, runs the body and closes on every exit. It
+  [reconnects](#reconnecting) after a lost connection. A terminal runtime
+  failure cancels the body and is thrown. The body must cooperate with
+  cancellation.
 - `first` and `collect` publish one request with a runtime-allocated
   correlation. The `discover`, `query`, `update` and `call` factories take an
   encoded payload and return reply bytes unchanged, including Returns that

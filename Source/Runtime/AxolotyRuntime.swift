@@ -192,6 +192,9 @@ actor ProtocolExecutor {
     var diagnosticSequence: UInt64 = 0
     var pendingRequestCapabilities: [UUID16: ProtocolCapability] = [:]
     private var pendingReconnectCause: RuntimeReconnectCause = .requested
+    private var reconnectsInFlight = 0
+    /// `nil` unless ``AxolotyRuntime/withRunning(reconnect:_:)`` reconnects by itself.
+    var automaticReconnect: RuntimeAutomaticReconnect?
     var typedIoState: RuntimeTypedIoState
     var pendingTypedIoToken: RuntimeTypedIoPublicationToken? = nil
     var typedIoFlushAttempts = 0
@@ -517,8 +520,10 @@ actor ProtocolExecutor {
         presenceExpiryContinuation.finish()
     }
 
-    func reconnect() async {
+    func reconnect(cause: RuntimeReconnectCause = .requested) async {
         guard !Task.isCancelled, state == .running || state == .reconnecting else { return }
+        reconnectsInFlight += 1
+        defer { reconnectsInFlight -= 1 }
         transition(to: .reconnecting)
         recoveryArrivedBeforeFailure = false
         softRecoveryConsumed = false
@@ -527,7 +532,7 @@ actor ProtocolExecutor {
         let epoch = transportEpoch
         transportCallbackEpoch = nil
         sessionLost = false
-        suspendTransport(.requested)
+        suspendTransport(cause)
         var attemptedStart = false
         do {
             await stopPresenceTimer(epoch: epoch)
@@ -569,7 +574,7 @@ actor ProtocolExecutor {
             try await finishTransportRecovery(
                 epoch: epoch,
                 activateProfileInterest: true,
-                cause: .requested
+                cause: cause
             )
             try Task.checkCancellation()
         } catch {
@@ -584,6 +589,9 @@ actor ProtocolExecutor {
             if attemptedStart { await transport.stop() }
         }
     }
+
+    /// Whether a reconnect attempt or a transport recovery is in progress.
+    var isRestoringSession: Bool { reconnectsInFlight > 0 || softRecoveryEpoch != nil }
 
     /// Whether this reconnect attempt still owns the lifecycle and transport.
     func reconnectAttemptIsCurrent(_ epoch: UInt64) -> Bool {
@@ -758,6 +766,7 @@ actor ProtocolExecutor {
             transportEpoch: transportEpoch
         )
         diagnosticsSnapshotValue.lifecycle = observation
+        updateAutomaticReconnect()
     }
 
     private func recordReconnectStart(_ cause: RuntimeReconnectCause) {
