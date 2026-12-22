@@ -1119,12 +1119,15 @@ private struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
         let capabilities = try SharedProtocolTraceReplay<traceCapacity>.capabilities(
             firstStep?.capabilities.supportedFamilies ?? TraceEventFamily.allCases
         )
-        runtime = try StaticRuntimeESP32C6(
-            registryID: ObjectID(uuid: Self.identity("trace-static-registry")),
-            capabilities: capabilities,
-            maximumObjects: firstStep?.limits.maximumObjects ?? 16,
-            maximumPendingCorrelations: firstStep?.limits.maximumPendingCorrelations ?? 16,
-            wireCodec: wireInputs.codec
+        runtime = StaticRuntimeESP32C6(
+            definition: try StaticRuntimeDefinition(
+                registryID: ObjectID(uuid: Self.identity("trace-static-registry")),
+                capabilities: capabilities,
+                maximumObjects: firstStep?.limits.maximumObjects ?? 16,
+                maximumPendingCorrelations: firstStep?.limits.maximumPendingCorrelations ?? 16,
+                wireCodec: wireInputs.codec
+            ),
+            routeClassifier: ExactProtocolRouteClassifier(externalRoute: "external/wire-compat-v1/io-external-1")
         )
     }
 

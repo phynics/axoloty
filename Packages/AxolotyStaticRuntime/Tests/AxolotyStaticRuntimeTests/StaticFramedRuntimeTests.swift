@@ -159,6 +159,24 @@ struct StaticFramedRuntimeTests {
         }
     }
 
+    @Test("Without a classifier only StaticRuntime treats its compatibility route as external")
+    func shortInitializerRouteClassification() throws {
+        let topic = "coaty/3/test/ASC:context/\(Self.sourceUUID)"
+        let associate = #"{"ioSourceId":"\#(Self.sourceUUID)","ioActorId":"\#(Self.registryUUID)","associatingRoute":"external/wire-compat-v1/io-external-1","isExternalRoute":true}"#
+        var framed = try StaticFramedRuntime<2, 512, 512>(registryID: framedID(Self.registryUUID))
+        var legacy = try StaticRuntime<2, 512>(registryID: framedID(Self.registryUUID))
+
+        let framedOutcome = withStaticInbound(topic: topic, payload: associate) { topic, payload in
+            framed.receive(topic: topic, payload: payload, nowMS: 1)
+        }
+        let legacyOutcome = withStaticInbound(topic: topic, payload: associate) { topic, payload in
+            legacy.receive(topic: topic, payload: payload, nowMS: 1)
+        }
+
+        #expect(framedOutcome == .rejected(.externalRouteMismatch))
+        #expect(legacyOutcome == .accepted)
+    }
+
     @Test("8,056-byte frames are accepted at limit and rejected atomically at 8,057 bytes across JSON and CBOR")
     func frameBoundaryExactAndOverLimit() throws {
         for profile in [WireProfile.coaty3JSON, .axoloty1CBOR] {

@@ -134,6 +134,12 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
     /// This initializer always disables presence; use a
     /// ``StaticRuntimeDefinition`` with an enabled presence policy to opt in.
     ///
+    /// - Important: The only route it classifies as external is
+    ///   `external/wire-compat-v1/io-external-1`, the CoatyJS compatibility
+    ///   fixture. 1.x keeps this default. Use
+    ///   ``init(definition:routeClassifier:)`` to name your own external IO
+    ///   route.
+    ///
     /// - Parameters:
     ///   - registryID: Source for IO advertisements and registry identity for handle validation.
     ///   - capabilities: Families accepted by this binding.

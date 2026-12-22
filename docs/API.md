@@ -729,7 +729,10 @@ The exact CoatyJS external fixture is
 
 Static bindings pass profile frames to `receive(topic:payload:nowMS:)` and
 external IO values to `receive(externalRoute:payload:nowMS:)`. The latter
-uses the exact route classifier supplied at construction. For multiple
+uses the exact route classifier supplied at construction. Pass your external
+route in `init(definition:routeClassifier:)`. The shorter
+`StaticFramedRuntime` initializer classifies no route as external; the shorter
+`StaticRuntime` initializer recognizes only the CoatyJS fixture above. For multiple
 routes, pass the same binding-owned `classifier:` when receiving the
 Associate frame and each external value. Supply `maximumTopicLength:` to
 lower the default 256-byte external route budget. The processor also checks

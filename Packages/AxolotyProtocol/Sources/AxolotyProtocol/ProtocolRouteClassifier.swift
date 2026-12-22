@@ -29,6 +29,7 @@ public struct ExactProtocolRouteClassifier: ProtocolRouteClassifier, Sendable {
     /// Creates a classifier from a fixed route literal.
     ///
     /// - Parameter externalRoute: Binding-owned route to classify as external.
+    ///   An empty route classifies nothing as external.
     public init(externalRoute: StaticString) {
         let bytes = externalRoute.utf8Start
         let length = externalRoute.utf8CodeUnitCount
