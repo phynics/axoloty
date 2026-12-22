@@ -278,6 +278,7 @@ let package = Package(
                 "Runtime/AxolotyRuntimeValueCodec.swift",
                 "Runtime/AxolotyRuntimeContractWire.swift",
                 "Runtime/AxolotyRuntimeContracts.swift",
+                "Runtime/AxolotyRuntimeContractRemoteErrors.swift",
                 "Runtime/AxolotyRuntimeContractRequests.swift",
                 "Runtime/AxolotyRuntimeTypedObservation.swift",
                 "Runtime/IO/ExternalIoRoute.swift",

@@ -9,7 +9,13 @@ extension RuntimeObjectContract {
     /// Each Resolve reply carries one object. An object of another
     /// `objectType`, or one the codec refuses, is
     /// ``RuntimeTypedEventFailure/undecodable(reason:)``. Related objects and
-    /// private data of a Resolve are not delivered.
+    /// private data of a Resolve are not delivered. A Resolve must carry an
+    /// object, so one with only related objects never reaches this request.
+    ///
+    /// A Resolve with no object or an empty one, whose `privateData` has an
+    /// integer `code` and a string `message`, is
+    /// ``RuntimeTypedEventFailure/remote(code:message:)``. A raw handler's
+    /// ``RuntimeHandlerResult/remoteError(code:message:)`` answers in that form.
     ///
     /// - Returns: The request.
     public func discovery() -> RuntimeScopedRequest<Object> {
@@ -39,6 +45,13 @@ extension RuntimeObjectContract {
     /// ``RuntimeTypedEventFailure/undecodable(reason:)``. Object filters and
     /// join conditions need a raw request.
     ///
+    /// A `coaty/3` Retrieve holds at most 512 objects. A longer one is
+    /// ``RuntimeTypedEventFailure/undecodable(reason:)``.
+    ///
+    /// A Retrieve with no objects or an empty array, whose `privateData` has an
+    /// integer `code` and a string `message`, is
+    /// ``RuntimeTypedEventFailure/remote(code:message:)``.
+    ///
     /// - Returns: The request.
     public func query() -> RuntimeScopedRequest<[Object]> {
         let codec = object
@@ -50,7 +63,10 @@ extension RuntimeObjectContract {
                 try RuntimeContractWire.queryPayload(objectType: objectType, wire: wire)
             },
             decode: { payload, wire in
-                RuntimeContractWire.retrievedObjects(payload, using: codec, objectType: objectType, wire: wire)
+                if let failure = RuntimeContractWire.replyError(payload, members: ["objects", "object"], wire: wire) {
+                    return .failure(failure)
+                }
+                return RuntimeContractWire.retrievedObjects(payload, using: codec, objectType: objectType, wire: wire)
             }
         )
     }
@@ -59,7 +75,12 @@ extension RuntimeObjectContract {
     ///
     /// The object is checked as for ``advertisement(_:)``. An object that fails
     /// makes the request throw ``RuntimeRequestError/notEncodable(reason:)``.
-    /// The value of a Complete reply is `nil` when it carries no object.
+    /// The value of a Complete reply is `nil` when it carries no object and no
+    /// error.
+    ///
+    /// A Complete with no object or an empty one is
+    /// ``RuntimeTypedEventFailure/remote(code:message:)`` when it has an `error`
+    /// member, or `privateData` with an integer `code` and a string `message`.
     ///
     /// A type that is not the core type's own is published on two routes, which
     /// the runtime tracks as one request. A provider that receives both may
@@ -77,7 +98,12 @@ extension RuntimeObjectContract {
                 try RuntimeContractWire.updatePayload(object, using: codec, objectType: objectType, wire: wire)
             },
             decode: { payload, wire in
-                RuntimeContractWire.completedObject(payload, using: codec, objectType: objectType, wire: wire)
+                if let failure = RuntimeContractWire.replyError(
+                    payload, members: ["object"], readsErrorMember: true, wire: wire
+                ) {
+                    return .failure(failure)
+                }
+                return RuntimeContractWire.completedObject(payload, using: codec, objectType: objectType, wire: wire)
             }
         )
     }
@@ -92,7 +118,10 @@ extension RuntimeObjectContract {
             operationName: nil,
             encode: RuntimeContractWire.requestEncoder(payload),
             decode: { reply, wire in
-                RuntimeContractWire.eventObject(reply, using: codec, objectType: objectType, wire: wire)
+                if let failure = RuntimeContractWire.replyError(reply, members: ["object"], wire: wire) {
+                    return .failure(failure)
+                }
+                return RuntimeContractWire.eventObject(reply, using: codec, objectType: objectType, wire: wire)
             }
         )
     }
@@ -270,6 +299,8 @@ extension RuntimeContractWire {
     private static func typedObject<Value>(
         _ object: ByteSlice, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws -> Value {
+        // The reader cannot index a longer object, so it has no type to compare.
+        try requireFieldLimit(object, wire: wire)
         let matches = object.withBytes { pointer, count in
             let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
             return (try? reader.validate()) != nil && isObjectType(objectType, reader: reader, wire: wire)

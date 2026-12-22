@@ -148,20 +148,25 @@ enum SensorExample {
                         guard reading == 22 else { throw Failure.unexpectedValue }
                         print("Selected the inside reading of 22 °C.")
 
-                        // No provider handles this operation. The deadline retires the request.
+                        // No provider handles this operation. Cancel it while it waits.
                         let unhandled = try RuntimeCallContract(
                             operation: "thermometer.unhandled",
                             parameters: integer("offset"), output: integer("celsius")
                         )
+                        let pending = Task {
+                            try await reader.first(unhandled.request(1), deadline: .now + .seconds(5))
+                        }
+                        try await Task.sleep(for: .milliseconds(200))
+                        pending.cancel()
                         do {
-                            _ = try await reader.first(unhandled.request(1), deadline: .now + .milliseconds(500))
+                            _ = try await pending.value
                             throw Failure.unexpectedValue
-                        } catch RuntimeRequestError.deadlineExpired {
+                        } catch RuntimeRequestError.cancelled {
                             guard await reader.diagnosticsSnapshot().pendingRequests == 0 else {
                                 throw Failure.unexpectedValue
                             }
                         }
-                        print("The unanswered Call expired. No requests remain pending.")
+                        print("Cancelled the unanswered Call. No requests remain pending.")
                     }
                 }
             }

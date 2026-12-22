@@ -103,8 +103,11 @@ enum RuntimeContractWire {
         }
     }
 
-    // MARK: - Envelopes
+}
 
+// MARK: - Envelopes
+
+extension RuntimeContractWire {
     /// An Advertise of `value`, which must carry the contract's `objectType`.
     static func advertisePayload<Value>(
         _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
@@ -293,16 +296,6 @@ enum RuntimeContractWire {
         }
     }
 
-    /// Reads a remote error. A missing or mistyped field is `nil`.
-    private static func remoteFailure(_ error: ByteSlice, wire: WireCodec) -> RuntimeTypedEventFailure {
-        error.withBytes { pointer, count in
-            let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
-            guard (try? reader.validate()) != nil else { return .remote(code: nil, message: nil) }
-            let message = string("message", reader: reader, wire: wire)
-            return .remote(code: reader.readInt("code"), message: message)
-        }
-    }
-
     /// Lends the top-level object reader, and the whole payload, to `body`.
     static func withEnvelope<Output>(
         _ payload: [UInt8], wire: WireCodec,
@@ -324,43 +317,6 @@ enum RuntimeContractWire {
             throw error
         } catch {
             throw .undecodable(reason: String(describing: error))
-        }
-    }
-}
-
-// MARK: - Remote errors
-
-extension RuntimeContractWire {
-    /// A Return that carries a remote error and no result.
-    static func remoteErrorPayload(
-        code: Int, message: String, wire: WireCodec
-    ) throws(RuntimeContractError) -> [UInt8] {
-        let capacity = min(maximumRemoteErrorBytes, wire.maximumPayloadBytes)
-        do {
-            // The raw handler path writes its JSON error with `JSONSerialization`,
-            // so this one does too: both send the same bytes.
-            let error = switch wire.profile {
-            case .coaty3JSON:
-                Array(try JSONSerialization.data(
-                    withJSONObject: ["code": code, "message": message] as [String: Any],
-                    options: [.sortedKeys]
-                ))
-            case .axoloty1CBOR:
-                try encodeValue(code, using: RuntimeValueCodec<Int>(
-                    encode: { code, writer in
-                        try writer.beginObject()
-                        try writer.writeIntField("code", code)
-                        try writer.writeComma()
-                        try RuntimeWirePayload.writeStringField(&writer, "message", message)
-                        try writer.endObject()
-                    },
-                    decode: { _, _ in code }
-                ), wire: wire)
-            }
-            let fields = try OwnedReturnWireData(codec: wire, result: nil, executionInfo: nil, error: error)
-            return try OwnedWireEvent.returnEvent(fields).encodedBytes(capacity: capacity)
-        } catch {
-            throw .notEncodable(reason: "remote error could not be encoded")
         }
     }
 }

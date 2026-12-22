@@ -319,6 +319,15 @@ with `first` and `collect`.
 | `query()` | Query with `objectTypes` | the objects of one Retrieve |
 | `update(_:)` | Update with the object | the object of one Complete, or `nil` |
 
+- A reply without a result can report an error. It is
+  `.remote(code:message:)` when the object is absent or empty, or the array is
+  empty, and `privateData` has an integer `code` and a string `message`. A raw
+  handler's `.remoteError` answers in this form. A Complete with no object is
+  also `.remote` when it has an `error` member.
+- A Resolve must carry an object. One with only related objects never reaches
+  `discovery()`.
+- A `coaty/3` Retrieve holds at most 512 objects. A longer one is
+  `.undecodable`.
 - A reply object of another `objectType` is `.undecodable`. In a Retrieve, one
   refused object fails the whole reply.
 - `update(_:)` checks its object as `advertisement(_:)` does. A type that is not
@@ -336,19 +345,35 @@ with `first` and `collect`.
 selector. The stream yields `RuntimeTypedEvent` values and decodes each one on
 the reader's task.
 
-- An object contract yields the Advertise events of its `objectType`, once per
-  publication, including this runtime's own.
+- An object contract yields the Advertise events of its `objectType`,
+  including this runtime's own. Its own advertisement arrives once, with
+  `.local` provenance.
 - A Channel contract yields `RuntimeChannelValue`: the `object` and optional
   `privateData`. A contract without private data ignores any that arrives.
 - An event that cannot be decoded is delivered with `.undecodable`, and the
   stream continues. A Channel event with several `objects`, or with private
   data and no object, is one of them.
 - Overflow, detach and reconnect behave as for a raw scoped `observe`.
-- A source's repeated Advertise of one object follows the processor's rules.
-  `axoloty/1` rejects it as a duplicate until the object is deadvertised.
+- A Channel has no duplicate detection. A runtime that observes a Channel it
+  also publishes on receives its publication as `.local`, and again as
+  `.transport` when the broker echoes it. Filter by `provenance` or
+  `sourceID`.
 
-This function announces one object and asks who else has that type. The same
-code runs over MQTT and over Zenoh.
+**Advertise is not a state-update channel.** Publish changing state on a
+Channel, or Deadvertise the object before you advertise it again. A repeated
+Advertise of one object by one source behaves as follows.
+
+| Who sees the repeat | Result |
+|---|---|
+| The publishing runtime | rejected with `.protocol(.duplicate)`, in both profiles |
+| A `coaty/3` peer | delivered |
+| An `axoloty/1` peer without presence | not delivered, also after the source restarts without Deadvertise |
+| An `axoloty/1` peer with presence, same `ownerEpoch` | lease renewed, not delivered |
+| An `axoloty/1` peer with presence, new `ownerEpoch` | delivered |
+
+This function announces one object and asks who else has that type. It uses
+contracts only. A test runs it in both wire profiles over an in-memory
+transport.
 
 ```swift
 func announceAndDiscover(

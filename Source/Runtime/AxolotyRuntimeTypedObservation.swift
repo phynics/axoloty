@@ -68,15 +68,28 @@ public struct RuntimeTypedEventStream<Value: Sendable>: AsyncSequence, Sendable 
 extension AxolotyRuntime {
     /// Observes Advertise events of one object type for the duration of `body`.
     ///
-    /// Each publication arrives once, and no other `objectType` arrives. An
-    /// object the codec refuses is delivered as
-    /// ``RuntimeTypedEventFailure/undecodable(reason:)``. The runtime's own
-    /// advertisements of this type are delivered too; the context's
-    /// ``RuntimeEventContext/provenance`` tells them apart.
+    /// No other `objectType` arrives. An object the codec refuses is delivered
+    /// as ``RuntimeTypedEventFailure/undecodable(reason:)``. The processor
+    /// rejects an object with more than 24 top-level fields before an observer
+    /// sees it.
     ///
-    /// The protocol processor admits an object a source has already advertised
-    /// according to its profile and presence policy, so `axoloty/1` does not
-    /// deliver a repeated Advertise of one object.
+    /// **Advertise is not a state-update channel.** A repeated Advertise of one
+    /// object by one source is delivered as follows:
+    ///
+    /// - The publishing runtime rejects its own repeat as a duplicate, in both
+    ///   profiles, until it publishes a Deadvertise.
+    /// - A `coaty/3` observer receives a peer's repeat.
+    /// - An `axoloty/1` observer without presence does not receive it, also
+    ///   after the peer restarts without a Deadvertise.
+    /// - An `axoloty/1` observer with presence renews the lease without a
+    ///   delivery when the `ownerEpoch` is unchanged, and receives the object
+    ///   again when it has changed.
+    ///
+    /// Publish changing state on a Channel, or Deadvertise first.
+    ///
+    /// The runtime's own advertisement of this type is delivered once, with the
+    /// context's ``RuntimeEventContext/provenance`` `.local`. A broker's echo
+    /// of it is rejected as a duplicate while the object stays advertised.
     ///
     /// Attachment, overflow, detach and reconnect behave as for the raw
     /// ``observe(_:overflow:isolation:_:)``.
@@ -113,6 +126,13 @@ extension AxolotyRuntime {
     /// object, is delivered as
     /// ``RuntimeTypedEventFailure/undecodable(reason:)``, as is one a codec
     /// refuses. A contract without private data ignores any the event carries.
+    ///
+    /// A Channel has no duplicate detection. A runtime that observes a Channel
+    /// it also publishes on receives its publication with `.local` provenance,
+    /// and again with `.transport` provenance when the transport echoes it, as
+    /// an MQTT broker does. Filter by the context's
+    /// ``RuntimeEventContext/provenance`` or
+    /// ``RuntimeEventContext/sourceID``.
     ///
     /// Attachment, overflow, detach and reconnect behave as for the raw
     /// ``observe(_:overflow:isolation:_:)``.

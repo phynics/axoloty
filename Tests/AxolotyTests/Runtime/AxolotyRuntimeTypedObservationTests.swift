@@ -407,7 +407,215 @@ extension AxolotyRuntimeTests {
         await node.runtime.close()
     }
 
+    @Test("a raw handler's remote error is a remote failure", arguments: typedProfiles)
+    func objectRemoteErrors(profile: WireProfile) async throws {
+        let sensors = try sensorContract()
+        let id = try uuid(sensorID)
+        let requester = try await TypedNode(requesterID, profile: profile)
+        let responder = try await TypedNode(responderID, profile: profile) { builder in
+            for selector in [RuntimeResponderSelector.discover, .query, .update] {
+                try builder.respond(to: selector) { _ in .remoteError(code: 503, message: "busy \"now\"") }
+            }
+        }
+        let runtime = requester.runtime
+        func expectRemote(_ request: Task<Void, any Error>, _ event: String, _ reply: String) async throws {
+            try await requester.forward(event, 1, to: responder)
+            try await responder.forward(reply, 1, to: requester)
+            do {
+                try await request.value
+                Issue.record("\(event) succeeded")
+            } catch RuntimeRequestError.replyFailed(let failure, _) {
+                #expect(failure == .remote(code: 503, message: "busy \"now\""), "\(event)")
+            }
+        }
+        try await expectRemote(
+            Task { _ = try await runtime.first(sensors.discovery(), deadline: soon()) }, "DSC", "RSV"
+        )
+        try await expectRemote(
+            Task { _ = try await runtime.first(sensors.query(), deadline: soon()) }, "QRY", "RTV"
+        )
+        try await expectRemote(
+            Task { _ = try await runtime.first(sensors.update(Sensor(id: id)), deadline: soon()) }, "UPD", "CPL"
+        )
+        await requester.runtime.close()
+        await responder.runtime.close()
+    }
+
+    @Test("only a complete error pair without a result is a remote failure", arguments: typedProfiles)
+    func objectRemoteErrorRule(profile: WireProfile) async throws {
+        let node = try await TypedNode(requesterID, profile: profile)
+        let runtime = node.runtime
+        let sensors = try sensorContract()
+        let id = try uuid(sensorID)
+        let code = profile == .coaty3JSON ? Array("7".utf8) : cborHead(0, 7)
+        let message = text("no", profile)
+        let partial = [wrapped("code", code, profile), wrapped("message", message, profile)]
+        let full = pair(("code", code), ("message", message), profile)
+        let none = cborOrJSONArray([], profile)
+
+        // A normal empty Retrieve, and private data with one field only.
+        let queried = Task { try await runtime.collect(sensors.query(), limit: 3, deadline: soon()) }
+        let query = try await node.published("QRY")[0]
+        try await node.reply(to: query, payload: wrapped("objects", none, profile), event: "RTV")
+        for data in partial {
+            try await node.reply(to: query, payload: pair(("objects", none), ("privateData", data), profile), event: "RTV")
+        }
+        #expect(try await queried.value.replies.map { try $0.get() } == [[], [], []])
+
+        // A normal nil Complete, partial private data, and an `error` member.
+        let cases: [([UInt8], RuntimeTypedEventFailure?)] = [
+            (emptyObject(profile), nil),
+            (wrapped("privateData", partial[0], profile), nil),
+            (wrapped("privateData", partial[1], profile), nil),
+            (wrapped("privateData", full, profile), .remote(code: 7, message: "no")),
+            (wrapped("error", full, profile), .remote(code: 7, message: "no")),
+        ]
+        for (index, entry) in cases.enumerated() {
+            let update = Task { try await runtime.first(sensors.update(Sensor(id: id)), deadline: soon()).value }
+            let request = try await node.published("UPD", count: 2 * index + 1)[2 * index]
+            try await node.reply(to: request, payload: entry.0, event: "CPL")
+            do {
+                #expect(try await update.value == nil)
+                #expect(entry.1 == nil, "case \(index)")
+            } catch RuntimeRequestError.replyFailed(let failure, _) {
+                #expect(failure == entry.1, "case \(index)")
+            }
+        }
+        await runtime.close()
+    }
+
+    @Test("discovery and query escape the object type", arguments: typedProfiles)
+    func objectTypeEscaping(profile: WireProfile) async throws {
+        let node = try await TypedNode(requesterID, profile: profile)
+        let runtime = node.runtime
+        // The type, and its JSON string content.
+        let types = [(#"com.example.Q"uote"#, #"com.example.Q\"uote"#),
+                     (#"com.example.Back\slash"#, #"com.example.Back\\slash"#),
+                     ("com.example.Thermomètre", "com.example.Thermomètre")]
+        for (index, (type, escaped)) in types.enumerated() {
+            let contract = try RuntimeObjectContract(objectType: type, object: typedSensorCodec)
+            let item = profile == .coaty3JSON ? Array("\"\(escaped)\"".utf8) : cborText(type)
+            let expected = wrapped("objectTypes", cborOrJSONArray([item], profile), profile)
+            for (event, request) in [("DSC", true), ("QRY", false)] {
+                let call = Task {
+                    if request {
+                        _ = try await runtime.collect(contract.discovery(), limit: 1, deadline: soon())
+                    } else {
+                        _ = try await runtime.collect(contract.query(), limit: 1, deadline: soon())
+                    }
+                }
+                let published = try await node.published(event, count: index + 1)
+                #expect(published.last?.payload == expected, "\(event) \(type)")
+                call.cancel()
+                _ = try? await call.value
+            }
+        }
+        await runtime.close()
+    }
+
+    @Test("an object over the field limit is reported as such", arguments: typedProfiles)
+    func objectFieldLimitReason(profile: WireProfile) async throws {
+        let node = try await TypedNode(requesterID, profile: profile)
+        let runtime = node.runtime
+        let sensors = try sensorContract()
+        let id = try uuid(sensorID)
+        let keys = (10..<35).map { "k\($0)" }
+        let zero = profile == .coaty3JSON ? Array("0".utf8) : cborHead(0, 0)
+        let large = profile == .coaty3JSON
+            ? Array("{".utf8) + Array(keys.map { "\"\($0)\":0" }.joined(separator: ",").utf8) + Array("}".utf8)
+            : cborMap(keys.map { ($0, zero) })
+
+        let completed = Task { try await runtime.first(sensors.update(Sensor(id: id)), deadline: soon()) }
+        let update = try await node.published("UPD")[0]
+        try await node.reply(to: update, payload: wrapped("object", large, profile), event: "CPL")
+        do {
+            _ = try await completed.value
+            Issue.record("expected a failure")
+        } catch RuntimeRequestError.replyFailed(.undecodable(let reason), _) {
+            #expect(reason.contains("24 top-level fields"))
+        }
+        // The processor refuses such an Advertise before an observer sees it.
+        let receipt = await runtime.receive(.profile(
+            route: "\(profile == .coaty3JSON ? "coaty/3" : "axoloty/1")/test/ADV:CoatyObject/\(responderID)",
+            payload: wrapped("object", large, profile), nowMS: monotonicNowMS()
+        ))
+        #expect(receipt != .accepted)
+        await runtime.close()
+    }
+
     // MARK: - Object observation
+
+    @Test("a repeated advertisement is rejected locally until a Deadvertise", arguments: typedProfiles)
+    func objectLocalRepeat(profile: WireProfile) async throws {
+        let node = try await TypedNode(requesterID, profile: profile)
+        let sensors = try sensorContract()
+        let publication = sensors.advertisement(Sensor(id: try uuid(sensorID)))
+        #expect(try await node.runtime.publish(publication) == .accepted)
+        #expect(try await node.runtime.publish(publication) == .rejected(.protocol(.duplicate)))
+        let ids = profile == .coaty3JSON
+            ? Array(#"{"objectIds":["\#(sensorID)"]}"#.utf8)
+            : cborMap([("objectIds", cborHead(4, 1) + [0xD8, 0x25, 0x50]
+                + withUnsafeBytes(of: try uuid(sensorID).bytes) { Array($0) })])
+        #expect(await node.runtime.publish(.deadvertise(ids)) == .accepted)
+        #expect(try await node.runtime.publish(publication) == .accepted)
+        await node.runtime.close()
+    }
+
+    @Test("a peer's repeated advertisement reaches coaty/3 observers only", arguments: typedProfiles)
+    func objectPeerRepeat(profile: WireProfile) async throws {
+        let sensors = try sensorContract()
+        let first = try uuid(sensorID)
+        let sentinel = try uuid(sentinelSensorID)
+        let node = try await TypedNode(requesterID, profile: profile)
+        try await node.runtime.observe(sensors, overflow: .lossSensitive(capacity: 8)) { events in
+            await node.advertise(sensorID, type: sensorType, profile: profile)
+            await node.advertise(sensorID, type: sensorType, profile: profile)
+            await node.advertise(sentinelSensorID, type: sensorType, profile: profile)
+            var iterator = events.makeAsyncIterator()
+            var received: [UUID16] = []
+            while received.last != sentinel, let event = await iterator.next() {
+                received.append(try event.get().id)
+            }
+            #expect(received == (profile == .coaty3JSON ? [first, first, sentinel] : [first, sentinel]))
+        }
+        await node.runtime.close()
+    }
+
+    @Test("a core object type can be observed", arguments: typedProfiles)
+    func coreObjectTypeObservation(profile: WireProfile) async throws {
+        let codec = RuntimeValueCodec<Sensor>.object(
+            encode: { sensor, writer in
+                try writer.beginObject()
+                try writeString(&writer, "coreType", "Task")
+                try writer.writeComma()
+                try writeString(&writer, "name", "probe")
+                try writer.writeComma()
+                try writer.writeUUIDField("objectId", sensor.id)
+                try writer.writeComma()
+                try writeString(&writer, "objectType", "coaty.Task")
+                try writer.endObject()
+            },
+            decode: { reader, _ in
+                guard let id = reader.readUUID("objectId") else { throw CodecFailure() }
+                return Sensor(id: id)
+            }
+        )
+        let tasks = try RuntimeObjectContract(objectType: "coaty.Task", object: codec)
+        let id = try uuid(sensorID)
+        let publisher = try await TypedNode(responderID, profile: profile)
+        let subscriber = try await TypedNode(requesterID, profile: profile)
+        try await publisher.runtime.publish(tasks.advertisement(Sensor(id: id))).requireAdmission()
+        let frame = try await publisher.published("ADV")[0]
+        #expect(frame.route.contains("/ADV:Task/"))
+        try await subscriber.runtime.observe(tasks, overflow: .lossy(capacity: 4)) { events in
+            #expect(await subscriber.receive(frame) == .accepted)
+            var iterator = events.makeAsyncIterator()
+            let observed = try #require(await iterator.next()).get()
+            #expect(observed == Sensor(id: id))
+        }
+        await publisher.runtime.close()
+        await subscriber.runtime.close()
+    }
 
     @Test("a typed observation receives each publication once and no other type", arguments: typedProfiles)
     func objectObservation(profile: WireProfile) async throws {
@@ -564,6 +772,11 @@ extension AxolotyRuntimeTests {
             #expect(failureReason(dataOnly)?.contains("without an object") == true)
             let refused = try #require(await iterator.next())
             #expect(failureReason(refused) != nil)
+            // An external producer sends the object without an envelope.
+            await subscriber.receive(route, object)
+            let unwrapped = try #require(await iterator.next()).get()
+            #expect(unwrapped.object == Sensor(id: id))
+            #expect(unwrapped.privateData == nil)
         }
         // A contract without private data ignores what the event carries.
         try await subscriber.runtime.observe(bare, overflow: .latestValue) { events in

@@ -150,7 +150,7 @@ The [thermometer example](./Examples/Sources/HostRuntimeExample/SensorExample.sw
 advertises two objects and observes both as `Thermometer` values. It collects
 one Resolve per provider under a single five-second deadline. Both providers
 can handle the read-only Call. The reader selects the inside sensor's Return by
-source ID, then lets a separate unanswered Call expire. Expiry does not
+source ID, then cancels a separate unanswered Call. Cancellation does not
 withdraw a publication or stop a peer.
 
 The example states its types once, as
