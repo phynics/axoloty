@@ -173,10 +173,20 @@ Call accepts Return. Each active correlation delivers every matching response,
 including repeated replies from the same peer. A Complete for a Query returns
 `correlationMismatch` and leaves the Query open.
 
-If you previously relied on the first Complete or Return closing a request,
-call `cancel(correlationID:)` after that reply. Otherwise, continue to drain
-the stream and drive `expire(nowMS:)` to release slots. A reply alone never
-frees a slot.
+A reply does not close its request, so a later matching reply is still
+delivered while there is room. When a new request finds no free slot, admission
+makes room in this order:
+
+1. It expires the requests whose deadline has passed. The host reports each as
+   `expire(nowMS:)` does.
+2. It frees the oldest Call or Update that already received a Return or
+   Complete, and repeats until the new request fits. It emits no expiry
+   diagnostic, and a later reply returns `correlationMismatch`.
+
+Admission never frees an active Discover or Query, a request without a reply,
+or a request that `first` or `collect` owns before its deadline. The new
+request fails with `capacityExceeded` when those hold every slot, and nothing
+is freed. To close a request earlier, call `cancel(correlationID:)`.
 
 An Update with a noncanonical `objectType` reserves two dispatch actions and
 two pending correlations together. A one-slot runtime rejects it with
@@ -200,7 +210,8 @@ correlations are outstanding. The signed comparison uses truncated monotonic
 time and works across a wrap within that interval. Discover with
 `timeoutMS: nil` remains active until cancellation, reconnect, or shutdown.
 A correlation ID cannot be reused while its active or terminal record is
-retained. Free slots are used before terminal records are reclaimed.
+retained. Free slots are used before terminal records are reclaimed, oldest
+first.
 Responses for cancelled, expired or mismatched correlations are rejected
 without mutation.
 Reconnect restores profile subscriptions and local advertisements, but it does

@@ -89,7 +89,11 @@ using the ID from its own topic.
 Discover, Query, Update and Call ignore inbound frames from a local source.
 Resolve, Retrieve, Complete and Return each deliver for their matching request
 until cancellation, deadline or transport reset. Both Update correlations
-share one deadline and cancellation. See the
+share one deadline and cancellation. A new request that finds every pending
+slot taken first expires requests past their deadline. It then frees the oldest
+Calls and Updates that already have a Return or Complete. Both correlations of
+an Update are freed together. An active Discover or Query, or a request without
+a reply, is never freed before its deadline. See the
 [wire evidence](../wire-compatibility.md#update-and-request-delivery) and
 [caller migration guidance](../API.md#request-delivery-and-migration).
 

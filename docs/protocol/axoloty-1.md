@@ -340,7 +340,9 @@ The [shared request rules](./coaty-core-3.md#request-delivery) apply with
 the `axoloty/1` prefix and CBOR payloads. Noncanonical Updates use two
 correlations and both peer copies deliver. Local request echoes are ignored.
 Matching Complete and Return responses keep the request open just as Resolve
-and Retrieve do. Cancel the request or expire its deadline to release slots.
+and Retrieve do. An answered Call or Update gives up its slots only when a new
+request needs them. Cancel other requests or expire their deadlines to release
+slots.
 
 Static IO endpoint registration requires `coaty/3`. On `axoloty/1`, even in a
 build that includes `_JSONCore`, `registerIoSource`, `registerDynamicIoSource`,

@@ -123,6 +123,7 @@ extension ProtocolExecutor {
             removeScope(handle.id)?.sink.finish()
             throw .notAdmitted(RuntimeAdmissionError(receipt: receipt))
         }
+        processor.markScoped(correlationID: correlationID)
         // Publishing can fail the runtime, which already retired the scope.
         if let index = scopes.firstIndex(where: { $0.id == handle.id }) {
             let id = handle.id

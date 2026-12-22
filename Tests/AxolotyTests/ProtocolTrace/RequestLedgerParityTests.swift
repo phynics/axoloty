@@ -63,8 +63,60 @@ struct RequestLedgerParityTests {
         #expect(runtime.state.generation == staticBefore.generation &+ 1)
     }
 
-    private func receive(
-        _ runtime: inout StaticRuntime<4, 512>, route: String, payload: [UInt8], nowMS: UInt32
+    @Test
+    func fullLedgerFreesTheSameRequestsOnBothRuntimes() async throws {
+        let transport = TestTransport()
+        let host = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: .zero, namespace: "ledger").finish(), transport: transport
+        )
+        try await host.start()
+        defer { await host.stop() }
+        var runtime = try StaticRuntime<64, 512>(registryID: ObjectID(uuid: .zero))
+        let peer = "00000000-0000-4000-8000-000000000001"
+        let object = Array(#"{"object":{"coreType":"CoatyObject","objectType":"com.example.Thing"}}"#.utf8)
+        var sent = 0
+
+        // Two slots per Update, and every fifth request is a Query that expires unanswered.
+        for number in 0..<60 {
+            let nowMS = UInt32(10 + number)
+            let isUpdate = !number.isMultiple(of: 5)
+            let id = try #require(UUID16(parsing: "00000000-0000-4000-8000-0000000000\(10 + number)"))
+            let payload = isUpdate ? object : Array("{}".utf8)
+            let request: RuntimeRequest = isUpdate
+                ? .update(correlationID: id, payload: payload, timeoutMS: 1_000)
+                : .query(correlationID: id, payload: payload, timeoutMS: 20)
+            let hostReceipt = await host.request(request, nowMS: nowMS)
+            let staticOutcome = try payload.withUnsafeBufferPointer { bytes in
+                runtime.send(try ProtocolLocalOperation(
+                    capability: isUpdate ? .update : .query, sourceID: .zero, correlationID: id,
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count),
+                    requestTimeoutMS: isUpdate ? 1_000 : 20
+                ), nowMS: nowMS)
+            }
+            try #require(hostReceipt == .accepted, "request \(number)")
+            try #require(staticOutcome == .accepted, "request \(number)")
+            runtime.drain { _ in }
+            sent += isUpdate ? 2 : 1
+            let expected = sent
+            try await waitUntil("request \(number) sent") { await transport.sentCount() == expected }
+            if isUpdate {
+                let route = "coaty/3/ledger/CPL/\(peer)/80000000-0000-4000-8000-0000000000\(10 + number)"
+                #expect(await host.receive(.profile(route: route, payload: Array("{}".utf8), nowMS: nowMS)) == .accepted)
+                #expect(receive(&runtime, route: route, payload: Array("{}".utf8), nowMS: nowMS) == .accepted)
+                runtime.drain { _ in }
+            }
+            let hostState = await host.conformanceObservation().state
+            var staticState = ProtocolFixedStateSnapshot<64>()
+            runtime.copyState(into: &staticState)
+            #expect(hostState.pendingCorrelationIDs == (0..<staticState.pendingCorrelationCount).compactMap {
+                staticState.pendingCorrelationIDs[$0]
+            })
+            #expect(hostState.generation == runtime.state.generation)
+        }
+    }
+
+    private func receive<let slots: Int>(
+        _ runtime: inout StaticRuntime<slots, 512>, route: String, payload: [UInt8], nowMS: UInt32
     ) -> ProtocolProcessOutcome {
         Array(route.utf8).withUnsafeBufferPointer { topic in
             payload.withUnsafeBufferPointer { body in

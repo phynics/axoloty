@@ -215,6 +215,29 @@ extension AxolotyRuntimeTests {
         await runtime.close()
     }
 
+    @Test("An answered collect keeps its request slot while raw Calls fill the ledger")
+    func scopeKeepsAnsweredRequest() async throws {
+        let fixture = try await ScopeFixture(hosted: false)
+        let runtime = fixture.runtime
+        let call = Task { try await runtime.collect(callRequest, limit: 2, deadline: later()) }
+        let scoped = try await fixture.correlations()[0]
+        try await fixture.reply(scoped, value: 1)
+        for number in 1...70 {
+            let correlation = "00000000-0000-4000-8000-000000000\(100 + number)"
+            // The caller's clock is past the scope's deadline, which only the scope may enforce.
+            try #require(await runtime.request(.call(
+                correlationID: try #require(UUID16(parsing: correlation)), operation: "device.read",
+                payload: Array("{}".utf8), timeoutMS: 60_000
+            ), nowMS: monotonicNowMS() &+ 3_600_000) == .accepted, "Call \(number)")
+            try await fixture.reply(correlation)
+        }
+        try await fixture.reply(scoped, value: 2)
+        let collected = try await call.value
+        #expect(collected.completion == .limitReached)
+        #expect(try collected.replies.map { try $0.get() } == [result(1), result(2)])
+        await runtime.close()
+    }
+
     @Test("A later reply with a known key replaces the earlier one without consuming the limit")
     func scopeCollectByKey() async throws {
         let fixture = try await ScopeFixture(hosted: false)
