@@ -189,9 +189,9 @@ export function expandFilterAlternatives(filter) {
   return expand(filter).map(alternative => alternative.trim()).filter(Boolean);
 }
 
-// Test targets that need a live MQTT broker. The wire tier runs them through
-// shell scripts that select each test by name, so no `swift test` node does.
-const brokerBoundTestTargets = new Set(["AxolotyLiveWireTests"]);
+// Test targets whose tests stay disabled without a live broker or device. The
+// wire scripts select their suites, so no `swift test` node has to.
+const environmentGatedTestTargets = new Set(["AxolotyLiveWireTests"]);
 
 // Return the tests in a SwiftPM listing that no pull-request gate selects. A
 // suite that no filter names compiles, looks maintained, and never runs. The
@@ -205,7 +205,7 @@ export function findUnselectedTests(document, listing) {
   return listing.split(/\r?\n/)
     .map(line => line.trim())
     .filter(line => /^[A-Za-z_]\w*\.\S+$/.test(line))
-    .filter(test => !brokerBoundTestTargets.has(test.split(".", 1)[0]))
+    .filter(test => !environmentGatedTestTargets.has(test.split(".", 1)[0]))
     .filter(test => !selectors.some(selector => selector.test(test)));
 }
 
