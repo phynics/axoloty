@@ -138,8 +138,9 @@ public struct StaticFramedRuntime<
 
     /// Creates a separated-capacity runtime with a sealed capability profile and fixed limits.
     ///
-    /// This initializer always disables presence; use a
-    /// ``StaticFramedRuntimeDefinition`` with an enabled presence policy to opt in.
+    /// This initializer always disables presence and classifies no route as
+    /// external. Use ``init(definition:routeClassifier:)`` to enable presence
+    /// or to name an external IO route.
     ///
     /// - Parameters:
     ///   - registryID: Source for IO advertisements and registry identity for handle validation.
@@ -176,9 +177,7 @@ public struct StaticFramedRuntime<
             maximumObjects: maximumObjects,
             maximumPendingCorrelations: maximumPendingCorrelations,
             wireCodec: wireCodec,
-            routeClassifier: ExactProtocolRouteClassifier(
-                externalRoute: "external/wire-compat-v1/io-external-1"
-            ),
+            routeClassifier: ExactProtocolRouteClassifier(externalRoute: ""),
             presencePolicy: .disabled
         )
     }

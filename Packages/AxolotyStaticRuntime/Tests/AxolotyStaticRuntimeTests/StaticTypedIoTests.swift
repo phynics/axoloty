@@ -22,7 +22,7 @@ private func typedActorMetadata(_ literal: StaticString) throws -> Object<IoActo
     try Object<IoActorMetadata>(decoding: ByteSlice(bytes: literal.utf8Start, length: literal.utf8CodeUnitCount))
 }
 
-private func withStaticInbound<R>(
+func withStaticInbound<R>(
     topic: String,
     payload: String,
     _ body: (ByteSlice, ByteSlice) -> R
@@ -450,8 +450,11 @@ struct StaticTypedIoTests {
         let rawActorIDString = "00000000-0000-4000-8000-000000000092"
         let jsonActorIDString = "00000000-0000-4000-8000-000000000093"
         let externalRoute = "external/wire-compat-v1/io-external-1"
-        var runtime = try StaticRuntimeESP32C6(
-            registryID: typedIoID("00000000-0000-4000-8000-000000000090")
+        var runtime = StaticRuntimeESP32C6(
+            definition: try StaticRuntimeDefinition(
+                registryID: typedIoID("00000000-0000-4000-8000-000000000090")
+            ),
+            routeClassifier: ExactProtocolRouteClassifier(externalRoute: "external/wire-compat-v1/io-external-1")
         )
         _ = try runtime.registerDynamicIoActor(
             metadata: typedActorMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000092","objectType":"coaty.IoActor","coreType":"IoActor","name":"raw-actor","valueType":"com.example.raw"}"#),
