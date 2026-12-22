@@ -586,7 +586,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
         guard raw.wireValueKind == .object else { return false }
         var result = false
         do throws(WireDecodeError) {
-            try raw.withBorrowedObjectFields { field in
+            try WireValueReader(raw, maximumPayloadBytes: raw.length).withObjectFields { field in
                 field.withBorrowedKey { key in
                     _ = withSegment(path, segment) { wanted in
                         guard key.semanticEquals(wanted) else { return false }

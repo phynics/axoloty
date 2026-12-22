@@ -357,22 +357,31 @@ public struct ObjectEditor<let byteCapacity: Int> {
     }
 
     /// Sets a field from already encoded JSON-string content.
+    ///
+    /// - Parameters:
+    ///   - key: The field key.
+    ///   - value: The content between the quotes, with its escapes.
+    /// - Throws: ``ObjectError/Reason/invalidEditValue`` when the content is
+    ///   not one complete JSON string, for example because it holds an
+    ///   unescaped quote. ``ObjectError/Reason/capacityExceeded`` when the
+    ///   content does not fit.
     public mutating func setEncodedString(_ key: StaticString, value: ByteSlice) throws(ObjectError) {
         let valueStart = valueLength
         try appendByte(34)
-        var valid = true
         var failure: ObjectError?
         value.withBytes { pointer, count in
             for index in 0..<count {
-                let byte = pointer.load(fromByteOffset: index, as: UInt8.self)
-                if byte < 0x20 { valid = false; return }
-                do throws(ObjectError) { try appendByte(byte) }
+                do throws(ObjectError) { try appendByte(pointer.load(fromByteOffset: index, as: UInt8.self)) }
                 catch { failure = error; return }
             }
         }
         if let failure { throw failure }
-        guard valid else { throw ObjectError(.invalidEditValue) }
         try appendByte(34)
+        // A build without the parser cannot check the content. It commits no
+        // edit either, because decoding the result fails with `invalidObject`.
+        #if canImport(_JSONCore)
+        guard isValidJSONValue(from: valueStart) else { throw ObjectError(.invalidEditValue) }
+        #endif
         try addOperation(key: key, valueStart: valueStart, valueLength: valueLength - valueStart, kind: 0)
     }
 
@@ -458,6 +467,16 @@ public struct ObjectEditor<let byteCapacity: Int> {
         operations[operationCount] = operation; operationCount += 1
     }
 
+    /// Reports whether the staged bytes from `start` form one complete JSON value.
+    private func isValidJSONValue(from start: Int) -> Bool {
+        withUnsafeBytes(of: values) { buffer in
+            objectHasValidJSONValue(ByteSlice(
+                bytes: buffer.baseAddress!.advanced(by: start).assumingMemoryBound(to: UInt8.self),
+                length: valueLength - start
+            ))
+        }
+    }
+
     private mutating func append(value: JSONValue) throws(ObjectError) {
         switch value {
         case .null:
@@ -511,11 +530,8 @@ public struct ObjectEditor<let byteCapacity: Int> {
         for index in 0..<count {
             let descriptor = descriptors[index]
             var operationIndex: Int?
-            for opIndex in 0..<operationCount {
-                let operation = operations[opIndex]
-                if operation.keyLength == descriptor.keyLength {
-                    if sourceKeyEquals(descriptor, operation) { operationIndex = opIndex }
-                }
+            for opIndex in 0..<operationCount where sourceKeyEquals(descriptor, operations[opIndex]) {
+                operationIndex = opIndex
             }
             if let operationIndex, operations[operationIndex].kind == 1 { continue }
             if wrote { try outputByte(44) }; wrote = true; try outputByte(34)
@@ -529,11 +545,11 @@ public struct ObjectEditor<let byteCapacity: Int> {
             }
         }
         for opIndex in 0..<operationCount where operations[opIndex].kind == 0 {
+            // The last operation on a key decides its value.
+            if isSuperseded(opIndex) { continue }
             let operation = operations[opIndex]
             var present = false
-            for index in 0..<count where descriptors[index].keyLength == operation.keyLength {
-                if sourceKeyEquals(descriptors[index], operation) { present = true }
-            }
+            for index in 0..<count where sourceKeyEquals(descriptors[index], operation) { present = true }
             if present { continue }
             if wrote { try outputByte(44) }; wrote = true; try outputByte(34)
             for byteIndex in 0..<operation.keyLength { try outputByte(operation.key[byteIndex]) }
@@ -548,8 +564,21 @@ public struct ObjectEditor<let byteCapacity: Int> {
         output[outputLength] = value; outputLength += 1
     }
 
+    private func isSuperseded(_ index: Int) -> Bool {
+        let key = operations[index]
+        for later in (index + 1)..<max(index + 1, operationCount) where operations[later].keyLength == key.keyLength {
+            // Operation keys hold no escapes, so equal keys have equal bytes.
+            var matches = true
+            for byte in 0..<key.keyLength where operations[later].key[byte] != key.key[byte] { matches = false }
+            if matches { return true }
+        }
+        return false
+    }
+
     private func sourceKeyEquals(_ descriptor: DynamicFieldDescriptor, _ operation: EditOperation) -> Bool {
-        withUnsafeBytes(of: source) { sourceBytes in
+        // A source key can hold escapes, which only make it longer.
+        guard descriptor.keyLength >= operation.keyLength else { return false }
+        return withUnsafeBytes(of: source) { sourceBytes in
             withUnsafeBytes(of: operation.key) { keyBytes in
                 let sourceKey = ByteSlice(
                     bytes: sourceBytes.baseAddress!.advanced(by: descriptor.keyStart).assumingMemoryBound(to: UInt8.self),

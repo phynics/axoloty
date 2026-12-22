@@ -104,6 +104,12 @@ a minor release.
   reach `coaty/3` observers. Noncanonical advertisements use the CoatyJS
   double-colon object-type filter. One core publication gives one delivery
   (#1096, #1097).
+- Object edits reject string content that is not a complete JSON string, such
+  as content with an unescaped quote. `ObjectEditor.setEncodedString` could
+  otherwise add extra fields. Edits also find keys that the source writes with
+  escapes, and the last edit of a new key wins.
+- `BoundedDynamicObject` and `ObjectEnvelope` accept objects larger than
+  2,048 bytes when the declared capacity allows it.
 - Nonempty raw IO values can start with a JSON-looking byte. Explicit JSON
   decoders still validate the payload (#1105).
 - Static typed IO registration on `axoloty/1` fails before changing state

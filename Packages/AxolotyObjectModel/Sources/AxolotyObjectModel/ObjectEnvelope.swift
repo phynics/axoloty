@@ -87,15 +87,11 @@ public struct ObjectEnvelope<let nameCapacity: Int, let externalIDCapacity: Int>
         workspace: inout Workspace
     ) throws(ObjectError) {
         let reader = bytes.withBytes { pointer, count in
-            #if canImport(_JSONCore)
-            WireReader(
+            WireCodec(profile: .coaty3JSON, maximumPayloadBytes: count).reader(
                 bytes: pointer.assumingMemoryBound(to: UInt8.self),
                 length: count,
                 workspace: &workspace
             )
-            #else
-            objectJSONReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
-            #endif
         }
         try self.init(decoding: reader)
     }
