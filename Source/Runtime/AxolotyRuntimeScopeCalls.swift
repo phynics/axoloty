@@ -3,6 +3,12 @@
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
+/// Test seams around the start that ``AxolotyRuntime/withRunning(_:)`` performs.
+struct RuntimeStartHooks: Sendable {
+    var beforeStart: @Sendable () -> Void = {}
+    var afterStart: @Sendable () -> Void = {}
+}
+
 /// What ``AxolotyRuntime/withRunning(_:)`` waits for.
 private enum RunningEvent<Value: Sendable>: Sendable {
     case body(Result<Value, any Error>)
@@ -12,13 +18,16 @@ private enum RunningEvent<Value: Sendable>: Sendable {
 extension AxolotyRuntime {
     /// Starts the runtime, runs `body`, and closes the runtime on every exit.
     ///
+    /// This call owns a runtime that was never started. It closes that runtime
+    /// on every exit, including a start failure and a cancellation.
+    ///
     /// If the runtime fails terminally first, this cancels `body`, waits for it,
     /// and throws the runtime failure. Cancelling the caller cancels `body`, and
     /// close still completes. `body` must cooperate with cancellation: like
     /// ``stop()`` with a handler, this call waits for it.
     ///
-    /// A runtime that is already started is left untouched and the start
-    /// failure is thrown.
+    /// A runtime that another owner started, stopped or closed is left
+    /// untouched and the start failure is thrown.
     ///
     /// - Parameter body: The work to run while the runtime is running.
     /// - Returns: The value `body` returns.
@@ -28,25 +37,35 @@ extension AxolotyRuntime {
     public func withRunning<Value: Sendable>(
         _ body: @escaping @Sendable (AxolotyRuntime) async throws -> Value
     ) async throws -> Value {
-        do {
+        try await withRunning(hooks: RuntimeStartHooks(), body)
+    }
+
+    func withRunning<Value: Sendable>(
+        hooks: RuntimeStartHooks,
+        _ body: @escaping @Sendable (AxolotyRuntime) async throws -> Value
+    ) async throws -> Value {
+        let claim = RuntimeStartClaim()
+        let failure = await withTaskCancellationHandler(operation: {
+            hooks.beforeStart()
+            return await executor.startClaiming(claim)
+        }, onCancel: {
+            // Never stop a runtime that this call does not own.
+            guard claim.isClaimed else { return }
+            Task { await self.stop() }
+        })
+        guard claim.isClaimed else {
             try Task.checkCancellation()
-            try await withTaskCancellationHandler(operation: {
-                try await start()
-            }, onCancel: {
-                Task { await self.stop() }
-            })
-        } catch {
-            switch await lifecycleState() {
-            case .starting, .running, .reconnecting, .stopping:
-                // Another owner started this instance.
-                break
-            case .stopped, .failed, .closed:
-                await close()
-            }
-            try Task.checkCancellation()
-            throw error
+            throw failure ?? .runtime(code: .notStarted, reason: "runtime belongs to another owner")
         }
-        let outcome = await runBody(body)
+        hooks.afterStart()
+        let outcome: Result<Value, any Error>
+        if Task.isCancelled {
+            outcome = .failure(CancellationError())
+        } else if let failure {
+            outcome = .failure(failure)
+        } else {
+            outcome = await runBody(body)
+        }
         await close()
         return try outcome.get()
     }
@@ -84,8 +103,10 @@ extension AxolotyRuntime {
 
     /// Publishes one request and returns the first accepted reply.
     ///
-    /// An undecodable or remote-error reply reaches `accepts` as a failure;
-    /// accepting it throws ``RuntimeRequestError/replyFailed(_:_:)``. Submission
+    /// A reply that the request cannot decode reaches `accepts` as a failure;
+    /// accepting it throws ``RuntimeRequestError/replyFailed(_:_:)``. The raw
+    /// ``RuntimeScopedRequest`` factories do not decode, so a Return that carries
+    /// a remote error is a successful value here; inspect the bytes. Submission
     /// means local admission only, never remote execution.
     ///
     /// - Parameters:
@@ -248,6 +269,7 @@ extension AxolotyRuntime {
         isolation: isolated (any Actor)? = #isolation,
         _ body: (RuntimeEventStream) async throws -> Value
     ) async throws -> Value {
+        try Task.checkCancellation()
         let handle = try await executor.attachObservationScope(selector, overflow: overflow)
         let result: Result<Value, any Error>
         do {

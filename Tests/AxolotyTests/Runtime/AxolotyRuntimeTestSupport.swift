@@ -63,6 +63,8 @@ actor TestTransport: RuntimeHostedTransport, RuntimeTransportContractFixture {
     private var shouldBlockNextStart = false
     private var isWaitingForStart = false
     private var startWaiter: CheckedContinuation<Void, Never>?
+    private var shouldBlockNextStop = false
+    private var stopWaiter: CheckedContinuation<Void, Never>?
     private var contractActiveNamespace: String?
     private var contractExternalRoutes: Set<String> = []
     private var contractStartCount = 0
@@ -151,6 +153,16 @@ actor TestTransport: RuntimeHostedTransport, RuntimeTransportContractFixture {
         stopObservedCancellation = Task.isCancelled
         receive = nil
         lifecycle.append("stop")
+        guard shouldBlockNextStop else { return }
+        shouldBlockNextStop = false
+        await withCheckedContinuation { stopWaiter = $0 }
+    }
+
+    func blockNextStop() { shouldBlockNextStop = true }
+    func waitingForStop() -> Bool { stopWaiter != nil }
+    func releaseStop() {
+        stopWaiter?.resume()
+        stopWaiter = nil
     }
 
     func activateProfileInterest(namespace: String) async throws(AxolotyError) {

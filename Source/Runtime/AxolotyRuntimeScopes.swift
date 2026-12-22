@@ -154,6 +154,10 @@ public enum RuntimeCollectionCompletion: Sendable, Equatable {
 }
 
 /// What a scoped observation does when its reader falls behind.
+///
+/// A hosted runtime also charges queued events against a budget that all scopes
+/// share. Other scopes can use it up, so a buffer can lose an event, and a
+/// loss-sensitive observation can overflow, before its own capacity is full.
 public struct RuntimeObservationOverflow: Sendable, Equatable {
     enum Kind: Sendable, Equatable {
         case latestValue

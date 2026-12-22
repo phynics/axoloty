@@ -126,7 +126,7 @@ actor ProtocolExecutor {
     var lastScopeID: UInt64 = 0
     /// Shared by all scopes of a hosted runtime.
     let scopeBudget: RuntimeFrameBudget?
-    private var hasStarted = false
+    private(set) var hasStarted = false
     var lifecycleAdvertisementActive = false
     var activeHandlers = 0
     var handlerInFlight: [Int: Int] = [:]

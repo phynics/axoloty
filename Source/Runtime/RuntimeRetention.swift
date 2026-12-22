@@ -118,6 +118,15 @@ final class RuntimeFrameBudget: Sendable {
 
     var snapshot: RuntimeFrameUsage { usage.withLock { $0 } }
 
+    /// Whether `count` bytes would fit once the given reservations are gone.
+    func admits(_ count: Int, afterReleasing frames: Int, bytes: Int) -> Bool {
+        usage.withLock {
+            count <= limits.maximumPayloadBytes
+                && $0.frames - frames < limits.maximumRetainedFrames
+                && count <= limits.maximumRetainedBytes - ($0.bytes - bytes)
+        }
+    }
+
     /// Includes frames rejected at a route or payload boundary before any reservation.
     func recordOversize() {
         usage.withLock { $0.sizeRejections &+= 1 }
@@ -165,7 +174,7 @@ final class RuntimeFrameBudget: Sendable {
 /// Application and transport owners never receive the reservation itself.
 final class RuntimeFrameLease: Sendable {
     private let budget: RuntimeFrameBudget
-    private let count: Int
+    let count: Int
 
     fileprivate init(budget: RuntimeFrameBudget, count: Int) {
         self.budget = budget

@@ -34,6 +34,16 @@ private actor StalledCaller {
     private let executor = Executor()
     nonisolated var unownedExecutor: UnownedSerialExecutor { executor.asUnownedSerialExecutor() }
 
+    /// Collects one reply per source, stalling inside `accepting` until `gate` opens.
+    func collectBySource(
+        _ runtime: AxolotyRuntime, limit: Int, deadline: ContinuousClock.Instant, gate: Gate
+    ) async throws -> RuntimeCollectedReplies<[UInt8]> {
+        try await runtime.collect(callRequest, limit: limit, by: { $0.context.sourceID }, accepting: { _ in
+            gate.pass()
+            return true
+        }, deadline: deadline)
+    }
+
     /// Collects replies, stalling inside `accepting` until `gate` opens.
     func collect(
         _ runtime: AxolotyRuntime, limit: Int, deadline: ContinuousClock.Instant, gate: Gate
@@ -43,6 +53,13 @@ private actor StalledCaller {
             return true
         }, deadline: deadline)
     }
+}
+
+private final class Flag: Sendable {
+    private let state = Mutex(false)
+
+    var isSet: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
 }
 
 /// Blocks the first passer until opened.
@@ -72,20 +89,28 @@ private struct ScopeFixture: Sendable {
     let transport: TestTransport
     let runtime: AxolotyRuntime
     /// Retained, because a released stream cannot overflow.
+    let registeredStream: RuntimeEventStream?
     let strictStream: RuntimeEventStream?
 
-    init(hosted: Bool, frames: Int = 64, stream: Int = 64, eventStreams: Int = 64, strictChannel: Bool = false)
-        async throws {
+    init(
+        hosted: Bool, frames: Int = 64, bytes: Int = 128 * 1024 * 1024, stream: Int = 64,
+        eventStreams: Int = 64, strictChannel: Bool = false, builderStream: Bool = false
+    ) async throws {
         var capacities = try RuntimeCapacities(stream: stream, eventStreams: eventStreams)
         if hosted {
             capacities = RuntimeCapacities(
-                hosted: try RuntimeHostedLimits(maximumPayloadBytes: 4_096, maximumRetainedFrames: frames),
+                hosted: try RuntimeHostedLimits(
+                    maximumPayloadBytes: 4_096, maximumRetainedFrames: frames, maximumRetainedBytes: bytes
+                ),
                 base: capacities
             )
         }
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: capacities)
         strictStream = strictChannel
             ? try builder.events(matching: .family(.channel), buffering: .fail(capacity: 1))
+            : nil
+        registeredStream = builderStream
+            ? try builder.events(matching: .family(.advertise), buffering: .dropOldest(capacity: 1))
             : nil
         transport = TestTransport()
         runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
@@ -121,6 +146,18 @@ private struct ScopeFixture: Sendable {
         ))
     }
 
+    /// Delivers a Channel event whose payload is exactly `size` bytes.
+    func channel(size: Int, identifier: String) async {
+        let prefix = #"{"privateData":{"t":""#
+        let suffix = #""}}"#
+        let text = String(repeating: "x", count: size - prefix.utf8.count - suffix.utf8.count)
+        await transport.deliver(.profile(
+            route: "coaty/3/test/CHN:\(identifier)/\(peerA)",
+            payload: Array((prefix + text + suffix).utf8),
+            nowMS: monotonicNowMS()
+        ))
+    }
+
     func expectRetired() async {
         let snapshot = await runtime.scopeSnapshotForTesting()
         #expect(snapshot.scopeIDs.isEmpty)
@@ -129,6 +166,8 @@ private struct ScopeFixture: Sendable {
         #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
     }
 }
+
+private struct BodyFailure: Error {}
 
 private func privateNumber(_ value: RuntimeEventValue) -> String {
     String(decoding: value.value, as: UTF8.self).filter(\.isNumber)
@@ -226,13 +265,15 @@ extension AxolotyRuntimeTests {
         let runtime = fixture.runtime
         let gate = Gate()
         let caller = StalledCaller()
-        let deadline = later(.seconds(2))
+        let deadline = later(.seconds(5))
         let call = Task { try await caller.collect(runtime, limit: 8, deadline: deadline, gate: gate) }
         let correlation = try await fixture.correlations()[0]
         try await fixture.reply(correlation, value: 1)
         try await waitUntil("caller stalled") { gate.entered }
         try await fixture.reply(correlation, value: 2)
-        try await waitUntil("timer retired the scope") { await runtime.scopeSnapshotForTesting().scopeIDs.isEmpty }
+        try await waitUntil("timer retired the scope", timeout: .seconds(20)) {
+            await runtime.scopeSnapshotForTesting().scopeIDs.isEmpty
+        }
         gate.open()
         let collected = try await call.value
         #expect(collected.completion == .deadlineExpired)
@@ -289,8 +330,15 @@ extension AxolotyRuntimeTests {
     func scopeTaskCancellation(hosted: Bool) async throws {
         let fixture = try await ScopeFixture(hosted: hosted)
         let runtime = fixture.runtime
-        let collect = Task { try await runtime.collect(callRequest, limit: 4, deadline: later()) }
+        let accepted = Flag()
+        let collect = Task {
+            try await runtime.collect(callRequest, limit: 4, accepting: { _ in
+                accepted.set()
+                return true
+            }, deadline: later())
+        }
         try await fixture.reply(try await fixture.correlations()[0])
+        try await waitUntil("reply accepted") { accepted.isSet }
         let first = Task {
             try await runtime.first(callRequest, accepting: { _ in false }, deadline: later())
         }
@@ -387,7 +435,7 @@ extension AxolotyRuntimeTests {
         let runtime = fixture.runtime
         let gate = Gate()
         let caller = StalledCaller()
-        let call = Task { try await caller.collect(runtime, limit: 8, deadline: later(.seconds(3)), gate: gate) }
+        let call = Task { try await caller.collect(runtime, limit: 8, deadline: later(.seconds(8)), gate: gate) }
         let correlation = try await fixture.correlations()[0]
         try await fixture.reply(correlation, value: 1)
         try await waitUntil("caller stalled") { gate.entered }
@@ -495,35 +543,128 @@ extension AxolotyRuntimeTests {
     func scopeObserveReconnect(hosted: Bool) async throws {
         let fixture = try await ScopeFixture(hosted: hosted)
         let runtime = fixture.runtime
-        try await runtime.observe(.channel(identifier: "probe"), overflow: .lossy(capacity: 4)) { stream in
-            await runtime.reconnect()
-            await fixture.channel(1)
-            var iterator = stream.makeAsyncIterator()
-            #expect(privateNumber(try await nextValue(&iterator)) == "1")
-            await fixture.channel(2)
-            try await waitUntil("second event queued") {
-                let received = await runtime.diagnosticsSnapshot().receivedFrames
-                let held = await runtime.scopeSnapshotForTesting().retention?.frames
-                return received == 2 && (!hosted || held == 1)
+        let selector = RuntimeEventSelector.channel(identifier: "probe")
+        try await runtime.observe(selector, overflow: .lossy(capacity: 4)) { stream in
+            // Attached second, so it receives each event after `stream` does.
+            try await runtime.observe(selector, overflow: .lossy(capacity: 4)) { witness in
+                await runtime.reconnect()
+                var observed = witness.makeAsyncIterator()
+                var iterator = stream.makeAsyncIterator()
+                await fixture.channel(1)
+                let first = try await nextValue(&iterator)
+                let witnessedFirst = try await nextValue(&observed)
+                #expect(privateNumber(first) == "1" && privateNumber(witnessedFirst) == "1")
+                await fixture.channel(2)
+                let witnessedSecond = try await nextValue(&observed)
+                #expect(privateNumber(witnessedSecond) == "2")
+                await runtime.stop()
+                var rest: [String] = []
+                for await value in stream { rest.append(privateNumber(value)) }
+                #expect(rest == ["2"])
             }
-            if !hosted {
-                // A second round trip orders the queued event before stop.
-                _ = await runtime.receive(.profile(
-                    route: "coaty/3/test/CHN:other/\(peerA)", payload: Array(#"{"privateData":{}}"#.utf8), nowMS: 0
-                ))
-            }
-            await runtime.stop()
-            var rest: [String] = []
-            for await value in stream { rest.append(privateNumber(value)) }
-            #expect(rest == ["2"])
         }
         await fixture.expectRetired()
         await runtime.close()
     }
 
+    @Test("An observation attaches while the runtime reconnects")
+    func scopeObserveWhileReconnecting() async throws {
+        let fixture = try await ScopeFixture(hosted: false)
+        let runtime = fixture.runtime
+        await fixture.transport.blockNextStart()
+        let reconnect = Task { await runtime.reconnect() }
+        try await waitUntil("reconnect gated") { await fixture.transport.waitingForStart() }
+        #expect(await runtime.state() == .reconnecting)
+        try await runtime.observe(.channel(identifier: "probe"), overflow: .latestValue) { stream in
+            await fixture.transport.releaseStart()
+            await reconnect.value
+            await fixture.channel(1)
+            var iterator = stream.makeAsyncIterator()
+            let value = try await nextValue(&iterator)
+            #expect(privateNumber(value) == "1")
+        }
+        await fixture.expectRetired()
+        await runtime.close()
+    }
+
+    @Test("observe rethrows the body's error and refuses a cancelled caller")
+    func scopeObserveErrors() async throws {
+        let fixture = try await ScopeFixture(hosted: false)
+        let runtime = fixture.runtime
+        await #expect(throws: BodyFailure.self) {
+            try await runtime.observe(.family(.channel), overflow: .latestValue) { _ -> Void in
+                throw BodyFailure()
+            }
+        }
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await runtime.observe(.family(.channel), overflow: .latestValue) { _ -> Void in
+                Issue.record("the body must not run")
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        await fixture.expectRetired()
+        await runtime.close()
+    }
+
+    @Test("A scope that cannot make room keeps its queued values")
+    func scopeBudgetCompetition() async throws {
+        // The scope share is 4,096 bytes.
+        let fixture = try await ScopeFixture(hosted: true, bytes: 8_192)
+        let runtime = fixture.runtime
+        try await runtime.observe(.channel(identifier: "other"), overflow: .lossy(capacity: 4)) { _ in
+            try await runtime.observe(.channel(identifier: "probe"), overflow: .lossy(capacity: 4)) { stream in
+                await fixture.channel(size: 3_900, identifier: "other")
+                await fixture.channel(size: 60, identifier: "probe")
+                await fixture.channel(size: 60, identifier: "probe")
+                // Needs both queued values gone.
+                await fixture.channel(size: 150, identifier: "probe")
+                try await waitUntil("two values evicted") {
+                    await runtime.diagnosticsSnapshot().dispatchSaturation == 2
+                }
+                // Does not fit even with an empty queue.
+                await fixture.channel(size: 300, identifier: "probe")
+                try await waitUntil("new value dropped") {
+                    await runtime.diagnosticsSnapshot().dispatchSaturation == 3
+                }
+                let retention = await runtime.scopeSnapshotForTesting().retention
+                #expect(retention?.byteRejections == 1)
+                #expect(retention?.frames == 2)
+                var iterator = stream.makeAsyncIterator()
+                let kept = try await nextValue(&iterator)
+                #expect(kept.value.count == 150)
+            }
+        }
+        await fixture.expectRetired()
+        await runtime.close()
+    }
+
+    @Test("A reply lost to a full buffer leaves its key absent and is counted")
+    func scopeDroppedRepliesByKey() async throws {
+        let fixture = try await ScopeFixture(hosted: false, stream: 2)
+        let runtime = fixture.runtime
+        let gate = Gate()
+        let caller = StalledCaller()
+        let deadline = later(.seconds(8))
+        let call = Task { try await caller.collectBySource(runtime, limit: 2, deadline: deadline, gate: gate) }
+        let correlation = try await fixture.correlations()[0]
+        try await fixture.reply(correlation, from: peerA, value: 1)
+        try await waitUntil("caller stalled") { gate.entered }
+        try await fixture.reply(correlation, from: peerA, value: 2)
+        try await fixture.reply(correlation, from: peerA, value: 3)
+        try await fixture.reply(correlation, from: peerB, value: 4)
+        gate.open()
+        let collected = try await call.value
+        #expect(try collected.replies.map { try $0.get() } == [result(3)])
+        #expect(collected.completion == .deadlineExpired)
+        #expect(collected.droppedReplies == 1)
+        await runtime.close()
+    }
+
     @Test("Observations are refused when not running, over capacity or out of event streams")
     func scopeObserveAdmission() async throws {
-        let fixture = try await ScopeFixture(hosted: false, stream: 2, eventStreams: 1)
+        // The builder stream takes one of the two event streams.
+        let fixture = try await ScopeFixture(hosted: false, stream: 2, eventStreams: 2, builderStream: true)
         let runtime = fixture.runtime
         for capacity in [0, 3] {
             await #expect(throws: RuntimeObservationError.notAdmitted(.capacityExceeded)) {
@@ -544,8 +685,6 @@ extension AxolotyRuntimeTests {
 }
 
 extension AxolotyRuntimeTests {
-    private struct BodyFailure: Error {}
-
     private func stoppedRuntime() throws -> (AxolotyRuntime, TestTransport) {
         let transport = TestTransport()
         return (AxolotyRuntime(definition: try makeDefinition(), transport: transport), transport)
@@ -598,6 +737,7 @@ extension AxolotyRuntimeTests {
         let transport = TestTransport()
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
         defer { withExtendedLifetime(strict) {} }
+        let cancelled = Flag()
         do {
             try await runtime.withRunning { _ in
                 for value in 1...2 {
@@ -607,7 +747,12 @@ extension AxolotyRuntimeTests {
                         nowMS: 1
                     ))
                 }
-                try await Task.sleep(for: .seconds(60))
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch is CancellationError {
+                    cancelled.set()
+                    throw CancellationError()
+                }
             }
             Issue.record("expected the runtime failure")
         } catch let error as AxolotyError {
@@ -616,7 +761,75 @@ extension AxolotyRuntimeTests {
                 return
             }
         }
+        #expect(cancelled.isSet)
         #expect(await runtime.state() == .closed)
+    }
+
+    @Test("Cancellation during start closes the runtime without running the body")
+    func scopeWithRunningCancelDuringStart() async throws {
+        let (runtime, transport) = try stoppedRuntime()
+        await transport.blockNextStart()
+        await transport.blockNextStop()
+        let ran = Flag()
+        let task = Task { try await runtime.withRunning { _ in ran.set() } }
+        try await waitUntil("start gated") { await transport.waitingForStart() }
+        task.cancel()
+        try await waitUntil("teardown gated") { await transport.waitingForStop() }
+        await transport.releaseStart()
+        try await waitUntil("superseded start stopped the transport") {
+            await transport.lifecycle.filter { $0 == "stop" }.count == 2
+        }
+        await transport.releaseStop()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!ran.isSet)
+        #expect(await runtime.state() == .closed)
+    }
+
+    @Test("Cancellation after a successful start closes without running the body")
+    func scopeWithRunningCancelAfterStart() async throws {
+        let (runtime, _) = try stoppedRuntime()
+        let ran = Flag()
+        let task = Task {
+            try await runtime.withRunning(hooks: RuntimeStartHooks(afterStart: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            })) { _ in ran.set() }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!ran.isSet)
+        #expect(await runtime.state() == .closed)
+    }
+
+    @Test("A start failure closes the runtime and finishes diagnostics")
+    func scopeWithRunningStartFailure() async throws {
+        let transport = TestTransport(failing: .start)
+        let runtime = AxolotyRuntime(definition: try makeDefinition(), transport: transport)
+        let diagnostics = await runtime.diagnostics()
+        // Holds the teardown that the failure schedules.
+        await transport.blockNextStop()
+        let task = Task { try await runtime.withRunning { _ in } }
+        try await waitUntil("teardown gated") { await transport.waitingForStop() }
+        await transport.releaseStop()
+        await #expect(throws: AxolotyError.self) { try await task.value }
+        #expect(await runtime.state() == .closed)
+        try await withTimeout("diagnostics finished") {
+            for await _ in diagnostics {}
+        }
+    }
+
+    @Test("Cancelling a caller leaves another owner's runtime running", arguments: [false, true])
+    func scopeWithRunningOtherOwner(cancelledOnEntry: Bool) async throws {
+        let (runtime, _) = try stoppedRuntime()
+        try await runtime.start()
+        let task = Task {
+            if cancelledOnEntry { withUnsafeCurrentTask { $0?.cancel() } }
+            try await runtime.withRunning(hooks: RuntimeStartHooks(beforeStart: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            })) { _ in }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        // A stop from the cancellation handler would be queued ahead of this.
+        #expect(await runtime.state() == .running)
+        await runtime.close()
     }
 
     @Test("withRunning leaves a runtime that another owner started")

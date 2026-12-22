@@ -53,7 +53,32 @@ struct RuntimeScopeHandle: Sendable {
     let status: RuntimeScopeStatus
 }
 
+/// Whether one `withRunning` call owns the instance it starts.
+final class RuntimeStartClaim: Sendable {
+    private let claimed = Mutex(false)
+
+    var isClaimed: Bool { claimed.withLock { $0 } }
+    func claim() { claimed.withLock { $0 = true } }
+}
+
 extension ProtocolExecutor {
+    /// Starts the runtime and decides ownership in the same actor turn.
+    ///
+    /// The caller owns an instance that was never started. A cancelled owner
+    /// starts nothing.
+    ///
+    /// - Parameter claim: Set when the caller owns the instance.
+    /// - Returns: The start failure, if any.
+    func startClaiming(_ claim: RuntimeStartClaim) async -> AxolotyError? {
+        if state == .stopped, !hasStarted {
+            claim.claim()
+            // Read after claiming: a cancellation handler that saw no claim
+            // ran before this read.
+            guard !Task.isCancelled else { return nil }
+        }
+        return await start()
+    }
+
     /// Installs a request scope and publishes the request in one actor turn.
     ///
     /// - Parameters:
@@ -114,19 +139,18 @@ extension ProtocolExecutor {
     ///   - selector: The events to observe.
     ///   - overflow: The buffering policy.
     /// - Returns: The caller's side of the scope.
-    /// - Throws: ``RuntimeObservationError`` or `CancellationError`.
+    /// - Throws: ``RuntimeObservationError``.
     func attachObservationScope(
         _ selector: RuntimeEventSelector,
         overflow: RuntimeObservationOverflow
-    ) throws -> RuntimeScopeHandle {
-        try Task.checkCancellation()
+    ) throws(RuntimeObservationError) -> RuntimeScopeHandle {
         guard state == .running || state == .reconnecting else {
-            throw RuntimeObservationError.notAdmitted(.notRunning(state))
+            throw .notAdmitted(.notRunning(state))
         }
         let observations = scopes.count { $0.correlationID == nil }
         guard (1...definition.capacities.stream).contains(overflow.capacity),
               eventRegistrations.count + observations < definition.capacities.eventStreams else {
-            throw RuntimeObservationError.notAdmitted(.capacityExceeded)
+            throw .notAdmitted(.capacityExceeded)
         }
         let lossSensitive: Bool
         if case .lossSensitive = overflow.kind { lossSensitive = true } else { lossSensitive = false }
@@ -247,17 +271,18 @@ extension ProtocolExecutor {
     ) {
         for scope in scopes where matches(scope.selector, delivery: delivery) {
             let value = makeValue()
-            guard !scope.sink.yield(value, lease: lease, charging: scopeBudget, bytes: value.value.count) else {
-                continue
+            let lost = scope.sink.yield(value, lease: lease, charging: scopeBudget, bytes: value.value.count)
+            guard lost > 0 else { continue }
+            for _ in 0..<lost {
+                scope.status.recordDrop()
+                diagnosticsSnapshotValue.dispatchSaturation += 1
+                emitAdmission(
+                    .applicationEvents,
+                    outcome: .dropped,
+                    capacity: scope.capacity,
+                    detail: "scoped event buffer is full"
+                )
             }
-            scope.status.recordDrop()
-            diagnosticsSnapshotValue.dispatchSaturation += 1
-            emitAdmission(
-                .applicationEvents,
-                outcome: .dropped,
-                capacity: scope.capacity,
-                detail: "scoped event buffer is full"
-            )
             if scope.lossSensitive { endScope(scope.id, .overflowed) }
         }
     }
