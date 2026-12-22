@@ -8,17 +8,8 @@ import Foundation
 @main
 struct HostRuntimeExample {
     private enum ExampleError: Error {
-        case rejected(RuntimeReceipt)
         case receiveTimeout
         case unexpectedEvent
-    }
-
-    private struct ChannelPayload: Codable, Equatable {
-        struct Count: Codable, Equatable {
-            let count: Int
-        }
-
-        let privateData: Count
     }
 
     static func main() async throws {
@@ -34,45 +25,45 @@ struct HostRuntimeExample {
         let namespace = "example-\(UUID().uuidString.lowercased())"
         let senderID = UUID16(bytes: UUID().uuid)
         let receiverID = UUID16(bytes: UUID().uuid)
-        let channel = "example-count"
         let broker = try MQTTBindingConfiguration(host: "127.0.0.1")
-        let senderBuilder = try RuntimeBuilder(
-            identity: RuntimeIdentity(id: senderID, name: "example-sender"),
-            namespace: namespace
+        let channel = try RuntimeChannelContract(
+            identifier: "example-count", object: SensorExample.thermometer, privateData: SensorExample.integer("count")
         )
-        var receiverBuilder = try RuntimeBuilder(
-            identity: RuntimeIdentity(id: receiverID, name: "example-receiver"),
-            namespace: namespace
+        let sensor = SensorExample.Thermometer(id: UUID16(bytes: UUID().uuid), name: "counter")
+        let sender = AxolotyRuntime(
+            definition: try RuntimeBuilder(
+                identity: RuntimeIdentity(id: senderID, name: "example-sender"), namespace: namespace
+            ).finish(),
+            transport: try MQTTBinding(configuration: broker)
         )
-        let events = try receiverBuilder.events(matching: .channel(identifier: channel), buffering: .fail(capacity: 4))
-        let sender = AxolotyRuntime(definition: try senderBuilder.finish(), transport: try MQTTBinding(configuration: broker))
-        let receiver = AxolotyRuntime(definition: try receiverBuilder.finish(), transport: try MQTTBinding(configuration: broker))
-        do {
-            try await receiver.start()
-            try await sender.start()
-            let value = ChannelPayload(privateData: .init(count: 42))
-            let payload = Array(try JSONEncoder().encode(value))
-            let receipt = await sender.publish(.channel(identifier: channel, payload: payload))
-            guard receipt == .accepted else { throw ExampleError.rejected(receipt) }
-            let received = try await nextEvent(from: events)
-            guard received.context.provenance == .transport,
-                  received.context.sourceID == senderID,
-                  received.value == payload,
-                  try JSONDecoder().decode(ChannelPayload.self, from: Data(received.value)) == value else {
-                throw ExampleError.unexpectedEvent
+        let receiver = AxolotyRuntime(
+            definition: try RuntimeBuilder(
+                identity: RuntimeIdentity(id: receiverID, name: "example-receiver"), namespace: namespace
+            ).finish(),
+            transport: try MQTTBinding(configuration: broker)
+        )
+
+        try await receiver.withRunning { receiver in
+            try await receiver.observe(channel, overflow: .lossSensitive(capacity: 4)) { events in
+                try await sender.withRunning { sender in
+                    try await sender.publish(channel.publication(sensor, privateData: 42)).requireAdmission()
+                    let received = try await firstEvent(of: events)
+                    let value = try received.get()
+                    guard received.context.provenance == .transport,
+                          received.context.sourceID == senderID,
+                          value.object == sensor, value.privateData == 42 else {
+                        throw ExampleError.unexpectedEvent
+                    }
+                    print("Receiver verified the sender and Channel values over MQTT.")
+                }
             }
-            print("Receiver verified the sender and Channel payload over MQTT.")
-        } catch {
-            await sender.close()
-            await receiver.close()
-            throw error
         }
-        await sender.close()
-        await receiver.close()
     }
 
-    private static func nextEvent(from events: RuntimeEventStream) async throws -> RuntimeEventValue {
-        try await withThrowingTaskGroup(of: RuntimeEventValue?.self) { group in
+    private static func firstEvent<Value: Sendable>(
+        of events: RuntimeTypedEventStream<Value>
+    ) async throws -> RuntimeTypedEvent<Value> {
+        try await withThrowingTaskGroup(of: RuntimeTypedEvent<Value>?.self) { group in
             group.addTask {
                 var iterator = events.makeAsyncIterator()
                 return await iterator.next()

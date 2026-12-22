@@ -82,6 +82,69 @@ struct InProcessBrokerBindingTests {
         }
     }
 
+    /// Documents what `observe` delivers for a runtime's own publications.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func ownChannelPublicationIsAlsoEchoedByTheBroker() async {
+        let broker = TestMQTTBroker()
+        do {
+            let port = try broker.start()
+            defer { broker.stop() }
+            let namespace = "echo-\(port)"
+            let observer = AxolotyRuntime(
+                definition: try RuntimeBuilder(sourceID: Self.sourceID, namespace: namespace).finish(),
+                transport: try makeBinding(port: port)
+            )
+            let peer = AxolotyRuntime(
+                definition: try RuntimeBuilder(sourceID: Self.peerID, namespace: namespace).finish(),
+                transport: try makeBinding(port: port)
+            )
+            let advertisement = Array("""
+            {"object":{"objectId":"\(Self.fixtureID)","coreType":"CoatyObject","objectType":"com.example.Echo","name":"e"}}
+            """.utf8)
+            try await withTimeout("echo start") {
+                try await observer.start()
+                try await peer.start()
+            }
+            defer {
+                Task {
+                    await observer.close()
+                    await peer.close()
+                }
+            }
+            try await observer.observe(.channel(identifier: "echo"), overflow: .lossSensitive(capacity: 8)) { channel in
+                try await observer.observe(
+                    .advertise(objectType: "com.example.Echo"), overflow: .lossSensitive(capacity: 8)
+                ) { advertisements in
+                    #expect(await observer.publish(.advertise(advertisement)) == .accepted)
+                    #expect(await observer.publish(.channel(identifier: "echo", payload: advertisement)) == .accepted)
+                    // The broker keeps the observer's order, so wait for its echo first.
+                    var channelEvents = channel.makeAsyncIterator()
+                    let local = await channelEvents.next()
+                    let echo = await channelEvents.next()
+                    #expect(local?.context.provenance == .local)
+                    #expect(echo?.context.provenance == .transport)
+                    #expect(echo?.context.sourceID == Self.sourceID)
+
+                    #expect(await peer.publish(.channel(identifier: "echo", payload: advertisement)) == .accepted)
+                    let other = Array(String(decoding: advertisement, as: UTF8.self)
+                        .replacingOccurrences(of: Self.fixtureID, with: Self.peerIDString).utf8)
+                    #expect(await peer.publish(.advertise(other)) == .accepted)
+                    let sentinel = await channelEvents.next()
+                    #expect(sentinel?.context.sourceID == Self.peerID)
+
+                    // The Advertise echo came before the peer's, and was rejected.
+                    var advertised = advertisements.makeAsyncIterator()
+                    let own = await advertised.next()
+                    let second = await advertised.next()
+                    #expect(own?.context.provenance == .local)
+                    #expect(second?.context.sourceID == Self.peerID)
+                }
+            }
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
     func bindingLifecycleAgainstInProcessBroker() async throws {
         let timeout = Duration.seconds(15)

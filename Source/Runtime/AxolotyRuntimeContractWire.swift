@@ -103,24 +103,40 @@ enum RuntimeContractWire {
         }
     }
 
-    // MARK: - Envelopes
+}
 
+// MARK: - Envelopes
+
+extension RuntimeContractWire {
     /// An Advertise of `value`, which must carry the contract's `objectType`.
     static func advertisePayload<Value>(
+        _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
+    ) throws(RuntimeContractError) -> [UInt8] {
+        let object = try contractObject(value, using: codec, objectType: objectType, wire: wire)
+        return try envelope(wire) {
+            .advertise(try OwnedAdvertiseWireData(codec: wire, object: object, privateData: nil))
+        }
+    }
+
+    /// Encodes a Coaty object that must carry the contract's `objectType`.
+    static func contractObject<Value>(
         _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let object = try encodeValue(value, using: codec, wire: wire)
         try requireCoatyObject(object, wire: wire)
         // The route follows the object, so a different type would leave the contract.
         try withEnvelope(object, wire: wire) { reader, _ in
-            guard let encoded = string("objectType", reader: reader, wire: wire),
-                  encoded.utf8.elementsEqual(objectType.utf8) else {
-                throw RuntimeContractError.notEncodable(reason: "the object's objectType is not the contract's")
+            guard isObjectType(objectType, reader: reader, wire: wire) else {
+                throw RuntimeContractError.notEncodable(reason: otherObjectTypeReason)
             }
         }
-        return try envelope(wire) {
-            .advertise(try OwnedAdvertiseWireData(codec: wire, object: object, privateData: nil))
-        }
+        return object
+    }
+
+    static let otherObjectTypeReason = "the object's objectType is not the contract's"
+
+    static func isObjectType(_ objectType: String, reader: WireReader, wire: WireCodec) -> Bool {
+        string("objectType", reader: reader, wire: wire)?.utf8.elementsEqual(objectType.utf8) ?? false
     }
 
     /// A Channel event with one object and optional private data.
@@ -204,7 +220,7 @@ enum RuntimeContractWire {
     }
 
     /// The decoded text of a string field, or `nil` when it is not a string.
-    private static func string(_ key: StaticString, reader: WireReader, wire: WireCodec) -> String? {
+    static func string(_ key: StaticString, reader: WireReader, wire: WireCodec) -> String? {
         guard let content = reader.readString(key) else { return nil }
         switch wire.profile {
         case .axoloty1CBOR:
@@ -219,7 +235,7 @@ enum RuntimeContractWire {
         }
     }
 
-    private static func envelope(
+    static func envelope(
         _ wire: WireCodec, _ event: () throws -> OwnedWireEvent
     ) throws(RuntimeContractError) -> [UInt8] {
         do {
@@ -280,18 +296,8 @@ enum RuntimeContractWire {
         }
     }
 
-    /// Reads a remote error. A missing or mistyped field is `nil`.
-    private static func remoteFailure(_ error: ByteSlice, wire: WireCodec) -> RuntimeTypedEventFailure {
-        error.withBytes { pointer, count in
-            let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
-            guard (try? reader.validate()) != nil else { return .remote(code: nil, message: nil) }
-            let message = string("message", reader: reader, wire: wire)
-            return .remote(code: reader.readInt("code"), message: message)
-        }
-    }
-
     /// Lends the top-level object reader, and the whole payload, to `body`.
-    private static func withEnvelope<Output>(
+    static func withEnvelope<Output>(
         _ payload: [UInt8], wire: WireCodec,
         _ body: (WireReader, ByteSlice) throws -> Output
     ) throws(RuntimeContractError) -> Output {
@@ -311,43 +317,6 @@ enum RuntimeContractWire {
             throw error
         } catch {
             throw .undecodable(reason: String(describing: error))
-        }
-    }
-}
-
-// MARK: - Remote errors
-
-extension RuntimeContractWire {
-    /// A Return that carries a remote error and no result.
-    static func remoteErrorPayload(
-        code: Int, message: String, wire: WireCodec
-    ) throws(RuntimeContractError) -> [UInt8] {
-        let capacity = min(maximumRemoteErrorBytes, wire.maximumPayloadBytes)
-        do {
-            // The raw handler path writes its JSON error with `JSONSerialization`,
-            // so this one does too: both send the same bytes.
-            let error = switch wire.profile {
-            case .coaty3JSON:
-                Array(try JSONSerialization.data(
-                    withJSONObject: ["code": code, "message": message] as [String: Any],
-                    options: [.sortedKeys]
-                ))
-            case .axoloty1CBOR:
-                try encodeValue(code, using: RuntimeValueCodec<Int>(
-                    encode: { code, writer in
-                        try writer.beginObject()
-                        try writer.writeIntField("code", code)
-                        try writer.writeComma()
-                        try RuntimeWirePayload.writeStringField(&writer, "message", message)
-                        try writer.endObject()
-                    },
-                    decode: { _, _ in code }
-                ), wire: wire)
-            }
-            let fields = try OwnedReturnWireData(codec: wire, result: nil, executionInfo: nil, error: error)
-            return try OwnedWireEvent.returnEvent(fields).encodedBytes(capacity: capacity)
-        } catch {
-            throw .notEncodable(reason: "remote error could not be encoded")
         }
     }
 }

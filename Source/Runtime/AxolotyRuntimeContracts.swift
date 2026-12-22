@@ -50,15 +50,8 @@ public struct RuntimeCallContract<Parameters: Sendable, Output: Sendable>: Senda
         return RuntimeScopedRequest(
             capability: .call,
             operationName: operation,
-            encode: { (wire: WireCodec) throws(RuntimeRequestError) -> [UInt8] in
-                do throws(RuntimeContractError) {
-                    return try RuntimeContractWire.callPayload(parameters, using: parameterCodec, wire: wire)
-                } catch {
-                    switch error {
-                    case .notEncodable(let reason), .undecodable(let reason):
-                        throw .notEncodable(reason: reason)
-                    }
-                }
+            encode: RuntimeContractWire.requestEncoder { wire throws(RuntimeContractError) in
+                try RuntimeContractWire.callPayload(parameters, using: parameterCodec, wire: wire)
             },
             decode: { payload, wire in
                 RuntimeContractWire.returnResult(payload, using: outputCodec, wire: wire)
@@ -99,6 +92,12 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     /// than ``objectType`` or has more than 24 top-level fields makes
     /// ``AxolotyRuntime/publish(_:)`` throw
     /// ``RuntimePublicationError/notEncodable(reason:)``.
+    ///
+    /// **Advertise is not a state-update channel.** This runtime rejects a
+    /// second advertisement of one `objectId` as a duplicate, in both profiles,
+    /// until it publishes a Deadvertise for it. A peer may not see a repeat
+    /// either; see ``AxolotyRuntime/observe(_:overflow:isolation:_:)``. Publish
+    /// changing state on a Channel, or Deadvertise first.
     ///
     /// - Parameter object: The object to advertise.
     /// - Returns: The publication.
@@ -197,8 +196,10 @@ extension RuntimeChannelContract where PrivateData == Never {
 /// A typed publication, encoded when it is published.
 ///
 /// Make one with ``RuntimeObjectContract/advertisement(_:)`` or
-/// ``RuntimeChannelContract/publication(_:)``. One value can be published any
-/// number of times.
+/// ``RuntimeChannelContract/publication(_:)``. A value can be submitted again,
+/// and the event family's admission rules then apply. A Channel publication
+/// repeats freely. A second advertisement of one `objectId` is rejected as a
+/// duplicate until a Deadvertise.
 public struct RuntimeTypedPublication: Sendable {
     let capability: ProtocolCapability
     let operationName: String?
