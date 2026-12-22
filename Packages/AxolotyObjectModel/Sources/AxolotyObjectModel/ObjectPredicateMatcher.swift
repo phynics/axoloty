@@ -38,7 +38,7 @@ enum ObjectPredicateMatcher {
 
     static func jsonEqual(_ lhs: ByteSlice, _ rhs: ByteSlice) -> Bool {
         let left = lhs.wireValueKind; let right = rhs.wireValueKind
-        if left == .number && right == .number { return PredicateDecimalComparison.compare(lhs, rhs) == .some(0) }
+        if left == .number && right == .number { return PredicateDecimalComparison.compare(lhs, rhs) == 0 }
         if left != right { return false }
         if left == .string { return compareStrings(lhs, rhs) == 0 }
         if left == .object { return objectEqual(lhs, rhs) }

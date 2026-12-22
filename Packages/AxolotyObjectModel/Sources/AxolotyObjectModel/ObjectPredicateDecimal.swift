@@ -3,223 +3,137 @@
 import AxolotyWire
 
 /// The comparison seam used by predicate evaluation for exact JSON numbers.
+///
+/// The comparison reads both lexemes in place. It converts nothing to `Double`
+/// and copies no digits, so a number of any length that a frame can carry
+/// compares exactly and in linear time.
 enum PredicateDecimalComparison {
-    static func compare(_ lhs: ByteSlice, _ rhs: ByteSlice) -> Int? {
-        // Exact decimal ordering without converting through Double. The bounded
-        // raw lexemes are compared after sign, leading-zero, and exponent removal.
-        let left = DecimalParts(lhs); let right = DecimalParts(rhs)
-        guard left.valid && right.valid else { return nil }
-        if left.zero && right.zero { return 0 }
-        if left.negative != right.negative { return left.negative ? -1 : 1 }
-        let sign = left.negative ? -1 : 1
-        let positionComparison = left.position.compare(to: right.position)
-        if positionComparison != 0 { return positionComparison < 0 ? -sign : sign }
-        let count = max(left.count, right.count)
-        for index in 0..<count {
-            if left.digit(at: index) != right.digit(at: index) {
-                return left.digit(at: index) < right.digit(at: index) ? -sign : sign
-            }
+    /// Orders two validated JSON number lexemes.
+    ///
+    /// - Returns: `-1`, `0`, or `1` when `lhs` is less than, equal to, or
+    ///   greater than `rhs`.
+    static func compare(_ lhs: ByteSlice, _ rhs: ByteSlice) -> Int {
+        let left = DecimalLexeme(lhs)
+        let right = DecimalLexeme(rhs)
+        if left.sign != right.sign { return left.sign < right.sign ? -1 : 1 }
+        guard left.sign != 0 else { return 0 }
+        let position = comparePositions(left, right)
+        return left.sign * (position != 0 ? position : compareSignificands(left, right))
+    }
+
+    /// Orders the decimal positions of two nonzero numbers.
+    ///
+    /// Exponents have no length limit, so this folds the difference of the two
+    /// exponents from the most significant digit. A difference that reaches
+    /// `decided` can no longer change sign: each later digit multiplies it by
+    /// ten and moves it by at most 18, and an offset is limited by the length
+    /// of its lexeme.
+    private static func comparePositions(_ left: DecimalLexeme, _ right: DecimalLexeme) -> Int {
+        let decided: Int64 = 1 << 40
+        var difference: Int64 = 0
+        var place = max(left.exponentCount, right.exponentCount)
+        while place > 0 {
+            difference = difference * 10 + left.exponentDigit(place) - right.exponentDigit(place)
+            if difference >= decided { return 1 }
+            if difference <= -decided { return -1 }
+            place -= 1
         }
-        return 0
+        difference += left.offset - right.offset
+        return difference == 0 ? 0 : (difference < 0 ? -1 : 1)
+    }
+
+    /// Orders two significands that start at the same decimal position. The
+    /// shorter one continues with zeros.
+    private static func compareSignificands(_ left: DecimalLexeme, _ right: DecimalLexeme) -> Int {
+        var leftIndex = left.firstSignificantIndex
+        var rightIndex = right.firstSignificantIndex
+        while true {
+            let leftDigit = left.nextSignificandDigit(&leftIndex)
+            let rightDigit = right.nextSignificandDigit(&rightIndex)
+            if leftDigit == nil && rightDigit == nil { return 0 }
+            let difference = Int(leftDigit ?? 0) - Int(rightDigit ?? 0)
+            if difference != 0 { return difference < 0 ? -1 : 1 }
+        }
     }
 }
 
-/// A signed decimal integer backed by the same bounded byte budget as a wire
-/// value. It keeps exponent ordering exact without converting through Int or
-/// Double; only the small significand-position offset is added arithmetically.
-private struct BigSignedDecimal {
-    private var digits: InlineArray<512, UInt8>
-    private var count: Int
-    private var negative: Bool
-
-    init(raw: ByteSlice, start: Int, end: Int, negative: Bool) {
-        digits = InlineArray(repeating: 0)
-        count = 0
-        self.negative = false
-        guard start >= 0, end <= raw.length, start < end else { return }
-        var first = start
-        while first < end, raw.byte(at: first) == 48 { first += 1 }
-        guard first < end else { return }
-        count = end - first
-        for index in 0..<count { digits[index] = raw.byte(at: end - 1 - index)! - 48 }
-        self.negative = negative
-    }
-
-    mutating func add(_ offset: Int) -> Bool {
-        guard offset != 0 else { return true }
-        let amountNegative = offset < 0
-        let amount = amountNegative ? -offset : offset
-        guard count > 0 else {
-            setSmall(amount)
-            negative = amountNegative
-            return true
-        }
-        guard negative == amountNegative else {
-            let magnitudeComparison = compareMagnitude(to: amount)
-            if magnitudeComparison == 0 {
-                count = 0
-                negative = false
-            } else if magnitudeComparison > 0 {
-                subtractSmall(amount)
-            } else {
-                replaceWithSmallMinusSelf(amount)
-                negative = amountNegative
-            }
-            return true
-        }
-        return addSmall(amount)
-    }
-
-    func compare(to other: BigSignedDecimal) -> Int {
-        if negative != other.negative { return negative ? -1 : 1 }
-        if count != other.count {
-            let result = count < other.count ? -1 : 1
-            return negative ? -result : result
-        }
-        guard count > 0 else { return 0 }
-        for index in stride(from: count - 1, through: 0, by: -1) where digits[index] != other.digits[index] {
-            let result = digits[index] < other.digits[index] ? -1 : 1
-            return negative ? -result : result
-        }
-        return 0
-    }
-
-    private mutating func setSmall(_ value: Int) {
-        count = 0
-        var remaining = value
-        while remaining > 0 { digits[count] = UInt8(remaining % 10); count += 1; remaining /= 10 }
-    }
-
-    private func smallCount(_ value: Int) -> Int {
-        var remaining = value
-        var result = 0
-        while remaining > 0 { result += 1; remaining /= 10 }
-        return result
-    }
-
-    private func compareMagnitude(to value: Int) -> Int {
-        let valueCount = smallCount(value)
-        if count != valueCount { return count < valueCount ? -1 : 1 }
-        guard count > 0 else { return 0 }
-        var remaining = value
-        for index in stride(from: count - 1, through: 0, by: -1) {
-            let digit = UInt8(remaining % 10)
-            if digits[index] != digit { return digits[index] < digit ? -1 : 1 }
-            remaining /= 10
-        }
-        return 0
-    }
-
-    private mutating func addSmall(_ value: Int) -> Bool {
-        var remaining = value
-        var index = 0
-        while remaining > 0 || index < count {
-            guard index < 512 else { return false }
-            let sum = Int(digits[index]) + (remaining % 10) + (index < count ? 0 : 0)
-            digits[index] = UInt8(sum % 10)
-            let carry = sum / 10
-            remaining = remaining / 10 + carry
-            index += 1
-            if index == count && remaining > 0 { count += 1 }
-        }
-        return true
-    }
-
-    private mutating func subtractSmall(_ value: Int) {
-        var remaining = value
-        var borrow = 0
-        for index in 0..<count {
-            let difference = Int(digits[index]) - (remaining % 10) - borrow
-            remaining /= 10
-            if difference < 0 { digits[index] = UInt8(difference + 10); borrow = 1 } else { digits[index] = UInt8(difference); borrow = 0 }
-            if remaining == 0 && borrow == 0 { break }
-        }
-        while count > 0 && digits[count - 1] == 0 { count -= 1 }
-        if count == 0 { negative = false }
-    }
-
-    private mutating func replaceWithSmallMinusSelf(_ value: Int) {
-        let old = digits
-        let oldCount = count
-        var result = InlineArray<512, UInt8>(repeating: 0)
-        var remaining = value
-        var borrow = 0
-        count = max(oldCount, smallCount(value))
-        for index in 0..<count {
-            let difference = (remaining % 10) - (index < oldCount ? Int(old[index]) : 0) - borrow
-            remaining /= 10
-            if difference < 0 { result[index] = UInt8(difference + 10); borrow = 1 } else { result[index] = UInt8(difference); borrow = 0 }
-        }
-        digits = result
-        while count > 0 && digits[count - 1] == 0 { count -= 1 }
-        if count == 0 { negative = false }
-    }
-}
-
-private struct DecimalParts {
+/// A borrowed JSON number, read as `sign * 0.d1d2d3... * 10^(exponent + offset)`
+/// where `d1` is the first nonzero digit.
+private struct DecimalLexeme {
     let raw: ByteSlice
-    let negative: Bool
-    let zero: Bool
-    let valid: Bool
-    let position: BigSignedDecimal
-    let count: Int
+    /// `-1`, `0`, or `1`. Every spelling of zero has the sign `0`.
+    let sign: Int
+    /// The byte index of `d1`.
+    let firstSignificantIndex: Int
+    /// The count of integer digits minus the count of digits before `d1`.
+    let offset: Int64
+    /// The count of exponent digits without leading zeros.
+    let exponentCount: Int
+    private let exponentEnd: Int
+    private let exponentNegative: Bool
 
     init(_ raw: ByteSlice) {
-        let isNegative = raw.byte(at: 0) == 45
         self.raw = raw
-        self.negative = isNegative
-        var index = isNegative ? 1 : 0
-        var digitsBeforeDecimal = 0
-        var digitOrdinal = 0
-        var leading = true
-        var significant = 0
-        var firstSignificant = 0
-        while index < raw.length, let byte = raw.byte(at: index), byte >= 48 && byte <= 57 {
-            if byte != 48 && leading { leading = false; firstSignificant = digitOrdinal }
-            if !leading { significant += 1 }
-            digitOrdinal += 1; digitsBeforeDecimal += 1; index += 1
-        }
-        if index < raw.length && raw.byte(at: index) == 46 {
-            index += 1
-            while index < raw.length, let byte = raw.byte(at: index), byte >= 48 && byte <= 57 {
-                if byte != 48 && leading { leading = false; firstSignificant = digitOrdinal }
-                if !leading { significant += 1 }
-                digitOrdinal += 1; index += 1
+        let negative = raw.byte(at: 0) == UInt8(ascii: "-")
+        var index = negative ? 1 : 0
+        var digitCount: Int64 = 0
+        var integerDigitCount: Int64?
+        var firstIndex: Int?
+        var digitsBeforeFirst: Int64 = 0
+        while let byte = raw.byte(at: index) {
+            if byte == UInt8(ascii: ".") {
+                integerDigitCount = digitCount
+            } else if let digit = Self.digit(byte) {
+                if digit != 0 && firstIndex == nil {
+                    firstIndex = index
+                    digitsBeforeFirst = digitCount
+                }
+                digitCount += 1
+            } else {
+                break
             }
-        }
-        var exponentStart = -1
-        var exponentEnd = -1
-        var exponentNegative = false
-        if index < raw.length && (raw.byte(at: index) == 101 || raw.byte(at: index) == 69) {
             index += 1
-            if raw.byte(at: index) == 45 { exponentNegative = true; index += 1 }
-            else if raw.byte(at: index) == 43 { index += 1 }
-            exponentStart = index
-            while index < raw.length, let byte = raw.byte(at: index), byte >= 48 && byte <= 57 { index += 1 }
-            exponentEnd = index
         }
-        var adjustedPosition = BigSignedDecimal(raw: raw, start: exponentStart, end: exponentEnd, negative: exponentNegative)
-        let positionValid = significant == 0 || adjustedPosition.add(digitsBeforeDecimal - firstSignificant)
-        self.zero = significant == 0
-        self.valid = positionValid
-        self.count = significant
-        self.position = adjustedPosition
+        firstSignificantIndex = firstIndex ?? index
+        sign = firstIndex == nil ? 0 : (negative ? -1 : 1)
+        offset = (integerDigitCount ?? digitCount) - digitsBeforeFirst
+
+        var isExponentNegative = false
+        var exponentStart = index
+        if let marker = raw.byte(at: index), marker == UInt8(ascii: "e") || marker == UInt8(ascii: "E") {
+            index += 1
+            if let byte = raw.byte(at: index), byte == UInt8(ascii: "-") || byte == UInt8(ascii: "+") {
+                isExponentNegative = byte == UInt8(ascii: "-")
+                index += 1
+            }
+            while raw.byte(at: index) == UInt8(ascii: "0") { index += 1 }
+            exponentStart = index
+            while let byte = raw.byte(at: index), Self.digit(byte) != nil { index += 1 }
+        }
+        exponentNegative = isExponentNegative
+        exponentEnd = index
+        exponentCount = index - exponentStart
     }
 
-    func digit(at index: Int) -> UInt8 {
-        var seen = 0
-        var started = false
-        for i in 0..<raw.length {
-            let b = raw.byte(at: i)!
-            if b == 101 || b == 69 { break }
-            if b >= 48 && b <= 57 {
-                if b != 48 { started = true }
-                if started {
-                    if seen == index { return b - 48 }
-                    seen += 1
-                }
-            }
+    /// The signed exponent digit at a one-based place from the right, or zero
+    /// to the left of the exponent.
+    func exponentDigit(_ place: Int) -> Int64 {
+        guard place <= exponentCount, let byte = raw.byte(at: exponentEnd - place), let digit = Self.digit(byte) else {
+            return 0
         }
-        return 0
+        return exponentNegative ? -Int64(digit) : Int64(digit)
+    }
+
+    /// Reads the significand digit at `index`, skips the decimal point, and
+    /// advances. Returns `nil` after the last digit.
+    func nextSignificandDigit(_ index: inout Int) -> UInt8? {
+        if raw.byte(at: index) == UInt8(ascii: ".") { index += 1 }
+        guard let byte = raw.byte(at: index), let digit = Self.digit(byte) else { return nil }
+        index += 1
+        return digit
+    }
+
+    private static func digit(_ byte: UInt8) -> UInt8? {
+        byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9") ? byte - UInt8(ascii: "0") : nil
     }
 }

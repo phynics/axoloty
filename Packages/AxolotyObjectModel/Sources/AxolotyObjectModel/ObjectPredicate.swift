@@ -664,8 +664,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
             var inside = false
             _ = literalSlice(operand) { first in
             _ = literalSlice(operand + 1) { second in
-                guard let boundsComparison = PredicateDecimalComparison.compare(first, second) else { return false }
-                if boundsComparison <= 0 {
+                if PredicateDecimalComparison.compare(first, second) <= 0 {
                     inside = compare(raw, first, .greaterThanOrEqual) && compare(raw, second, .lessThanOrEqual)
                 } else {
                     inside = compare(raw, second, .greaterThanOrEqual) && compare(raw, first, .lessThanOrEqual)
@@ -682,8 +681,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     private func compare(_ lhs: ByteSlice, _ rhs: ByteSlice, _ operation: ObjectPredicateOperator) -> Bool {
         let result: Int
         if lhs.wireValueKind == .number && rhs.wireValueKind == .number {
-            guard let numberResult = PredicateDecimalComparison.compare(lhs, rhs) else { return false }
-            result = numberResult
+            result = PredicateDecimalComparison.compare(lhs, rhs)
         }
         else if lhs.wireValueKind == .string && rhs.wireValueKind == .string {
             guard let stringResult = ObjectPredicateMatcher.compareStrings(lhs, rhs) else { return false }
