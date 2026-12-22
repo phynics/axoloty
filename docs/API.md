@@ -1,8 +1,7 @@
 # Axoloty API
 
 This document describes the current host and portable APIs. The exact public
-declarations of the frozen Core products are recorded in the
-[Core API audit](./api/core-1.0-surface.md) and its generated
+declarations of the frozen Core products are recorded in the generated
 [symbol baseline](./api/core-1.0-public-symbols.json). `VERSION` remains the
 release authority. The current released API is Axoloty 1.2.0.
 
@@ -13,7 +12,7 @@ The stability contract covers `Axoloty`, `AxolotyWire`, `AxolotyProtocol`,
 lists each reachable public declaration and classifies every included
 declaration as intentional stable API. Implementation-only Swift SPI imports
 are not part of the normal-import baseline. Visibility reductions and obsolete
-pre-1.0 declarations are recorded in the audit and in the
+pre-1.0 declarations are recorded in the
 [pre-1.0 migration note](./migration/pre-1.0-to-1.0.md).
 
 ## Package boundaries

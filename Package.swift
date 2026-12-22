@@ -83,12 +83,19 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swift-server-community/mqtt-nio.git", from: "2.13.0"),
+        // The SwiftNIO and SwiftNIO SSL minimums are the first releases that fix
+        // GHSA-f9ww-2gg7-g965, GHSA-jxv2-8c92-h44j and GHSA-xfxg-9975-pc2j.
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.37.2"),
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
         .package(url: "https://github.com/FlineDev/ErrorKit.git", from: "1.2.1"),
+        // A fork, because the upstream manifest for Swift 6.2.3 and later does not
+        // declare the IkigaJSONCore product (orlandos-nl/swift-json#63). Before
+        // changing the pin, run `make check-embedded-core-consumer` and confirm
+        // that AxolotyWire still links no SwiftNIO target.
         .package(url: "https://github.com/phynics/swift-json.git", exact: "2.5.3"),
         .package(url: "https://github.com/swiftlang/swift-docc-plugin.git", from: "1.5.0"),
+        // Matches the Swift 6.4 toolchain. Version 603 breaks the macro tests.
         .package(url: "https://github.com/swiftlang/swift-syntax.git", "604.0.0"..<"605.0.0"),
     ],
     targets: [
