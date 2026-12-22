@@ -50,7 +50,7 @@ Use repository entry points:
 3. `make test-tier TIER=<tier> [NODE=<node>]` — select a particular tier or node. The tiers are `ci`, `wire`, `wire-cbor`, `embedded`, `zenoh-offline`, `zenoh-live`, and `release`. [`docs/testing.md`](docs/testing.md#the-test-categories) lists what each one needs.
 4. `make explain TIER=ci` — print the plan without running its nodes. The Make wrapper can still build the pinned image and bootstrap tooling. For read-only audits, inspect `Tests/Support/test-tiers.json` directly when the container is not already available.
 
-`make verify` covers neither live CoatyJS interoperability nor Zenoh. For a protocol-facing change, also run `TIER=wire`. For a change to `AxolotyZenoh` or its C façade, also run `TIER=zenoh-offline`; `TIER=zenoh-live` starts a pinned `zenohd` router. After a change to the public API of a frozen Core product, run `make api-baseline`; no tier runs it.
+`make verify` covers neither live CoatyJS interoperability nor Zenoh. For a protocol-facing change, also run `TIER=wire`. For a change to `AxolotyZenoh` or its C façade, also run `TIER=zenoh-offline`; `TIER=zenoh-live` starts a pinned `zenohd` router. `make verify` fails if a frozen Core product loses or changes a public symbol of the last release. After you add public API to such a product, run `make api-baseline API_BASELINE_MODE=update`; no tier checks that the inventory file is current.
 
 For prose-only changes, check links and the affected claims. Run the relevant documentation check if the change affects a published example or generated docs; leave the full required plan to CI.
 

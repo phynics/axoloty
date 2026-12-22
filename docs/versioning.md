@@ -39,12 +39,26 @@ The [1.0 scope](./ROADMAP.md) freezes exactly the six products defined by
 `Axoloty`, `AxolotyWire`, `AxolotyProtocol`, `AxolotyObjectModel`,
 `AxolotyStaticRuntime`, and `AxolotyMQTT`.
 
-The public declaration inventory and reviewed compatibility baseline are
-[`docs/api/core-1.0-public-symbols.json`](./api/core-1.0-public-symbols.json).
-Run `make api-baseline` to verify the checked-in baseline against SwiftPM symbol
-graphs. After a deliberate public API change, review the regenerated inventory
-with `make api-baseline API_BASELINE_MODE=update` and update the migration and
-release notes. Only the six products above receive this compatibility check.
+The `core-api-compatibility` node of `make verify` compares the public symbols
+of these six products with the last release tag. It fails if a released symbol
+was removed, if its signature or a default value changed, or if a type lost a
+protocol conformance. New symbols pass. The inventory of v1.2.0 lists no
+conformances, so the check compares them only after v1.3.0 is tagged.
+
+The check does not detect:
+
+- a behavior change or a new requirement in a public protocol;
+- a type that becomes `~Copyable`, or a conformance that becomes conditional;
+- another type name in a default value, or a changed `@convention` in a type
+  alias.
+
+A reviewed exception goes into `ACCEPTED` in
+`Tests/Support/checks/compare-core-api-release.py` with its reason.
+
+[`docs/api/core-1.0-public-symbols.json`](./api/core-1.0-public-symbols.json)
+lists the public symbols of the release. After a deliberate public API change,
+update it with `make api-baseline API_BASELINE_MODE=update` and update the
+migration and release notes. `make api-baseline` reports whether it is current.
 
 Everything else is experimental for 1.0: `AxolotyZenoh`, `AxolotyZenohCore`,
 `AxolotyCoatyModels`, `AxolotyObjectMacros`, `AxolotyIoRouting`,

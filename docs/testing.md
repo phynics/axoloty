@@ -113,6 +113,10 @@ non-divergence checks without `g6-public-products-build`. The release
 checkpoint keeps the public-product build, which compiles every product in
 debug and release configurations.
 
+The `examples-tests` node runs `swift test` in the `Examples` package. It builds
+the published examples as a separate consumer package and runs the thermometer
+example against the in-process broker.
+
 Process-global signal, logging, environment, and fixed-port tests are declared
 as separate Swift invocations/lanes. The canonical graph executor overlaps two
 nodes only when both declare `"concurrency": "parallel"`, their dependencies
@@ -124,10 +128,10 @@ execution. Ordinary verification declares hardware forbidden and never probes
 or reserves a device; device qualification runs in `phynics/axoloty-embedded`.
 
 On macOS, `axoloty-tool check` selects the same host and offline-wire checks but omits the
-Linux-only Embedded Swift gate. This is an explicit platform capability difference,
-not a silent skip. Ordinary verification has no broker-backed integration tier;
-wire parser correctness never requires a broker. Fresh broker evidence is
-collected only by the explicit live-wire workflow.
+Linux-only Embedded Swift gate and the Core API comparison. This is an explicit
+platform capability difference, not a silent skip. Ordinary verification has no
+broker-backed integration tier; wire parser correctness never requires a broker.
+Fresh broker evidence is collected only by the explicit live-wire workflow.
 
 The G3 object-model foundation is required coverage within the `ci` category.
 The category validates the bounded model tests, schema/model packages, and

@@ -31,50 +31,59 @@ private let familyPayloads: [(family: String, payload: [UInt8])] = [
     ("RTN", Array(#"{}"#.utf8)),
 ]
 
+/// The same 13 families as `axoloty/1` CBOR maps.
+private let cborFamilyPayloads: [(family: String, payload: [UInt8])] = [
+    ("ADV", cborMap(("object", cborMap(("objectId", cborText("test")))))),
+    ("DAD", cborMap(("objectIds", [0x81] + cborUUID(0x11)))),
+    ("CHN", cborMap(("object", cborMap(("id", cborText("x")))))),
+    ("ASC", cborMap(("ioActorId", cborUUID(0x22)), ("ioSourceId", cborUUID(0x11)))),
+    ("IOV", cborMap(("payload", [0x01]))),
+    ("DSC", cborMap(("externalId", cborText("x")))),
+    ("RSV", cborMap(("object", cborMap(("id", cborText("x")))))),
+    ("QRY", cborMap(("objectTypes", [0x81] + cborText("x")))),
+    ("RTV", cborMap(("objects", [0x81] + cborMap(("id", cborText("x")))))),
+    ("UPD", cborMap(("object", cborMap(("id", cborText("x")))))),
+    ("CPL", cborMap(("object", cborMap(("id", cborText("x")))))),
+    ("CLL", cborMap(("filter", [0xF6]), ("parameters", cborMap(("value", [0x01]))))),
+    ("RTN", cborMap(("result", [0x01]))),
+]
+
+private func cborText(_ text: String) -> [UInt8] {
+    [0x60 + UInt8(text.utf8.count)] + text.utf8
+}
+
+private func cborUUID(_ byte: UInt8) -> [UInt8] {
+    [0xD8, 0x25, 0x50] + [UInt8](repeating: byte, count: 16)
+}
+
+/// Encodes a small map. The caller lists the keys in canonical order.
+private func cborMap(_ entries: (key: String, value: [UInt8])...) -> [UInt8] {
+    [0xA0 + UInt8(entries.count)] + entries.flatMap { cborText($0.key) + $0.value }
+}
+
+/// Every family payload in both wire profiles.
+private let profilePayloads: [(profile: WireProfile, family: String, payload: [UInt8])] =
+    familyPayloads.map { (.coaty3JSON, $0.family, $0.payload) }
+        + cborFamilyPayloads.map { (.axoloty1CBOR, $0.family, $0.payload) }
+
 // MARK: - Decode helper
 
-private func attemptDecode(family: String, bytes: [UInt8]) -> Bool {
-    if bytes.isEmpty {
-        var dummy: UInt8 = 0
-        return withUnsafePointer(to: &dummy) { ptr in
-            let reader = WireReader(bytes: ptr, length: 0)
-            switch family {
-            case "ADV": return (try? AdvertiseWireData(from: reader)) != nil
-            case "DAD": return (try? DeadvertiseWireData(from: reader)) != nil
-            case "CHN": return (try? ChannelWireData(from: reader)) != nil
-            case "ASC": return (try? AssociateWireData(from: reader)) != nil
-            case "IOV": return (try? IoValueWireData(from: reader)) != nil
-            case "DSC": return (try? DiscoverWireData(from: reader)) != nil
-            case "RSV": return (try? ResolveWireData(from: reader)) != nil
-            case "QRY": return (try? QueryWireData(from: reader)) != nil
-            case "RTV": return (try? RetrieveWireData(from: reader)) != nil
-            case "UPD": return (try? UpdateWireData(from: reader)) != nil
-            case "CPL": return (try? CompleteWireData(from: reader)) != nil
-            case "CLL": return (try? CallWireData(from: reader)) != nil
-            case "RTN": return (try? ReturnWireData(from: reader)) != nil
-            default: return false
-            }
-        }
+private func eventType(_ family: String) -> WireEventType {
+    switch family {
+    case "ADV": .advertise; case "DAD": .deadvertise; case "CHN": .channel; case "ASC": .associate
+    case "IOV": .ioValue; case "DSC": .discover; case "RSV": .resolve; case "QRY": .query
+    case "RTV": .retrieve; case "UPD": .update; case "CPL": .complete; case "CLL": .call; default: .returnEvent
     }
-    return bytes.withUnsafeBufferPointer { ptr in
-        guard let base = ptr.baseAddress else { return false }
-        let reader = WireReader(bytes: base, length: ptr.count)
-        switch family {
-        case "ADV": return (try? AdvertiseWireData(from: reader)) != nil
-        case "DAD": return (try? DeadvertiseWireData(from: reader)) != nil
-        case "CHN": return (try? ChannelWireData(from: reader)) != nil
-        case "ASC": return (try? AssociateWireData(from: reader)) != nil
-        case "IOV": return (try? IoValueWireData(from: reader)) != nil
-        case "DSC": return (try? DiscoverWireData(from: reader)) != nil
-        case "RSV": return (try? ResolveWireData(from: reader)) != nil
-        case "QRY": return (try? QueryWireData(from: reader)) != nil
-        case "RTV": return (try? RetrieveWireData(from: reader)) != nil
-        case "UPD": return (try? UpdateWireData(from: reader)) != nil
-        case "CPL": return (try? CompleteWireData(from: reader)) != nil
-        case "CLL": return (try? CallWireData(from: reader)) != nil
-        case "RTN": return (try? ReturnWireData(from: reader)) != nil
-        default: return false
-        }
+}
+
+/// Decodes the event and copies its fields.
+private func attemptDecode(
+    profile: WireProfile = .coaty3JSON, family: String, bytes: [UInt8]
+) -> Bool {
+    let storage = bytes.isEmpty ? [0] : bytes
+    return storage.withUnsafeBufferPointer { buffer in
+        let reader = WireCodec(profile: profile).reader(bytes: buffer.baseAddress!, length: bytes.count)
+        return (try? BorrowedWireEvent(eventType: eventType(family), from: reader).owned(profile: profile)) != nil
     }
 }
 
@@ -226,18 +235,18 @@ struct WireReaderImplementationTests {
 
 @Suite("Truncation bounds")
 struct TruncationBoundsTests {
-    @Test("Truncation at every byte offset does not trap", arguments: familyPayloads)
-    func truncationNoTrap(_ entry: (family: String, payload: [UInt8])) {
+    @Test("Truncation at every byte offset does not trap", arguments: profilePayloads)
+    func truncationNoTrap(_ entry: (profile: WireProfile, family: String, payload: [UInt8])) {
         for offset in 0...entry.payload.count {
             let truncated = Array(entry.payload.prefix(offset))
             // Must not trap — either succeeds or throws WireDecodeError.
-            _ = attemptDecode(family: entry.family, bytes: truncated)
+            _ = attemptDecode(profile: entry.profile, family: entry.family, bytes: truncated)
         }
     }
 
-    @Test("Full payload decodes successfully", arguments: familyPayloads)
-    func fullPayloadDecodes(_ entry: (family: String, payload: [UInt8])) {
-        #expect(attemptDecode(family: entry.family, bytes: entry.payload))
+    @Test("Full payload decodes successfully", arguments: profilePayloads)
+    func fullPayloadDecodes(_ entry: (profile: WireProfile, family: String, payload: [UInt8])) {
+        #expect(attemptDecode(profile: entry.profile, family: entry.family, bytes: entry.payload))
     }
 
     @Test("Empty input is rejected for families with required fields")
@@ -267,11 +276,7 @@ struct TruncationBoundsTests {
 struct ExhaustiveWireEventRoundTripTests {
     @Test("all 13 event families survive borrowed and owned encode", arguments: familyPayloads)
     func allFamilies(_ entry: (family: String, payload: [UInt8])) throws {
-        let type: WireEventType = switch entry.family {
-        case "ADV": .advertise; case "DAD": .deadvertise; case "CHN": .channel; case "ASC": .associate
-        case "IOV": .ioValue; case "DSC": .discover; case "RSV": .resolve; case "QRY": .query
-        case "RTV": .retrieve; case "UPD": .update; case "CPL": .complete; case "CLL": .call; default: .returnEvent
-        }
+        let type = eventType(entry.family)
         var source = entry.payload
         let (first, owned) = try source.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { throw WireDecodeError(.unexpectedEndOfInput) }
@@ -326,12 +331,17 @@ private func eventFamily(_ event: BorrowedWireEvent) -> String {
 
 @Suite("Corruption bounds")
 struct CorruptionBoundsTests {
-    @Test("Single-byte corruption does not trap", arguments: familyPayloads)
-    func corruptionNoTrap(_ entry: (family: String, payload: [UInt8])) {
-        for i in 0..<entry.payload.count {
-            var corrupted = entry.payload
-            corrupted[i] ^= 0xFF
-            _ = attemptDecode(family: entry.family, bytes: corrupted)
+    @Test("Single-byte corruption does not trap", arguments: profilePayloads)
+    func corruptionNoTrap(_ entry: (profile: WireProfile, family: String, payload: [UInt8])) {
+        // 0xFF damages the whole byte. A single bit also reaches the CBOR
+        // length and type bits one at a time.
+        let masks: [UInt8] = [0xFF, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]
+        for index in entry.payload.indices {
+            for mask in masks {
+                var corrupted = entry.payload
+                corrupted[index] ^= mask
+                _ = attemptDecode(profile: entry.profile, family: entry.family, bytes: corrupted)
+            }
         }
     }
 
