@@ -324,5 +324,12 @@ Core side: it rejects contract paths that leave the checkout or enter private
 Core layout, keeps `AXOLOTY_SOURCE_DIR` the only documented local override, and
 pins the required plan against firmware and hardware coupling. With
 `AXOLOTY_EMBEDDED_COMPARE_DIR` it audits a firmware checkout, its lock, and its
-recorded evidence against this Core checkout. See
-[embedded-cutover-validation.md](./embedded-cutover-validation.md).
+recorded evidence against this Core checkout:
+
+```sh
+AXOLOTY_EMBEDDED_COMPARE_DIR=/absolute/path/to/axoloty-embedded \
+  Tests/Support/checks/check-embedded-cutover.sh
+```
+
+Set `AXOLOTY_EXPECTED_CORE_REVISION` to also require one locked revision, for
+example for a release candidate.

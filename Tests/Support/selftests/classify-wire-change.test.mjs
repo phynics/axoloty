@@ -55,7 +55,6 @@ test("unrelated, documentation, orchestration, and policy changes stay on the fa
     "Source/Axoloty.docc/main.md",
     "docs/wire-compatibility.md",
     "Tests/Support/WireCompatibility/Live/README.md",
-    "Tests/Support/WireCompatibility/Audit/IOAndSensorThingsDecisions.md",
     "Tests/Support/test-tiers.json",
     "Tools/AxolotyTooling/AxolotyCheck.swift",
     "LICENSE",

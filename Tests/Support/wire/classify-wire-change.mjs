@@ -23,13 +23,11 @@ export const PROTOCOL_AFFECTING = [
 // test manifest or the tooling lifecycle is not itself live wire evidence.
 // (These were considered for issue #457 and deliberately excluded.)
 
-// Documentation subpaths that never affect the wire contract. Any Markdown,
-// RST, or decision record under the wire tree, and the DocC documentation
-// tree, stay on the fast path; only executable wire evidence paths trigger the
-// live gate.
+// Documentation subpaths that never affect the wire contract. Any Markdown or
+// RST file under the wire tree, and the DocC documentation tree, stay on the
+// fast path; only executable wire evidence paths trigger the live gate.
 export const NON_PROTOCOL_EXCLUSIONS = [
   "Source/Axoloty.docc/**",
-  "Tests/Support/WireCompatibility/Audit/**",
 ];
 
 function globToRegex(glob) {
@@ -46,8 +44,8 @@ function isExcluded(normalized) {
   if (NON_PROTOCOL_EXCLUSIONS.some(rule => globToRegex(rule).test(normalized))) {
     return true;
   }
-  // Documentation and decision records under the wire tree are not wire
-  // evidence; executable fixtures and scenario code are.
+  // Documentation under the wire tree is not wire evidence; executable
+  // fixtures and scenario code are.
   if ((normalized.startsWith("Tests/AxolotyTests/WireCompatibility/")
       || normalized.startsWith("Tests/AxolotyLiveWireTests/")
       || normalized.startsWith("Tests/Support/WireCompatibility/"))

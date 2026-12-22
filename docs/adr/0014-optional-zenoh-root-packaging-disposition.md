@@ -34,7 +34,7 @@ experimental checkout/path-consumer boundary, not a public root URL product.
 ## Evidence
 
 The rerunnable experiment is in
-[`Spikes/OptionalZenohPackaging`](../../Spikes/OptionalZenohPackaging/README.md).
+[`Spikes/OptionalZenohPackaging`](https://github.com/phynics/axoloty/blob/v1.2.0/Spikes/OptionalZenohPackaging/README.md).
 It pins base commit `0c74f3ae2328a8dc1528088f7b7d3be24f7cf241`, records the
 candidate root-manifest patch, and retains the baseline and candidate package
 dependency and target graphs.
@@ -64,7 +64,7 @@ fetch does not cause native Zenoh compilation or linking. Selecting only
 
 The review-round evidence index records retained candidate-build output and
 the exact-head canonical verification artifacts:
-[`review-round1-evidence.md`](../../Spikes/OptionalZenohPackaging/review-round1-evidence.md).
+[`review-round1-evidence.md`](https://github.com/phynics/axoloty/blob/v1.2.0/Spikes/OptionalZenohPackaging/review-round1-evidence.md).
 
 ## Consequences
 

@@ -61,11 +61,11 @@ timing guess.
 
 ## Consumer scenarios (Modern → legacy)
 
-The runner also supports consumer/responder scenarios where Axoloty (modern
-Swift) produces events and the legacy CoatySwift 2.4.0 runner subscribes,
-decodes, and reports the observed semantic fields. These are orchestrated by
-`Tests/Support/WireCompatibility/Legacy/run-modern-to-legacy.sh` and require a macOS
-host with Xcode (the same platform constraint as the producer scenarios):
+The runner also has consumer and responder scenarios, in which the legacy
+CoatySwift 2.4.0 runner subscribes, decodes, and reports the observed semantic
+fields. They need a macOS host with Xcode, like the producer scenarios. The
+repository has no Axoloty producer that drives them, so this direction is not
+tested:
 
 | Scenario | Runner scenario | Legacy role |
 |---|---|---|
