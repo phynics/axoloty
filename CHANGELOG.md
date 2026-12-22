@@ -93,6 +93,9 @@ a minor release.
   local actor subscribed. Host and static runtimes reserve space for a full
   release batch. See [static storage measurements](docs/performance-budgets.md#static-association-release-storage)
   before sizing firmware (#1095).
+- `AxolotyIoRouting` applies `IoRoutingLimits.maximumAssociations` to the whole
+  policy. Each value type had its own share before, so a router could exceed
+  the limit and leave associations behind when it stopped.
 - `MQTTBinding` now records oversized `coaty/3` topics (such as 300-byte topics)
   in `oversizedSamples` before runtime admission instead of admitting them up
   to 512 bytes (#1109).
