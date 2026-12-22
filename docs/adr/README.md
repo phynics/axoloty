@@ -1,0 +1,14 @@
+# Superseded decisions
+
+An accepted ADR is not rewritten. This table lists the ADRs that a later ADR
+replaces in part. The rest of each ADR stays in force.
+
+| ADR | Superseded part | Current decision |
+|---|---|---|
+| [0005](0005-portable-object-model-boundary.md) | The 512-byte payload bound of the object aliases | [0016](0016-object-aliases-follow-wire-payload-bound.md) |
+| [0006](0006-zenoh-host-dependency-packaging.md) | The supported Zenoh hosts | [0010](0010-zenoh-supported-host-matrix.md) |
+| [0007](0007-zenoh-adapter-package-boundary.md), [0014](0014-optional-zenoh-root-packaging-disposition.md) | No Zenoh product in the root package | [0018](0018-opt-in-root-zenoh-product.md) |
+| [0008](0008-axoloty-1-cbor-extension-profile.md) | The choice of wire profile for Zenoh | [0009](0009-zenoh-carries-only-axoloty-1.md) |
+
+[ADR 0012](0012-approved-product-and-ownership-contracts.md) has a similar table.
+It is older than ADR 0018, so its row for ADR 0007 is out of date.

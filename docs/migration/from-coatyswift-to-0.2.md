@@ -1,8 +1,10 @@
 # Migrating from legacy CoatySwift to Axoloty 0.2
 
-> This guide is **non-exhaustive**. It covers the migration topics that are
-> already understood. Additional breaking changes may exist that are not
-> documented here.
+> This guide is **historical** and not complete. It describes Axoloty 0.2. The
+> manager, container, and logging types it shows were removed before 1.0, so this
+> code does not compile with a current release. Use it only for the package
+> rename and the concepts. Then start from the [README](../../README.md) and the
+> [API guide](../API.md).
 
 ## Repository and package naming
 

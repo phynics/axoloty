@@ -509,20 +509,19 @@ struct AxolotyReleaseCommands: Sendable {
                 ciRunURLs[gate] = url
             }
             let legacyKey = "AXOLOTY_ATTESTATION_\(normalized)_PATH"
-            let path: String?
+            let path: String
+            let source: ReleaseEvidenceSource
             if let root = environment["AXOLOTY_EVIDENCE_DIR"], !root.isEmpty {
                 path = URL(fileURLWithPath: root, relativeTo: repositoryRoot).appendingPathComponent(gate).path
+                source = .evidenceDirectory
             } else if let legacy = environment[legacyKey], !legacy.isEmpty {
                 path = legacy
+                source = .explicitPath
             } else {
-                path = nil
+                continue
             }
-            guard let path else { continue }
             let root = URL(fileURLWithPath: path, relativeTo: repositoryRoot).standardizedFileURL
             let evidencePath = root.appendingPathComponent("evidence.json").path
-            let source: ReleaseEvidenceSource = environment["AXOLOTY_EVIDENCE_DIR"] == nil
-                ? .explicitPath
-                : .evidenceDirectory
             guard fileSystem.exists(atPath: path) else {
                 bundles[gate] = ReleaseEvidenceBundle(
                     path: path,

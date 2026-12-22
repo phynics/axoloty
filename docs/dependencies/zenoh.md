@@ -19,8 +19,8 @@ carried `coaty/3` JSON on Zenoh and do not interoperate with this binding.
 | `eclipse-zenoh/zenoh-c` | `1.10.0` | release tag `1.10.0` | Host backend for the Axoloty C façade |
 | `eclipse-zenoh/zenoh-pico` | `1.10.0` | `96006957fddef401c20c8c2d813c2a630b666974` | ESP-IDF backend for the Axoloty C façade |
 
-All three were published on 2026-08-14 and are the aligned latest release of
-each repository. They must be bumped together: Zenoh publishes `zenoh`,
+All three were published on 2026-08-14. Axoloty pins this release; later releases
+are not qualified. They must be bumped together: Zenoh publishes `zenoh`,
 `zenoh-c`, and `zenoh-pico` as one coordinated release train, and mixing
 versions across that train is unsupported.
 
@@ -149,7 +149,7 @@ swift run --package-path Tools axoloty-tool test-tier zenoh-offline
 ```
 
 The `Zenoh offline` workflow runs this tier for pull requests and pushes to
-`main` and `exploration/zenoh`. The package node downloads the pinned
+`main` and `exploration/zenoh` that change a path in its path list. The package node downloads the pinned
 archive and enables the `Zenoh` trait on the root package.
 
 ## Qualification evidence
@@ -260,15 +260,15 @@ Static footprint contributed by `libzenoh_pico.a`:
 | **Total** | **69,331** |
 
 These are static-link figures only. Runtime heap, task stacks, and receive
-buffers are not measured here; they are the subject of the hardware
-qualification gate ([#818](https://github.com/phynics/axoloty/issues/818)).
+buffers are not measured here. `phynics/axoloty-embedded` owns device
+qualification.
 
 ## ESP-IDF integration constraints
 
 `zenoh-pico` does not ship an ESP-IDF component. There is no
 `idf_component_register` anywhere in its tree, and it is not published on the
-Espressif component registry. Axoloty must therefore own a component wrapper
-([#813](https://github.com/phynics/axoloty/issues/813)). Three specific
+Espressif component registry. `phynics/axoloty-embedded` therefore owns a component
+wrapper. Three specific
 constraints came out of the qualification build:
 
 - **Upstream does not test the configuration Axoloty uses.** `zenoh-pico`'s
@@ -295,8 +295,8 @@ advanced publication/subscription, scouting, multicast, peer mode, and the
 serial, Bluetooth, WebSocket, and TLS links are all disabled. `FRAG_MAX_SIZE`
 and `BATCH_UNICAST_SIZE` are reduced from the 4096/2048 defaults to 1024 each,
 and `Z_RUNTIME_MAX_TASKS` from 64 to 8. Those values are a starting point
-chosen for a constrained target, not a measured optimum; the hardware gate
-sets the final numbers.
+chosen for a constrained target, not a measured optimum. `phynics/axoloty-embedded`
+owns the final values.
 
 ## Unsupported hosts and device evidence
 

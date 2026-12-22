@@ -204,8 +204,10 @@ build itself needs ESP-IDF in the container.
 ## Supported preparation command
 
 An external firmware checkout obtains Core paths and build-time tools from the
-supported command. Set `AXOLOTY_SOURCE_DIR` to an existing, clean, canonical
-Axoloty checkout and provide absolute paths owned by the caller:
+supported command. Set `AXOLOTY_SOURCE_DIR` to an existing canonical
+Axoloty checkout, and provide absolute paths owned by the caller. The command
+accepts local changes and reports them as `dirty: true`; use a clean checkout for
+release evidence.
 
 ```sh
 axoloty-tool embedded consumer prepare \
@@ -302,19 +304,19 @@ The hardware records live in `phynics/axoloty-embedded`; Core verification does
 not reproduce them or touch devices.
 
 Advertise, Discover, Resolve, and Channel have ESP32-C6 sensor-node evidence in
-[embedded issue #127](https://github.com/phynics/axoloty-embedded/issues/127).
+[embedded pull request #127](https://github.com/phynics/axoloty-embedded/pull/127).
 The `axoloty/1` CBOR record is the
 [Zenoh sensor-node runtime record](https://github.com/phynics/axoloty-embedded/blob/main/docs/evidence/esp32c6-sensor-node-zenoh-sensor-node-runtime.json):
 a host peer on the Core runtime observed Advertise, Resolve, and 55 readings
 over 11 metrics samples. Resolve answers a Discover from that peer, so Discover
 is covered through the same exchange. This document cites only the Zenoh
 record as CBOR evidence, because 1.0 Zenoh carries only `axoloty/1`.
-Deadvertise has earlier device evidence from the two-device
+Deadvertise has separate device evidence from the two-device
 [CBOR Zenoh agent exchange](https://github.com/phynics/axoloty-embedded/blob/main/docs/evidence/esp32c6-zenoh-agent-test-a.json):
 the record reports ten deterministic `axoloty/1` cases passed on ESP32-C6, and
 [the exchange validator](https://github.com/phynics/axoloty-embedded/blob/main/Tests/embedded/agent-validator.mjs)
-includes `exchange:deadvertise`. That evidence predates sensor-node and does
-not establish a sensor-node Deadvertise check. Update and Complete have host
+includes `exchange:deadvertise`. That record covers the agent firmware, not
+sensor-node, so it does not establish a sensor-node Deadvertise check. Update and Complete have host
 evidence only; neither has device evidence.
 
 ## Validate the repository cutover

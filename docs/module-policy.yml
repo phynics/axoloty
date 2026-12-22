@@ -3,7 +3,7 @@
   "roles": {
     "portable": "Compiled for both host and constrained-device profiles. No host runtime, transport, or platform dependency.",
     "host": "The host runtime. Owns lifecycle and composition; depends on portable targets and a transport port.",
-    "adapter": "Implements a transport port for one carrier. The only place a networking library may appear.",
+    "adapter": "Implements a transport port for one carrier. The only shipped role in which a networking library may appear.",
     "capability": "An optional first-party product built on the runtime's declared extension surface.",
     "application": "A composition or firmware entry point.",
     "tooling": "Developer and orchestration tools. Not part of any shipped runtime graph."
@@ -306,7 +306,7 @@
         "Logging",
         "OSLog"
       ],
-      "note": "The only target permitted to name a networking library. A second carrier is a sibling adapter, not a change to Axoloty."
+      "note": "The only shipped target permitted to import MQTT or NIO. A second carrier is a sibling adapter, not a change to Axoloty."
     },
     {
       "name": "AxolotyIoRouting",

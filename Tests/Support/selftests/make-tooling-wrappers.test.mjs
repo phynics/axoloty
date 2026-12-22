@@ -333,6 +333,7 @@ done > "$AXOLOTY_TEST_CAPTURE"
     .filter(tier => tier.id !== "release");
   const suffix = tier => tier.id.toUpperCase().replaceAll("-", "_");
   const supplied = Object.fromEntries([
+    ["AXOLOTY_EVIDENCE_PRODUCER_ID", "producer"],
     ...tiers.filter(tier => !tier.required)
       .map(tier => [`AXOLOTY_CI_RUN_URL_${suffix(tier)}`, `https://example.invalid/runs/${tier.id}`]),
     ...tiers.map(tier => [`AXOLOTY_ATTESTATION_${suffix(tier)}_PATH`, `.testing/attestation/${tier.id}`]),

@@ -537,6 +537,29 @@ func checkpointPassesWithoutWireAndZenohLiveBundlesAndRecordsCICoverage() throws
 }
 
 @Test
+func checkpointFailsWhenAnExplicitEvidencePathIsMissing() throws {
+    let dispatcher = AxolotyCommandDispatcher(
+        commandRunner: StubRunner(result: AxolotyCheckCommandResult(exitCode: 0)),
+        integrationRunner: StubIntegrationRunner(result: AxolotyCheckCommandResult(exitCode: 0)),
+        fileSystem: StubFileSystem(paths: []),
+        // `make checkpoint` passes an unset evidence directory as an empty value.
+        environment: projectEnvironment.merging([
+            "AXOLOTY_EVIDENCE_DIR": "",
+            "AXOLOTY_ATTESTATION_WIRE_PATH": ".testing/wire",
+        ]) { _, value in value },
+        suppliedSwiftPMSBOM: successfulSwiftPMSBOMEvidence()
+    )
+
+    let result = dispatcher.run(arguments: ["release", "checkpoint"])
+    let manifest = try JSONDecoder().decode(AxolotyCheckpointManifest.self, from: Data(result.standardOutput.utf8))
+
+    let wire = try #require(manifest.releaseGates.first { $0.id == "wire" })
+    #expect(result.exitCode == 1)
+    #expect(wire.result == .failed)
+    #expect(wire.note == "evidence bundle path is missing")
+}
+
+@Test
 func checkpointFailsWhenReleaseCheckoutIsDirty() throws {
     let dispatcher = AxolotyCommandDispatcher(
         commandRunner: DirtyCheckoutRunner(),

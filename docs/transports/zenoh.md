@@ -73,7 +73,9 @@ release use C11 atomics in `axoloty_zenoh_session.c` (`reserved` claimed before
 `z_open()`, `open` cleared before `reserved` after `z_session_drop()`), and
 `zenoh-c` opens distinct sessions concurrently, so a slow or blocked session
 open on one binding never stalls publish, subscription changes, or receive
-drains on other bindings in the same process.
+drains on other bindings in the same process. One process can hold at most four
+open Zenoh sessions. A fifth `start` fails with the runtime error code
+`capacityExceeded`.
 
 The binding's receive queues hold up to four frames per subscription. This is a
 fixed façade bound and cannot be configured. It accepts keys up to 256 UTF-8
@@ -105,10 +107,12 @@ with an internal 64 MiB qualification reference ceiling from
   subscriptions round-robin and yields after hitting its batch byte limit so
   small control traffic makes progress alongside large transfers.
 
-Configuration can lower `receiveKeyCapacity` and `receivePayloadCapacity`, but
-neither can exceed the session's `maximumPayloadBytes`. Frames above either
-configured limit are dropped without allocating a C sample buffer and counted in
-`oversizedSamples`. Zenoh `Encoding` is advisory, so a sample whose label is not
+Configuration can lower `receiveKeyCapacity` (1 to 256 bytes) and
+`receivePayloadCapacity` (1 byte to `maximumPayloadBytes`). The C façade drops a
+frame above 256 key bytes or above `maximumPayloadBytes` before it allocates a
+sample buffer. The binding drops a frame above a lower receive limit after the
+façade copied it. Both cases count in `oversizedSamples`. To limit the memory
+that one sample can allocate, lower `maximumPayloadBytes`. Zenoh `Encoding` is advisory, so a sample whose label is not
 `application/cbor` is still admitted and decoded by route; the binding does not
 count the label divergence and never treats it as a drop. External routes admit
 any encoding, because the route prefix is the authoritative profile signal and
@@ -124,9 +128,8 @@ activates interest only for the runtime's immutable namespace, so a Zenoh
 router never delivers profile samples from another namespace to a constrained
 subscriber, even when that subscriber uses `axoloty/1/<namespace>/**` or
 `DSC/*/*` wildcards. Constrained receivers still reject oversized payloads
-defensively: `ZenohBinding` drops keys or payloads above its configured
-`receiveKeyCapacity` or `receivePayloadCapacity` before C sample allocation
-and increments `oversizedSamples`, while `StaticRuntime` and
+defensively: `ZenohBinding` drops samples above its limits and increments
+`oversizedSamples`, while `StaticRuntime` and
 `StaticFramedRuntime` return `.rejected(.capacityExceeded)` without state
 change. `AxolotyRuntime.receive(.externalIo(...))` rejects payloads above the
 protocol limit the same way.
@@ -390,9 +393,9 @@ The subscriber prints the same `RECEIVED` line as on Linux.
 
 ## Embedded smoke scenario
 
-The embedded Zenoh implementation and its smoke scenario are tracked under
-[`phynics/axoloty-embedded#8`](https://github.com/phynics/axoloty-embedded/issues/8).
-Check that issue for current scope and setup. This repository does not contain
+The embedded Zenoh implementation and its smoke scenario live in
+[`phynics/axoloty-embedded`](https://github.com/phynics/axoloty-embedded).
+See that repository for current scope and setup. This repository does not contain
 firmware instructions or device credentials.
 
 ## Troubleshooting

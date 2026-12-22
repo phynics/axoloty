@@ -83,8 +83,8 @@ validation, values, errors, and parser workspaces; no router or endpoint state
 lives there. Host and Embedded Swift builds compile the same Foundation-free
 sources, and release validation compares compiler-input receipts from both.
 
-The fixture-backed trace contract and the host/static replay adapters under
-`Tests/AxolotyTests/ProtocolTrace` are test-only. They translate fixtures into
+The fixture-backed trace contract and the host/static replay adapters in
+`Packages/AxolotyProtocolTraceTestSupport` are test-only. They translate fixtures into
 real borrowed frames and typed local operations and drive the production
 `ProtocolProcessor`, so they never form a second processor.
 
@@ -111,6 +111,13 @@ owns bounded ingress, dispatch, lifecycle, reconnect, cancellation, and
 diagnostics, and all thirteen protocol families enter the shared
 ``ProtocolProcessor``. ``AxolotyStaticRuntime`` is the fixed synchronous
 profile for Embedded Swift. Inspector and MCP use the same runtime contracts.
+
+The host runtime also offers scoped requests and typed contracts. A scope owns
+its correlation, deadline, bounded buffer, and cleanup. A contract encodes and
+decodes typed values for the wire profile of the transport. Both use the same
+executor and processor. See
+[Scoped requests and observations](docs/API.md#scoped-requests-and-observations)
+and [Typed contracts](docs/API.md#typed-contracts).
 
 The module policy in `docs/module-policy.yml`, enforced by the required
 `repository-authority` check, keeps transport and networking imports out of the
@@ -322,7 +329,7 @@ logging, actor, or controller framework.
 
 `AxolotyStaticRuntime` owns fixed composition, static delivery, bounded presets, and portable endpoint integration. It contains no protocol rule absent from `AxolotyProtocol`.
 
-`AxolotyMQTT` owns the MQTT/SwiftNIO transport adapter: it implements `AxolotyRuntimeTransport` against `mqtt-nio` and is the only runtime target that imports MQTT or SwiftNIO code. The test-only `AxolotyTestBroker` imports NIO for its in-process broker and stays outside every shipped product's dependency closure. `AxolotyMQTT` depends on `Axoloty`, `AxolotyProtocol`, and `AxolotyWire`; nothing in those three imports it back, so a consumer that composes a runtime definition without constructing a transport never resolves or links MQTT/SwiftNIO.
+`AxolotyMQTT` owns the MQTT/SwiftNIO transport adapter: it implements `AxolotyRuntimeTransport` against `mqtt-nio` and is the only runtime target that imports MQTT or SwiftNIO code. The test-only `AxolotyTestBroker` imports NIO for its in-process broker and stays outside every shipped product's dependency closure. `AxolotyMQTT` depends on `Axoloty`, `AxolotyProtocol`, and `AxolotyWire`; nothing in those three imports it back, so a consumer that composes a runtime definition without constructing a transport never links MQTT/SwiftNIO. SwiftPM can still resolve and download those packages.
 
 ## Architectural invariants
 

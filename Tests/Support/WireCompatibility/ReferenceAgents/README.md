@@ -44,8 +44,9 @@ not provide macOS container images.
 The `legacy-swift` directory therefore records and verifies the immutable
 source pin plus the same scenario interface, but deliberately does not claim a
 Linux container. Execute its runner on a macOS host/Xcode runner, or capture
-fixtures from such a runner and replay them on Linux. The macOS implementation
-is the remaining acceptance item before T-017 can be considered fully closed.
+fixtures from such a runner and replay them on Linux. The macOS runner is
+`../Legacy/macOS-runner/`. Its captures are in
+`Tests/AxolotyTests/WireCompatibility/Fixtures/coatyswift-2.4.0/`.
 
 ## Pin verification
 

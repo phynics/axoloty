@@ -47,7 +47,7 @@ API absences and typed failures; see
 |---|---|---|
 | Advertise / Deadvertise | Validated | Offline fixtures and live CoatyJS directions; embedded physical evidence (10/10). Failure/boundary: invalid-object-type rejection and malformed-input rejection. |
 | Soft-state presence (`axoloty/1`) | Validated on host; device pending | Processor, host, static, CBOR-golden, and host/static parity tests; live pinned-`zenohd` expiry after an abrupt owner close. `coaty/3` is unchanged. ESP32-C6 refresh and power-loss expiry are tracked in [embedded #156](https://github.com/phynics/axoloty-embedded/issues/156). |
-| Discover / Resolve | Validated | Offline fixtures and live CoatyJS directions; embedded physical evidence. Failure/boundary: correlation matching, bounded outstanding Discover, 5s timeout, wrong-correlation rejection, and duplicate rejection. |
+| Discover / Resolve | Validated | Offline fixtures and live CoatyJS directions; embedded physical evidence. Failure/boundary: correlation matching, bounded outstanding Discover, and wrong-correlation rejection. An active Discover delivers every matching Resolve, including repeats. |
 | Query / Retrieve | Validated | Offline fixtures and live CoatyJS directions with filter coverage. Failure/boundary: negative filters, unknown-operator rejection, and unknown-sorting-order rejection. |
 | Update / Complete | Validated | Offline fixtures and live CoatyJS directions. Failure/boundary: omitted-optional-field decoding. |
 | Call / Return | Validated | Offline fixtures and live CoatyJS directions. Failure/boundary: invalid-operation rejection, omitted-field decoding, error-path preservation, duplicate-reply, and late-reply lifecycle scenarios. |
@@ -77,14 +77,16 @@ API absences and typed failures; see
 | Dynamic object-type registration | Validated | `registryUseIsIdempotentAndSaturationIsAtomic` covers idempotent repeats and atomic saturation. `manualSchemaValidationRejectsUnsafeDescriptors` covers invalid schema rejection. |
 | Unknown/custom object decoding | Validated | Wire parser bounds tests cover unknown fields, malformed input, and truncated payloads. Borrowed and owned raw JSON boundary tests cover nested values, exact-number lexemes, and bounded-capacity failures. |
 | Dynamic controller registration | Unsupported | Process-global controller registration was retired with the manager APIs and has no current replacement contract. |
-| Runtime event and responder registration | Supported | Runtime definitions register bounded event streams and responders before startup. Registration belongs to the runtime definition, not a process-global controller manager. |
+| Runtime event and responder registration | Supported | Runtime definitions register bounded event streams and responders before startup. A host runtime can also attach a scoped `observe` while it runs. Registration belongs to one runtime, not to a process-global controller manager. |
+| Scoped requests, observations, and typed contracts | Supported (host only) | `withRunning`, `first`, `collect`, `observe`, and the `Runtime*Contract` types. The runtime scope, contract, and typed-observation tests cover them. |
+| Frames above 2,048 bytes | Supported (opt-in) | Host runtimes accept up to 8 MiB with `RuntimeHostedLimits` and a matching MQTT binding limit; support with the host Zenoh binding is experimental. `StaticFramedRuntime` has host tests and Embedded Swift compile evidence, but no device evidence. See the [frame capacity table](./API.md#frame-capacity-by-version). |
 
 ## Transport and connectivity
 
 | Capability | Support level | Evidence |
 |---|---|---|
 | MQTT reconnect | Validated | Four live network-failure scenarios (reconnect-resubscribe, broker-restart, clean-session, and offline-queueing) via a controllable TCP proxy. Embedded broker-restart: 11/11 checks. |
-| MQTT last will | Supported | Host binding installs the identity deadvertisement as a non-retained QoS 0 will; focused adapter/runtime tests cover its route and payload. Live host SIGKILL evidence is pending. Embedded: forced-reset last-will 8/8 checks. Cross-implementation Axoloty↔CoatyJS last-will direction: Compatibility-unverified. |
+| MQTT last will | Supported | Host binding installs one Deadvertise for the configured identity and its registered IO endpoints as a non-retained QoS 0 will; focused adapter/runtime tests cover its route and payload. Live host SIGKILL evidence is pending. Embedded: forced-reset last-will 8/8 checks. Cross-implementation Axoloty↔CoatyJS last-will direction: Compatibility-unverified. |
 | TLS | Supported | Platform-conditional implementation (NIOSSL on Linux, NIOTransportServices on Apple). Manual macOS oracle verification only — no automated TLS tests. |
 | mDNS discovery | Unsupported | The G4 runtime does not publish or discover brokers through mDNS. |
 | MQTT QoS configuration | Supported | The G4 MQTT binding uses QoS 0, which matches CoatyJS 2.4.0. Higher QoS is not supported by the current binding. |
@@ -115,8 +117,9 @@ artifacts.
 Cross-implementation evidence is recorded in
 [docs/wire-compatibility.md](../docs/wire-compatibility.md).
 The pinned CoatyJS 2.4.0 reference agent is the source of truth for wire
-shape. Live wire captures are generated with `make test-tier TIER=wire` and
-physical embedded evidence with the `make embedded-*-test` harnesses.
+shape. Live wire captures are generated with `make test-tier TIER=wire`.
+Physical device evidence is produced in
+[`phynics/axoloty-embedded`](https://github.com/phynics/axoloty-embedded).
 
 | Direction | Status |
 |---|---|

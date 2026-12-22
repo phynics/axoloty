@@ -245,6 +245,10 @@ Nothing about the library API changed. A consumer depending on `Axoloty`,
 `swift-sdk` and its transitive `eventsource` leave the resolution graph
 entirely, because only the MCP server ever needed them.
 
+> **Later change:** `axoloty-inspect` and `axoloty-mcp` now live in
+> [`phynics/axoloty-debug`](https://github.com/phynics/axoloty-debug). The `Apps`
+> command below works only in a 0.7 checkout.
+
 Anyone who built the executables from the root package builds them from their
 new package instead:
 
