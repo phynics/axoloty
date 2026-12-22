@@ -630,7 +630,8 @@ in `ZenohLiveIntegrationTests` and `topologyAKeyExpressionAndRouteAudit` in
    8,057-byte and 8 MiB frames with no state or action change.
    `AxolotyRuntime.receive(.externalIo(...))` now rejects payloads above the
    configured protocol maximum with `.capacityExceeded` and a
-   `capacityExceeded` diagnostic instead of ignoring them.
+   `capacityExceeded` diagnostic. Runtimes without hosted limits previously
+   reported `.malformedPayload` with no diagnostic.
 5. **Zero hosted-large match at constrained receivers before and after
    restart.** The MQTT run disconnects the hosted participants, restarts the
    broker on the same port, reconnects, and repeats the exchange. The Zenoh run

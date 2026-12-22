@@ -95,8 +95,8 @@ a minor release.
 
 - `AxolotyRuntime.receive(.externalIo(...))` rejects payloads above the
   configured protocol maximum with `.rejected(.capacityExceeded)` and a
-  capacity diagnostic instead of ignoring them, keeping oversized shared
-  external routes bounded before application delivery (#1124).
+  capacity diagnostic. Runtimes without hosted limits previously reported a
+  payload above 2,048 bytes as `.malformedPayload` with no diagnostic (#1124).
 - Repeated peer Advertise events and peers beyond tracking capacity now
   reach `coaty/3` observers. Noncanonical advertisements use the CoatyJS
   double-colon object-type filter. One core publication gives one delivery

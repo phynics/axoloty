@@ -330,7 +330,7 @@ extension InProcessBrokerBindingTests {
             }
         } else if sourceID == Self.hostedPeerID {
             _ = try builder.respond(to: .discover) { _ in
-                .response(Array(#"{"object":{"objectId":"10000000-0000-4000-8000-0000000000h1","coreType":"CoatyObject","objectType":"coaty.CoatyObject","name":"hosted-peer"}}"#.utf8))
+                .response(Array(#"{"object":{"objectId":"10000000-0000-4000-8000-0000000000f1","coreType":"CoatyObject","objectType":"coaty.CoatyObject","name":"hosted-peer"}}"#.utf8))
             }
         }
 
