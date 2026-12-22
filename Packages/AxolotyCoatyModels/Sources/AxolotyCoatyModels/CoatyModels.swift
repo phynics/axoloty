@@ -27,7 +27,6 @@ public struct CoatyObject: ObjectSchema, Sendable {
     public borrowing func encodeFields<let editorCapacity: Int>(to encoder: inout ObjectFieldEncoder<editorCapacity>) throws(ObjectEncodingError) {}
 }
 
-
 private func makeSchema<Value: Sendable>(
     objectType: StaticString,
     coreType: ObjectCoreType

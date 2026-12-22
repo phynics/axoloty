@@ -250,7 +250,7 @@ public struct BoundedEncodedText<let capacity: Int>: Equatable, Hashable, Sendab
         let localLength = length
         let localStorage = storage
         var failure: WireEncodeError?
-        withUnsafeBytes(of: localStorage) { (buffer: UnsafeRawBufferPointer) -> Void in
+        withUnsafeBytes(of: localStorage) { (buffer: UnsafeRawBufferPointer) in
             let bytes = ByteSlice(
                 bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self),
                 length: localLength

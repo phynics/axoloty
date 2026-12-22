@@ -262,8 +262,7 @@ public struct InlineOwnedActionStorage<
             guard let slot = self[index], slot.primaryLength == bytes.length else { continue }
             var equal = true
             for byteIndex in 0..<bytes.length where
-                payloads[slot.primaryOffset + byteIndex] != bytes.byte(at: byteIndex)
-            {
+                payloads[slot.primaryOffset + byteIndex] != bytes.byte(at: byteIndex) {
                 equal = false
                 break
             }

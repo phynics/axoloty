@@ -198,11 +198,13 @@ test("retired make test alias stays removed so no stale integration tier can ret
 
 test("cold semver consumer gates allow a full dual-configuration build", () => {
   const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
-  for (const id of ["checkpoint-semver-consumer", "release-semver-consumer"]) {
-    const node = document.nodes.find(candidate => candidate.id === id);
-    assert.equal(node.timeoutSeconds, 1800, id);
-    assert.equal(node.expectedDurationSeconds, 900, id);
-  }
+  const nodes = document.nodes.filter(candidate =>
+    candidate.command.executable === "Tests/Support/checks/check-axoloty-semver-consumer.sh");
+  assert.deepEqual(nodes.map(node => node.id), ["release-semver-consumer"]);
+  const [node] = nodes;
+  assert.equal(node.timeoutSeconds, 1800);
+  assert.equal(node.expectedDurationSeconds, 900);
+  assert.equal(node.network, "external");
 });
 
 test("cold semver consumer bounds SwiftPM build parallelism", () => {
@@ -295,9 +297,6 @@ test("canonical tooling tests run the entire package once with signal isolation"
   assert.ok(node.resources.includes("swiftpm-build"));
   assert.equal(node.isolation, "separate-process");
   assert.equal(node.lane, "swift-global");
-  for (const id of ["q-command-runner-flake", "q-project-command-flake"]) {
-    assert.deepEqual(document.quarantine.find(entry => entry.id === id).nodeIds, [node.id]);
-  }
 });
 
 test("validator rejects tooling test inclusion and exclusion filters", () => {

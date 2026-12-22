@@ -7,7 +7,6 @@ enum AxolotyCommandHelp {
         usageDocument.replacingOccurrences(of: "axoloty-tool", with: executableName)
     }
 
-
     static let repositoryValidationUsage = "Usage: axoloty-tool repository validate [--embedded-consumer-contract] [--format human|json]\n"
 
     private static let usageDocument = """
