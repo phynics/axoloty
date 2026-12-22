@@ -305,6 +305,57 @@ fi
   }
 });
 
+test("checkpoint forwards CI run links and attestation paths into the container", () => {
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "axoloty-checkpoint-gate-env-"));
+  const fixture = path.join(temporaryRoot, "checkout");
+  const bin = path.join(temporaryRoot, "bin");
+  const capture = path.join(temporaryRoot, "container-capture.txt");
+  fs.mkdirSync(path.join(fixture, "Tests/Support/lib"), { recursive: true });
+  fs.mkdirSync(path.join(fixture, ".devcontainer"), { recursive: true });
+  fs.mkdirSync(bin);
+  fs.copyFileSync("Makefile", path.join(fixture, "Makefile"));
+  fs.copyFileSync("Tests/Support/lib/tool-container-env.sh", path.join(fixture, "Tests/Support/lib/tool-container-env.sh"));
+  fs.copyFileSync("Tests/Support/test-tiers.json", path.join(fixture, "Tests/Support/test-tiers.json"));
+  fs.writeFileSync(path.join(bin, "git"), "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse HEAD') echo 1111111111111111111111111111111111111111 ;;\n  'rev-parse HEAD^{tree}') echo 2222222222222222222222222222222222222222 ;;\n  'status --porcelain') : ;;\n  *) exit 2 ;;\nesac\n");
+  // Like run.sh, pass through only the variables named in CONTAINER_ENV_VARS.
+  fs.writeFileSync(path.join(fixture, ".devcontainer/run.sh"), `#!/bin/sh
+set -eu
+for name in $CONTAINER_ENV_VARS; do
+  eval "value=\\\${$name-}"
+  printf '%s=%s\\n' "$name" "$value"
+done > "$AXOLOTY_TEST_CAPTURE"
+`);
+  fs.chmodSync(path.join(bin, "git"), 0o755);
+  fs.chmodSync(path.join(fixture, ".devcontainer/run.sh"), 0o755);
+
+  // Derived from the manifest, so a new release gate cannot be left behind.
+  const tiers = JSON.parse(fs.readFileSync("Tests/Support/test-tiers.json", "utf8")).tiers
+    .filter(tier => tier.id !== "release");
+  const suffix = tier => tier.id.toUpperCase().replaceAll("-", "_");
+  const supplied = Object.fromEntries([
+    ...tiers.filter(tier => !tier.required)
+      .map(tier => [`AXOLOTY_CI_RUN_URL_${suffix(tier)}`, `https://example.invalid/runs/${tier.id}`]),
+    ...tiers.map(tier => [`AXOLOTY_ATTESTATION_${suffix(tier)}_PATH`, `.testing/attestation/${tier.id}`]),
+  ]);
+  assert.ok("AXOLOTY_CI_RUN_URL_WIRE" in supplied);
+  assert.ok("AXOLOTY_CI_RUN_URL_ZENOH_LIVE" in supplied);
+
+  try {
+    const result = spawnSync("make", ["--no-print-directory", "checkpoint", "AXOLOTY_DEVCONTAINER=1"], {
+      cwd: fixture,
+      encoding: "utf8",
+      env: { ...process.env, ...supplied, AXOLOTY_TEST_CAPTURE: capture, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    });
+    assert.equal(result.status, 0, `make checkpoint failed: ${result.stdout}\n${result.stderr}`);
+    const forwarded = fs.readFileSync(capture, "utf8").split("\n");
+    for (const [name, value] of Object.entries(supplied)) {
+      assert.ok(forwarded.includes(`${name}=${value}`), `${name} is not forwarded into the container`);
+    }
+  } finally {
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
 test("canonical tiers are the only test entry points", () => {
   const makefile = fs.readFileSync("Makefile", "utf8");
   // Per-subject aliases were replaced by `make test-tier TIER=<category>`;
