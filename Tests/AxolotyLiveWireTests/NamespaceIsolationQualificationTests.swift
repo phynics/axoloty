@@ -751,12 +751,7 @@ private final class ConstrainedMQTTClient: @unchecked Sendable {
             delegate.armStartTimeout(milliseconds: 10_000)
             client.connect(will: nil)
         }
-        try await subscribe()
-    }
-
-    @MainActor
-    private func subscribe() async throws {
-        try await client.subscribe(filter)
+        #expect(try await client.subscribe(filter))
     }
 
     func stop() async {

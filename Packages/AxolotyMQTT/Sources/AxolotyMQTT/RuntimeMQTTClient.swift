@@ -38,10 +38,11 @@ protocol RuntimeMQTTClientAdapter: AnyObject, Sendable {
     func disconnect() async
     func publish(topic: String, payload: [UInt8]) async throws
 
-    @MainActor
-    func subscribe(_ topic: String) async throws
+    /// Subscribes to one topic filter.
+    ///
+    /// - Returns: `false` when the broker answered but refused the filter.
+    func subscribe(_ topic: String) async throws -> Bool
 
-    @MainActor
     func unsubscribe(_ topic: String) async throws
 }
 
@@ -176,18 +177,17 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         }
     }
 
-    @MainActor
-    func subscribe(_ topic: String) async throws {
+    func subscribe(_ topic: String) async throws -> Bool {
         do {
-            _ = try await client.subscribe(
+            let acknowledgement = try await client.subscribe(
                 to: [MQTTSubscribeInfo(topicFilter: topic, qos: qos)]
             ).get()
+            return !acknowledgement.returnCodes.contains(.failure)
         } catch {
             throw AxolotyError.network(error: error, reason: "MQTT subscription failed")
         }
     }
 
-    @MainActor
     func unsubscribe(_ topic: String) async throws {
         do {
             _ = try await client.unsubscribe(from: [topic]).get()

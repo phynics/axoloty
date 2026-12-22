@@ -393,11 +393,14 @@ public final class MQTTBinding: RuntimeHostedTransport, @unchecked Sendable {
     /// Activates the closed profile's bounded MQTT wildcard subscriptions.
     ///
     /// - Parameter namespace: The runtime's immutable Coaty namespace.
-    /// - Throws: ``AxolotyError/network(error:reason:)`` when a subscription fails.
+    /// - Throws: ``AxolotyError/runtime(code:reason:)`` with
+    ///   `subscriptionFailed` and the refused filter when the broker refuses a
+    ///   subscription, or ``AxolotyError/network(error:reason:)`` when a
+    ///   subscription fails.
     public func activateProfileInterest(namespace: String) async throws(AxolotyError) {
         lock.withLock { activeNamespace = namespace }
         do {
-            try await client.subscribe(RuntimeTopicBuilder.subscribeAllOneWayTopics(namespace: namespace))
+            try await subscribeProfile(RuntimeTopicBuilder.subscribeAllOneWayTopics(namespace: namespace))
             // Request/reply filters (for example `UPD::com.example.Type` and
             // `CLL:operation`) are encoded in the event-type topic segment.
             // MQTT wildcards match complete segments, so a family-specific
@@ -405,12 +408,27 @@ public final class MQTTBinding: RuntimeHostedTransport, @unchecked Sendable {
             // The correlated shape has exactly three segments after the
             // namespace; subscribe once to that bounded shape and let
             // ProtocolProcessor enforce the closed capability set.
-            try await client.subscribe(RuntimeTopicBuilder.subscribeAllCorrelatedTopics(namespace: namespace))
+            try await subscribeProfile(RuntimeTopicBuilder.subscribeAllCorrelatedTopics(namespace: namespace))
         } catch {
             lock.withLock {
                 if activeNamespace == namespace { activeNamespace = nil }
             }
+            throw error
+        }
+    }
+
+    private func subscribeProfile(_ filter: String) async throws(AxolotyError) {
+        let isGranted: Bool
+        do {
+            isGranted = try await client.subscribe(filter)
+        } catch {
             throw AxolotyError.network(error: error, reason: "MQTT profile subscription failed")
+        }
+        guard isGranted else {
+            throw AxolotyError.runtime(
+                code: .subscriptionFailed,
+                reason: "MQTT broker refused the subscription to \(filter)"
+            )
         }
     }
 
@@ -541,7 +559,7 @@ public final class MQTTBinding: RuntimeHostedTransport, @unchecked Sendable {
         let resolved = try action.get()
         guard resolved.shouldSubscribe else { return }
         do {
-            try await client.subscribe(topic)
+            _ = try await client.subscribe(topic)
             lock.withLock {
                 guard resolved.epoch == transportEpoch,
                       let index = externalRoutes.firstIndex(where: { $0.topic == topic && $0.epoch == resolved.epoch }) else { return }

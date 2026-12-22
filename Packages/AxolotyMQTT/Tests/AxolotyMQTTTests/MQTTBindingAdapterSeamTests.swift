@@ -401,8 +401,7 @@ final class FakeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         locked { publishedMessagesValue.append(message) }
     }
 
-    @MainActor
-    func subscribe(_ topic: String) async throws {
+    func subscribe(_ topic: String) async throws -> Bool {
         let shouldBlock = locked {
             subscribeTopicsValue.append(topic)
             let value = shouldBlockNextSubscribe
@@ -418,9 +417,9 @@ final class FakeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
             }
         }
         if let error = locked({ subscribeError }) { throw error }
+        return true
     }
 
-    @MainActor
     func unsubscribe(_ topic: String) async throws {
         locked { unsubscribeTopicsValue.append(topic) }
         if let error = locked({ unsubscribeError }) { throw error }

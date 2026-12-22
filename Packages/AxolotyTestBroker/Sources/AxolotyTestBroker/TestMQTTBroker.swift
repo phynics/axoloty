@@ -25,6 +25,8 @@ public final class TestMQTTBroker: Sendable {
         /// Tests use this to hold a client in its connect attempt while they
         /// stop it, proving that no late connection survives the close barrier.
         public var connackDelayMS: UInt32
+        /// Exact topic filters whose subscription the broker refuses.
+        public var deniedFilters: Set<String> = []
 
         /// Creates in-process broker settings.
         ///
@@ -196,7 +198,8 @@ public final class TestMQTTBroker: Sendable {
             var session = current.sessions[clientID] ?? SessionRecord(clientID: clientID)
             var granted: [UInt8] = []
             for request in requests {
-                guard MQTTTopicMatcher.isValidFilter(request.filter) else {
+                guard MQTTTopicMatcher.isValidFilter(request.filter),
+                      !configuration.deniedFilters.contains(request.filter) else {
                     granted.append(0x80)
                     continue
                 }
