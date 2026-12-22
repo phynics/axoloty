@@ -32,6 +32,7 @@ private struct SchemaDiagnostic: DiagnosticMessage {
 
 /// Implements the portable schema member/conformance macro.
 public struct AxolotyObjectMacro: MemberMacro, ExtensionMacro {
+    // swiftlint:disable function_body_length
     /// Expands the annotated declaration with schema metadata and witnesses.
     ///
     /// - Parameters:
@@ -213,6 +214,7 @@ public struct AxolotyObjectMacro: MemberMacro, ExtensionMacro {
         """
         return [generated]
     }
+    // swiftlint:enable function_body_length
 
     /// Adds the generated ``ObjectSchema`` conformance extension.
     ///
