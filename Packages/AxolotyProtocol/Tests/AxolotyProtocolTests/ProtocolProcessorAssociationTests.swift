@@ -25,6 +25,54 @@ extension ProtocolProcessorTests {
         #expect(sink.count == 0)
     }
 
+    @Test("An Associate route is bounded by its decoded length", arguments: [WireProfile.coaty3JSON, .axoloty1CBOR])
+    func associateRouteDecodedLengthLimit(profile: WireProfile) throws {
+        let limit = ProtocolBufferConfig.maxRouteBytes
+        let longest = String(repeating: "r", count: limit)
+        #expect(try associate(route: longest, profile: profile) == .accepted)
+        #expect(try associate(route: longest + "r", profile: profile) == .rejected(.capacityExceeded))
+        guard profile == .coaty3JSON else { return }
+        // Six encoded bytes decode to one, so this route fits.
+        let escaped = "\\u0072" + String(repeating: "r", count: limit - 1)
+        #expect(try associate(route: escaped, profile: profile) == .accepted)
+        #expect(try associate(route: "\\q" + longest, profile: profile) == .rejected(.malformedPayload))
+    }
+
+    /// Sends one Associate with `route`, which is JSON string content for `coaty/3`.
+    private func associate(route: String, profile: WireProfile) throws -> ProtocolProcessOutcome {
+        let source = "00000000-0000-4000-8000-000000000001"
+        let actor = "00000000-0000-4000-8000-000000000002"
+        var payload = Array("{\"ioSourceId\":\"\(source)\",\"ioActorId\":\"\(actor)\",\"associatingRoute\":\"\(route)\"}".utf8)
+        if profile == .axoloty1CBOR {
+            var buffer = [UInt8](repeating: 0, count: WireBufferConfig.maxPayloadSize)
+            let count = try buffer.withUnsafeMutableBufferPointer { output in
+                var writer = WireCodec(profile: profile).writer(buffer: output.baseAddress!, capacity: output.count)
+                try writer.beginObject()
+                try writer.writeUUIDField("ioSourceId", UUID16(parsing: source)!)
+                try writer.writeComma()
+                try writer.writeUUIDField("ioActorId", UUID16(parsing: actor)!)
+                try writer.writeComma()
+                try withBorrowedBytes(route) { try writer.writeStringField("associatingRoute", $0) }
+                try writer.endObject()
+                return writer.position
+            }
+            payload = Array(buffer[..<count])
+        }
+        let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
+        let topic = Array("\(prefix)/test/ASC:test-context/\(source)".utf8)
+        var processor = ProtocolProcessor<4>(wireCodec: WireCodec(profile: profile))
+        var sink = InlineProtocolActionSink<2>()
+        return try topic.withUnsafeBufferPointer { topicBuffer in
+            try payload.withUnsafeBufferPointer { payloadBuffer in
+                let view = TopicView(topicBytes: topicBuffer.baseAddress!, length: topicBuffer.count)
+                let bytes = ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count)
+                return processor.processInbound(
+                    .profile(try BorrowedProtocolFrame(topic: view, payload: bytes)), nowMS: 1, sink: &sink
+                )
+            }
+        }
+    }
+
     @Test("binding classifier accepts the exact external route and omits the flag")
     func externalRouteClassification() throws {
         let classifier = ExactProtocolRouteClassifier(
