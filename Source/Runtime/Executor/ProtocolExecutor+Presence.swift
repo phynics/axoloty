@@ -1,0 +1,418 @@
+// Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
+
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
+@_spi(AxolotyProtocol) import AxolotyWire
+
+// Presence: local advertisements, lease refresh and peer expiry.
+extension ProtocolExecutor {
+    /// The bounded stream of peer objects removed by presence expiry.
+    func presenceExpiries() -> AsyncStream<RuntimePresenceExpiry> { presenceExpiryStream }
+
+    /// Publishes one local object with a presence lease and retains it for refresh.
+    func advertisePresence(objectID: UUID16, object: [UInt8], leaseMS: UInt32) -> RuntimeReceipt {
+        guard presencePolicy == .enabled else {
+            return .rejected(.protocol(.unsupportedCapability))
+        }
+        guard state == .running else { return .rejected(.notRunning(state)) }
+        guard (1_000...3_600_000).contains(leaseMS) else {
+            return .rejected(.malformedPayload)
+        }
+        let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
+        guard object.count <= maximumPayloadBytes else {
+            outboundBudget?.recordOversize()
+            return .rejected(.capacityExceeded)
+        }
+        let encodedID = object.withUnsafeBufferPointer { buffer -> UUID16? in
+            guard let base = buffer.baseAddress else { return nil }
+            return frameCodec.reader(bytes: base, length: buffer.count).readUUID("objectId")
+        }
+        guard encodedID == objectID else { return .rejected(.malformedPayload) }
+        guard definition.identity?.id != objectID,
+              !definition.registrations.ioEndpointRegistrations.contains(where: { $0.id.uuid == objectID }) else {
+            return .rejected(.protocol(.duplicate))
+        }
+        // Repeated declarations still need an exact envelope comparison.
+        // A new hosted declaration can fail before allocating that envelope.
+        let existing = localPresence.first { $0.objectID == objectID }
+        if outboundBudget != nil, existing == nil {
+            guard localPresence.count < definition.capacities.protocolMaximumObjects,
+                  outboundContinuation != nil, remainingOutboundCapacity > 0 else {
+                return .rejected(.capacityExceeded)
+            }
+        }
+        let envelope: [UInt8]
+        do {
+            envelope = try RuntimeWirePayload.advertiseEnvelope(
+                object: object,
+                leaseMS: Int(leaseMS),
+                ownerEpoch: presenceEpoch,
+                profile: wireProfile,
+                capacity: maximumPayloadBytes
+            )
+        } catch {
+            guard error.code == .capacityExceeded else { return .rejected(.malformedPayload) }
+            outboundBudget?.recordOversize()
+            return .rejected(.capacityExceeded)
+        }
+        if let existing {
+            return existing.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
+        }
+        guard localPresence.count < definition.capacities.protocolMaximumObjects else {
+            return .rejected(.capacityExceeded)
+        }
+        let intervalMS = presenceRefreshIntervalMS(leaseMS: leaseMS)
+        let lease: RuntimeFrameLease?
+        if let outboundBudget {
+            let declarations = localPresence.filter { $0.owner == .application }
+            let heldBytes = declarations.reduce(0) { $0 + $1.envelope.count }
+            do throws(RuntimeRetentionRejection) {
+                lease = try outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
+            } catch {
+                recordOutboundPressure(error)
+                return .rejected(.capacityExceeded)
+            }
+        } else {
+            lease = nil
+        }
+        let record = LocalPresenceRecord(
+            sourceID: definition.sourceID,
+            objectID: objectID,
+            owner: .application,
+            envelope: envelope,
+            lease: lease,
+            intervalMS: intervalMS,
+            phaseMS: runtimePresencePhase(
+                sourceID: definition.sourceID,
+                objectID: objectID,
+                intervalMS: intervalMS
+            )
+        )
+        return publishPresenceAdvertisement(record, refreshIndex: nil, nowMS: presenceClock.nowMS())
+    }
+
+    private func presenceRefreshIntervalMS(leaseMS: UInt32) -> UInt64 {
+        max(Self.presenceTickMS, UInt64(leaseMS) * 2 / 9)
+    }
+
+    private func presenceAdvertisementError(_ error: ProtocolError) -> AxolotyError {
+        .invalidConfiguration(
+            option: "presence",
+            reason: error.code == .capacityExceeded
+                ? "a leased runtime advertisement exceeds the configured payload bound"
+                : "a leased runtime advertisement could not be encoded"
+        )
+    }
+
+    /// Announces the identity and typed IO endpoints with the configured
+    /// presence lease and installs their refresh records.
+    ///
+    /// - Parameter nowMS: The presence clock time used for the refresh phase.
+    /// - Throws: ``AxolotyError`` when an envelope cannot be built or published.
+    func announceRuntimePresence(nowMS: UInt64) async throws(AxolotyError) {
+        guard let configuration = definition.presence, presencePolicy == .enabled else { return }
+        let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
+        var announcements: [(objectID: UUID16, envelope: [UInt8])] = []
+        if let identity = definition.identity {
+            do {
+                let envelope = try RuntimeWirePayload.cborAdvertise(
+                    identity: identity,
+                    leaseMS: Int(configuration.leaseMS),
+                    ownerEpoch: presenceEpoch,
+                    capacity: maximumPayloadBytes
+                )
+                announcements.append((identity.id, envelope))
+            } catch {
+                throw presenceAdvertisementError(error)
+            }
+        }
+        for endpoint in typedIoState.endpointRegistrations {
+            do {
+                let envelope = try runtimeAdvertisePayload(
+                    objectBytes: endpoint.objectBytes,
+                    profile: wireProfile,
+                    leaseMS: Int(configuration.leaseMS),
+                    ownerEpoch: presenceEpoch,
+                    capacity: maximumPayloadBytes
+                )
+                announcements.append((endpoint.id.uuid, envelope))
+            } catch {
+                throw presenceAdvertisementError(error)
+            }
+        }
+        localPresence.removeAll { $0.owner == .runtime }
+        guard localPresence.count + announcements.count <= definition.capacities.protocolMaximumObjects else {
+            throw .invalidConfiguration(
+                option: "presence",
+                reason: "the object table cannot hold the identity and every typed IO endpoint"
+            )
+        }
+        let intervalMS = presenceRefreshIntervalMS(leaseMS: configuration.leaseMS)
+        presenceRefreshDeferred = false
+        for announcement in announcements {
+            let operation = RuntimeOperation.advertise(sourceID: definition.sourceID, payload: announcement.envelope)
+            try await publishLifecycle(operation, nowMS: UInt32(truncatingIfNeeded: nowMS))
+            var record = LocalPresenceRecord(
+                sourceID: definition.sourceID,
+                objectID: announcement.objectID,
+                owner: .runtime,
+                envelope: announcement.envelope,
+                lease: nil, // Fixed identity and endpoint metadata, independently bounded.
+                intervalMS: intervalMS,
+                phaseMS: runtimePresencePhase(
+                    sourceID: definition.sourceID,
+                    objectID: announcement.objectID,
+                    intervalMS: intervalMS
+                )
+            )
+            record.nextRefreshAtMS = record.nextPhase(after: nowMS)
+            localPresence.append(record)
+            if announcement.objectID == definition.identity?.id {
+                // Publish the identity flag as soon as the identity succeeds,
+                // so a later IO failure still lets stop withdraw it.
+                lifecycleAdvertisementActive = true
+            }
+        }
+    }
+
+    private func publishPresenceAdvertisement(
+        _ record: LocalPresenceRecord,
+        refreshIndex: Int?,
+        nowMS: UInt64
+    ) -> RuntimeReceipt {
+        guard outboundContinuation != nil, remainingOutboundCapacity > 0 else {
+            return .rejected(.capacityExceeded)
+        }
+        let operation = RuntimeOperation.advertise(sourceID: record.sourceID, payload: record.envelope)
+        let token = RuntimePresencePublicationToken(
+            sourceID: record.sourceID,
+            objectID: record.objectID,
+            transportEpoch: transportEpoch,
+            batchID: nextPresenceBatchID
+        )
+        let isAnnouncement = refreshIndex == nil
+        let outcome = processOutboundOperation(
+            operation,
+            nowMS: UInt32(truncatingIfNeeded: nowMS),
+            maximumActionCount: remainingOutboundCapacity
+        ) {
+            var scheduled = record
+            scheduled.nextRefreshAtMS = record.nextPhase(after: nowMS)
+            scheduled.pendingBatch = token
+            if let refreshIndex {
+                localPresence[refreshIndex] = scheduled
+            } else {
+                localPresence.append(scheduled)
+            }
+            nextPresenceBatchID &+= 1
+            dispatchActions(
+                nowMS: isAnnouncement ? monotonicNowMS() : 0, payload: record.envelope,
+                lease: record.lease, presence: (token, isAnnouncement)
+            )
+        }
+        let receipt = receipt(for: outcome)
+        if isAnnouncement {
+            eventContinuation.yield(.transition(receipt))
+            if case .accepted = receipt { recordLocalPresence(operation) }
+        }
+        return receipt
+    }
+
+    func startPresenceTimer(nowMS: UInt64) {
+        guard state == .running else { return }
+        presenceTask?.cancel()
+        let epoch = transportEpoch
+        presenceTask = Task { [weak self, clock = presenceClock] in
+            var deadline = nowMS + Self.presenceTickMS
+            while !Task.isCancelled {
+                await clock.sleepUntilMS(deadline)
+                guard !Task.isCancelled, let now = await self?.presenceTick(epoch: epoch) else { return }
+                // Keep the cadence anchored when the executor misses ticks.
+                let elapsedTicks = (max(now, deadline) - deadline) / Self.presenceTickMS
+                deadline += (elapsedTicks + 1) * Self.presenceTickMS
+            }
+        }
+    }
+
+    func stopPresenceTimer(epoch: UInt64) async {
+        let task = presenceTask
+        task?.cancel()
+        await task?.value
+        guard transportEpoch == epoch else { return }
+        presenceTask = nil
+    }
+
+    private func presenceTick(epoch: UInt64) -> UInt64? {
+        guard !Task.isCancelled, state == .running, transportEpoch == epoch else { return nil }
+        let nowMS = presenceClock.nowMS()
+        expirePeerPresence(nowMS: UInt32(truncatingIfNeeded: nowMS))
+        publishDuePresence(nowMS: nowMS)
+        return nowMS
+    }
+
+    /// Publishes every due refresh that fits the outbound budget.
+    ///
+    /// A capacity rejection leaves the record due and marks the refresh
+    /// deferred so the outbound pump retries it when it frees a slot.
+    func publishDuePresence(nowMS: UInt64) {
+        presenceRefreshDeferred = false
+        let due = localPresence.indices.filter { index in
+            let record = localPresence[index]
+            return record.pendingBatch == nil && record.nextRefreshAtMS <= nowMS
+        }.sorted { localPresence[$0].nextRefreshAtMS < localPresence[$1].nextRefreshAtMS }
+        for index in due {
+            guard state == .running, remainingOutboundCapacity > 0 else {
+                presenceRefreshDeferred = true
+                break
+            }
+            let receipt = publishPresenceAdvertisement(localPresence[index], refreshIndex: index, nowMS: nowMS)
+            if case .rejected(.capacityExceeded) = receipt {
+                presenceRefreshDeferred = true
+                break
+            }
+        }
+    }
+
+    private func expirePeerPresence(nowMS: UInt32) {
+        var removed = false
+        for _ in 0..<definition.capacities.protocolMaximumObjects {
+            guard let expired = processor.expirePresence(nowMS: nowMS) else { break }
+            removed = true
+            let result = presenceExpiryContinuation.yield(RuntimePresenceExpiry(
+                sourceID: expired.sourceID,
+                objectID: expired.objectID,
+                atMS: nowMS
+            ))
+            if case .dropped = result { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
+        }
+        if removed {
+            diagnosticsSnapshotValue.presenceGeneration = processor.state.generation
+        }
+    }
+
+    func resumePresence(nowMS: UInt64) {
+        processor.resumePresence(nowMS: UInt32(truncatingIfNeeded: nowMS))
+        presenceRefreshDeferred = false
+        for index in localPresence.indices {
+            localPresence[index].pendingBatch = nil
+            localPresence[index].nextRefreshAtMS = localPresence[index].nextPhase(after: nowMS)
+        }
+    }
+
+    /// Withdraws application-owned leases in declaration order.
+    ///
+    /// Runtime-owned identity and typed IO withdrawals follow separately so
+    /// stop keeps its established ordering.
+    ///
+    /// - Throws: ``AxolotyError`` at the first transport failure so a dead
+    ///   transport does not wait for one publish timeout per record.
+    func withdrawApplicationPresence() async throws(AxolotyError) {
+        for record in localPresence where record.owner == .application {
+            try await publishDeadvertisement(objectID: record.objectID, nowMS: monotonicNowMS())
+        }
+    }
+
+    func withdrawIoEndpoints() async throws(AxolotyError) {
+        let nowMS = monotonicNowMS()
+        for endpoint in definition.registrations.ioEndpointRegistrations {
+            try await publishDeadvertisement(objectID: endpoint.id.uuid, nowMS: nowMS)
+        }
+    }
+
+    func resetTransportPresence() {
+        diagnosticsSnapshotValue.presenceUncertain = true
+        diagnosticsSnapshotValue.presenceResets += 1
+        diagnosticsSnapshotValue.activeObjects = processor.state.activeObjects
+        diagnosticsSnapshotValue.presenceGeneration = processor.state.generation
+        let observation = RuntimePresenceObservation(
+            sourceID: nil,
+            objectID: nil,
+            evidence: .transportReset,
+            activeObjects: processor.state.activeObjects,
+            generation: processor.state.generation
+        )
+        diagnosticsSnapshotValue.lastPresence = observation
+        emit(RuntimeDiagnostic(
+            kind: .presenceChanged,
+            detail: "transport reset made peer presence uncertain",
+            sequence: 0,
+            timestampMS: 0,
+            observation: .presence(observation)
+        ))
+    }
+
+    func recordLocalPresence(_ operation: RuntimeOperation) {
+        guard operation.capability == .advertise || operation.capability == .deadvertise else { return }
+        let evidence: RuntimePresenceEvidence = operation.capability == .advertise
+            ? .localAdvertisement
+            : .localDeadvertisement
+        recordPresence(
+            capability: operation.capability,
+            sourceID: operation.sourceID,
+            payload: operation.payload,
+            evidence: evidence
+        )
+    }
+
+    func recordInboundPresence(
+        capability: ProtocolCapability,
+        sourceID: UUID16,
+        payload: [UInt8]
+    ) {
+        let evidence: RuntimePresenceEvidence = capability == .advertise
+            ? .peerAdvertisement
+            : .peerDeadvertisement
+        recordPresence(
+            capability: capability,
+            sourceID: sourceID,
+            payload: payload,
+            evidence: evidence
+        )
+    }
+
+    private func recordPresence(
+        capability: ProtocolCapability,
+        sourceID: UUID16,
+        payload: [UInt8],
+        evidence: RuntimePresenceEvidence
+    ) {
+        guard capability == .advertise || capability == .deadvertise else { return }
+        let processorState = processor.state
+        let objectID = capability == .advertise ? advertisedObjectID(in: payload) : nil
+        let observation = RuntimePresenceObservation(
+            sourceID: sourceID,
+            objectID: objectID,
+            evidence: evidence,
+            activeObjects: processorState.activeObjects,
+            generation: processorState.generation
+        )
+        diagnosticsSnapshotValue.activeObjects = processorState.activeObjects
+        diagnosticsSnapshotValue.presenceGeneration = processorState.generation
+        diagnosticsSnapshotValue.presenceChanges &+= 1
+        diagnosticsSnapshotValue.lastPresence = observation
+        guard evidence == .peerAdvertisement || evidence == .peerDeadvertisement else { return }
+        diagnosticsSnapshotValue.presenceUncertain = false
+        emit(RuntimeDiagnostic(
+            kind: .presenceChanged,
+            detail: "object presence changed",
+            sequence: 0,
+            timestampMS: 0,
+            observation: .presence(observation)
+        ))
+    }
+
+    func advertisedObjectID(in payload: [UInt8]) -> UUID16? {
+        let codec = frameCodec
+        return payload.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return nil }
+            return advertisedObjectID(in: codec.reader(bytes: base, length: buffer.count), codec: codec)
+        }
+    }
+
+    func advertisedObjectID(in reader: WireReader, codec: WireCodec) -> UUID16? {
+        guard let object = reader.readField("object") else { return nil }
+        return object.withBytes { objectPointer, objectLength in
+            let objectReader = codec.reader(bytes: objectPointer.assumingMemoryBound(to: UInt8.self), length: objectLength)
+            return objectReader.readUUID("objectId")
+        }
+    }
+}
