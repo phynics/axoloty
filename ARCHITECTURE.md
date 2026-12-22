@@ -281,9 +281,11 @@ AxolotyStaticRuntime
 
 Axoloty host runtime ----> AxolotyProtocol
 AxolotyMQTT (adapter) ----> Axoloty, AxolotyProtocol, AxolotyWire
+AxolotyZenoh (adapter) ---> Axoloty, AxolotyProtocol, AxolotyWire, AxolotyZenohCore
 Embedded firmware -------> AxolotyStaticRuntime
 Optional products -------> supported Axoloty runtime and object APIs
-Tools (axoloty-tool/ax), axoloty-debug (axoloty-inspect/axoloty-mcp) -> supported Axoloty runtime APIs
+axoloty-debug (axoloty-inspect/axoloty-mcp) -> supported Axoloty runtime APIs
+Tools (axoloty-tool/ax) --> no Axoloty library target
 ```
 
 `AxolotyWire` owns wire syntax, codecs, validation, low-level object-envelope

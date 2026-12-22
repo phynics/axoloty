@@ -114,11 +114,14 @@ checkpoint keeps the public-product build, which compiles every product in
 debug and release configurations.
 
 Process-global signal, logging, environment, and fixed-port tests are declared
-as separate Swift invocations/lanes. The canonical graph executor invokes
-nodes serially, which enforces lane/resource non-overlap; ordinary Swift tests
-may still use their own internal parallel execution. Ordinary verification
-declares hardware forbidden and never probes or reserves a device; device
-qualification runs in `phynics/axoloty-embedded`.
+as separate Swift invocations/lanes. The canonical graph executor overlaps two
+nodes only when both declare `"concurrency": "parallel"`, their dependencies
+have passed, and their lanes and resources do not conflict. Every other node
+runs alone. The number of active nodes is limited by available CPUs and memory,
+with a maximum of four. Set `AXOLOTY_CHECK_CONCURRENCY=1` to force serial
+execution. Ordinary Swift tests may still use their own internal parallel
+execution. Ordinary verification declares hardware forbidden and never probes
+or reserves a device; device qualification runs in `phynics/axoloty-embedded`.
 
 On macOS, `axoloty-tool check` selects the same host and offline-wire checks but omits the
 Linux-only Embedded Swift gate. This is an explicit platform capability difference,
@@ -149,7 +152,8 @@ selection.
 ## The test categories
 
 A category says what a run needs, and that is the only axis. Every node in the
-manifest belongs to exactly one narrower category and to `release`.
+manifest belongs to `release`. Most nodes also belong to one narrower category;
+a few, such as `build`, are shared by several.
 
 | Category | Command | Needs | Runs |
 |---|---|---|---|
@@ -157,7 +161,9 @@ manifest belongs to exactly one narrower category and to `release`.
 | `wire` | `make test-tier TIER=wire` | Containers, a broker, the CoatyJS image | Live CoatyJS interoperability, with the host runtime bridge. |
 | `wire-cbor` | `make test-tier TIER=wire-cbor` | The pinned container; no broker or hardware | Offline `axoloty/1` CBOR coverage: the golden corpus and the host/static trace-parity replay. Every pull request. |
 | `embedded` | `make test-tier TIER=embedded` | The pinned container; no firmware or hardware | Core Embedded Swift compatibility: portable-module compilation, macro expansion, and RISC-V linkage. |
-| `release` | `make test-tier TIER=release` | Whatever the host has | Every test the host can run: `ci`, `wire`, `wire-cbor`, `embedded`, the Apple-host oracle, and the release consumer checks. |
+| `zenoh-offline` | `make test-tier TIER=zenoh-offline` | The pinned container and network access for the pinned `zenoh-c` archive; no router | `AxolotyZenoh` package tests and the `AxolotyZenohCore` Embedded Swift compile gate. |
+| `zenoh-live` | `make test-tier TIER=zenoh-live` | Network access and a pinned `zenohd` router, which the tier starts | Live host integration through the router. Opt-in. |
+| `release` | `make test-tier TIER=release` | Whatever the host has | Every test the host can run: all the categories above, the Apple-host oracle, and the release consumer checks. |
 
 `make verify` runs the `ci` category, and is the ordinary pre-PR command.
 `make test-one FILTER=...` runs one bounded suite or filter. There are no
@@ -175,9 +181,10 @@ package it searched instead of reporting an empty run.
 
 Execution policy lives in the manifest, not in Make recipes or shell front
 controllers. The tier validator enforces that `requiredGates` is exactly the
-`ci` category, that `release` contains every other category, that no
-hardware node hides in a hardware-forbidden category, and that every
-self-test is run by some node of the category that owns it.
+set of `ci` nodes marked required and available both locally and in CI, that
+`release` contains every node, that no hardware node hides in a
+hardware-forbidden category, and that every self-test is run by some node of
+the category that owns it.
 
 ## Category budgets
 
@@ -187,6 +194,8 @@ self-test is run by some node of the category that owns it.
 | `wire` | Representative Axoloty/CoatyJS interoperability plus CoatyJS reference-wire protocol coverage | Containers, broker, CoatyJS image | 60 min | Protocol-facing PRs (enforced by the `Live CoatyJS compatibility gate`); full run before merge |
 | `wire-cbor` | `axoloty/1` CBOR golden-corpus round trips and host/static trace parity | Container only | 30 min | Every PR |
 | `embedded` | Core Embedded Swift compatibility on the pinned Linux container | Container only | 60 min | Every PR |
+| `zenoh-offline` | Router-free Zenoh package tests and the portable-core compile gate | Container, pinned `zenoh-c` archive | 60 min | PRs that match the `zenoh-offline.yml` path list |
+| `zenoh-live` | Live host integration through a pinned `zenohd` | Container, network, pinned `zenohd` | 60 min | PRs that match the `zenoh-live-main.yml` path list |
 | `release` | Everything above plus the Apple-host oracle and release consumer checks | Whatever the host has | 300 min | Release candidates |
 
 The subsections below describe the kinds of test that make up `ci`; they are
