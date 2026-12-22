@@ -19,14 +19,10 @@ binary="$binary_dir/$binary_name"
 command -v heaptrack >/dev/null 2>&1 || { echo "heaptrack not found" >&2; exit 1; }
 command -v heaptrack_print >/dev/null 2>&1 || { echo "heaptrack_print not found" >&2; exit 1; }
 
+allocation_total=$(cd -- "$(dirname -- "$0")/../.." && pwd)/Tests/Support/checks/heaptrack-allocation-total.sh
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/g1-bounded-allocation.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 : >"$output"
-
-allocation_count() {
-    heaptrack_print "$1.gz" >"$1.txt" 2>/dev/null
-    grep -m1 "calls to allocation functions" "$1.txt" | grep -oE '^[0-9]+'
-}
 
 for capacity in $capacities; do
     for allocation_case in $cases; do
@@ -36,8 +32,8 @@ for capacity in $capacities; do
             --capacity "$capacity" --iterations "$small_iterations" >/dev/null 2>&1
         heaptrack -o "$large" "$binary" --allocation-case "$allocation_case" \
             --capacity "$capacity" --iterations "$large_iterations" >/dev/null 2>&1
-        small_count=$(allocation_count "$small")
-        large_count=$(allocation_count "$large")
+        small_count=$(sh "$allocation_total" "$small.gz")
+        large_count=$(sh "$allocation_total" "$large.gz")
         growth=$((large_count - small_count))
         [ "$growth" -ge 0 ] || growth=0
         printf '%s\t%s\t%s\t%s\t%s\n' \

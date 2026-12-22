@@ -23,6 +23,7 @@
 set -eu
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+allocation_total="$root_dir/Tests/Support/checks/heaptrack-allocation-total.sh"
 small_iters=${1:-1}
 large_iters=${2:-200}
 cache_path=${SPM_CACHE_DIR:-"$HOME/.cache/coaty-swift/swiftpm/swift-6.4-linux"}
@@ -42,14 +43,6 @@ binary_dir=$(cd "$root_dir" && swift build -c release --product WireAllocation \
 binary="$binary_dir/WireAllocation"
 [ -x "$binary" ] || fail "WireAllocation product not found at $binary"
 
-count_allocs() {
-    # $1: profile path (without .gz). Prints the total allocation-call count.
-    heaptrack_print "$1.gz" 2>/dev/null \
-        | grep -m1 "calls to allocation functions" \
-        | grep -oE '^[0-9]+' \
-        || echo "0"
-}
-
 check_profile() {
     # $1: profile name passed to the probe.
     profile=$1
@@ -66,8 +59,8 @@ check_profile() {
     heaptrack -o "$large_profile" "$binary" "$large_iters" "$profile" >/dev/null 2>&1 \
         || fail "heaptrack large profile failed ($profile)"
 
-    small_count=$(count_allocs "$small_profile")
-    large_count=$(count_allocs "$large_profile")
+    small_count=$(sh "$allocation_total" "$small_profile.gz")
+    large_count=$(sh "$allocation_total" "$large_profile.gz")
 
     # The steady-state hot path must not allocate per iteration: raising the
     # iteration count must not increase the total allocation-call count. A small
