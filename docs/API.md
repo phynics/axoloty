@@ -64,6 +64,11 @@ registrations used by one `AxolotyRuntime` instance. A runtime is single-use:
 `start()` transitions it to `.running`, `stop()` drains bounded work and leaves
 it `.stopped`, and a new instance is required after shutdown.
 
+Over MQTT, `start()` also throws when the broker refuses one of the runtime's
+own profile subscriptions, for example because of an access rule. The error
+names the refused topic filter. A client that only publishes needs permission
+to subscribe to `coaty/3/<namespace>/+/+` and `coaty/3/<namespace>/+/+/+`.
+
 `state()` reports the public lifecycle states `initialized`, `starting`,
 `running`, `reconnecting`, `stopping`, `stopped`, `failed`, and `closed`;
 `lifecycleState()` reports the equivalent `RuntimeLifecycleState` without

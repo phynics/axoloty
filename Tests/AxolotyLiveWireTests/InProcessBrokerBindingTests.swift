@@ -82,6 +82,27 @@ struct InProcessBrokerBindingTests {
         }
     }
 
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
+        arguments: ["coaty/3/denied/+/+", "coaty/3/denied/+/+/+"]
+    )
+    func startFailsWhenTheBrokerRefusesAProfileSubscription(filter: String) async throws {
+        var configuration = TestMQTTBroker.Configuration()
+        configuration.deniedFilters = [filter]
+        let broker = TestMQTTBroker(configuration: configuration)
+        let port = try broker.start()
+        defer { broker.stop() }
+        let runtime = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: Self.sourceID, namespace: "denied").finish(),
+            transport: try makeBinding(port: port)
+        )
+
+        let error = await #expect(throws: AxolotyError.self) { try await runtime.start() }
+        #expect(error?.userFriendlyMessage.contains("subscription to \(filter)") == true)
+        #expect(await runtime.state() != .running)
+        await runtime.close()
+    }
+
     /// Documents what `observe` delivers for a runtime's own publications.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
     func ownChannelPublicationIsAlsoEchoedByTheBroker() async {
