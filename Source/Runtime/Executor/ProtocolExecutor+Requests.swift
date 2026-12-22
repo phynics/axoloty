@@ -30,20 +30,8 @@ extension ProtocolExecutor {
         guard processor.expire(nowMS: nowMS) else { return false }
         let after = Set(pendingCorrelationIDs())
         // Diagnostics count caller requests once even if they used two slots.
-        for (correlationID, capability) in pendingRequestCapabilities where !after.contains(correlationID) {
-            pendingRequestCapabilities.removeValue(forKey: correlationID)
-            diagnosticsSnapshotValue.expiredRequests += 1
-            emit(RuntimeDiagnostic(
-                kind: .requestExpired,
-                detail: "request deadline expired",
-                sequence: 0,
-                timestampMS: 0,
-                observation: .request(RuntimeRequestObservation(
-                    capability: capability,
-                    correlationID: correlationID,
-                    outcome: .expired
-                ))
-            ))
+        for correlationID in pendingRequestCapabilities.keys where !after.contains(correlationID) {
+            recordExpiredRequest(correlationID)
         }
         diagnosticsSnapshotValue.pendingRequests = after.count
         for scope in scopes {
@@ -52,6 +40,36 @@ extension ProtocolExecutor {
             }
         }
         return true
+    }
+
+    private func recordExpiredRequest(_ correlationID: UUID16) {
+        let capability = pendingRequestCapabilities.removeValue(forKey: correlationID)
+        diagnosticsSnapshotValue.expiredRequests += 1
+        emit(RuntimeDiagnostic(
+            kind: .requestExpired,
+            detail: "request deadline expired",
+            sequence: 0,
+            timestampMS: 0,
+            observation: .request(RuntimeRequestObservation(
+                capability: capability,
+                correlationID: correlationID,
+                outcome: .expired
+            ))
+        ))
+    }
+
+    /// Follows the processor after it freed slots for a new request.
+    ///
+    /// - Parameter overdue: The requests that were past their deadline before.
+    private func recordFreedRequests(overdue: [UUID16]) {
+        let pending = Set(pendingCorrelationIDs())
+        for correlationID in pendingRequestCapabilities.keys where !pending.contains(correlationID) {
+            if overdue.contains(correlationID) {
+                recordExpiredRequest(correlationID)
+            } else {
+                pendingRequestCapabilities.removeValue(forKey: correlationID)
+            }
+        }
     }
 
     func cancel(correlationID: UUID16, duringModuleShutdown: Bool = false) -> Bool {
@@ -168,6 +186,13 @@ extension ProtocolExecutor {
         let processorNowMS = presencePolicy == .enabled && operation.capability == .advertise
             ? UInt32(truncatingIfNeeded: presenceClock.nowMS())
             : nowMS
+        // A request takes up to two slots. The processor frees slots only when
+        // too few are left.
+        let mayFreeRequests = isRequestCapability(operation.capability)
+            && processor.state.pendingCorrelations + 2 > definition.capacities.protocolMaximumPendingCorrelations
+        let overdue = mayFreeRequests
+            ? pendingRequestCapabilities.keys.filter { processor.isOverdue(correlationID: $0, nowMS: nowMS) }
+            : nil
         let outcome = processOutboundOperation(
             held.value,
             nowMS: processorNowMS,
@@ -182,7 +207,7 @@ extension ProtocolExecutor {
             dispatchActions(nowMS: nowMS, payload: held.value.payload, lease: held.lease)
         }
         let receipt = receipt(for: outcome)
-        recordRequestReceipt(operation, receipt: receipt)
+        recordRequestReceipt(operation, receipt: receipt, overdue: overdue)
         eventContinuation.yield(.transition(receipt))
         if case .accepted = receipt {
             recordLocalPresence(operation)
@@ -270,10 +295,11 @@ extension ProtocolExecutor {
         ))
     }
 
-    private func recordRequestReceipt(_ operation: RuntimeOperation, receipt: RuntimeReceipt) {
+    private func recordRequestReceipt(_ operation: RuntimeOperation, receipt: RuntimeReceipt, overdue: [UUID16]?) {
         guard isRequestCapability(operation.capability), let correlationID = operation.correlationID else { return }
         switch receipt {
         case .accepted:
+            if let overdue { recordFreedRequests(overdue: overdue) }
             pendingRequestCapabilities[correlationID] = operation.capability
             diagnosticsSnapshotValue.acceptedRequests &+= 1
             diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations

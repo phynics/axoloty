@@ -203,6 +203,9 @@ public final class AxolotyRuntime: Sendable {
     ///
     /// A noncanonical Update reserves two wire correlations. Use the supplied
     /// ID to select both sets of responses and cancel the request.
+    ///
+    /// When no request slot is free, requests past their deadline expire, and
+    /// then the oldest answered Calls and Updates give up their slots.
     /// - Parameters:
     ///   - request: The local request and its response timeout.
     ///   - nowMS: Monotonic start time, defaulting to the runtime clock.

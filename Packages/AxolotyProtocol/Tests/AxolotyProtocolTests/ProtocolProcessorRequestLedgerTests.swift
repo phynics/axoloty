@@ -55,18 +55,21 @@ extension ProtocolProcessorTests {
         // accepted until its deadline expires.
         #expect(duplicate == .accepted)
 
-        let secondBegin = withStaticPayload { payload in
-            let operation = try! ProtocolLocalOperation(
-                capability: .discover,
-                sourceID: second,
-                correlationID: second,
-                payload: payload,
-                requestTimeoutMS: 10
-            )
-            var sink = InlineProtocolActionSink<1>()
-            return processor.processOutbound(operation, nowMS: 200, sink: &sink) == .accepted
+        // The first request holds the only slot until its deadline at 150.
+        for (nowMS, admitted) in [(UInt32(149), false), (200, true)] {
+            let secondBegin = withStaticPayload { payload in
+                let operation = try! ProtocolLocalOperation(
+                    capability: .discover,
+                    sourceID: second,
+                    correlationID: second,
+                    payload: payload,
+                    requestTimeoutMS: 10
+                )
+                var sink = InlineProtocolActionSink<1>()
+                return processor.processOutbound(operation, nowMS: nowMS, sink: &sink) == .accepted
+            }
+            #expect(secondBegin == admitted)
         }
-        #expect(!secondBegin)
         let expired = processor.expire(nowMS: 210)
         #expect(expired)
     }

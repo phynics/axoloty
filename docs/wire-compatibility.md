@@ -161,7 +161,8 @@ define the following behavior for the shared processor.
   carry identical payloads on different filters with different IDs.
   `ProtocolTraceTests.capturedUpdateCopies` replays both on host and static
   runtimes and checks the host responder sends a Complete for each.
-- Every matching Complete and Return delivers until deadline or cancellation.
+- Every matching Complete and Return delivers until deadline or cancellation,
+  or until a new request needs the slot of an answered Call or Update.
   The live `duplicate-reply` scenario requires both Return variants. The
   reverse Update scenario requires both CoatyJS observers and two correlated
   Completes. These live checks are separate from offline replay.
