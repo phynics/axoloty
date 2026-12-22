@@ -225,6 +225,40 @@ struct CBORCodecTests {
     }
 
     @Test
+    func everyHalfAndEverySingleExponentDecodeExactly() throws {
+        func decode(_ bytes: [UInt8]) throws -> Double {
+            try bytes.withUnsafeBufferPointer { buffer in
+                var reader = CBORReader(bytes: buffer.baseAddress!, length: buffer.count)
+                return try reader.readFloat()
+            }
+        }
+        // Mantissa * 2^exponent, computed apart from the reader. Exponent 0 is subnormal.
+        func half(_ bits: UInt16) -> Double {
+            let exponent = Int((bits >> 10) & 0x1F)
+            let mantissa = Double(bits & 0x3FF) + (exponent == 0 ? 0 : 1024)
+            let value = Double(sign: .plus, exponent: max(exponent, 1) - 25, significand: mantissa)
+            return bits & 0x8000 == 0 ? value : -value
+        }
+
+        var mismatches: [String] = []
+        for bits in UInt16.min...UInt16.max where bits & 0x7C00 != 0x7C00 {
+            let decoded = try decode([0xF9, UInt8(bits >> 8), UInt8(bits & 0xFF)])
+            if decoded.bitPattern != half(bits).bitPattern { mismatches.append("half \(bits)") }
+        }
+        for exponent in UInt32(0)..<0xFF {
+            for fraction in [UInt32(0), 1, 0x40_0000, 0x7F_FFFF] {
+                for sign in [UInt32(0), 0x8000_0000] {
+                    let bits = sign | (exponent << 23) | fraction
+                    let decoded = try decode([0xFA] + withUnsafeBytes(of: bits.bigEndian, Array.init))
+                    let expected = Double(Float(bitPattern: bits))
+                    if decoded.bitPattern != expected.bitPattern { mismatches.append("single \(bits)") }
+                }
+            }
+        }
+        #expect(mismatches.isEmpty, "\(mismatches.prefix(5))")
+    }
+
+    @Test
     func floatWriterUsesShortestLosslessWidth() throws {
         #expect(try encoded { try $0.writeFloat64(1.0) } == [0xFA, 0x3F, 0x80, 0x00, 0x00])
         #expect(

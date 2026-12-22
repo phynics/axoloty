@@ -752,7 +752,7 @@ extension CBORReader {
             return Double.nan
         }
         let fraction = mantissa << 42
-        let biasedExponent = (exponent - 15 + 1023) << 52
+        let biasedExponent = (exponent + 1023 - 15) << 52
         return Double(bitPattern: sign | biasedExponent | fraction)
     }
 
@@ -786,7 +786,7 @@ extension CBORReader {
             let biasedExponent = UInt64(897 - shift) << 52
             return Double(bitPattern: sign | biasedExponent | mantissa)
         }
-        let biasedExponent = (exponent - 127 + 1023) << 52
+        let biasedExponent = (exponent + 1023 - 127) << 52
         return Double(bitPattern: sign | biasedExponent | (fraction << 29))
     }
 }
