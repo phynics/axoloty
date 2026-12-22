@@ -377,7 +377,11 @@ public struct ObjectEditor<let byteCapacity: Int> {
         }
         if let failure { throw failure }
         try appendByte(34)
+        // A build without the parser cannot check the content. It commits no
+        // edit either, because decoding the result fails with `invalidObject`.
+        #if canImport(_JSONCore)
         guard isValidJSONValue(from: valueStart) else { throw ObjectError(.invalidEditValue) }
+        #endif
         try addOperation(key: key, valueStart: valueStart, valueLength: valueLength - valueStart, kind: 0)
     }
 
