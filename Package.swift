@@ -56,23 +56,7 @@ let package = Package(
             name: "AxolotyStaticRuntime",
             targets: ["AxolotyStaticRuntime"]
         ),
-        // Host-only verification products used by root and sibling adapter
-        // test targets. Firmware consumer manifests do not expose these.
-        // Host-only shared assertions for sibling transport adapters. This
-        // product contains no firmware-facing API and lives outside Tests so
-        // the separate Zenoh package can reuse the exact same suite.
-        .library(
-            name: "AxolotyTransportContractTestSupport",
-            targets: ["AxolotyTransportContractTestSupport"]
-        ),
-        // Shared deterministic protocol traces for host transport parity.
-        // This host-only support product keeps one corpus and comparison
-        // harness available to the sibling Zenoh package without adding Zenoh
-        // to the root package graph.
-        .library(
-            name: "AxolotyProtocolTraceTestSupport",
-            targets: ["AxolotyProtocolTraceTestSupport"]
-        ),
+        // An in-process MQTT broker for application tests.
         .library(
             name: "AxolotyTestBroker",
             targets: ["AxolotyTestBroker"]
@@ -281,6 +265,7 @@ let package = Package(
                 "Runtime/AxolotyRuntime.swift",
                 "Runtime/AxolotyRuntimeFacade.swift",
                 "Runtime/AxolotyRuntimeScopes.swift",
+                "Runtime/AxolotyRuntimeErrorMessages.swift",
                 "Runtime/AxolotyRuntimeReconnect.swift",
                 "Runtime/AxolotyRuntimeScopeCalls.swift",
                 "Runtime/AxolotyRuntimeValueCodec.swift",

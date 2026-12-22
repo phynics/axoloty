@@ -17,9 +17,6 @@ const EXPECTED = Object.freeze({
     "AxolotySensorThingsModel",
     "AxolotySensorThings",
     "AxolotyStaticRuntime",
-    // Host-only verification infrastructure shared with sibling packages.
-    "AxolotyTransportContractTestSupport",
-    "AxolotyProtocolTraceTestSupport",
     // Broker-backed test targets depend on this, but no shipped product may.
     "AxolotyTestBroker",
   ],

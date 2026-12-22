@@ -51,6 +51,31 @@ struct ErrorKitPolicyTests {
         }
     }
 
+    @Test
+    func scopedErrorsSayWhatToDo() {
+        let refused = RuntimeAdmissionError(receipt: .rejected(.notRunning(.reconnecting)))
+        let messages: [(any Throwable, String)] = [
+            (refused, "is reconnecting, not running"),
+            (RuntimeAdmissionError(receipt: .ignored), "changes nothing"),
+            (RuntimeAdmissionError(receipt: .rejected(.protocol(.duplicate))), "publish a Deadvertise first"),
+            (RuntimeAdmissionError(receipt: .rejected(.protocol(.invalidCorrelation))), "(invalidCorrelation)"),
+            (RuntimeAdmissionError(receipt: .rejected(.capacityExceeded)), "use RuntimeHostedLimits"),
+            (RuntimePublicationError.notAdmitted(refused), "is reconnecting, not running"),
+            (RuntimePublicationError.notEncodable(reason: "no name"), "(no name)"),
+            (RuntimeRequestError.notAdmitted(refused), "is reconnecting, not running"),
+            (RuntimeRequestError.invalidLimit(maximum: 8), "from 1 to 8"),
+            (RuntimeRequestError.deadlineExpired, "same namespace"),
+            (RuntimeRequestError.disconnected, "create a new runtime if this one has ended"),
+            (RuntimeTypedEventFailure.undecodable(reason: "no name"), "(no name)"),
+            (RuntimeTypedEventFailure.remote(code: 7, message: nil), "code: 7, message: none"),
+            (RuntimeObservationError.notAdmitted(.capacityExceeded), "from 1 to RuntimeCapacities.stream"),
+            (RuntimeObservationError.overflowed(capacity: 4), "(capacity 4)"),
+        ]
+        for (error, expected) in messages {
+            #expect(ErrorKit.userFriendlyMessage(for: error).contains(expected))
+        }
+    }
+
     /// Golden `userFriendlyMessage` composition per case, including every
     /// `RuntimeErrorCode` branch. Locks the "argument: reason" shape so a
     /// future edit to the composition doesn't silently regress it.
