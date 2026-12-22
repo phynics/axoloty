@@ -104,6 +104,8 @@ a minor release.
 - `MQTTBinding` now records oversized `coaty/3` topics (such as 300-byte topics)
   in `oversizedSamples` before runtime admission instead of admitting them up
   to 512 bytes (#1109).
+- An Associate whose route is longer than `ProtocolBufferConfig.maxRouteBytes`
+  is rejected as `capacityExceeded`. It was reported as `malformedPayload`.
 - `ExactProtocolRouteClassifier.classify` now returns `.unrelated` for empty
   routes and routes exceeding `ProtocolBufferConfig.maxRouteBytes`, regardless
   of the configured `externalRoute` literal (#1109).
