@@ -76,7 +76,7 @@ an exact-SHA checkpoint that validates every required domain.
 ### Shared processor
 
 [`Packages/AxolotyProtocol`](./Packages/AxolotyProtocol) owns the fixed-inline
-processor, bounded action sink, handler table, subscription registry, and
+processor, bounded action sink, handler entry, subscription registry, and
 binding-supplied route classifier. `AxolotyWire` contains only syntax, codecs,
 validation, values, errors, and parser workspaces; no router or endpoint state
 lives there. Host and Embedded Swift builds compile the same Foundation-free
@@ -304,7 +304,7 @@ in this convenience package.
 `AxolotyProtocol` owns the closed built-in profile inventory, capabilities,
 routing keys, portable frames, structured protocol errors, fixed-inline
 request/association/subscriber state and subscription registry, protocol
-capacities, route classifiers, handler tables, action sinks, and the shared
+capacities, route classifiers, handler entries, action sinks, and the shared
 inbound/outbound processor. It
 does not own a transport. It imports no MQTT/NIO, host object hierarchy,
 logging, actor, or controller framework.

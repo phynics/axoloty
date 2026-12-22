@@ -112,7 +112,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case none
         case upsert(Int, UUID16, UUID16, Bool, ObjectRole)
         case replay(Int)
-        case remove(Int)
     }
 
     /// The shared fixed-inline object transition prepared before sink
@@ -1818,8 +1817,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             objects[index] = ObjectRecord(id: objectID, sourceID: sourceID, active: true, local: local, announced: true, role: role)
         case .replay(let index):
             objects[index].announced = true
-        case .remove(let index):
-            objects[index] = ObjectRecord()
         }
     }
 

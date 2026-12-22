@@ -2,9 +2,7 @@
 
 /// A borrowed view of an incoming MQTT PUBLISH, zero-allocation.
 ///
-/// Replaces the `RawMQTTMessage` (topic String + payload [UInt8]) and
-/// `ParsedMQTTMessage` (topic fields as Strings + payload String) with a
-/// single borrowed view that holds raw pointers into the receive buffer.
+/// The view holds raw pointers into the receive buffer.
 ///
 /// The routing decision is made from `eventType` (a 3-byte comparison via
 /// `TopicView`) without ever allocating a `String` via
