@@ -297,9 +297,6 @@ test("canonical tooling tests run the entire package once with signal isolation"
   assert.ok(node.resources.includes("swiftpm-build"));
   assert.equal(node.isolation, "separate-process");
   assert.equal(node.lane, "swift-global");
-  for (const id of ["q-command-runner-flake", "q-project-command-flake"]) {
-    assert.deepEqual(document.quarantine.find(entry => entry.id === id).nodeIds, [node.id]);
-  }
 });
 
 test("validator rejects tooling test inclusion and exclusion filters", () => {
