@@ -134,6 +134,16 @@ monotonic receipt time, provenance, and (for Channel events) the copied
 semantic `channelIdentifier`. It never exposes a raw transport topic or a
 transport-owned buffer.
 
+`AxolotyIoRouting` and `AxolotySensorThings` support only the `coaty/3` JSON
+profile. A runtime that registers either module fails `start()` with
+`AxolotyError.invalidConfiguration(option: "modules", …)` on a transport that
+carries `axoloty/1`. Both modules read event payloads up to the runtime's
+configured limit; each object inside a payload, and the property names and
+operands of a Query filter, are still limited to 2,048 bytes. IO routing and the
+Thing-driven Sensor registry emit a `malformedPayload` diagnostic for
+advertisements, withdrawals and responses that they cannot decode. A
+SensorThings source does not answer a Discover or Query that it cannot decode.
+
 `AxolotySensorThings` adds the atomic `RuntimeBuilder.sensorThings(limits:_:)`
 configuration transaction. Register sources and fixed-Sensor observation
 streams through its `SensorThingsConfiguration` closure.

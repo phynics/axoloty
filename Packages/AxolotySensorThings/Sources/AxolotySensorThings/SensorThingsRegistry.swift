@@ -281,7 +281,7 @@ private actor SensorThingsRegistryCoordinator {
         _ event: RuntimeEventValue,
         diagnose: @escaping @Sendable (RuntimeDiagnostic) async -> Void
     ) async {
-        guard let ids = decodeDeadvertise(event.value) else {
+        guard let ids = withdrawnObjectIDs(event.value) else {
             await diagnose(registryMalformed("Deadvertise payload"))
             return
         }
@@ -327,11 +327,17 @@ private actor SensorThingsRegistryCoordinator {
         let outcome: SensorThingsCatalogue.Outcome
         switch type {
         case "coaty.sensorThings.Thing":
-            guard let decoded = decodeSnapshot(Thing.self, bytes: objectBytes) else { return }
+            guard let decoded = decodeSnapshot(Thing.self, bytes: objectBytes) else {
+                await diagnose(registryMalformed("Thing object"))
+                return
+            }
             outcome = catalogue.apply(thing: decoded)
         case "coaty.sensorThings.Sensor":
-            guard let decoded = decodeSnapshot(Sensor.self, bytes: objectBytes),
-                  matchesFilter(sensorBytes: objectBytes) else { return }
+            guard let decoded = decodeSnapshot(Sensor.self, bytes: objectBytes) else {
+                await diagnose(registryMalformed("Sensor object"))
+                return
+            }
+            guard matchesFilter(sensorBytes: objectBytes) else { return }
             outcome = catalogue.apply(sensor: decoded)
         default:
             return
@@ -478,17 +484,11 @@ private func jsonArray(_ value: StaticString) -> [UInt8] {
 }
 
 private func wrappedObject(_ payload: [UInt8], field: StaticString) -> [UInt8]? {
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return nil }
-        return WireReader(bytes: base, length: buffer.count).readField(field).map { $0.ownedBytes() }
-    }
+    withAdmittedPayload(payload) { $0.readField(field)?.ownedBytes() }
 }
 
 private func objectType(bytes: [UInt8]) -> String? {
-    bytes.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return nil }
-        return WireReader(bytes: base, length: buffer.count).readString("objectType")?.asString()
-    }
+    withAdmittedPayload(bytes) { $0.readString("objectType")?.asString() }
 }
 
 private func decodeSnapshot<Schema: SensorThingsTopLevelSchema>(
@@ -504,44 +504,17 @@ private func decodeSnapshot<Schema: SensorThingsTopLevelSchema>(
 }
 
 private func decodeResponse(_ payload: [UInt8]) -> (object: [UInt8], related: [[UInt8]])? {
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress,
-              let response = try? ResolveWireData(from: WireReader(bytes: base, length: buffer.count))
-        else { return nil }
-        var related: [[UInt8]] = []
-        if let values = response.relatedObjects {
-            try? values.withArrayElements { related.append($0.ownedBytes()) }
-        }
-        return (response.object.ownedBytes(), related)
+    withAdmittedPayload(payload) { reader in
+        guard let response = try? ResolveWireData(from: reader) else { return nil }
+        guard let relatedObjects = response.relatedObjects else { return (response.object.ownedBytes(), []) }
+        return admittedArrayElements(relatedObjects).map { (response.object.ownedBytes(), $0) }
     }
 }
 
 private func decodeRetrieve(_ payload: [UInt8]) -> [[UInt8]]? {
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress,
-              let response = try? RetrieveWireData(from: WireReader(bytes: base, length: buffer.count))
-        else { return nil }
-        var objects: [[UInt8]] = []
-        try? response.objects.withArrayElements { objects.append($0.ownedBytes()) }
-        return objects
-    }
-}
-
-private func decodeDeadvertise(_ payload: [UInt8]) -> [ObjectID]? {
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress,
-              let response = try? DeadvertiseWireData(from: WireReader(bytes: base, length: buffer.count))
-        else { return nil }
-        var result: [ObjectID] = []
-        try? response.objectIds.withArrayElements { value in
-            guard value.length > 0 else { return }
-            let encoded = value.byte(at: 0) == 34 && value.byte(at: value.length - 1) == 34
-                ? value.subSlice(from: 1, length: value.length - 2)
-                : value
-            guard let uuid = UUID16(parsing: encoded) else { return }
-            result.append(ObjectID(uuid: uuid))
-        }
-        return result
+    withAdmittedPayload(payload) { reader in
+        guard let response = try? RetrieveWireData(from: reader) else { return nil }
+        return admittedArrayElements(response.objects)
     }
 }
 

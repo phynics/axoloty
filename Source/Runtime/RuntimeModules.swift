@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
-import AxolotyWire
+import AxolotyObjectModel
+@_spi(AxolotyProtocol) import AxolotyWire
 
 /// Package-only runtime module context used by first-party optional
 /// products. The host remains the lifecycle owner; modules may only submit
@@ -96,6 +97,58 @@ extension RuntimeBuilder {
     /// - Throws: ``AxolotyError`` if the builder cannot commit the reservation.
     package mutating func reserveRuntimeModuleCorrelationID() throws -> UUID16 {
         return try commit { $0.reserveModuleCorrelationID() }
+    }
+}
+
+/// Reads a `coaty/3` payload that the runtime already admitted.
+///
+/// Admission enforced the runtime's configured payload limit, so the reader is
+/// bounded by the payload's own length instead of the 2,048-byte default.
+///
+/// - Parameters:
+///   - payload: The complete event payload.
+///   - body: Reads the payload. The reader is valid only during this call.
+/// - Returns: The value from `body`, or `nil` for an empty payload.
+package func withAdmittedPayload<Result>(
+    _ payload: [UInt8],
+    _ body: (WireReader) throws -> Result?
+) rethrows -> Result? {
+    try payload.withUnsafeBufferPointer { buffer in
+        guard let base = buffer.baseAddress else { return nil }
+        let codec = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: buffer.count)
+        return try body(codec.reader(bytes: base, length: buffer.count))
+    }
+}
+
+/// Copies the elements of an array read through ``withAdmittedPayload(_:_:)``.
+///
+/// - Parameter array: The encoded array.
+/// - Returns: The encoded elements, or `nil` when the value is not a valid array.
+package func admittedArrayElements(_ array: ByteSlice) -> [[UInt8]]? {
+    var elements: [[UInt8]] = []
+    do {
+        try WireValueReader(array, maximumPayloadBytes: array.length).withArrayElements { elements.append($0.ownedBytes()) }
+    } catch {
+        return nil
+    }
+    return elements
+}
+
+/// Reads the object identifiers that a Deadvertise payload withdraws.
+///
+/// - Parameter payload: A Deadvertise payload that the runtime admitted.
+/// - Returns: The identifiers that are UUIDs, or `nil` for a malformed payload.
+package func withdrawnObjectIDs(_ payload: [UInt8]) -> [ObjectID]? {
+    withAdmittedPayload(payload) { reader in
+        var ids: [ObjectID] = []
+        do throws(WireDecodeError) {
+            try reader.readIdentifierElements("objectIds") { id in
+                if let id { ids.append(ObjectID(uuid: id)) }
+            }
+        } catch {
+            return nil
+        }
+        return ids
     }
 }
 

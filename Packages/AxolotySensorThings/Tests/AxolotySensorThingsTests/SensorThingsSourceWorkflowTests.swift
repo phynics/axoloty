@@ -397,6 +397,35 @@ func queryReturnsFilteredSensorBytesWithinBound() async throws {
     await runtime.stop()
 }
 
+@Test("A source answers a Query with a filter above 2,048 bytes")
+func queryReadsLargeFilters() async throws {
+    var builder = try RuntimeBuilder(
+        sourceID: .zero,
+        namespace: "sensor-tests",
+        capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 16_384), base: RuntimeCapacities())
+    )
+    try builder.sensorThings { configuration in
+        try configuration.source(
+            sensor: fixtureSensor(id: sourceIDOne, parentID: thingIDOne, description: "wanted"),
+            thing: fixtureThing(id: thingIDOne),
+            observationChannel: try SensorThingsChannel<Observation>("observations"),
+            run: { _ in }
+        )
+    }
+    let transport = SensorThingsRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+    try await runtime.start()
+    let spacing = String(repeating: " ", count: 3_000)
+    let query = #"{"objectTypes":["coaty.sensorThings.Sensor"],"objectFilter":{"conditions":\#(spacing)["description",[7,"wanted"]]}}"#
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/sensor-tests/QRY/\(sourceIDTwo)/cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        payload: Array(query.utf8),
+        nowMS: 20
+    )) == .accepted)
+    try await waitForPublicationCount(transport, capability: .retrieve, count: 1)
+    await runtime.stop()
+}
+
 @Test("Query with an unsupported join produces no response")
 func queryRejectsUnsupportedJoinWithoutResponse() async throws {
     var builder = try RuntimeBuilder(sourceID: .zero, namespace: "sensor-tests")

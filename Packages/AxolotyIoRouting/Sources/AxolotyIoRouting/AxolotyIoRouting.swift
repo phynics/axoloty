@@ -74,17 +74,20 @@ public extension RuntimeBuilder {
             limits: limits
         )
         try withRuntimeModule(key: "axoloty.io-routing") { draft in
-            let sourceAdvertise = try draft.events(matching: .advertise(objectType: "IoSource"), buffering: .fail(capacity: limits.maximumEndpoints))
-            let sourceAdvertiseRemote = try draft.events(matching: .advertise(objectType: "coaty.IoSource"), buffering: .fail(capacity: limits.maximumEndpoints))
-            let actorAdvertise = try draft.events(matching: .advertise(objectType: "IoActor"), buffering: .fail(capacity: limits.maximumEndpoints))
-            let actorAdvertiseRemote = try draft.events(matching: .advertise(objectType: "coaty.IoActor"), buffering: .fail(capacity: limits.maximumEndpoints))
-            let deadvertise = try draft.events(matching: .family(.deadvertise), buffering: .fail(capacity: limits.maximumEndpoints))
+            let endpointEvents = try draft.events(
+                matchingAny: [
+                    .advertise(objectType: "IoSource"),
+                    .advertise(objectType: "coaty.IoSource"),
+                    .advertise(objectType: "IoActor"),
+                    .advertise(objectType: "coaty.IoActor"),
+                    .family(.deadvertise)
+                ],
+                buffering: .fail(capacity: limits.maximumEndpoints)
+            )
             return (RuntimeModuleRegistration(
-                start: { runtime in await engine.start(runtime) },
-                run: { runtime in
-                    await engine.run(runtime, sourceAdvertise: sourceAdvertise, sourceAdvertiseRemote: sourceAdvertiseRemote, actorAdvertise: actorAdvertise, actorAdvertiseRemote: actorAdvertiseRemote, deadvertise: deadvertise)
-                },
-                stop: { runtime in await engine.stop(runtime) }
+                start: { runtime in await engine.perform { await $0.start(runtime) } },
+                run: { runtime in await engine.run(runtime, endpointEvents: endpointEvents) },
+                stop: { runtime in await engine.perform { await $0.stop(runtime) } }
             ), ())
         }
     }
@@ -129,12 +132,27 @@ private actor BasicIoRoutingEngine {
     private let limits: IoRoutingLimits
     private var endpoints = InlineArray<64, RoutingEndpoint?>(repeating: nil)
     private var intents = InlineArray<64, RoutingIntent?>(repeating: nil)
+    private var lastChange: Task<Void, Never>?
 
     init(contextID: ObjectID, contextName: String, contextBytes: [UInt8], limits: IoRoutingLimits) {
         self.contextID = contextID
         self.contextName = contextName
         self.contextBytes = contextBytes
         self.limits = limits
+    }
+
+    /// Applies one change after every earlier change has finished.
+    ///
+    /// Publishing suspends the actor. Without this order, a reconnect could
+    /// recompute from endpoints that a concurrent event has just withdrawn.
+    func perform(_ change: @escaping @Sendable (isolated BasicIoRoutingEngine) async -> Void) async {
+        let previous = lastChange
+        let task = Task {
+            await previous?.value
+            await change(self)
+        }
+        lastChange = task
+        await task.value
     }
 
     func start(_ runtime: RuntimeModuleContext) async {
@@ -167,53 +185,24 @@ private actor BasicIoRoutingEngine {
         clearEndpoints()
     }
 
-    func run(
-        _ runtime: RuntimeModuleContext,
-        sourceAdvertise: RuntimeEventStream,
-        sourceAdvertiseRemote: RuntimeEventStream,
-        actorAdvertise: RuntimeEventStream,
-        actorAdvertiseRemote: RuntimeEventStream,
-        deadvertise: RuntimeEventStream
-    ) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { [weak self] in
-                for await event in sourceAdvertise {
-                    guard !Task.isCancelled else { return }
-                    await self?.consumeAdvertise(event, runtime: runtime)
+    func run(_ runtime: RuntimeModuleContext, endpointEvents: RuntimeEventStream) async {
+        for await event in endpointEvents {
+            guard !Task.isCancelled else { return }
+            await perform { engine in
+                if event.family == .deadvertise {
+                    await engine.consumeDeadvertise(event, runtime: runtime)
+                } else {
+                    await engine.consumeAdvertise(event, runtime: runtime)
                 }
             }
-            group.addTask { [weak self] in
-                for await event in sourceAdvertiseRemote {
-                    guard !Task.isCancelled else { return }
-                    await self?.consumeAdvertise(event, runtime: runtime)
-                }
-            }
-            group.addTask { [weak self] in
-                for await event in actorAdvertise {
-                    guard !Task.isCancelled else { return }
-                    await self?.consumeAdvertise(event, runtime: runtime)
-                }
-            }
-            group.addTask { [weak self] in
-                for await event in actorAdvertiseRemote {
-                    guard !Task.isCancelled else { return }
-                    await self?.consumeAdvertise(event, runtime: runtime)
-                }
-            }
-            group.addTask { [weak self] in
-                for await event in deadvertise {
-                    guard !Task.isCancelled else { return }
-                    await self?.consumeDeadvertise(event, runtime: runtime)
-                }
-            }
-            _ = await group.next()
-            group.cancelAll()
         }
     }
 
     private func consumeAdvertise(_ event: RuntimeEventValue, runtime: RuntimeModuleContext) async {
-        guard let endpoint = decodeAdvertisedEndpoint(event.value) else { return }
-        guard endpoint.role == .source || endpoint.role == .actor else { return }
+        guard let endpoint = decodeAdvertisedEndpoint(event.value) else {
+            await runtime.diagnose(malformedPayload("Advertise"))
+            return
+        }
         guard endpoint.parentID == contextID else { return }
         if let index = endpointIndex(endpoint.id), let previous = endpoints[index] {
             guard previous != endpoint else { return }
@@ -239,7 +228,11 @@ private actor BasicIoRoutingEngine {
     }
 
     private func consumeDeadvertise(_ event: RuntimeEventValue, runtime: RuntimeModuleContext) async {
-        for id in decodeDeadvertisedIDs(event.value) {
+        guard let ids = withdrawnObjectIDs(event.value) else {
+            await runtime.diagnose(malformedPayload("Deadvertise"))
+            return
+        }
+        for id in ids {
             guard let index = endpointIndex(id), let removed = endpoints[index] else { continue }
             endpoints[index] = nil
             await recompute(
@@ -465,10 +458,12 @@ private func encodeDeadvertise(objectID: ObjectID) -> [UInt8] {
     return (try? OwnedWireEvent.deadvertise(deadvertise).encodedBytes(capacity: 128)) ?? []
 }
 
+private func malformedPayload(_ event: String) -> RuntimeDiagnostic {
+    RuntimeDiagnostic(kind: .malformedPayload, detail: "IO routing ignored a malformed \(event) payload")
+}
+
 private func decodeAdvertisedEndpoint(_ bytes: [UInt8]) -> RoutingEndpoint? {
-    bytes.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return nil }
-        let reader = WireReader(bytes: base, length: buffer.count)
+    withAdmittedPayload(bytes) { reader in
         guard let advertised = try? AdvertiseWireData(from: reader) else { return nil }
         return advertised.object.withBytes { pointer, count in
             let objectBytes = ByteSlice(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
@@ -510,22 +505,6 @@ private func decodeAdvertisedEndpoint(_ bytes: [UInt8]) -> RoutingEndpoint? {
                 updateRate: updateRate
             )
         }
-    }
-}
-
-private func decodeDeadvertisedIDs(_ bytes: [UInt8]) -> [ObjectID] {
-    bytes.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return [] }
-        let reader = WireReader(bytes: base, length: buffer.count)
-        guard let deadvertised = try? DeadvertiseWireData(from: reader) else { return [] }
-        var result: [ObjectID] = []
-        deadvertised.objectIds.withBytes { pointer, count in
-            let value = WireValueReader(ByteSlice(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count))
-            try? value.withArrayElements { element in
-                if let id = ObjectID(bytes: element) { result.append(id) }
-            }
-        }
-        return result
     }
 }
 

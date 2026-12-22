@@ -437,12 +437,12 @@ let package = Package(
         ),
         .testTarget(
             name: "AxolotyIoRoutingTests",
-            dependencies: ["AxolotyIoRouting", "Axoloty", "AxolotyProtocol", "AxolotyObjectModel", "AxolotyWire"],
+            dependencies: ["AxolotyIoRouting", "Axoloty", "AxolotyProtocol", "AxolotyObjectModel", "AxolotyTestSupport", "AxolotyWire"],
             path: "Packages/AxolotyIoRouting/Tests/AxolotyIoRoutingTests"
         ),
         .testTarget(
             name: "AxolotySensorThingsTests",
-            dependencies: ["AxolotySensorThingsModel", "AxolotySensorThings", "Axoloty", "AxolotyObjectModel", "AxolotyProtocol", "AxolotyWire"],
+            dependencies: ["AxolotySensorThingsModel", "AxolotySensorThings", "Axoloty", "AxolotyObjectModel", "AxolotyProtocol", "AxolotyTestSupport", "AxolotyWire"],
             path: "Packages/AxolotySensorThings/Tests/AxolotySensorThingsTests"
         ),
         .testTarget(

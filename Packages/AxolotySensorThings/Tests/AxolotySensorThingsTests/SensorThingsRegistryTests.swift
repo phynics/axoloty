@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import AxolotyProtocol
+import AxolotyTestSupport
 import Testing
 import Axoloty
 import AxolotyObjectModel
@@ -136,6 +137,54 @@ func registryThingDeadvertisementRemovesSensorsAtomically() async throws {
     #expect(removedSecond.kind == .removed)
     #expect(removedFirst.total.count == 1)
     #expect(removedSecond.total.isEmpty)
+    await runtime.stop()
+}
+
+@Test("The registry reads discovery payloads above 2,048 bytes")
+func registryReadsLargePayloads() async throws {
+    let thingID = try fixtureID(registryThingID)
+    var builder = try RuntimeBuilder(
+        sourceID: .zero,
+        namespace: "registry-tests",
+        capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 16_384), base: RuntimeCapacities())
+    )
+    let streams = try builder.sensorThings { configuration in
+        try configuration.observations(forSensorsOf: thingID, buffering: .dropOldest(capacity: 8))
+    }
+    let transport = SensorThingsRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+    try await runtime.start()
+    try await waitForPublicationCount(transport, capability: .query, count: 1)
+    let queryRoute = try #require(await transport.allPublications().map(\.route).first { routeEventType($0) == "QRY" })
+    let correlation = try #require(queryRoute.split(separator: "/").last)
+    var catalogue = streams.catalogueChanges.makeAsyncIterator()
+    let sender = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    let padding = Array(#","privateData":{"padding":"\#(String(repeating: "x", count: 3_000))"}}"#.utf8)
+
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
+        payload: advertisePayload(try fixtureThing(id: registryThingID)).dropLast() + padding,
+        nowMS: 1
+    )) == .accepted)
+
+    let sensorIDs = (0..<6).map { "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb\($0)" }
+    let sensors = try sensorIDs.map { String(decoding: fixtureBytes(try fixtureSensor(id: $0, parentID: registryThingID)), as: UTF8.self) }
+    let retrieve = Array(#"{"objects":[\#(sensors.joined(separator: ","))]}"#.utf8)
+    #expect(retrieve.count > 2_048)
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/registry-tests/RTV/\(sender)/\(correlation)", payload: retrieve, nowMS: 2
+    )) == .accepted)
+    for expected in 1...sensorIDs.count {
+        #expect(try await nextValue(&catalogue).total.count == expected)
+    }
+
+    let unknownIDs = (0..<60).map { "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee\($0 + 10)" }
+    let deadvertise = #"{"objectIds":["\#((unknownIDs + [sensorIDs[0]]).joined(separator: "\",\""))"]}"#
+    #expect(deadvertise.utf8.count > 2_048)
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/registry-tests/DAD/\(sender)", payload: Array(deadvertise.utf8), nowMS: 3
+    )) == .accepted)
+    #expect(try await nextValue(&catalogue).kind == .removed)
     await runtime.stop()
 }
 
