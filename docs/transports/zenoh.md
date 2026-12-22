@@ -218,6 +218,8 @@ receive-queue overflow and oversized-sample rejection, graceful cleanup, and
 the production runtime's CBOR `QRY` and `CHN` paths across a `zenohd`
 disconnect and restart. The recovery case observes one Query with a fixed
 correlation before restart and asserts that it is not replayed after recovery.
+Another case runs an application written only on typed contracts: a Call, an
+Advertise and a Channel publication between two runtimes.
 The corresponding offline run exercises the native façade contract and
 receive-buffer bounds without starting a router. Exact artifact hashes and
 run evidence are recorded in
