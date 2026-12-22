@@ -44,6 +44,15 @@ protocol RuntimeMQTTClientAdapter: AnyObject, Sendable {
     func subscribe(_ topic: String) async throws -> Bool
 
     func unsubscribe(_ topic: String) async throws
+
+    /// Reports the connection as failed when the broker does not answer a ping.
+    ///
+    /// A route change that fails is not a lost connection. After one, this
+    /// finds a broker that disappeared without closing the connection.
+    ///
+    /// - Returns: Whether the broker answered.
+    @discardableResult
+    func reportUnresponsiveBroker() async -> Bool
 }
 
 // @unchecked: MQTTClient and EventLoopGroup provide their own cross-thread lifecycle guarantees.
@@ -195,6 +204,18 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         } catch {
             throw AxolotyError.network(error: error, reason: "MQTT unsubscription failed")
         }
+    }
+
+    func reportUnresponsiveBroker() async -> Bool {
+        do {
+            try await client.ping().get()
+            return true
+        } catch MQTTError.timeout {
+            delegate.runtimeMQTTClientDidFail(MQTTError.timeout)
+        } catch {
+            // The close listener reports a closed connection.
+        }
+        return false
     }
 
     static func measureBufferCopies(payload: [UInt8]) -> (outboundByteBufferCopy: Duration, inboundArrayCopy: Duration) {

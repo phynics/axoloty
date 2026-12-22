@@ -40,11 +40,7 @@ struct ZenohSoftRecoveryTests {
         let cycles = configuration.maximumExternalRoutes + 2
         for cycle in 0..<cycles {
             let route = "legacy/soft-recovery/\(cycle)"
-            let associateJSON = #"{"ioSourceId":"\#(Self.remoteSourceID)","ioActorId":"\#(Self.actorID)","associatingRoute":"\#(route)"}"#
-            session.enqueuePublication(
-                route: "axoloty/1/\(Self.namespace)/ASC:test/\(Self.remoteSourceID)",
-                payload: TracePayloadCBOR.encode(associateJSON)
-            )
+            Self.associate(route: route, session: session)
             _ = binding.drainReceiveQueues()
             try await Self.waitUntil("external route \(cycle) to be subscribed") {
                 session.withOperations { Self.liveExternalSubscriptions(in: $0) } == [route]
@@ -71,6 +67,57 @@ struct ZenohSoftRecoveryTests {
         // Soft recovery never tears the session down.
         #expect(session.withOperations { $0.filter { $0 == .close }.count } == 0)
         await runtime.stop()
+    }
+
+    @Test("a refused external route keeps the session and router loss is still found")
+    func refusedRouteThenRouterLoss() async throws {
+        let session = RecordingZenohSession()
+        let now = NanosecondTestClock()
+        let binding = ZenohBinding(
+            configuration: try ZenohBindingConfiguration(),
+            session: session,
+            clock: { 0 },
+            receivePumpIntervalNanoseconds: 60_000_000_000,
+            monotonicNowNanoseconds: { now.value },
+            routerLossDebounceNanoseconds: 1_000
+        )
+        let runtime = AxolotyRuntime(definition: try Self.makeDefinition(), transport: binding)
+        try await runtime.start()
+        session.connectedRouters = 1
+        _ = binding.drainReceiveQueues()
+
+        // The profile interest uses the first two subscriptions.
+        session.subscribeFailureOnAttempt = 3
+        Self.associate(route: "legacy/refused", session: session)
+        _ = binding.drainReceiveQueues()
+        for await diagnostic in await runtime.diagnostics() where diagnostic.detail.contains("legacy/refused") { break }
+        #expect(await runtime.state() == .running)
+        #expect(await runtime.diagnosticsSnapshot().transportFailures == 0)
+
+        session.connectedRouters = 0
+        _ = binding.drainReceiveQueues()
+        now.advance(by: 1_000)
+        _ = binding.drainReceiveQueues()
+        try await Self.waitUntil("runtime to enter reconnecting state") {
+            await runtime.state() == .reconnecting
+        }
+        session.connectedRouters = 1
+        _ = binding.drainReceiveQueues()
+        try await Self.waitUntil("soft recovery to resume the runtime") { await runtime.state() == .running }
+
+        Self.associate(route: "legacy/refused", session: session)
+        _ = binding.drainReceiveQueues()
+        try await Self.waitUntil("the route to be subscribed") {
+            await runtime.diagnosticsSnapshot().activeExternalSubscriptions == 1
+        }
+        await runtime.stop()
+    }
+
+    private static func associate(route: String, session: RecordingZenohSession) {
+        let json = #"{"ioSourceId":"\#(remoteSourceID)","ioActorId":"\#(actorID)","associatingRoute":"\#(route)"}"#
+        session.enqueuePublication(
+            route: "axoloty/1/\(namespace)/ASC:test/\(remoteSourceID)", payload: TracePayloadCBOR.encode(json)
+        )
     }
 
     private static func makeDefinition() throws -> RuntimeDefinition {

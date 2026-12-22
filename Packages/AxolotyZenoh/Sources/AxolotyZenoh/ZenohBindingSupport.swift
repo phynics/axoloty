@@ -42,23 +42,10 @@ enum ZenohBindingSupport {
         activeNamespace: String?,
         maximumProfileKeyLength: Int
     ) -> ProtocolRouteClassification {
-        guard route.length > 0, route.length <= WireBufferConfig.maxTopicLength else { return .unrelated }
-        for index in 0..<route.length {
-            guard let byte = route.byte(at: index),
-                  byte != 0, byte != 0x23, byte != 0x2B, byte != 0x2A else {
-                return .unrelated
-            }
-            if byte == 0x2F {
-                guard index > 0, route.byte(at: index - 1) != 0x2F,
-                      index + 1 < route.length, route.byte(at: index + 1) != 0x2F else {
-                    return .unrelated
-                }
-            }
+        let bytes = (0..<route.length).compactMap { route.byte(at: $0) }
+        guard bytes.starts(with: "axoloty/1/".utf8) else {
+            return (try? validateExternalRoute(bytes)) == nil ? .unrelated : .external
         }
-
-        var bytes = [UInt8](repeating: 0, count: route.length)
-        for index in 0..<route.length { bytes[index] = route.byte(at: index)! }
-        guard bytes.starts(with: Array("axoloty/1/".utf8)) else { return .external }
         guard route.length <= maximumProfileKeyLength, let activeNamespace else { return .unrelated }
         return bytes.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .unrelated }
@@ -73,6 +60,26 @@ enum ZenohBindingSupport {
                 return .unrelated
             }
             return .coaty
+        }
+    }
+
+    /// The one rule for an exact external route, used by `classify` and before
+    /// every subscription.
+    ///
+    /// The route is one canonical Zenoh key expression without wildcards. Zenoh
+    /// reserves `*`, `$`, `?` and `#`. `+` stays excluded because it is a
+    /// wildcard in other carriers of the same route. An `axoloty/1/` key
+    /// belongs to the profile.
+    static func validateExternalRoute(_ route: [UInt8]) throws(AxolotyError) {
+        guard (1...WireBufferConfig.maxTopicLength).contains(route.count),
+              !route.contains(where: { [0, 0x23, 0x24, 0x2A, 0x2B, 0x3F].contains($0) }),
+              !route.split(separator: 0x2F, omittingEmptySubsequences: false).contains(where: \.isEmpty),
+              !route.starts(with: "axoloty/1/".utf8),
+              String(bytes: route, encoding: .utf8) != nil else {
+            throw AxolotyError.invalidArgument(
+                argument: "route",
+                reason: "must be an exact Zenoh key expression without wildcards"
+            )
         }
     }
 

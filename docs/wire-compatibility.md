@@ -406,8 +406,10 @@ JSON escape. For example, `escape/\u0041` would be advertised verbatim and
 decoded by a peer as `escape/A`, while the carrier used the literal key. This
 rule applies to every carrier and is narrower than MQTT's complete topic
 character set. Carrier-specific rules apply when an adapter uses the route.
-`MQTTBinding` also excludes the MQTT wildcards `+` and `#`, while a different
-carrier may admit other characters its key syntax allows. These
+`MQTTBinding` also excludes the MQTT wildcards `+` and `#`, Unicode
+noncharacters, and `$share/` filters. `ZenohBinding` excludes the reserved
+characters `*`, `$`, `?` and `#`, and also `+`. Each binding ignores an Associate
+whose route it excludes, or rejects it when `isExternalRoute` is `true`. These
 restrictions do not change Coaty's sealed topic grammar or the wire shape of
 protocol messages; they determine which external routes a carrier can use.
 This boundary was established for Zenoh in [#799](https://github.com/phynics/axoloty/issues/799).

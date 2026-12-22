@@ -99,6 +99,9 @@ public final class TestMQTTBroker: Sendable {
     /// How long the broker delays CONNACK after a CONNECT.
     var connackDelayMilliseconds: UInt32 { configuration.connackDelayMS }
 
+    var answersSubscriptions: Bool { state.withLockedValue { $0.answersSubscriptions } }
+    var answersPings: Bool { state.withLockedValue { $0.answersPings } }
+
     public var host: String { configuration.host }
 
     // MARK: - Inspection
@@ -156,6 +159,20 @@ public final class TestMQTTBroker: Sendable {
         let target = state.withLockedValue { $0.connections[connectionID]?.channel }
         guard let target else { throw TestMQTTBrokerError.unknownConnection(connectionID) }
         try target.close().wait()
+    }
+
+    /// Selects which later packets the broker answers, on open connections.
+    ///
+    /// - Parameters:
+    ///   - subscriptions: Whether it answers `SUBSCRIBE` and `UNSUBSCRIBE`.
+    ///     Without an answer it ignores a `SUBSCRIBE` but still applies an
+    ///     `UNSUBSCRIBE`, as when only the acknowledgement is lost.
+    ///   - pings: Whether it answers `PINGREQ`.
+    package func setAnswers(subscriptions: Bool, pings: Bool) {
+        state.withLockedValue { current in
+            current.answersSubscriptions = subscriptions
+            current.answersPings = pings
+        }
     }
 
     // MARK: - Connection lifecycle
@@ -428,4 +445,6 @@ private struct BrokerState: Sendable {
     var retained: [String: RetainedMessage] = [:]
     var published: [BrokerPublishedFrame] = []
     var deliveries: [BrokerDelivery] = []
+    var answersSubscriptions = true
+    var answersPings = true
 }

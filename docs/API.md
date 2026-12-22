@@ -159,10 +159,15 @@ report `.externalRouteSubscriptions` reject external-route effects.
 | `.externalRouteSubscriptions` | Manages exact external-route subscriptions. |
 
 The default route classifier treats every nonempty route as Coaty traffic. An
-adapter that advertises `.externalRouteSubscriptions` classifies active exact
-external routes as `.external`. The runtime includes the capability set in
-`RuntimeCapabilityInformation`, alongside
-protocol capabilities, the selected wire profile, and finite capacities.
+adapter that advertises `.externalRouteSubscriptions` classifies as `.external`
+the exact external routes that it can subscribe to. If a subscription change for
+such a route fails, the session continues. A refused subscription ends the
+association, and the runtime tries the route again when a peer repeats the
+Associate. `transportFailed` diagnostics report these failures, at most one every
+ten seconds. An adapter reports a lost connection through its failure handler.
+The runtime includes the capability set in `RuntimeCapabilityInformation`,
+alongside protocol capabilities, the selected wire profile, and finite
+capacities.
 Adapters must copy and bound inbound route and payload bytes before invoking
 the receive callback. No borrowed wire view crosses the transport seam.
 

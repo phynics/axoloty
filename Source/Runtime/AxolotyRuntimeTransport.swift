@@ -161,7 +161,10 @@ public protocol AxolotyRuntimeTransport: AnyObject, Sendable {
     ///   external-route effects with an unsupported-capability error. The
     ///   runtime awaits each effect before offering the next one; adapters must
     ///   preserve that order when applying effects to their carrier.
-    /// - Throws: ``AxolotyError`` when the effect cannot be applied.
+    /// - Throws: ``AxolotyError`` when the effect cannot be applied. The
+    ///   runtime treats a failed publication as a lost connection. A failed
+    ///   external-route effect only drops that route: afterwards the runtime
+    ///   assumes that the adapter holds no reference for it.
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError)
 
     /// Stops the transport and releases its callbacks.

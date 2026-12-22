@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import Testing
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
 /// A lost peer's Associate entries hold their fixed slots until a local
@@ -73,6 +73,46 @@ extension ProtocolProcessorTests {
             let outcome = processor.processInbound(.profile(frame), nowMS: 3, sink: &sink)
             body(outcome, sink)
         }
+    }
+
+    @Test("ending a refused external route removes only the association that still uses it")
+    func endAssociationMatchesRoute() throws {
+        let source = UUID16(parsing: Self.liveSource)!
+        let actor = UUID16(parsing: Self.liveActor)!
+        var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(Self.liveActor, into: &processor)
+        let payload = """
+        {"ioSourceId":"\(Self.liveSource)","ioActorId":"\(Self.liveActor)","associatingRoute":"external/io-b"}
+        """
+        func associate(_ processor: inout ProtocolProcessor<2>, expecting expected: ProtocolProcessOutcome) throws {
+            try withBorrowedFrame(topic: "coaty/3/test/ASC:test-context/\(Self.liveSource)", payload: payload) { frame in
+                var sink = InlineProtocolActionSink<4>()
+                let outcome = processor.processInbound(
+                    .profile(frame), nowMS: 1, classifier: MultiExternalRouteClassifier(), sink: &sink
+                )
+                #expect(outcome == expected)
+            }
+        }
+        try associate(&processor, expecting: .accepted)
+        try associate(&processor, expecting: .ignored)
+
+        let before = processor.state
+        let otherRoute = processor.endAssociation(
+            sourceID: source, actorID: actor, externalRoute: protocolSlice("external/io-a")
+        )
+        let otherPair = processor.endAssociation(
+            sourceID: actor, actorID: source, externalRoute: protocolSlice("external/io-b")
+        )
+        #expect(!otherRoute && !otherPair)
+        #expect(processor.state == before)
+
+        let ended = processor.endAssociation(
+            sourceID: source, actorID: actor, externalRoute: protocolSlice("external/io-b")
+        )
+        #expect(ended)
+        #expect(processor.state.activeAssociations == 0)
+        #expect(processor.state.generation == before.generation + 1)
+        try associate(&processor, expecting: .accepted)
     }
 
     @Test("a lost peer's deadvertise releases its association slots")

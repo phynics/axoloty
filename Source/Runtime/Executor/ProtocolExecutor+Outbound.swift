@@ -83,6 +83,10 @@ extension ProtocolExecutor {
                publication.isApplicationDelivery {
                 emitRegisteredEvents(for: publication, nowMS: nowMS)
             }
+            if case .externalRouteDeactivated(let transition, _) = effect {
+                await releaseExternalRoute(transition, epoch: epoch)
+                continue
+            }
             try await performLifecycleEffect(effect.transportEffect(
                 namespace: definition.namespace, profile: wireProfile,
                 maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes
@@ -102,6 +106,24 @@ extension ProtocolExecutor {
             lifecycleEffectWaiters.removeAll()
         }
         try await transport.perform(effect)
+    }
+
+    /// Releases one external route outside the outbound pump.
+    ///
+    /// A failure drops only this route, as in the outbound pump, so the
+    /// withdrawals after it are still sent. A route that the transport never
+    /// held needs no release.
+    func releaseExternalRoute(_ transition: OwnedExternalRouteTransition, epoch: UInt64) async {
+        guard transportExternalRoutes.contains(transition) else { return }
+        var failure: AxolotyError?
+        do {
+            try await performLifecycleEffect(.externalRouteDeactivated(transition), epoch: epoch)
+        } catch {
+            failure = error
+        }
+        guard epoch == transportEpoch, let index = transportExternalRoutes.firstIndex(of: transition) else { return }
+        transportExternalRoutes.remove(at: index)
+        if let failure, !shutdownDeadlinePassed { reportExternalRouteFailure(transition, failure) }
     }
 
     func lifecycleEffectFinished() async {

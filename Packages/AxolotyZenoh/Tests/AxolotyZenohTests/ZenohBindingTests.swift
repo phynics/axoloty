@@ -322,6 +322,46 @@ struct ZenohBindingTests {
         #expect(classify(profileRoute, with: binding) == .unrelated)
     }
 
+    @Test("classification and activation use one external-route rule", arguments: [
+        ("plant/line-7/temperature", true), ("quoted\"key", true), ("control\u{1}", true),
+        ("wild/*", false), ("wild/**", false), ("wild/$*", false), ("price/$", false), ("query?", false), ("hash#", false),
+        ("mqtt/+", false), ("nul\0", false), ("/leading", false), ("trailing/", false), ("double//slash", false),
+        ("axoloty/1/other/IOV/00000000-0000-4000-8000-000000000001", false),
+    ])
+    func oneExternalRouteRule(route: String, isUsable: Bool) async throws {
+        let session = RecordingZenohSession()
+        let binding = try makeBinding(session: session)
+        try await binding.start { _ in }
+
+        #expect(classify(route, with: binding) == (isUsable ? .external : .unrelated))
+        if isUsable {
+            try await binding.perform(.externalRouteActivated(transition(route)))
+        } else {
+            await #expect(throws: AxolotyError.self) {
+                try await binding.perform(.externalRouteActivated(transition(route)))
+            }
+        }
+        #expect(session.operations.contains(.subscribe(Array(route.utf8), id: 1)) == isUsable)
+        await binding.stop()
+    }
+
+    @Test("a route is subscribed again after its unsubscription failed")
+    func failedUnsubscriptionDropsTheRoute() async throws {
+        let session = RecordingZenohSession()
+        let binding = try makeBinding(session: session)
+        try await binding.start { _ in }
+        try await binding.perform(.externalRouteActivated(transition("plant/a")))
+        session.unsubscribeResult = .transportError
+        await #expect(throws: AxolotyError.self) {
+            try await binding.perform(.externalRouteDeactivated(transition("plant/a")))
+        }
+        try await binding.perform(.externalRouteActivated(transition("plant/a")))
+        #expect(session.operations.suffix(3) == [
+            .subscribe(Array("plant/a".utf8), id: 1), .unsubscribe(1), .subscribe(Array("plant/a".utf8), id: 2),
+        ])
+        await binding.stop()
+    }
+
     @Test("audits axoloty/1 namespace key expressions, wildcard isolation, and external route boundaries")
     func topologyAKeyExpressionAndRouteAudit() async throws {
         #expect(ZenohBindingSupport.profileInterestRoutes(namespace: "common") == [

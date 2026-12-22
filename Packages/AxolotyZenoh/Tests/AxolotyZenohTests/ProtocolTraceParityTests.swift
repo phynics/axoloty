@@ -115,7 +115,7 @@ struct ProtocolTraceParityTests {
             ("empty segment", Array("bad//route".utf8), .unrelated),
             ("plus wildcard", Array("bad/+/route".utf8), .unrelated),
             ("star wildcard", Array("bad/*/route".utf8), .external),
-            ("non-UTF-8 key", [0xFF], .external),
+            ("non-UTF-8 key", [0xFF], .unrelated),
         ]
         // The Zenoh binding is bound to `axoloty/1` CBOR, so `coaty/3` is a
         // foreign profile and the MQTT star-wildcard quirk does not apply.
@@ -128,7 +128,7 @@ struct ProtocolTraceParityTests {
             ("empty segment", Array("bad//route".utf8), .unrelated),
             ("plus wildcard", Array("bad/+/route".utf8), .unrelated),
             ("star wildcard", Array("bad/*/route".utf8), .unrelated),
-            ("non-UTF-8 key", [0xFF], .external),
+            ("non-UTF-8 key", [0xFF], .unrelated),
         ]
 
         for (name, bytes, expected) in mqttCases {
