@@ -125,7 +125,7 @@ help:
 		'make ci            Run the consolidated pull-request checks' \
 		'make shell         Open a shell in the Linux container' \
 		'make docs          Generate DocC API documentation into the active build cache' \
-		'make api-baseline  Check the Core 1.0 public-symbol inventory (API_BASELINE_MODE=update to regenerate)' \
+		'make api-baseline  Check the Core public-symbol inventory (API_BASELINE_MODE=update to regenerate, released to compare with the last release)' \
 		'make clean         Remove build artifacts' \
 		'' \
 		'BUILD_DIR and SPM_CACHE_DIR can point at different local cache directories' \

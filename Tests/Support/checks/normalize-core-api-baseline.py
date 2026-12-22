@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-"""Normalize SwiftPM symbol graphs into the reviewed Core API inventory."""
+"""Normalize symbol graphs into the reviewed Core API inventory."""
 
 from __future__ import annotations
 
@@ -19,11 +19,16 @@ PRODUCTS = (
 )
 
 
+# The compiler derives these. The symbol graph lists them for only some types.
+DERIVED_CONFORMANCES = {"Swift.Copyable", "Swift.Escapable", "Swift.SendableMetatype"}
+
+
 def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str) -> dict[str, object]:
     if not graph_paths:
         raise SystemExit(f"No symbol graph emitted for {module}")
 
-    symbols: dict[str, dict[str, str]] = {}
+    symbols: dict[str, dict[str, object]] = {}
+    conformances: dict[str, set[str]] = {}
     for graph_path in graph_paths:
         graph = json.loads(graph_path.read_text(encoding="utf-8"))
         actual_module = graph.get("module", {}).get("name")
@@ -44,9 +49,18 @@ def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str) -
                 "declaration": declaration,
                 "classification": "intentional-stable-api",
             }
+        for relationship in graph.get("relationships", []):
+            if relationship["kind"] == "conformsTo":
+                protocol = relationship.get("targetFallback", relationship["target"])
+                conformances.setdefault(relationship["source"], set()).add(protocol)
 
     if not symbols:
         raise SystemExit(f"No public symbols found for {module}")
+    for identifier, protocols in conformances.items():
+        # A protocol of the same module has no fallback name.
+        names = {f"{module}.{symbols[name]['name']}" if name in symbols else name for name in protocols}
+        if listed := sorted(names - DERIVED_CONFORMANCES):
+            symbols[identifier]["conformances"] = listed
     return {
         "product": module,
         "ownership": ownership,
@@ -66,7 +80,7 @@ def main() -> None:
         "schemaVersion": 1,
         "baselineVersion": "1.0.0",
         "toolchain": "Swift 6.4",
-        "generator": "swift package dump-symbol-graph",
+        "generator": "swift symbolgraph-extract",
         "classification": "Every listed declaration is intentional stable API for the frozen Core 1.0 products in 1.0 and later releases.",
         "products": [read_product(graph_paths, module, ownership) for module, ownership in PRODUCTS],
     }

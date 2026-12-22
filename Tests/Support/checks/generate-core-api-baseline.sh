@@ -1,62 +1,64 @@
 #!/bin/sh
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+# Inspect the public symbols of the six frozen Core products.
+#   check     compare them with the checked-in inventory
+#   update    rewrite the checked-in inventory
+#   released  fail if a symbol of the last release was removed or changed
+
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 mode=${1:-check}
-baseline="$root/docs/api/core-1.0-public-symbols.json"
+inventory=docs/api/core-1.0-public-symbols.json
+baseline="$root/$inventory"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 case "$mode" in
-    check|update) ;;
-    *) echo "usage: generate-core-api-baseline.sh [check|update]" >&2; exit 2 ;;
+    check|update|released) ;;
+    *) echo "usage: generate-core-api-baseline.sh [check|update|released]" >&2; exit 2 ;;
 esac
 
-# `swift package dump-symbol-graph` builds every root target, including the
-# opt-in Zenoh C sources, which need the zenoh-c SDK. Build only the frozen
-# products and let the compiler emit the same symbol graphs. AxolotyMQTT and
-# AxolotyStaticRuntime together depend on the other four Core products.
-#
-# The scratch directory is separate because the emission flags change every
-# module's compile command. Third-party objects are reused, but first-party
-# modules and all graphs start fresh: a skipped module emits no graph, and a
-# graph for a removed extension must not survive.
-scratch="$root/.build/api-baseline"
-graphs="$scratch/symbolgraph"
-rm -rf "$graphs" "$scratch/out/Intermediates.noindex/Axoloty.build"
-mkdir -p "$graphs"
-for product in AxolotyMQTT AxolotyStaticRuntime; do
-    swift build --product "$product" \
-        --scratch-path "$scratch" \
-        --cache-path "$root/.swiftpm-cache" \
-        --disable-automatic-resolution \
-        -Xswiftc -emit-symbol-graph \
-        -Xswiftc -emit-symbol-graph-dir -Xswiftc "$graphs" \
-        -Xswiftc -symbol-graph-minimum-access-level -Xswiftc public \
-        -Xswiftc -symbol-graph-skip-inherited-docs \
-        -Xswiftc -emit-extension-block-symbols
+cd "$root"
+
+# These are the arguments of the canonical `build` node, so this step does
+# nothing when that node has already run.
+swift build -Xswiftc -warnings-as-errors --cache-path .swiftpm-cache --disable-automatic-resolution
+
+# AxolotyMQTT imports NIO, whose C modules the extractor must find.
+c_modules=$(find .build/checkouts/*/Sources -path '*/include/module.modulemap' -printf '-I %h ')
+target=$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["target"]["triple"])')
+mkdir "$work/graphs"
+for module in Axoloty AxolotyWire AxolotyProtocol AxolotyObjectModel AxolotyStaticRuntime AxolotyMQTT; do
+    # shellcheck disable=SC2086
+    swift symbolgraph-extract -module-name "$module" -target "$target" \
+        -I .build/debug $c_modules \
+        -minimum-access-level public -skip-inherited-docs -emit-extension-block-symbols \
+        -output-dir "$work/graphs"
 done
+python3 Tests/Support/checks/normalize-core-api-baseline.py "$work/graphs" "$work/baseline.json"
 
-python3 "$root/Tests/Support/checks/normalize-core-api-baseline.py" "$graphs" "$work/baseline.json"
-
-if [ "$mode" = update ]; then
-    cp "$work/baseline.json" "$baseline"
-    printf 'Updated %s\n' "${baseline#"$root/"}"
-    exit 0
-fi
-
-if [ ! -f "$baseline" ]; then
-    echo "Missing API baseline: $baseline" >&2
-    echo "Run make api-baseline API_BASELINE_MODE=update to create it." >&2
-    exit 1
-fi
-
-if ! cmp -s "$baseline" "$work/baseline.json"; then
-    diff -u "$baseline" "$work/baseline.json" || true
-    echo "Core public API baseline changed; review the API and regenerate deliberately." >&2
-    exit 1
-fi
-
-printf 'Core public API baseline matches %s\n' "${baseline#"$root/"}"
+case "$mode" in
+    update)
+        cp "$work/baseline.json" "$baseline"
+        printf 'Updated %s\n' "$inventory"
+        ;;
+    released)
+        tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*') || {
+            echo "No release tag found. Run: git fetch --tags https://github.com/phynics/axoloty.git" >&2
+            echo "In a shallow clone, add --unshallow." >&2
+            exit 1
+        }
+        git show "$tag:$inventory" >"$work/released.json"
+        python3 Tests/Support/checks/compare-core-api-release.py "$tag" "$work/released.json" "$work/baseline.json"
+        ;;
+    check)
+        if ! diff -u "$baseline" "$work/baseline.json"; then
+            echo "The public Core API differs from $inventory." >&2
+            echo "Review the change, then run make api-baseline API_BASELINE_MODE=update." >&2
+            exit 1
+        fi
+        printf 'The public Core API matches %s\n' "$inventory"
+        ;;
+esac
