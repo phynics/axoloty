@@ -90,52 +90,102 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     /// Makes an Advertise publication of one object.
     ///
     /// The codec writes the whole object; this contract adds no field to it.
+    /// An object whose `objectType` differs from ``objectType`` makes
+    /// ``AxolotyRuntime/publish(_:)`` throw
+    /// ``RuntimePublicationError/notEncodable(reason:)``.
     ///
     /// - Parameter object: The object to advertise.
     /// - Returns: The publication.
     public func advertisement(_ object: Object) -> RuntimeTypedPublication {
         let codec = self.object
+        let objectType = objectType
         return RuntimeTypedPublication(capability: .advertise, operationName: nil) { wire throws(RuntimeContractError) in
-            try RuntimeContractWire.advertisePayload(object, using: codec, wire: wire)
+            try RuntimeContractWire.advertisePayload(object, using: codec, objectType: objectType, wire: wire)
         }
     }
 }
 
-/// A typed Channel: its identifier and the value carried as `privateData`.
-public struct RuntimeChannelContract<Value: Sendable>: Sendable {
+/// A typed Channel: its identifier, object and optional private data.
+///
+/// A publication carries one object. Channel events with several `objects` are
+/// not covered: publish a raw Channel payload for those.
+public struct RuntimeChannelContract<Object: Sendable, PrivateData: Sendable>: Sendable {
     /// The Channel identifier.
     public let identifier: String
-    let privateData: RuntimeValueCodec<Value>
+    let object: RuntimeValueCodec<Object>
+    let privateData: RuntimeValueCodec<PrivateData>?
 
-    /// Creates a contract.
-    ///
-    /// A publication carries the value as `privateData`, without `object` or
-    /// `objects`. CoatyJS subscribers reject such a Channel event; publish a raw
-    /// Channel payload that carries an object to reach them.
+    /// Creates a contract with private data.
     ///
     /// - Parameters:
     ///   - identifier: The Channel identifier, 1 to 128 UTF-8 bytes without route separators.
-    ///   - privateData: Codec for the value. It must write an object.
+    ///   - object: Codec for the complete object, including `objectId`,
+    ///     `coreType`, `objectType` and `name`.
+    ///   - privateData: Codec for the private data. It must write an object.
     /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` for an
     ///   identifier the runtime would reject.
-    public init(identifier: String, privateData: RuntimeValueCodec<Value>) throws(AxolotyError) {
+    public init(
+        identifier: String,
+        object: RuntimeValueCodec<Object>,
+        privateData: RuntimeValueCodec<PrivateData>
+    ) throws(AxolotyError) {
+        try self.init(identifier: identifier, object: object, optional: privateData)
+    }
+
+    private init(
+        identifier: String,
+        object: RuntimeValueCodec<Object>,
+        optional privateData: RuntimeValueCodec<PrivateData>?
+    ) throws(AxolotyError) {
         // Channel identifiers and Call operations share one route filter rule.
         guard RuntimeOperationValidation.isValidCallOperation(identifier) else {
             throw .invalidArgument(argument: "identifier", reason: "must contain 1 to 128 UTF-8 bytes and no route separators")
         }
         self.identifier = identifier
+        self.object = object
         self.privateData = privateData
     }
 
-    /// Makes a Channel publication of one value.
+    /// Makes a Channel publication of one object.
     ///
-    /// - Parameter value: The value to publish.
+    /// The object is checked as CoatyJS checks a Coaty object: `objectId`,
+    /// `coreType`, `objectType` and `name`, and the types of the optional
+    /// common fields. `objectId` must be a UUID. Fields that only one core type
+    /// requires are not checked. An object that fails, or private data that is
+    /// not an object, makes ``AxolotyRuntime/publish(_:)`` throw
+    /// ``RuntimePublicationError/notEncodable(reason:)``.
+    ///
+    /// The check reads the object's top-level fields, so an object with more
+    /// than 24 of them is not encodable.
+    ///
+    /// - Parameters:
+    ///   - object: The object to publish.
+    ///   - privateData: Private data, or `nil` to send none.
     /// - Returns: The publication.
-    public func publication(_ value: Value) -> RuntimeTypedPublication {
-        let codec = privateData
+    public func publication(_ object: Object, privateData: PrivateData? = nil) -> RuntimeTypedPublication {
+        let objectCodec = self.object
+        let privateCodec = self.privateData
         return RuntimeTypedPublication(capability: .channel, operationName: identifier) { wire throws(RuntimeContractError) in
-            try RuntimeContractWire.channelPayload(value, using: codec, wire: wire)
+            try RuntimeContractWire.channelPayload(
+                object, using: objectCodec,
+                privateData: privateData, using: privateCodec,
+                wire: wire
+            )
         }
+    }
+}
+
+extension RuntimeChannelContract where PrivateData == Never {
+    /// Creates a contract without private data.
+    ///
+    /// - Parameters:
+    ///   - identifier: The Channel identifier, 1 to 128 UTF-8 bytes without route separators.
+    ///   - object: Codec for the complete object, including `objectId`,
+    ///     `coreType`, `objectType` and `name`.
+    /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` for an
+    ///   identifier the runtime would reject.
+    public init(identifier: String, object: RuntimeValueCodec<Object>) throws(AxolotyError) {
+        try self.init(identifier: identifier, object: object, optional: nil)
     }
 }
 

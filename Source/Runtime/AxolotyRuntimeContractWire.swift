@@ -66,21 +66,37 @@ enum RuntimeContractWire {
 
     // MARK: - Envelopes
 
+    /// An Advertise of `value`, which must carry the contract's `objectType`.
     static func advertisePayload<Value>(
-        _ value: Value, using codec: RuntimeValueCodec<Value>, wire: WireCodec
+        _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let object = try encodeValue(value, using: codec, wire: wire)
+        // The route follows the object, so a different type would leave the contract.
+        try withEnvelope(object, wire: wire) { reader, _ in
+            guard let encoded = string("objectType", reader: reader, wire: wire),
+                  encoded.utf8.elementsEqual(objectType.utf8) else {
+                throw RuntimeContractError.notEncodable(reason: "the object's objectType is not the contract's")
+            }
+        }
         return try envelope(wire) {
             .advertise(try OwnedAdvertiseWireData(codec: wire, object: object, privateData: nil))
         }
     }
 
-    static func channelPayload<Value>(
-        _ value: Value, using codec: RuntimeValueCodec<Value>, wire: WireCodec
+    /// A Channel event with one object and optional private data.
+    static func channelPayload<Object, PrivateData>(
+        _ object: Object, using codec: RuntimeValueCodec<Object>,
+        privateData: PrivateData?, using privateCodec: RuntimeValueCodec<PrivateData>?,
+        wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
-        let privateData = try encodeValue(value, using: codec, wire: wire)
+        let encoded = try encodeValue(object, using: codec, wire: wire)
+        try requireCoatyObject(encoded, wire: wire)
+        var extra: [UInt8]?
+        if let privateData, let privateCodec {
+            extra = try encodeValue(privateData, using: privateCodec, wire: wire)
+        }
         return try envelope(wire) {
-            .channel(try OwnedChannelWireData(codec: wire, object: nil, objects: nil, privateData: privateData))
+            .channel(try OwnedChannelWireData(codec: wire, object: encoded, objects: nil, privateData: extra))
         }
     }
 
@@ -99,6 +115,67 @@ enum RuntimeContractWire {
         let result = try encodeValue(value, using: codec, wire: wire)
         return try envelope(wire) {
             .returnEvent(try OwnedReturnWireData(codec: wire, result: result, executionInfo: nil, error: nil))
+        }
+    }
+
+    // MARK: - Object validation
+
+    private static let coreTypes: Set<String> = [
+        "CoatyObject", "User", "Annotation", "Task", "IoContext", "IoNode",
+        "IoSource", "IoActor", "Identity", "Log", "Location", "Snapshot",
+    ]
+
+    /// Applies CoatyJS `CoreTypes.isObject` to the fields every core type shares.
+    ///
+    /// Identifiers must also be UUIDs where the runtime requires them: CBOR
+    /// writes them tagged, so `ObjectEnvelope`, which reads JSON only, does not
+    /// apply.
+    private static func requireCoatyObject(
+        _ object: [UInt8], wire: WireCodec
+    ) throws(RuntimeContractError) {
+        try withEnvelope(object, wire: wire) { reader, _ in
+            func require(_ valid: Bool, _ field: String) throws {
+                guard valid else {
+                    throw RuntimeContractError.notEncodable(reason: "the object's \(field) is missing or invalid")
+                }
+            }
+            func isText(_ key: StaticString) -> Bool {
+                string(key, reader: reader, wire: wire).map { !$0.isEmpty } ?? false
+            }
+            try require(reader.readUUID("objectId") != nil, "objectId")
+            try require(isText("objectType"), "objectType")
+            try require(string("name", reader: reader, wire: wire) != nil, "name")
+            try require(string("coreType", reader: reader, wire: wire).map(coreTypes.contains) ?? false, "coreType")
+            // Optional fields may be absent, but not null or of another type.
+            try require(reader.readField("externalId") == nil || isText("externalId"), "externalId")
+            try require(
+                reader.readField("parentObjectId") == nil || reader.readUUID("parentObjectId") != nil
+                    || isText("parentObjectId"), "parentObjectId"
+            )
+            try require(
+                reader.readField("locationId") == nil || reader.readUUID("locationId") != nil
+                    || isText("locationId"), "locationId"
+            )
+            try require(
+                reader.readField("isDeactivated") == nil || reader.readBool("isDeactivated") != nil,
+                "isDeactivated"
+            )
+        }
+    }
+
+    /// The decoded text of a string field, or `nil` when it is not a string.
+    private static func string(_ key: StaticString, reader: WireReader, wire: WireCodec) -> String? {
+        guard let content = reader.readString(key) else { return nil }
+        switch wire.profile {
+        case .axoloty1CBOR:
+            return content.withBytes { pointer, count in
+                String(bytes: UnsafeRawBufferPointer(start: pointer, count: count), encoding: .utf8)
+            }
+        case .coaty3JSON:
+            // The quoted value carries the escapes a JSON decoder resolves.
+            guard let quoted = reader.readField(key) else { return nil }
+            let data = quoted.withBytes { Data(bytes: $0, count: $1) }
+            return try? JSONDecoder().decode(String.self, from: data)
         }
     }
 
@@ -166,19 +243,7 @@ enum RuntimeContractWire {
         error.withBytes { pointer, count in
             let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
             guard (try? reader.validate()) != nil else { return .remote(code: nil, message: nil) }
-            let message: String? = reader.readString("message").flatMap { content in
-                switch wire.profile {
-                case .axoloty1CBOR:
-                    return content.withBytes { pointer, count in
-                        String(bytes: UnsafeRawBufferPointer(start: pointer, count: count), encoding: .utf8)
-                    }
-                case .coaty3JSON:
-                    // The quoted value carries the escapes a JSON decoder resolves.
-                    guard let quoted = reader.readField("message") else { return nil }
-                    let data = quoted.withBytes { Data(bytes: $0, count: $1) }
-                    return try? JSONDecoder().decode(String.self, from: data)
-                }
-            }
+            let message = string("message", reader: reader, wire: wire)
             return .remote(code: reader.readInt("code"), message: message)
         }
     }

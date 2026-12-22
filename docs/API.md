@@ -279,11 +279,13 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
   submitted, not when the request or publication is made. `encoded` bytes are
   for one profile only, and nothing transcodes them.
 - Codecs run on the caller's task or the handler's task, never on the runtime.
-- Call parameters must be an object or an array. An advertised object and
-  Channel `privateData` must be objects.
+- Call parameters must be an object or an array.
 - `RuntimeObjectContract` makes Advertise publications. The codec writes the
-  whole object. `RuntimeChannelContract` carries its value as `privateData`.
-  CoatyJS subscribers reject a Channel event without `object` or `objects`.
+  whole object. Its `objectType` must be the contract's.
+- `RuntimeChannelContract` publishes one object, with optional `privateData`.
+  The object needs `objectId`, `coreType`, `objectType` and `name`, and at most
+  24 top-level fields. `privateData` must be an object. Use raw publish for
+  several `objects`.
 - A value that cannot be encoded submits nothing: a request throws
   `RuntimeRequestError.notEncodable` and `publish` throws
   `RuntimePublicationError.notEncodable`. Admission stays on the receipt.

@@ -75,6 +75,25 @@ private let sensorCodec = RuntimeValueCodec<Sensor>.object(
     }
 )
 
+/// A channel whose object is the test sensor and whose private data is a reading.
+private func temperatureChannel(
+    _ identifier: String = "temperature"
+) throws -> RuntimeChannelContract<Sensor, Reading> {
+    try RuntimeChannelContract(identifier: identifier, object: sensorCodec, privateData: readingCodec)
+}
+
+/// The test sensor object in the encoding of `profile`.
+private func sensorBytes(_ id: UUID16, _ profile: WireProfile) -> [UInt8] {
+    profile == .coaty3JSON
+        ? Array(#"{"coreType":"CoatyObject","name":"probe","objectId":"\#(sensorID)","objectType":"com.example.Sensor"}"#.utf8)
+        : cborMap([
+            ("name", cborText("probe")),
+            ("coreType", cborText("CoatyObject")),
+            ("objectId", cborUUID(id)),
+            ("objectType", cborText("com.example.Sensor")),
+        ])
+}
+
 private func readContract() throws -> RuntimeCallContract<Int, Reading> {
     try RuntimeCallContract(operation: "thermometer.read", parameters: offsetCodec, output: readingCodec)
 }
@@ -272,7 +291,10 @@ extension AxolotyRuntimeTests {
             _ = try RuntimeCallContract(operation: name, parameters: offsetCodec, output: readingCodec)
         }
         #expect(throws: AxolotyError.self) {
-            _ = try RuntimeChannelContract(identifier: name, privateData: readingCodec)
+            _ = try temperatureChannel(name)
+        }
+        #expect(throws: AxolotyError.self) {
+            _ = try RuntimeChannelContract(identifier: name, object: sensorCodec)
         }
         #expect(throws: AxolotyError.self) {
             _ = try RuntimeObjectContract(objectType: name, object: sensorCodec)
@@ -296,7 +318,7 @@ extension AxolotyRuntimeTests {
     func contractLeadingColon() throws {
         _ = try RuntimeObjectContract(objectType: ":x", object: sensorCodec)
         #expect(throws: AxolotyError.self) {
-            _ = try RuntimeChannelContract(identifier: ":x", privateData: readingCodec)
+            _ = try RuntimeChannelContract(identifier: ":x", object: sensorCodec)
         }
     }
 
@@ -308,25 +330,12 @@ extension AxolotyRuntimeTests {
         let node = try await Node(requesterID, profile: profile)
         let runtime = node.runtime
         let sensors = try RuntimeObjectContract(objectType: "com.example.Sensor", object: sensorCodec)
-        let channel = try RuntimeChannelContract(identifier: "temperature", privateData: readingCodec)
         #expect(try await runtime.publish(sensors.advertisement(Sensor(id: id))) == .accepted)
-        #expect(try await runtime.publish(channel.publication(Reading(celsius: 22))) == .accepted)
 
-        let sensorObject: [UInt8] = profile == .coaty3JSON
-            ? Array(#"{"coreType":"CoatyObject","name":"probe","objectId":"\#(sensorID)","objectType":"com.example.Sensor"}"#.utf8)
-            : cborMap([
-                ("name", cborText("probe")),
-                ("coreType", cborText("CoatyObject")),
-                ("objectId", cborUUID(id)),
-                ("objectType", cborText("com.example.Sensor")),
-            ])
+        let sensorObject = sensorBytes(id, profile)
         // One publication on the core type route, one on the object type route.
         let advertised = try await node.published("ADV", count: 2)
         #expect(advertised.map(\.payload) == Array(repeating: wrapped("object", sensorObject, profile), count: 2))
-        let published = try await node.published("CHN")[0]
-        #expect(published.route.contains("/CHN:temperature/"))
-        #expect(published.payload == wrapped("privateData", object("celsius", 22, profile), profile))
-
         let contract = try readContract()
         let call = Task { try await runtime.collect(contract.request(1), limit: 1, deadline: later()) }
         let request = try await node.published("CLL")[0]
@@ -335,6 +344,92 @@ extension AxolotyRuntimeTests {
         try await node.reply(to: request, payload: wrapped("result", object("celsius", 3, profile), profile))
         #expect(try await call.value.replies.map { try $0.get() } == [Reading(celsius: 3)])
         await runtime.close()
+    }
+
+    @Test("a Channel carries an object, and private data only when given", arguments: profiles)
+    func contractChannelBytes(profile: WireProfile) async throws {
+        let id = try #require(UUID16(parsing: sensorID))
+        let node = try await Node(requesterID, profile: profile)
+        let channel = try temperatureChannel()
+        let marker = try RuntimeChannelContract(identifier: "temperature", object: sensorCodec)
+        let publications = [
+            channel.publication(Sensor(id: id), privateData: Reading(celsius: 22)),
+            channel.publication(Sensor(id: id)),
+            marker.publication(Sensor(id: id)),
+        ]
+        for publication in publications {
+            try await node.runtime.publish(publication).requireAdmission()
+        }
+        let published = try await node.published("CHN", count: 3)
+        #expect(published.allSatisfy { $0.route.contains("/CHN:temperature/") })
+        let sensor = sensorBytes(id, profile)
+        let reading = object("celsius", 22, profile)
+        // The member names and order are those of `ChannelEventData.toJsonObject`,
+        // which omits an undefined `objects` or `privateData` when serialized.
+        let bare = wrapped("object", sensor, profile)
+        let full = profile == .coaty3JSON
+            ? Array(#"{"object":"#.utf8) + sensor + Array(#","privateData":"#.utf8) + reading + Array("}".utf8)
+            : cborMap([("object", sensor), ("privateData", reading)])
+        #expect(published.map(\.payload) == [full, bare, bare])
+        await node.runtime.close()
+    }
+
+    @Test("an object or private data CoatyJS would reject is not published", arguments: profiles)
+    func contractChannelInvalid(profile: WireProfile) async throws {
+        let node = try await Node(requesterID, profile: profile)
+        let id = try #require(UUID16(parsing: sensorID))
+        let identifier = profile == .coaty3JSON ? Array(#""\#(sensorID)""#.utf8) : cborUUID(id)
+        let text: (String) -> [UInt8] = { profile == .coaty3JSON ? Array(#""\#($0)""#.utf8) : cborText($0) }
+        let null: [UInt8] = profile == .coaty3JSON ? Array("null".utf8) : [0xF6]
+        let valid: [(String, [UInt8])] = [
+            ("name", text("")),
+            ("coreType", text("CoatyObject")),
+            ("objectId", identifier),
+            ("objectType", text("com.example.Sensor")),
+        ]
+        // Keys stay in deterministic CBOR order.
+        func encoded(_ fields: [(String, [UInt8])]) -> [UInt8] {
+            let ordered = fields.sorted { ($0.0.utf8.count, $0.0) < ($1.0.utf8.count, $1.0) }
+            guard profile == .coaty3JSON else { return cborMap(ordered) }
+            let members = ordered.map { Array(#""\#($0.0)":"#.utf8) + $0.1 }
+            return Array("{".utf8) + Array(members.joined(separator: Array(",".utf8))) + Array("}".utf8)
+        }
+        let channel = try RuntimeChannelContract(identifier: "c", object: .encoded, privateData: .encoded)
+        var invalid: [RuntimeTypedPublication] = []
+        for missing in ["name", "coreType", "objectId", "objectType"] {
+            invalid.append(channel.publication(encoded(valid.filter { $0.0 != missing })))
+        }
+        for (key, value) in [
+            ("coreType", text("Unknown")), ("objectId", text("x")), ("objectType", text("")),
+            ("externalId", null), ("locationId", text("")), ("isDeactivated", text("no")),
+        ] {
+            invalid.append(channel.publication(encoded(valid.filter { $0.0 != key } + [(key, value)])))
+        }
+        invalid.append(channel.publication(encoded(valid), privateData: text("scalar")))
+        for publication in invalid {
+            await #expect(throws: RuntimePublicationError.self) {
+                _ = try await node.runtime.publish(publication)
+            }
+        }
+        #expect(await node.transport.sentCount() == 0)
+        // The unchanged object is accepted, so each rejection has its own cause.
+        try await node.runtime.publish(channel.publication(encoded(valid))).requireAdmission()
+        await node.runtime.close()
+    }
+
+    @Test("an advertised object of another objectType is not published", arguments: profiles)
+    func contractAdvertisementType(profile: WireProfile) async throws {
+        let node = try await Node(requesterID, profile: profile)
+        let id = try #require(UUID16(parsing: sensorID))
+        let other = try RuntimeObjectContract(objectType: "com.example.Other", object: sensorCodec)
+        do throws(RuntimePublicationError) {
+            _ = try await node.runtime.publish(other.advertisement(Sensor(id: id)))
+            Issue.record("expected a failure")
+        } catch {
+            #expect(String(describing: error).contains("objectType"))
+        }
+        #expect(await node.transport.sentCount() == 0)
+        await node.runtime.close()
     }
 
     @Test("a typed responder publishes the existing Return envelope", arguments: profiles)
@@ -561,25 +656,26 @@ extension AxolotyRuntimeTests {
 
     @Test("a publication is admitted, rejected or not encodable", arguments: profiles)
     func contractPublication(profile: WireProfile) async throws {
-        let channel = try RuntimeChannelContract(identifier: "temperature", privateData: readingCodec)
+        let channel = try temperatureChannel()
+        let sensor = Sensor(id: try #require(UUID16(parsing: sensorID)))
         let builder = try RuntimeBuilder(sourceID: .zero, namespace: "test")
         let transport = TestTransport(wireProfile: profile)
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
 
-        let early = try await runtime.publish(channel.publication(Reading(celsius: 1)))
+        let early = try await runtime.publish(channel.publication(sensor))
         #expect(early != .accepted)
         #expect(throws: RuntimeAdmissionError.self) { try early.requireAdmission() }
         #expect(await transport.sentCount() == 0)
 
         try await runtime.start()
-        try await runtime.publish(channel.publication(Reading(celsius: 1))).requireAdmission()
+        try await runtime.publish(channel.publication(sensor)).requireAdmission()
         try await waitUntil("published") { await transport.publications().count == 1 }
 
         // Channel private data must be an object.
         let scalar = RuntimeValueCodec<Int>(encode: { try $1.writeInt($0) }, decode: { _, _ in 0 })
-        let invalid = try RuntimeChannelContract(identifier: "temperature", privateData: scalar)
+        let invalid = try RuntimeChannelContract(identifier: "temperature", object: sensorCodec, privateData: scalar)
         do throws(RuntimePublicationError) {
-            _ = try await runtime.publish(invalid.publication(1))
+            _ = try await runtime.publish(invalid.publication(sensor, privateData: 1))
             Issue.record("expected a failure")
         } catch {
             #expect(String(describing: error).hasPrefix("notEncodable"))

@@ -26,7 +26,7 @@ a minor release.
 - Typed contracts for the host runtime (#1128): `RuntimeValueCodec`,
   `RuntimeCallContract` with typed requests and `RuntimeBuilder.respond(to:)`,
   `RuntimeObjectContract.advertisement(_:)`,
-  `RuntimeChannelContract.publication(_:)` and a typed
+  `RuntimeChannelContract.publication(_:privateData:)` and a typed
   `AxolotyRuntime.publish(_:)`. Codecs run for the transport's wire profile,
   on the caller's or the handler's task. See
   [Typed contracts](docs/API.md#typed-contracts).
