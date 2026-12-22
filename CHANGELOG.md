@@ -15,6 +15,14 @@ a minor release.
 
 ### Added
 
+- Scoped host-runtime API (#1128): `AxolotyRuntime.withRunning`, `first`,
+  `collect` (with and without a key) and a scoped `observe`, built on
+  `RuntimeScopedRequest` factories for Discover, Query, Update and Call, plus
+  `RuntimeReceipt.requireAdmission()`. Scopes own their correlation, deadline,
+  bounded buffer and cleanup, and hosted runtimes charge queued values against
+  a shared scope budget. See
+  [Scoped requests and observations](docs/API.md#scoped-requests-and-observations).
+
 - Common and hosted namespace isolation (Topology A) is qualified across MQTT
   (`coaty/3`) and Zenoh (`axoloty/1`) with a 2,048-byte common runtime and an
   8 MiB hosted runtime in one process. The qualification covers discovery,

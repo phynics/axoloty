@@ -19,10 +19,33 @@ enum RuntimeEventSink<Element: Sendable>: Sendable {
         }
     }
 
+    /// Yields into a scoped buffer.
+    ///
+    /// - Returns: How many values were lost: this one, or evicted ones.
+    func yield(
+        _ value: Element, lease: RuntimeFrameLease?, charging budget: RuntimeFrameBudget?, bytes: Int
+    ) -> Int {
+        switch self {
+        case .legacy:
+            return yield(value, lease: lease) ? 0 : 1
+        case .hosted(let events):
+            return events.yield(RuntimeHeld(value: value, lease: lease), charging: budget, bytes: bytes)
+        }
+    }
+
+    /// Finishes and discards anything a hosted stream still holds.
     func finish() {
         switch self {
         case .legacy(let continuation): continuation.finish()
         case .hosted(let events): events.finish()
+        }
+    }
+
+    /// Stops admission and leaves queued values readable.
+    func close() {
+        switch self {
+        case .legacy(let continuation): continuation.finish()
+        case .hosted(let events): events.close()
         }
     }
 }
@@ -93,11 +116,60 @@ final class RuntimeHostedEvents<Element: Sendable>: Sendable {
         }
     }
 
+    /// Yields a value that also needs a reservation from `budget`, shared by
+    /// all scopes. A buffer that keeps the newest evicts its oldest values only
+    /// when that makes room; otherwise the new value is dropped and the queue
+    /// stays. Only the executor reserves from the scope budget, and releases
+    /// elsewhere only add room, so checking before reserving is safe.
+    ///
+    /// - Returns: How many values were lost.
+    func yield(_ item: RuntimeHeld<Element>, charging budget: RuntimeFrameBudget?, bytes: Int) -> Int {
+        state.withLock { state in
+            guard !state.finished, state.readers > 0 else { return 0 }
+            let full = state.queue.count == capacity
+            if full, !keepNewest { return 1 }
+            var evictions = full ? 1 : 0
+            var item = item
+            if let budget {
+                var freed = state.queue.prefix(evictions).reduce((frames: 0, bytes: 0)) { freed, held in
+                    (freed.frames + 1, freed.bytes + (held.scopeLease?.count ?? 0))
+                }
+                while keepNewest, evictions < state.queue.count,
+                      !budget.admits(bytes, afterReleasing: freed.frames, bytes: freed.bytes) {
+                    freed = (freed.frames + 1, freed.bytes + (state.queue[evictions].scopeLease?.count ?? 0))
+                    evictions += 1
+                }
+                if !budget.admits(bytes, afterReleasing: freed.frames, bytes: freed.bytes) {
+                    // Fails too, and counts the one rejection.
+                    _ = try? budget.reserve(bytes)
+                    return 1
+                }
+                state.queue.removeFirst(evictions)
+                do throws(RuntimeRetentionRejection) {
+                    item.scopeLease = try budget.reserve(bytes)
+                } catch {
+                    return evictions + 1
+                }
+            } else {
+                state.queue.removeFirst(evictions)
+            }
+            state.queue.append(item)
+            continuation.yield(())
+            return evictions
+        }
+    }
+
     func finish() {
         state.withLock {
             $0.finished = true
             $0.queue.removeAll()
         }
+        continuation.finish()
+    }
+
+    /// Buffered wakeups still drain the queue after the stream finishes.
+    func close() {
+        state.withLock { $0.finished = true }
         continuation.finish()
     }
 }

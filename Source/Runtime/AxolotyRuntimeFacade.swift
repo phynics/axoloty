@@ -87,7 +87,7 @@ extension RuntimeOutboundMessage {
 /// transport data is copied before it enters the actor, and normalized actions
 /// are copied before they are dispatched to application handlers.
 public final class AxolotyRuntime: Sendable {
-    private let executor: ProtocolExecutor
+    let executor: ProtocolExecutor
 
     /// Creates a stopped runtime from an immutable definition.
     public init(definition: RuntimeDefinition, transport: AxolotyRuntimeTransport) {

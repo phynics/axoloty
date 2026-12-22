@@ -201,6 +201,65 @@ required slots are unavailable, the runtime rejects the operation before
 changing any rows. Graceful stop drains the queue before sending its own
 withdrawals directly.
 
+### Scoped requests and observations
+
+The scoped calls own the correlation, the buffer and the cleanup for one unit
+of work. They need no stream registration on the builder.
+
+```swift
+try await runtime.withRunning { running in
+    let request = RuntimeScopedRequest<[UInt8]>.call(operation: "thermometer.read", payload: parameters)
+    let reading = try await running.first(request, deadline: .now + .seconds(5))
+    let replies = try await running.collect(request, limit: 4, deadline: .now + .seconds(5))
+}
+```
+
+- `withRunning` starts the runtime, runs the body and closes on every exit. A
+  terminal runtime failure cancels the body and is thrown. The body must
+  cooperate with cancellation.
+- `first` and `collect` publish one request with a runtime-allocated
+  correlation. The `discover`, `query`, `update` and `call` factories take an
+  encoded payload and return reply bytes unchanged, including Returns that
+  carry a remote error.
+- `observe` attaches a bounded stream for the duration of a closure. It can
+  attach while running or reconnecting, survives a reconnect and shares
+  `eventStreams` capacity with builder streams.
+
+**Admission caveat.** Admission is local. An accepted publication or request,
+or `requireAdmission()` returning, does not prove transport handoff, delivery,
+remote execution or processing. A missing reply does not prove that no peer
+acted, and one reply does not prove that only one peer acted.
+
+**Endings.** A request scope ends on the first reply or limit, the deadline,
+task cancellation, `cancel(correlationID:)`, `expire(nowMS:)`, transport reset,
+stop, close or runtime failure. After a deadline or disconnect, `first` and
+`collect` still evaluate queued replies. The first reply, the limit and
+cancellation discard them. `collect` throws only when nothing was submitted.
+`limit` must be in `1...capacities.stream`.
+
+**Overflow.** A request buffers `capacities.stream` replies. When it is full,
+new replies are dropped and counted in `droppedReplies`. With `collect(_:by:)`,
+a dropped reply leaves its key absent, so check `droppedReplies` before you
+treat the keys as complete. An observation selects its policy:
+`latestValue` and `lossy(capacity:)` evict the oldest event;
+`lossSensitive(capacity:)` ends that observation only, and `observe` throws
+`overflowed`. Each loss raises an `applicationEvents` / `dropped` diagnostic.
+
+**Hosted scope budget.** A queued reply or event keeps its ingress reservation.
+All scopes of a hosted runtime also share one budget of half
+`maximumRetainedFrames` and half `maximumRetainedBytes`, never below one
+maximum-size frame. A value that does not fit is dropped as described above; it
+does not fail the runtime. With the default hosted limits, the share is 32
+queued values (and 64 MiB) across all scopes. Other scopes can use it up, so a
+buffer can lose a value, and a `lossSensitive` observation can overflow, before
+its own capacity is full. The share counts values that wait to be read. It is
+separate from the `limit` of `collect`, which counts accepted replies. A lossy
+buffer evicts its own oldest values only when that makes room for the new one.
+The budget keeps scopes alone from exhausting ingress only when the hosted
+limits hold at least two maximum-size frames. With smaller limits, a caller
+that stops draining can still exhaust ingress, which is a terminal failure.
+Replies returned by `collect` belong to the caller and are outside the budget.
+
 ## Soft-state presence
 
 Soft-state presence is opt-in on `axoloty/1` and absent from `coaty/3`. Pass a

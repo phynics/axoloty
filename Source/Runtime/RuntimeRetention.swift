@@ -20,6 +20,12 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
         maximumRetainedBytes = 128 * 1024 * 1024
     }
 
+    fileprivate init(payload: Int, frames: Int, bytes: Int) {
+        maximumPayloadBytes = payload
+        maximumRetainedFrames = frames
+        maximumRetainedBytes = bytes
+    }
+
     /// Largest encoded payload in bytes, including the event envelope.
     public let maximumPayloadBytes: Int
     /// Maximum simultaneously retained payload allocations per direction.
@@ -46,6 +52,18 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
         self.maximumPayloadBytes = maximumPayloadBytes
         self.maximumRetainedFrames = maximumRetainedFrames
         self.maximumRetainedBytes = maximumRetainedBytes
+    }
+}
+
+extension RuntimeHostedLimits {
+    /// The budget shared by all scoped registrations: half of each retention
+    /// limit, never below one maximum-size frame.
+    var scopeShare: RuntimeHostedLimits {
+        RuntimeHostedLimits(
+            payload: maximumPayloadBytes,
+            frames: max(1, maximumRetainedFrames / 2),
+            bytes: max(maximumPayloadBytes, maximumRetainedBytes / 2)
+        )
     }
 }
 
@@ -100,6 +118,15 @@ final class RuntimeFrameBudget: Sendable {
 
     var snapshot: RuntimeFrameUsage { usage.withLock { $0 } }
 
+    /// Whether `count` bytes would fit once the given reservations are gone.
+    func admits(_ count: Int, afterReleasing frames: Int, bytes: Int) -> Bool {
+        usage.withLock {
+            count <= limits.maximumPayloadBytes
+                && $0.frames - frames < limits.maximumRetainedFrames
+                && count <= limits.maximumRetainedBytes - ($0.bytes - bytes)
+        }
+    }
+
     /// Includes frames rejected at a route or payload boundary before any reservation.
     func recordOversize() {
         usage.withLock { $0.sizeRejections &+= 1 }
@@ -147,7 +174,7 @@ final class RuntimeFrameBudget: Sendable {
 /// Application and transport owners never receive the reservation itself.
 final class RuntimeFrameLease: Sendable {
     private let budget: RuntimeFrameBudget
-    private let count: Int
+    let count: Int
 
     fileprivate init(budget: RuntimeFrameBudget, count: Int) {
         self.budget = budget
@@ -160,6 +187,8 @@ final class RuntimeFrameLease: Sendable {
 struct RuntimeHeld<Value: Sendable>: Sendable {
     let value: Value
     let lease: RuntimeFrameLease?
+    /// The additional charge against the scope budget, if a scope holds this.
+    var scopeLease: RuntimeFrameLease?
 }
 
 extension RuntimeOperation {
