@@ -84,7 +84,6 @@ struct RuntimeTypedIoState: Sendable {
         }
     }
 
-    var hasEndpoints: Bool { !endpoints.isEmpty }
     func isSource(at slot: Int) -> Bool {
         endpoint(at: slot)?.registration.role == .source
     }

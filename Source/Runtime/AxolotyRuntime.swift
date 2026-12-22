@@ -123,6 +123,9 @@ actor ProtocolExecutor {
     var flushingOfflineOperations = false
     var state: RuntimeLifecycleState = .stopped
     private var stopTask: Task<Void, Never>?
+    /// Bounds the whole of ``stop()``. Tests shorten it before stopping.
+    var shutdownDeadline: Duration = .seconds(5)
+    private(set) var shutdownDeadlinePassed = false
     private var terminationWaiters: [UInt64: CheckedContinuation<RuntimeLifecycleState, Never>] = [:]
     private var lastTerminationWaiterID: UInt64 = 0
     /// Scoped requests and observations, in installation order.
@@ -133,6 +136,8 @@ actor ProtocolExecutor {
     let scopeBudget: RuntimeFrameBudget?
     private(set) var hasStarted = false
     var lifecycleAdvertisementActive = false
+    var lifecycleEffectInFlight = false
+    var lifecycleEffectWaiters: [CheckedContinuation<Void, Never>] = []
     var activeHandlers = 0
     var handlerInFlight: [Int: Int] = [:]
     var nextHandlerID: UInt64 = 1
@@ -365,13 +370,14 @@ actor ProtocolExecutor {
                 )
             }
             if presencePolicy == .enabled {
-                try await announceRuntimePresence(nowMS: presenceClock.nowMS())
+                try await announceRuntimePresence(epoch: epoch, nowMS: presenceClock.nowMS())
             } else {
-                try await publishLifecycleAdvertisement(nowMS: monotonicNowMS())
-                try await publishIoAdvertisements(nowMS: monotonicNowMS())
+                try await publishLifecycleAdvertisement(epoch: epoch, nowMS: monotonicNowMS())
+                try await publishIoAdvertisements(epoch: epoch, nowMS: monotonicNowMS())
             }
             guard state == .starting, transportEpoch == epoch else {
-                await transport.stop()
+                // The shutdown still withdraws what this attempt advertised.
+                await stop()
                 return .runtime(code: .notStarted, reason: "runtime start was superseded during advertisement")
             }
             try requireUsableSession()
@@ -410,7 +416,7 @@ actor ProtocolExecutor {
             return
         }
         guard state == .running || state == .starting || state == .reconnecting || state == .failed else { return }
-        let allowModulePublications = state == .running
+        let wasRunning = state == .running
         transportEpoch &+= 1
         let epoch = transportEpoch
         transportCallbackEpoch = nil
@@ -420,43 +426,49 @@ actor ProtocolExecutor {
         cancelIngressPump()
         // Stop and close callers share a teardown task that outlives any
         // caller's cancellation.
-        let task = Task { await performStop(epoch: epoch, allowModulePublications: allowModulePublications) }
+        let task = Task { await performStop(epoch: epoch, wasRunning: wasRunning) }
         stopTask = task
         await task.value
     }
 
-    private func performStop(epoch: UInt64, allowModulePublications: Bool) async {
+    private func performStop(epoch: UInt64, wasRunning: Bool) async {
+        let deadline = Task { [shutdownDeadline] in
+            try? await Task.sleep(for: shutdownDeadline)
+            if !Task.isCancelled { await closeTransportAtShutdownDeadline() }
+        }
         await stopPresenceTimer(epoch: epoch)
         await cancelAndDrainIngressPump()
-        await stopRuntimeModules(allowPublications: allowModulePublications)
-        offlineOperations.removeAll(keepingCapacity: true)
+        await stopRuntimeModules(allowPublications: wasRunning)
         await cancelAndDrainHandlers()
         typedIoState.clearTransportState()
         finishIoObservers()
-        let drainBeforeClose = presencePolicy == .enabled || lifecycleAdvertisementActive || typedIoState.hasEndpoints
-            || !definition.registrations.modules.isEmpty
-        if drainBeforeClose {
-            finishOutboundPump()
-            await joinOutboundPump(epoch: epoch)
+        finishOutboundPump()
+        await joinOutboundPump(epoch: epoch)
+        if wasRunning { await sendOfflineOperations(epoch: epoch) }
+        await lifecycleEffectFinished()
+        do {
+            try await withdrawApplicationPresence(epoch: epoch)
+            try await withdrawIoEndpoints(epoch: epoch)
+            try await publishLifecycleDeadvertisement(epoch: epoch, nowMS: monotonicNowMS())
+        } catch {
+            if !shutdownDeadlinePassed { emitTransportFailure(error) }
+        }
+        if !shutdownDeadlinePassed {
             do {
-                try await withdrawApplicationPresence()
-                try await withdrawIoEndpoints()
-                try await publishLifecycleDeadvertisement(nowMS: monotonicNowMS())
+                try await transport.deactivateProfileInterest(namespace: definition.namespace)
             } catch {
-                emitTransportFailure(error)
+                if !shutdownDeadlinePassed { emitTransportFailure(error) }
             }
         }
-        do {
-            try await transport.deactivateProfileInterest(namespace: definition.namespace)
-        } catch {
-            emitTransportFailure(error)
+        deadline.cancel()
+        await deadline.value
+        if !shutdownDeadlinePassed { await transport.stop() }
+        let unsent = outboundQueued + offlineOperations.count
+        if shutdownDeadlinePassed || unsent > 0 {
+            emit(.init(kind: .transportFailed, detail: "stop closed the transport with \(unsent) accepted messages unsent"))
         }
-        await transport.stop()
         transportExternalRoutes.removeAll()
-        if !drainBeforeClose {
-            finishOutboundPump()
-            await joinOutboundPump(epoch: epoch)
-        }
+        offlineOperations.removeAll()
         pendingOutboundEffects.removeAll()
         outboundQueued = 0
         pendingReleases = 0
@@ -471,6 +483,24 @@ actor ProtocolExecutor {
         transition(to: .stopped)
         signalTermination()
         stopTask = nil
+    }
+
+    /// Sends what a finished reconnect could not yet move to the outbound queue.
+    private func sendOfflineOperations(epoch: UInt64) async {
+        // A send that failed before the shutdown keeps its place in the queue.
+        while !offlineOperations.isEmpty, pendingOutboundEffects.isEmpty, !shutdownDeadlinePassed {
+            installOutboundPump()
+            flushOfflineOperations(nowMS: monotonicNowMS(), duringShutdown: true)
+            finishOutboundPump()
+            await joinOutboundPump(epoch: epoch)
+        }
+    }
+
+    /// Closing the transport fails the send that holds up the shutdown.
+    private func closeTransportAtShutdownDeadline() async {
+        shutdownDeadlinePassed = true
+        finishOutboundPump(cancel: true)
+        await transport.stop()
     }
 
     func close() async {
@@ -621,11 +651,11 @@ actor ProtocolExecutor {
         }
         let presenceReadyMS = presencePolicy == .enabled ? presenceClock.nowMS() : nil
         if let presenceReadyMS {
-            try await announceRuntimePresence(nowMS: presenceReadyMS)
+            try await announceRuntimePresence(epoch: epoch, nowMS: presenceReadyMS)
         } else {
-            try await publishLifecycleAdvertisement(nowMS: monotonicNowMS())
+            try await publishLifecycleAdvertisement(epoch: epoch, nowMS: monotonicNowMS())
             guard !Task.isCancelled, reconnectAttemptIsCurrent(epoch) else { return }
-            try await publishIoAdvertisements(nowMS: monotonicNowMS())
+            try await publishIoAdvertisements(epoch: epoch, nowMS: monotonicNowMS())
         }
         guard !Task.isCancelled, reconnectAttemptIsCurrent(epoch) else { return }
         try requireUsableSession()
@@ -711,7 +741,7 @@ actor ProtocolExecutor {
     /// exhaust the transport's bounded external-route table.
     private func releaseRetainedExternalRoutes(epoch: UInt64) async throws {
         while let transition = transportExternalRoutes.last {
-            try await transport.perform(.externalRouteDeactivated(transition))
+            try await performLifecycleEffect(.externalRouteDeactivated(transition), epoch: epoch)
             guard state == .reconnecting, transportEpoch == epoch else { return }
             transportExternalRoutes.removeLast()
         }

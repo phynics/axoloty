@@ -61,8 +61,14 @@ try await runtime.start()
 `RuntimeBuilder` is mutable only during configuration. `RuntimeDefinition`
 contains the bounded identity, capacities, event registrations, and responder
 registrations used by one `AxolotyRuntime` instance. A runtime is single-use:
-`start()` transitions it to `.running`, `stop()` drains bounded work and leaves
-it `.stopped`, and a new instance is required after shutdown.
+`start()` transitions it to `.running`, `stop()` sends the messages it already
+accepted, closes the transport and leaves the runtime `.stopped`. A new instance
+is required after shutdown. If a send, a withdrawal or an unsubscribe holds up
+the shutdown for 5 seconds, `stop()` closes the transport without finishing
+them. If you call `stop()` while the runtime is reconnecting, the messages that
+wait for the reconnect are not sent. In both cases a `transportFailed`
+diagnostic reports how many accepted messages were not sent. `stop()` still
+waits for application handlers and modules that ignore cancellation.
 
 Over MQTT, `start()` also throws when the broker refuses one of the runtime's
 own profile subscriptions, for example because of an access rule. The error

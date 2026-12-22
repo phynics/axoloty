@@ -68,7 +68,7 @@ extension ProtocolExecutor {
             transportEffectCompleted(effect, delivered: true)
             return true
         } catch {
-            if state == .stopping {
+            if state == .stopping, !shutdownDeadlinePassed {
                 transportEffectCompleted(effect, delivered: false)
                 emitTransportFailure(error)
                 return true

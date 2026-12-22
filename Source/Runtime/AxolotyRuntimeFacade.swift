@@ -153,6 +153,13 @@ public final class AxolotyRuntime: Sendable {
     }
 
     /// Stops the runtime. Stopping is idempotent.
+    ///
+    /// A running runtime first sends the messages it already accepted, then
+    /// withdraws its advertisements and closes the transport. If that takes
+    /// more than 5 seconds, it closes the transport without finishing and
+    /// emits one `transportFailed` diagnostic with the number of messages not
+    /// sent. A runtime that is reconnecting has no session to send on, so it
+    /// reports the messages that wait for the reconnect as not sent.
     public func stop() async {
         await executor.stop()
     }

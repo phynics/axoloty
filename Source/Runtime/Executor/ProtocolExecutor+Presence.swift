@@ -106,9 +106,11 @@ extension ProtocolExecutor {
     /// Announces the identity and typed IO endpoints with the configured
     /// presence lease and installs their refresh records.
     ///
-    /// - Parameter nowMS: The presence clock time used for the refresh phase.
+    /// - Parameters:
+    ///   - epoch: The transport epoch of the attempt that announces.
+    ///   - nowMS: The presence clock time used for the refresh phase.
     /// - Throws: ``AxolotyError`` when an envelope cannot be built or published.
-    func announceRuntimePresence(nowMS: UInt64) async throws(AxolotyError) {
+    func announceRuntimePresence(epoch: UInt64, nowMS: UInt64) async throws(AxolotyError) {
         guard let configuration = definition.presence, presencePolicy == .enabled else { return }
         let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
         var announcements: [(objectID: UUID16, envelope: [UInt8])] = []
@@ -150,7 +152,13 @@ extension ProtocolExecutor {
         presenceRefreshDeferred = false
         for announcement in announcements {
             let operation = RuntimeOperation.advertise(sourceID: definition.sourceID, payload: announcement.envelope)
-            try await publishLifecycle(operation, nowMS: UInt32(truncatingIfNeeded: nowMS))
+            try await publishLifecycle(operation, epoch: epoch, nowMS: UInt32(truncatingIfNeeded: nowMS))
+            if announcement.objectID == definition.identity?.id {
+                // Publish the identity flag as soon as the identity succeeds,
+                // so a later IO failure still lets stop withdraw it.
+                lifecycleAdvertisementActive = true
+            }
+            guard epoch == transportEpoch else { return }
             var record = LocalPresenceRecord(
                 sourceID: definition.sourceID,
                 objectID: announcement.objectID,
@@ -166,11 +174,6 @@ extension ProtocolExecutor {
             )
             record.nextRefreshAtMS = record.nextPhase(after: nowMS)
             localPresence.append(record)
-            if announcement.objectID == definition.identity?.id {
-                // Publish the identity flag as soon as the identity succeeds,
-                // so a later IO failure still lets stop withdraw it.
-                lifecycleAdvertisementActive = true
-            }
         }
     }
 
@@ -305,16 +308,16 @@ extension ProtocolExecutor {
     ///
     /// - Throws: ``AxolotyError`` at the first transport failure so a dead
     ///   transport does not wait for one publish timeout per record.
-    func withdrawApplicationPresence() async throws(AxolotyError) {
+    func withdrawApplicationPresence(epoch: UInt64) async throws(AxolotyError) {
         for record in localPresence where record.owner == .application {
-            try await publishDeadvertisement(objectID: record.objectID, nowMS: monotonicNowMS())
+            try await publishDeadvertisement(objectID: record.objectID, epoch: epoch, nowMS: monotonicNowMS())
         }
     }
 
-    func withdrawIoEndpoints() async throws(AxolotyError) {
+    func withdrawIoEndpoints(epoch: UInt64) async throws(AxolotyError) {
         let nowMS = monotonicNowMS()
         for endpoint in definition.registrations.ioEndpointRegistrations {
-            try await publishDeadvertisement(objectID: endpoint.id.uuid, nowMS: nowMS)
+            try await publishDeadvertisement(objectID: endpoint.id.uuid, epoch: epoch, nowMS: nowMS)
         }
     }
 

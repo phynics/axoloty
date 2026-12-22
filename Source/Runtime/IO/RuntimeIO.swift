@@ -152,7 +152,7 @@ extension ProtocolExecutor {
 
     func clearIoTransportState() { typedIoState.clearTransportState() }
 
-    func publishIoAdvertisements(nowMS: UInt32) async throws(AxolotyError) {
+    func publishIoAdvertisements(epoch: UInt64, nowMS: UInt32) async throws(AxolotyError) {
         for endpoint in typedIoState.endpointRegistrations {
             let payload: [UInt8]
             do {
@@ -160,7 +160,9 @@ extension ProtocolExecutor {
             } catch {
                 throw .caught(error)
             }
-            try await publishLifecycle(.advertise(sourceID: definition.sourceID, payload: payload), nowMS: nowMS)
+            try await publishLifecycle(
+                .advertise(sourceID: definition.sourceID, payload: payload), epoch: epoch, nowMS: nowMS
+            )
         }
     }
 
