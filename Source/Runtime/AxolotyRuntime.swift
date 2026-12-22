@@ -1802,8 +1802,13 @@ actor ProtocolExecutor {
                 outcome = .rejected(.capacityExceeded)
                 break
             }
-            guard !route.isEmpty, payload.count <= (definition.capacities.hosted?.maximumPayloadBytes ?? WireBufferConfig.maxPayloadSize) else {
+            guard !route.isEmpty else {
                 return .rejected(.malformedPayload)
+            }
+            guard payload.count <= definition.capacities.protocolMaximumPayloadBytes else {
+                emit(.init(kind: .capacityExceeded, detail: "external IO frame exceeds configured capacity"))
+                outcome = .rejected(.capacityExceeded)
+                break
             }
             outcome = route.withUTF8 { routeBuffer in
                 guard let routeBase = routeBuffer.baseAddress else {

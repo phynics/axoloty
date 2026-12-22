@@ -8,6 +8,7 @@ set -eu
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 package_dir="$root_dir/Packages/AxolotyStaticRuntime"
+allocation_total="$root_dir/Tests/Support/checks/heaptrack-allocation-total.sh"
 small_iters=${1:-1}
 large_iters=${2:-200}
 cache_path=${SPM_CACHE_DIR:-"$HOME/.cache/coaty-swift/swiftpm/swift-6.4-linux"}
@@ -32,13 +33,6 @@ binary_dir=$(swift build --package-path "$package_dir" -c release \
 binary="$binary_dir/StaticIoOwnershipAllocation"
 [ -x "$binary" ] || fail "StaticIoOwnershipAllocation product not found at $binary"
 
-count_allocations() {
-    heaptrack_print "$1.gz" 2>/dev/null \
-        | grep -m1 "calls to allocation functions" \
-        | grep -oE '^[0-9]+' \
-        || echo 0
-}
-
 for operation in handler sink; do
     small="$scratch/$operation-small"
     large="$scratch/$operation-large"
@@ -48,8 +42,8 @@ for operation in handler sink; do
         || fail "$operation small profile failed"
     heaptrack -o "$large" "$binary" "$operation" "$large_iters" >/dev/null 2>&1 \
         || fail "$operation large profile failed"
-    small_count=$(count_allocations "$small")
-    large_count=$(count_allocations "$large")
+    small_count=$(sh "$allocation_total" "$small.gz")
+    large_count=$(sh "$allocation_total" "$large.gz")
     [ "$small_count" -eq "$large_count" ] \
         || fail "$operation allocations grew: $small_count -> $large_count"
     echo "$operation allocation calls: $small_count -> $large_count (growth 0)"

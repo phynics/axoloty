@@ -255,3 +255,40 @@ extension WireFrameCapacityTests {
         #expect(EmbeddedWireParserWorkspace().capacity == 2_056)
     }
 }
+
+extension WireFrameCapacityTests {
+    /// Without a limit, each unsorted key beyond the bitmap is compared with
+    /// every earlier key, and one large frame can occupy the reader for hours.
+    @Test
+    func unorderedCBORMapHasABoundedDuplicateCheck() {
+        func failure(keys: some Sequence<Int>, count: Int) -> WireDecodeError.Reason? {
+            var bytes: [UInt8] = [0xA1, 0x61, 0x6B]
+            if let short = UInt16(exactly: count) {
+                bytes.append(0xB9)
+                bytes += withUnsafeBytes(of: short.bigEndian) { Array($0) }
+            } else {
+                bytes.append(0xBA)
+                bytes += withUnsafeBytes(of: UInt32(count).bigEndian) { Array($0) }
+            }
+            for key in keys {
+                bytes.append(0x1A)
+                bytes += withUnsafeBytes(of: UInt32(key + 65_536).bigEndian) { Array($0) }
+                bytes.append(0)
+            }
+            let codec = WireCodec(profile: .axoloty1CBOR, maximumPayloadBytes: bytes.count)
+            return bytes.withUnsafeBufferPointer { buffer in
+                codec.reader(bytes: buffer.baseAddress!, length: buffer.count).index.failure?.reason
+            }
+        }
+        #expect(failure(keys: 0..<200_000, count: 200_000) == nil)
+        #expect(failure(keys: (0..<1_000).reversed(), count: 1_000) == nil)
+        guard case .payloadExceedsLimit? = failure(keys: (0..<200_000).reversed(), count: 200_000) else {
+            Issue.record("Accepted an unsorted map beyond the work limit")
+            return
+        }
+        guard case .cborDuplicateMapKey? = failure(keys: Array((1..<1_000).reversed()) + [1], count: 1_000) else {
+            Issue.record("Skipped a duplicate key within the work limit")
+            return
+        }
+    }
+}
