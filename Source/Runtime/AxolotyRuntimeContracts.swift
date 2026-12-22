@@ -50,15 +50,8 @@ public struct RuntimeCallContract<Parameters: Sendable, Output: Sendable>: Senda
         return RuntimeScopedRequest(
             capability: .call,
             operationName: operation,
-            encode: { (wire: WireCodec) throws(RuntimeRequestError) -> [UInt8] in
-                do throws(RuntimeContractError) {
-                    return try RuntimeContractWire.callPayload(parameters, using: parameterCodec, wire: wire)
-                } catch {
-                    switch error {
-                    case .notEncodable(let reason), .undecodable(let reason):
-                        throw .notEncodable(reason: reason)
-                    }
-                }
+            encode: RuntimeContractWire.requestEncoder { wire throws(RuntimeContractError) in
+                try RuntimeContractWire.callPayload(parameters, using: parameterCodec, wire: wire)
             },
             decode: { payload, wire in
                 RuntimeContractWire.returnResult(payload, using: outputCodec, wire: wire)

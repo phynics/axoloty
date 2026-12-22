@@ -25,10 +25,13 @@ a minor release.
 
 - Typed contracts for the host runtime (#1128): `RuntimeValueCodec`,
   `RuntimeCallContract` with typed requests and `RuntimeBuilder.respond(to:)`,
-  `RuntimeObjectContract.advertisement(_:)`,
-  `RuntimeChannelContract.publication(_:privateData:)` and a typed
-  `AxolotyRuntime.publish(_:)`. Codecs run for the transport's wire profile,
-  on the caller's or the handler's task. See
+  `RuntimeObjectContract` publication (`advertisement(_:)`) and requests
+  (`discovery()`, `discovery(objectID:)`, `query()`, `update(_:)`),
+  `RuntimeChannelContract.publication(_:privateData:)`, a typed
+  `AxolotyRuntime.publish(_:)`, and typed `observe` for both contract kinds
+  (`RuntimeTypedEventStream`, `RuntimeChannelValue`). Codecs run for the
+  transport's wire profile, on the caller's, reader's or handler's task. The
+  host examples now use contracts. See
   [Typed contracts](docs/API.md#typed-contracts).
 
 - Common and hosted namespace isolation (Topology A) is qualified across MQTT

@@ -307,6 +307,75 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
   context filter. An earlier generic Call handler takes the Calls of a later
   typed one.
 
+#### Object requests
+
+`RuntimeObjectContract` also makes the requests for its object type. Use them
+with `first` and `collect`.
+
+| Request | Publishes | Reply value |
+|---|---|---|
+| `discovery()` | Discover with `objectTypes` | the object of one Resolve |
+| `discovery(objectID:)` | Discover with `objectId` as text | the object of one Resolve |
+| `query()` | Query with `objectTypes` | the objects of one Retrieve |
+| `update(_:)` | Update with the object | the object of one Complete, or `nil` |
+
+- A reply object of another `objectType` is `.undecodable`. In a Retrieve, one
+  refused object fails the whole reply.
+- `update(_:)` checks its object as `advertisement(_:)` does. A type that is not
+  the core type's own goes out on two routes, which the runtime tracks as one
+  request. A provider that receives both may answer twice, so key replies by
+  source.
+- Object filters, join conditions, `externalId`, related objects and private
+  data need the raw request factories.
+- Typed responders exist only for Call. Discover, Query and Update responders
+  stay raw, because their matching rules are application policy.
+
+#### Typed observation
+
+`observe` takes an object contract or a Channel contract in place of a
+selector. The stream yields `RuntimeTypedEvent` values and decodes each one on
+the reader's task.
+
+- An object contract yields the Advertise events of its `objectType`, once per
+  publication, including this runtime's own.
+- A Channel contract yields `RuntimeChannelValue`: the `object` and optional
+  `privateData`. A contract without private data ignores any that arrives.
+- An event that cannot be decoded is delivered with `.undecodable`, and the
+  stream continues. A Channel event with several `objects`, or with private
+  data and no object, is one of them.
+- Overflow, detach and reconnect behave as for a raw scoped `observe`.
+- A source's repeated Advertise of one object follows the processor's rules.
+  `axoloty/1` rejects it as a duplicate until the object is deadvertised.
+
+This function announces one object and asks who else has that type. The same
+code runs over MQTT and over Zenoh.
+
+```swift
+func announceAndDiscover(
+    _ runtime: AxolotyRuntime,
+    thermometers: RuntimeObjectContract<Sensor>,
+    sensor: Sensor,
+    deadline: ContinuousClock.Instant
+) async throws -> [Sensor] {
+    try await runtime.withRunning { running in
+        try await running.observe(thermometers, overflow: .lossy(capacity: 8)) { advertised in
+            try await running.publish(thermometers.advertisement(sensor)).requireAdmission()
+            var iterator = advertised.makeAsyncIterator()
+            // This runtime's own Advertise. Its context says `provenance == .local`.
+            _ = try await iterator.next()?.get()
+
+            let found = try await running.collect(
+                thermometers.discovery(), limit: 1, deadline: deadline
+            )
+            return try found.replies.map { try $0.get() }
+        }
+    }
+}
+```
+
+The [thermometer example](../Examples/Sources/HostRuntimeExample/SensorExample.swift)
+runs contracts against a broker with two providers.
+
 ## Soft-state presence
 
 Soft-state presence is opt-in on `axoloty/1` and absent from `coaty/3`. Pass a

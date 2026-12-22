@@ -246,6 +246,98 @@ struct CarrierSwitchingProofTests {
         await outsideProvider.close()
     }
 
+    @Test("application code written on contracts runs over both carriers", arguments: Carrier.allCases)
+    func carrierSwitchingContracts(carrier: Carrier) async throws {
+        let harness = try await CarrierHarness(carrier: carrier)
+        defer { Task { await harness.shutdown() } }
+        try await runContractWorkflow(
+            namespace: "carrier-contracts-\(carrier.rawValue)",
+            reader: try harness.makeTransport(),
+            provider: try harness.makeTransport()
+        )
+    }
+
+    /// The whole application: it names no profile and builds no event envelope.
+    private func runContractWorkflow(
+        namespace: String,
+        reader readerTransport: some AxolotyRuntimeTransport,
+        provider providerTransport: some AxolotyRuntimeTransport
+    ) async throws {
+        let thermometers = try RuntimeObjectContract(
+            objectType: ThermometerSchema.objectType, object: ThermometerSchema.objectCodec
+        )
+        let read = try RuntimeCallContract(
+            operation: ThermometerSchema.readOperation,
+            parameters: ThermometerSchema.integerCodec("delta"),
+            output: ThermometerSchema.integerCodec("celsius")
+        )
+        let telemetry = try RuntimeChannelContract(
+            identifier: ThermometerSchema.telemetryChannel,
+            object: ThermometerSchema.objectCodec,
+            privateData: ThermometerSchema.integerCodec("preciseCounter")
+        )
+        let providerID = try #require(UUID16(parsing: "10000000-0000-4000-8000-000000000002"))
+        let record = ThermometerRecord(
+            objectID: try #require(UUID16(parsing: "20000000-0000-4000-8000-000000000011")),
+            name: "inside", calibrationOffset: -2, note: "calibrated", vendorZone: "wing-a"
+        )
+        let preciseCounter = Int((Int64(1) << 60) + 1)
+
+        let reader = AxolotyRuntime(
+            definition: try RuntimeBuilder(
+                sourceID: try #require(UUID16(parsing: "10000000-0000-4000-8000-000000000001")),
+                namespace: namespace
+            ).finish(),
+            transport: readerTransport
+        )
+        var builder = try RuntimeBuilder(sourceID: providerID, namespace: namespace)
+        try builder.respond(to: read) { call in .response(24 + record.calibrationOffset + call.parameters) }
+        let provider = AxolotyRuntime(definition: try builder.finish(), transport: providerTransport)
+
+        try await reader.withRunning { reader in
+            try await reader.observe(thermometers, overflow: .lossSensitive(capacity: 4)) { advertised in
+                try await reader.observe(telemetry, overflow: .lossSensitive(capacity: 4)) { samples in
+                    try await provider.withRunning { provider in
+                        try await provider.publish(thermometers.advertisement(record)).requireAdmission()
+                        let found = try await Self.firstEvent(of: advertised)
+                        #expect(found.context.sourceID == providerID)
+                        #expect(try found.get() == record)
+
+                        let celsius = try await reader.first(read.request(4), deadline: .now + .seconds(5))
+                        #expect(celsius.value == 26)
+                        #expect(celsius.context.sourceID == providerID)
+
+                        try await provider.publish(telemetry.publication(record, privateData: preciseCounter))
+                            .requireAdmission()
+                        let sample = try await Self.firstEvent(of: samples).get()
+                        #expect(sample.object == record)
+                        #expect(sample.privateData == preciseCounter)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func firstEvent<Value: Sendable>(
+        of events: RuntimeTypedEventStream<Value>
+    ) async throws -> RuntimeTypedEvent<Value> {
+        try await withThrowingTaskGroup(of: RuntimeTypedEvent<Value>?.self) { group in
+            group.addTask {
+                var iterator = events.makeAsyncIterator()
+                return await iterator.next()
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(5))
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let event = try await group.next() ?? nil else {
+                throw CarrierProofError.timeout("waiting for a typed event")
+            }
+            return event
+        }
+    }
+
     // MARK: - Cross-Profile Value Mapping Edge Cases
 
     @Test("cross-profile value mapping enforces UUID text vs tag-37, exact integers, null vs absent, unknown retention, and binary rejection")
@@ -530,6 +622,30 @@ private enum ThermometerSchema {
     static let objectType = "com.example.Thermometer"
     static let readOperation = "thermometer.read"
     static let telemetryChannel = "thermometer.telemetry"
+
+    static let objectCodec = RuntimeValueCodec<ThermometerRecord>(
+        encode: { record, writer in
+            let bytes = try encodeSensorObject(record, codec: WireCodec(profile: writer.profile))
+            try bytes.withUnsafeBufferPointer { buffer in
+                try writer.writeRawValue(ByteSlice(bytes: buffer.baseAddress!, length: buffer.count))
+            }
+        },
+        decode: { bytes, codec in try decodeSensorObject(bytes.ownedBytes(), codec: codec) }
+    )
+
+    static func integerCodec(_ key: StaticString) -> RuntimeValueCodec<Int> {
+        .object(
+            encode: { value, writer in
+                try writer.beginObject()
+                try writer.writeIntField(key, value)
+                try writer.endObject()
+            },
+            decode: { reader, _ in
+                guard let value = reader.readInt(key) else { throw CarrierProofError.malformedPayload }
+                return value
+            }
+        )
+    }
 
     static func encodeSensorObject(_ record: ThermometerRecord, codec: WireCodec) throws -> [UInt8] {
         try encodeWith(codec: codec) { writer throws(WireEncodeError) in

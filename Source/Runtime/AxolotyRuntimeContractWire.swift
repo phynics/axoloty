@@ -109,18 +109,31 @@ enum RuntimeContractWire {
     static func advertisePayload<Value>(
         _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
+        let object = try contractObject(value, using: codec, objectType: objectType, wire: wire)
+        return try envelope(wire) {
+            .advertise(try OwnedAdvertiseWireData(codec: wire, object: object, privateData: nil))
+        }
+    }
+
+    /// Encodes a Coaty object that must carry the contract's `objectType`.
+    static func contractObject<Value>(
+        _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
+    ) throws(RuntimeContractError) -> [UInt8] {
         let object = try encodeValue(value, using: codec, wire: wire)
         try requireCoatyObject(object, wire: wire)
         // The route follows the object, so a different type would leave the contract.
         try withEnvelope(object, wire: wire) { reader, _ in
-            guard let encoded = string("objectType", reader: reader, wire: wire),
-                  encoded.utf8.elementsEqual(objectType.utf8) else {
-                throw RuntimeContractError.notEncodable(reason: "the object's objectType is not the contract's")
+            guard isObjectType(objectType, reader: reader, wire: wire) else {
+                throw RuntimeContractError.notEncodable(reason: otherObjectTypeReason)
             }
         }
-        return try envelope(wire) {
-            .advertise(try OwnedAdvertiseWireData(codec: wire, object: object, privateData: nil))
-        }
+        return object
+    }
+
+    static let otherObjectTypeReason = "the object's objectType is not the contract's"
+
+    static func isObjectType(_ objectType: String, reader: WireReader, wire: WireCodec) -> Bool {
+        string("objectType", reader: reader, wire: wire)?.utf8.elementsEqual(objectType.utf8) ?? false
     }
 
     /// A Channel event with one object and optional private data.
@@ -204,7 +217,7 @@ enum RuntimeContractWire {
     }
 
     /// The decoded text of a string field, or `nil` when it is not a string.
-    private static func string(_ key: StaticString, reader: WireReader, wire: WireCodec) -> String? {
+    static func string(_ key: StaticString, reader: WireReader, wire: WireCodec) -> String? {
         guard let content = reader.readString(key) else { return nil }
         switch wire.profile {
         case .axoloty1CBOR:
@@ -219,7 +232,7 @@ enum RuntimeContractWire {
         }
     }
 
-    private static func envelope(
+    static func envelope(
         _ wire: WireCodec, _ event: () throws -> OwnedWireEvent
     ) throws(RuntimeContractError) -> [UInt8] {
         do {
@@ -291,7 +304,7 @@ enum RuntimeContractWire {
     }
 
     /// Lends the top-level object reader, and the whole payload, to `body`.
-    private static func withEnvelope<Output>(
+    static func withEnvelope<Output>(
         _ payload: [UInt8], wire: WireCodec,
         _ body: (WireReader, ByteSlice) throws -> Output
     ) throws(RuntimeContractError) -> Output {
