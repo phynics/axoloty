@@ -7,6 +7,7 @@ let package = Package(
     name: "AxolotyExamples",
     platforms: [.macOS("26.0")],
     products: [
+        .executable(name: "QuickStart", targets: ["QuickStart"]),
         .executable(name: "HostRuntimeExample", targets: ["HostRuntimeExample"]),
         .executable(name: "WireExample", targets: ["WireExample"]),
     ],
@@ -14,6 +15,14 @@ let package = Package(
         .package(name: "Axoloty", path: ".."),
     ],
     targets: [
+        .executableTarget(
+            name: "QuickStart",
+            dependencies: [
+                .product(name: "Axoloty", package: "Axoloty"),
+                .product(name: "AxolotyMQTT", package: "Axoloty"),
+                .product(name: "AxolotyWire", package: "Axoloty"),
+            ]
+        ),
         .executableTarget(
             name: "HostRuntimeExample",
             dependencies: [

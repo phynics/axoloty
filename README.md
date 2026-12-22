@@ -31,8 +31,9 @@ replaceable adapter (`AxolotyMQTT`) rather than defining what Axoloty
 networking is.
 An experimental [Zenoh](https://zenoh.io) adapter (`AxolotyZenoh`) carries the
 `axoloty/1` CBOR routes and payloads over `zenohd` or peer-to-peer; see
-[docs/transports/zenoh.md](./docs/transports/zenoh.md). It is consumed from a
-checkout of this repository and is outside the Core 1.0 stability contract.
+[docs/transports/zenoh.md](./docs/transports/zenoh.md). Add the `AxolotyZenoh`
+product with the `Zenoh` package trait and install the pinned `zenoh-c` SDK. The
+adapter is outside the Core 1.0 stability contract.
 Zenoh carries only the `axoloty/1` CBOR profile, so 0.9 Zenoh peers do not
 interoperate with 0.10 or 1.0 peers
 ([ADR 0009](./docs/adr/0009-zenoh-carries-only-axoloty-1.md)).
@@ -86,108 +87,118 @@ Axoloty is distributed via Swift Package Manager only.
 | iOS | 26.0+ | Experimental, unvalidated. No dedicated device/simulator tests or CI. |
 | macOS | 26.0+ | Best effort. Automated smoke suite runs in separate informational CI; full verification remains manual. |
 | Linux | Pinned container | Validated in Linux CI. |
-| ESP32-C6 | Embedded Swift | Advertise/Deadvertise and Discover/Resolve. See the support matrix for qualification scope. |
+| ESP32-C6 | Embedded Swift | Validated for Advertise/Deadvertise and Discover/Resolve on `coaty/3`. See the support matrix for `axoloty/1`. |
 
 [`Package.swift`](./Package.swift) declares the Apple deployment minimums.
 The [support matrix](./docs/SUPPORT_MATRIX.md#platforms) records platform
 evidence, including the manual macOS arm64 Zenoh runs.
 
-### Swift Package Manager
+### Quick start
 
-Add Axoloty to your `Package.swift`:
-
-```swift
-dependencies: [
-    .package(url: "https://github.com/phynics/axoloty", from: "1.2.0"),
-],
-targets: [
-    .executableTarget(
-        name: "MyApp",
-        dependencies: [
-            .product(name: "Axoloty", package: "axoloty"),
-        ]
-    ),
-]
-```
-
-For a wire target in a consumer that already resolves the root package:
+This agent connects to an MQTT broker and prints every other agent that joins
+the namespace. Create a package with this `Package.swift`:
 
 ```swift
-dependencies: [
-    .package(url: "https://github.com/phynics/axoloty", from: "1.2.0"),
-],
-targets: [
-    .executableTarget(
-        name: "WireApp",
-        dependencies: [
-            .product(name: "AxolotyWire", package: "axoloty"),
-        ]
-    ),
-]
+// swift-tools-version: 6.4
+import PackageDescription
+
+let package = Package(
+    name: "MyAgent",
+    platforms: [.macOS("26.0")],
+    dependencies: [
+        .package(url: "https://github.com/phynics/axoloty", from: "1.2.0"),
+    ],
+    targets: [
+        .executableTarget(
+            name: "MyAgent",
+            dependencies: [
+                .product(name: "Axoloty", package: "axoloty"),
+                // The MQTT transport.
+                .product(name: "AxolotyMQTT", package: "axoloty"),
+                // UUID16 and the wire readers and writers.
+                .product(name: "AxolotyWire", package: "axoloty"),
+            ]
+        ),
+    ]
+)
 ```
 
-Selecting `AxolotyWire` narrows compilation and linking to the wire target, but
-the root package still resolves its complete host dependency graph. For
-independent wire-only package resolution, use the standalone package at
-`Packages/AxolotyWire` as documented in
-[`docs/external-consumer-validation.md`](docs/external-consumer-validation.md).
-
-### Minimal host example
-
-Start a local MQTT broker on port 1883 and run
-`swift run --package-path Examples HostRuntimeExample` in the development
-container. The [example](./Examples/Sources/HostRuntimeExample/main.swift)
-starts two independent runtimes with unique source IDs. One publishes a
-thermometer and a private count on a typed Channel contract. The other reads
-both as Swift values and checks the sender before both runtimes close.
-
-The sender checks its local admission receipt. The receiver supplies evidence
-of delivery for this run.
-
-With the same broker, run
-`swift run --package-path Examples HostRuntimeExample --operations`.
-The [thermometer example](./Examples/Sources/HostRuntimeExample/SensorExample.swift)
-advertises two objects and observes both as `Thermometer` values. It collects
-one Resolve per provider under a single five-second deadline. Both providers
-can handle the read-only Call. The reader selects the inside sensor's Return by
-source ID, then cancels a separate unanswered Call. Cancellation does not
-withdraw a publication or stop a peer.
-
-The example states its types once, as
-[typed contracts](./docs/API.md#typed-contracts), and writes no `coaty/3`
-envelope for publications, requests or Call replies. Its Discover responder
-still writes the Resolve payload, because only Call has typed responders. It
-uses three host runtimes. Run `swift test --package-path Examples` in the
-development container to exercise this workflow with an in-process MQTT broker
-on an ephemeral port.
-
-To wire a single runtime into your application, supply a deployment-specific
-source identity unique within the namespace. The compiled quick-start fixture
-uses this setup.
+Put this in `Sources/MyAgent/main.swift`:
 
 ```swift
 import Axoloty
 import AxolotyMQTT
+import AxolotyWire
+import Foundation
 
-func runAgent(identity: RuntimeIdentity) async throws {
-    var builder = try RuntimeBuilder(identity: identity, namespace: "my-app")
-    _ = try builder.events(
-        matching: .family(.advertise),
-        buffering: .fail(capacity: 64)
-    )
-    let definition = try builder.finish()
-    let runtime = AxolotyRuntime(
-        definition: definition,
-        transport: try MQTTBinding(configuration: .init(host: "localhost", port: 1883))
-    )
-    try await runtime.run()
+let identity = try RuntimeIdentity(id: UUID16(bytes: UUID().uuid), name: "my-agent")
+let runtime = AxolotyRuntime(
+    definition: try RuntimeBuilder(identity: identity, namespace: "my-app").finish(),
+    transport: try MQTTBinding(configuration: .init(host: "127.0.0.1", port: 1883))
+)
+
+try await runtime.withRunning { runtime in
+    print("Connected. Waiting for other agents.")
+    try await runtime.observe(.family(.advertise), from: .peers, overflow: .lossy(capacity: 64)) { events in
+        for await event in events {
+            print("New agent:", String(decoding: event.value, as: UTF8.self))
+        }
+    }
 }
 ```
 
+Start a broker on port 1883, for example with `mosquitto -p 1883`. Then run
+`swift run` in two terminals. The first agent prints the Advertise event of the
+second one:
+
+```text
+Connected. Waiting for other agents.
+New agent: {"object":{"coreType":"Identity","name":"my-agent","objectId":"0affa11f-...","objectType":"coaty.Identity"}}
+```
+
+- Every agent needs its own ID. An agent that must keep its identity after a
+  restart stores the ID.
+- `withRunning` reconnects after a lost connection. If the broker is down at the
+  start, it throws.
+- Each queue holds at most 64 messages. If more received messages wait, the
+  runtime stops for good. See [queue limits](./docs/API.md#queue-limits).
+
+The [API guide](./docs/API.md) shows how to publish, send requests and answer
+them with typed values.
+
+### Examples
+
+The host examples need a broker at `127.0.0.1:1883`. The development container has
+one, but it does not share the network of the host. Build the image with
+`make image`. Then start the broker and an example in the same container:
+
+```sh
+.devcontainer/run.sh sh -c 'mosquitto -d -p 1883 && swift run --package-path Examples HostRuntimeExample'
+```
+
+- [`HostRuntimeExample`](./Examples/Sources/HostRuntimeExample/main.swift)
+  publishes a thermometer and a private count on a typed Channel. A second
+  runtime reads both as Swift values.
+- [`HostRuntimeExample --operations`](./Examples/Sources/HostRuntimeExample/SensorExample.swift)
+  uses [typed contracts](./docs/API.md#typed-contracts) with two providers and a
+  reader. It advertises, discovers, calls one provider and cancels a Call that
+  nobody answers.
+- [`QuickStart`](./Examples/Sources/QuickStart/main.swift) is the agent above.
+
+`swift test --package-path Examples` runs the second example with an in-process
+broker, so it needs no other service.
+
+### Use only the wire package
+
+Depend on the `AxolotyWire` product to compile and link only the wire target.
+The root package still resolves its complete host dependency graph. To resolve
+only the wire package, use the standalone package at `Packages/AxolotyWire`; see
+[external consumer validation](docs/external-consumer-validation.md).
+
 ### Minimal AxolotyWire example
 
-The corresponding checked-in source is [`Examples/Sources/WireExample/main.swift`](./Examples/Sources/WireExample/main.swift); run it with
-`swift run --package-path Examples WireExample`.
+This is [`Examples/Sources/WireExample/main.swift`](./Examples/Sources/WireExample/main.swift). Run
+it with `swift run --package-path Examples WireExample`. It needs no broker.
 
 ```swift
 import AxolotyWire
@@ -195,19 +206,19 @@ import AxolotyWire
 let payload = #"{"object":{"objectId":"00000000-0000-4000-8000-000000000001"}}"#
 let bytes = Array(payload.utf8)
 let result = bytes.withUnsafeBufferPointer { buffer -> String in
-    guard let base = buffer.baseAddress else { return "nil" }
-    let reader = WireReader(bytes: base, length: buffer.count)
-    let object = reader.readRaw("object")
-    return object != nil ? "found" : "nil"
+    guard let baseAddress = buffer.baseAddress else { return "empty" }
+    let reader = WireReader(bytes: baseAddress, length: buffer.count)
+    return reader.readField("object") == nil ? "missing" : "found"
 }
 print("Result: \(result)")
 ```
 
 ### Embedded limitations
 
-The ESP32-C6 embedded target supports only Advertise/Deadvertise and
-Discover/Resolve. It uses a static composition model (no dynamic
-registration) with bounded capacities:
+On `coaty/3`, the ESP32-C6 target supports only Advertise/Deadvertise and
+Discover/Resolve. On the experimental `axoloty/1` profile it also has Channel
+evidence; see the [support matrix](./docs/SUPPORT_MATRIX.md). The target uses a
+static composition model (no dynamic registration) with bounded capacities:
 
 - Axoloty max route length: 256 bytes. MQTT and Coaty do not impose this
   limit, so longer topics are an intentional compatibility divergence.
@@ -215,9 +226,8 @@ registration) with bounded capacities:
   marks, and backslashes to keep their encoded metadata statically bounded.
 - Default Core frame limit: 2,048 bytes, including the protocol envelope.
   Coaty wire syntax defines no such bound.
-- In released 1.2.0, `StaticRuntime` can select a smaller compile-time frame
-  capacity, for example `StaticRuntime<16, 128>`. Hosted opt-in and independent
-  static frame sizing are unreleased on `main`. See the
+- `StaticRuntime` can select a smaller compile-time frame capacity, for example
+  `StaticRuntime<16, 128>`. Host runtimes can opt in to larger frames. See the
   [frame capacity table](docs/API.md#frame-capacity-by-version) for versioned
   limits, including the experimental Zenoh binding. Common and hosted runtimes
   coexist by using distinct namespaces. Exact external IO routes are not
@@ -228,7 +238,7 @@ registration) with bounded capacities:
   objects and outstanding correlations.
 - QoS: 0 only
 - TLS: not supported
-- No IO routing, Channel, Query/Retrieve, Update/Complete, or Call/Return
+- On `coaty/3`, no IO routing, Channel, Query/Retrieve, Update/Complete, or Call/Return
 
 See [SUPPORT_MATRIX.md](./docs/SUPPORT_MATRIX.md) for the full capability
 matrix. Firmware, board integration, and device qualification are owned by
@@ -254,7 +264,7 @@ manual: record verification with the [manual macOS procedure](./docs/testing.md#
 make worktree-bootstrap  # resolve dependencies into the shared SwiftPM cache
 make verify              # Linux: canonical ordinary verification
 
-# local services
+# local services; these need a checkout of phynics/axoloty-debug next to this one
 make serve-mqtt
 make serve-mcp SERVE_MCP_ARGS='--transport http'
 make serve-dev
@@ -281,7 +291,10 @@ swift run --package-path ../axoloty-debug axoloty-inspect discover --core-type I
 See the [axoloty-debug inspector reference](https://github.com/phynics/axoloty-debug/blob/main/docs/inspector.md)
 for the full reference.
 
-See the [1.2.0 release notes](./docs/releases/1.2.0.md). The `axoloty/1` CBOR profile is recorded in [protocol/axoloty-1.md](./docs/protocol/axoloty-1.md). For
+See the [1.2.0 release notes](./docs/releases/1.2.0.md). Before you upgrade
+from 1.2, read the
+[CoatyJS parity migration guide](./docs/migration/coaty-parity.md): delivery
+counts and IO endpoint ownership change on `coaty/3`. The `axoloty/1` CBOR profile is recorded in [protocol/axoloty-1.md](./docs/protocol/axoloty-1.md). For
 migrating from 0.x to the frozen 1.0 API, see
 [the pre-1.0 migration note](./docs/migration/pre-1.0-to-1.0.md). For migrating from legacy
 CoatySwift, see [the 0.2 migration guide](./docs/migration/from-coatyswift-to-0.2.md).

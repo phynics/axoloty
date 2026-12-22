@@ -120,7 +120,7 @@ export function validate(root) {
     errors.push("published Examples path exists but is not a directory");
   }
   const examples = examplesInventory(root);
-  const expectedExamples = ["HostRuntimeExample", "WireExample"];
+  const expectedExamples = ["QuickStart", "HostRuntimeExample", "WireExample"];
   if (examples && !sameSet(examples.executables, expectedExamples)) {
     errors.push(`example product set mismatch: expected ${expectedExamples.join(", ")}; got ${examples.executables.join(", ")}`);
   }
