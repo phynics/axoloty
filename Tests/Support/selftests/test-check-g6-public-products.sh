@@ -21,8 +21,6 @@ let package = Package(
     .library(name: "AxolotyZenoh"), .library(name: "AxolotyIoRouting"),
     .library(name: "AxolotySensorThingsModel"),
     .library(name: "AxolotySensorThings"), .library(name: "AxolotyStaticRuntime"),
-    .library(name: "AxolotyTransportContractTestSupport"),
-    .library(name: "AxolotyProtocolTraceTestSupport"),
     .library(name: "AxolotyTestBroker")
   ]
 )

@@ -302,7 +302,7 @@ actor ProtocolExecutor {
         case .starting, .reconnecting, .stopping:
             return .runtime(code: .notStarted, reason: "runtime lifecycle transition is already in progress")
         case .failed:
-            return .runtime(code: .notStarted, reason: "runtime failed; stop it before restarting")
+            return .runtime(code: .notStarted, reason: "runtime failed; construct a new instance")
         case .stopped:
             guard !hasStarted else {
                 return .runtime(code: .notStarted, reason: "runtime instances are single-use; construct a new instance")
