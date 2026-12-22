@@ -258,15 +258,18 @@ private actor BasicIoRoutingEngine {
         }
         let sources = candidates.filter { $0.role == .source }.sorted { objectIDLess($0.id, $1.id) }
         let actors = candidates.filter { $0.role == .actor }.sorted { objectIDLess($0.id, $1.id) }
+        // All buckets share one intent table. An association that the table
+        // cannot retain would never be released, so it must not be published.
+        let available = limits.maximumAssociations - intentValues().count { $0.bucket != bucket }
         var desired: [RoutingIntent] = []
-        desired.reserveCapacity(min(limits.maximumAssociations, sources.count * actors.count))
+        desired.reserveCapacity(min(available, sources.count * actors.count))
         for source in sources {
             guard let route = source.externalRoute
                 .flatMap({ validatedExternalRoute($0, namespace: runtime.namespace) })
                 ?? generatedRoute(namespace: runtime.namespace, sourceID: source.id)
             else { continue }
             for actor in actors {
-                guard desired.count < limits.maximumAssociations else { break }
+                guard desired.count < available else { break }
                 let pair = RoutingPair(source: source.id, actor: actor.id)
                 desired.append(RoutingIntent(
                     pair: pair,
