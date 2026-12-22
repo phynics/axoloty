@@ -14,6 +14,29 @@ enum RuntimeContractError: Error, Sendable {
 /// The envelopes are the ones `AxolotyWire` encodes for every other host
 /// publication. Everything here is synchronous and runs on the calling task.
 enum RuntimeContractWire {
+    /// The largest Return that carries a remote error, as for raw handlers.
+    static let maximumRemoteErrorBytes = 1_024
+
+    private static let fieldLimitReason =
+        "an object holds at most \(WireBufferConfig.maxIndexedFields) top-level fields"
+
+    /// Refuses a value the wire reader cannot index because of its field count.
+    static func requireFieldLimit(
+        _ value: ByteSlice, wire: WireCodec
+    ) throws(RuntimeContractError) {
+        let overflows = value.withBytes { pointer, count in
+            let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
+            do throws(WireDecodeError) {
+                try reader.validate()
+                return false
+            } catch {
+                if case .fieldIndexOverflow = error.reason { return true }
+                return false
+            }
+        }
+        if overflows { throw .notEncodable(reason: fieldLimitReason) }
+    }
+
     /// Encodes one value and checks that the codec wrote exactly one.
     static func encodeValue<Value>(
         _ value: Value, using codec: RuntimeValueCodec<Value>, wire: WireCodec
@@ -28,21 +51,37 @@ enum RuntimeContractWire {
         var writer = wire.writer(buffer: buffer, capacity: capacity)
         do {
             try codec.encodeValue(value, &writer)
+        } catch let error as RuntimeContractError {
+            throw error
         } catch {
+            if error as? WireEncodeError == .invalidValue, isObjectFull(writer) {
+                throw .notEncodable(reason: fieldLimitReason)
+            }
             throw .notEncodable(reason: "the value codec failed: \(error)")
         }
         let length = writer.position
-        guard writer.profile == wire.profile, length > 0, length <= capacity,
-              !leftContainerOpen(writer),
-              isOneValue(ByteSlice(bytes: buffer, length: length), wire: wire) else {
+        guard writer.profile == wire.profile, length > 0, length <= capacity else {
+            throw .notEncodable(reason: "the value codec did not write exactly one complete value")
+        }
+        let value = ByteSlice(bytes: buffer, length: length)
+        guard !leftContainerOpen(writer), isOneValue(value, wire: wire) else {
+            try requireFieldLimit(value, wire: wire)
             throw .notEncodable(reason: "the value codec did not write exactly one complete value")
         }
         return Array(UnsafeBufferPointer(start: buffer, count: length))
     }
 
-    /// An empty CBOR container that was opened and not closed looks complete.
+    /// Whether a CBOR map is open and takes no further field.
+    private static func isObjectFull(_ writer: WireWriter) -> Bool {
+        guard writer.profile == .axoloty1CBOR else { return false }
+        var probe = writer
+        guard (try? probe.writeKey("k")) == nil else { return false }
+        return (try? probe.endObject()) != nil
+    }
+
+    /// An unclosed CBOR container looks complete when it is empty, also behind a tag.
     private static func leftContainerOpen(_ writer: WireWriter) -> Bool {
-        guard writer.profile == .axoloty1CBOR, writer.position == 1 else { return false }
+        guard writer.profile == .axoloty1CBOR else { return false }
         var object = writer
         var array = writer
         return (try? object.endObject()) != nil || (try? array.endArray()) != nil
@@ -71,6 +110,7 @@ enum RuntimeContractWire {
         _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let object = try encodeValue(value, using: codec, wire: wire)
+        try requireCoatyObject(object, wire: wire)
         // The route follows the object, so a different type would leave the contract.
         try withEnvelope(object, wire: wire) { reader, _ in
             guard let encoded = string("objectType", reader: reader, wire: wire),
@@ -193,8 +233,8 @@ enum RuntimeContractWire {
 
     /// Decodes the parameters of a Call.
     ///
-    /// A payload with neither `parameters` nor `filter` is read as bare
-    /// parameters, which external producers send.
+    /// A payload with neither `parameters` nor `filter` is read as a bare object
+    /// of parameters, which external producers send.
     static func callParameters<Value>(
         _ payload: [UInt8], using codec: RuntimeValueCodec<Value>, wire: WireCodec
     ) throws(RuntimeContractError) -> Value {
@@ -211,8 +251,10 @@ enum RuntimeContractWire {
 
     /// Decodes a Return.
     ///
-    /// An `error` wins over a `result`. A payload with neither, and without
-    /// `executionInfo`, is read as a bare result, which external producers send.
+    /// An `error` wins over a `result`. A `null` error counts as no error. A
+    /// `null` result goes to the codec. A payload without any of the `error`,
+    /// `result` and `executionInfo` fields is read as a bare object result,
+    /// which external producers send.
     static func returnResult<Value>(
         _ payload: [UInt8], using codec: RuntimeValueCodec<Value>, wire: WireCodec
     ) -> Result<Value, RuntimeTypedEventFailure> {
@@ -224,7 +266,7 @@ enum RuntimeContractWire {
                 if let result = reader.readField("result") {
                     return .success(try codec.decodeValue(result, wire))
                 }
-                guard reader.readField("executionInfo") == nil else {
+                guard reader.readField("error") == nil, reader.readField("executionInfo") == nil else {
                     throw RuntimeContractError.undecodable(reason: "the Return carries neither result nor error")
                 }
                 return .success(try codec.decodeValue(whole, wire))
@@ -269,6 +311,43 @@ enum RuntimeContractWire {
             throw error
         } catch {
             throw .undecodable(reason: String(describing: error))
+        }
+    }
+}
+
+// MARK: - Remote errors
+
+extension RuntimeContractWire {
+    /// A Return that carries a remote error and no result.
+    static func remoteErrorPayload(
+        code: Int, message: String, wire: WireCodec
+    ) throws(RuntimeContractError) -> [UInt8] {
+        let capacity = min(maximumRemoteErrorBytes, wire.maximumPayloadBytes)
+        do {
+            // The raw handler path writes its JSON error with `JSONSerialization`,
+            // so this one does too: both send the same bytes.
+            let error = switch wire.profile {
+            case .coaty3JSON:
+                Array(try JSONSerialization.data(
+                    withJSONObject: ["code": code, "message": message] as [String: Any],
+                    options: [.sortedKeys]
+                ))
+            case .axoloty1CBOR:
+                try encodeValue(code, using: RuntimeValueCodec<Int>(
+                    encode: { code, writer in
+                        try writer.beginObject()
+                        try writer.writeIntField("code", code)
+                        try writer.writeComma()
+                        try RuntimeWirePayload.writeStringField(&writer, "message", message)
+                        try writer.endObject()
+                    },
+                    decode: { _, _ in code }
+                ), wire: wire)
+            }
+            let fields = try OwnedReturnWireData(codec: wire, result: nil, executionInfo: nil, error: error)
+            return try OwnedWireEvent.returnEvent(fields).encodedBytes(capacity: capacity)
+        } catch {
+            throw .notEncodable(reason: "remote error could not be encoded")
         }
     }
 }

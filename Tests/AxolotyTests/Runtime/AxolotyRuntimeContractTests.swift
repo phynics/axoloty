@@ -4,6 +4,7 @@
 import AxolotyProtocol
 import AxolotyTestSupport
 import AxolotyWire
+import Synchronization
 import Testing
 
 private let requesterID = "00000000-0000-4000-8000-00000000000a"
@@ -17,6 +18,12 @@ private func later(_ duration: Duration = .seconds(20)) -> ContinuousClock.Insta
 // MARK: - Codecs
 
 private struct CodecFailure: Error {}
+
+/// Keys for the field limit, in deterministic CBOR order.
+private let fieldKeys: [StaticString] = [
+    "ka", "kb", "kc", "kd", "ke", "kf", "kg", "kh", "ki", "kj", "kk", "kl", "km",
+    "kn", "ko", "kp", "kq", "kr", "ks", "kt", "ku", "kv", "kw", "kx", "ky",
+]
 
 private struct Reading: Sendable, Equatable {
     var celsius: Int
@@ -167,6 +174,15 @@ private struct Node: Sendable {
         await transport.deliver(.profile(route: message.route, payload: message.payload, nowMS: monotonicNowMS()))
     }
 
+    /// Delivers one inbound Call of the test operation and requires admission.
+    func call(_ payload: [UInt8], _ profile: WireProfile) async {
+        let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
+        #expect(await runtime.receive(.profile(
+            route: "\(prefix)/test/CLL:thermometer.read/\(requesterID)/00000000-0000-4000-8000-000000000001",
+            payload: payload, nowMS: monotonicNowMS()
+        )) == .accepted)
+    }
+
     /// Delivers a reply to a published request and waits until it was processed.
     func reply(to request: RuntimeOutboundMessage, payload: [UInt8], from source: String = responderID) async throws {
         // The route starts with the profile prefix and the namespace.
@@ -256,6 +272,10 @@ extension AxolotyRuntimeTests {
             }),
             ("unclosed object", { _, writer in try writer.beginObject() }),
             ("unclosed array", { _, writer in try writer.beginArray() }),
+            ("tagged unclosed object", { _, writer in
+                if writer.profile == .axoloty1CBOR { try writer.writeTag(1) }
+                try writer.beginObject()
+            }),
             ("missing value", { _, writer in
                 try writer.beginObject()
                 try writer.writeKey("a")
@@ -395,16 +415,18 @@ extension AxolotyRuntimeTests {
             return Array("{".utf8) + Array(members.joined(separator: Array(",".utf8))) + Array("}".utf8)
         }
         let channel = try RuntimeChannelContract(identifier: "c", object: .encoded, privateData: .encoded)
-        var invalid: [RuntimeTypedPublication] = []
+        let advertised = try RuntimeObjectContract(objectType: "com.example.Sensor", object: .encoded)
+        var objects: [[UInt8]] = []
         for missing in ["name", "coreType", "objectId", "objectType"] {
-            invalid.append(channel.publication(encoded(valid.filter { $0.0 != missing })))
+            objects.append(encoded(valid.filter { $0.0 != missing }))
         }
         for (key, value) in [
             ("coreType", text("Unknown")), ("objectId", text("x")), ("objectType", text("")),
-            ("externalId", null), ("locationId", text("")), ("isDeactivated", text("no")),
+            ("externalId", null), ("parentObjectId", text("")), ("locationId", text("")), ("isDeactivated", text("no")),
         ] {
-            invalid.append(channel.publication(encoded(valid.filter { $0.0 != key } + [(key, value)])))
+            objects.append(encoded(valid.filter { $0.0 != key } + [(key, value)]))
         }
+        var invalid = objects.map { channel.publication($0) } + objects.map { advertised.advertisement($0) }
         invalid.append(channel.publication(encoded(valid), privateData: text("scalar")))
         for publication in invalid {
             await #expect(throws: RuntimePublicationError.self) {
@@ -414,6 +436,7 @@ extension AxolotyRuntimeTests {
         #expect(await node.transport.sentCount() == 0)
         // The unchanged object is accepted, so each rejection has its own cause.
         try await node.runtime.publish(channel.publication(encoded(valid))).requireAdmission()
+        try await node.runtime.publish(advertised.advertisement(encoded(valid))).requireAdmission()
         await node.runtime.close()
     }
 
@@ -541,22 +564,163 @@ extension AxolotyRuntimeTests {
             encode: { _, _ in throw CodecFailure() },
             decode: { _, _ in throw CodecFailure() }
         )
+        // Only one side fails per case.
         let contract = try RuntimeCallContract(
-            operation: "thermometer.read", parameters: offsetCodec, output: refusing
+            operation: "thermometer.read", parameters: offsetCodec,
+            output: badParameters ? readingCodec : refusing
         )
+        let handled = Mutex(0)
         let responder = try await Node(responderID, profile: profile) { builder in
-            try builder.respond(to: contract) { _ in .response(Reading(celsius: 1)) }
+            try builder.respond(to: contract) { _ in
+                handled.withLock { $0 += 1 }
+                return .response(Reading(celsius: 1))
+            }
         }
         var diagnostics = await responder.runtime.diagnostics().makeAsyncIterator()
         let parameters = object(badParameters ? "wrong" : "offset", 1, profile)
-        #expect(await responder.runtime.receive(.profile(
-            route: "\(profile == .coaty3JSON ? "coaty/3" : "axoloty/1")/test/CLL:thermometer.read/\(requesterID)/00000000-0000-4000-8000-000000000001",
-            payload: wrapped("parameters", parameters, profile), nowMS: monotonicNowMS()
-        )) == .accepted)
-        let diagnostic = try await nextValue(&diagnostics)
-        #expect(diagnostic.kind == .handlerFailed)
+        await responder.call(wrapped("parameters", parameters, profile), profile)
+        #expect(try await nextValue(&diagnostics).kind == .handlerFailed)
+        #expect(handled.withLock { $0 } == (badParameters ? 0 : 1))
         #expect(await responder.transport.sentCount() == 0)
         await responder.runtime.close()
+    }
+
+    @Test("a typed remote error has the raw handler's bytes", arguments: profiles)
+    func contractRemoteErrorBytes(profile: WireProfile) async throws {
+        let contract = try readContract()
+        let message = "no \"sensor\" at a/b\n\u{1F321}"
+        let typed = try await Node(responderID, profile: profile) { builder in
+            try builder.respond(to: contract) { _ in .remoteError(code: 503, message: message) }
+        }
+        let raw = try await Node(responderID, profile: profile) { builder in
+            try builder.respond(to: .call, operation: "thermometer.read") { _ in
+                .remoteError(code: 503, message: message)
+            }
+        }
+        let parameters = wrapped("parameters", object("offset", 1, profile), profile)
+        await typed.call(parameters, profile)
+        await raw.call(parameters, profile)
+        let expected = try await raw.published("RTN")[0].payload
+        #expect(try await typed.published("RTN")[0].payload == expected)
+        await typed.runtime.close()
+        await raw.runtime.close()
+    }
+
+    @Test("an error code beyond UInt16 reaches the caller", arguments: profiles)
+    func contractNegativeErrorCode(profile: WireProfile) async throws {
+        let contract = try readContract()
+        let pair = try await Pair(profile: profile) { builder in
+            try builder.respond(to: contract) { _ in .remoteError(code: -32602, message: "Invalid params") }
+        }
+        let runtime = pair.requester.runtime
+        let call = Task { try await runtime.collect(contract.request(1), limit: 1, deadline: later()) }
+        try await pair.forwardCall()
+        try await pair.forwardReturn()
+        #expect(try await call.value.replies.map(\.result)
+            == [.failure(.remote(code: -32602, message: "Invalid params"))])
+        await pair.close()
+    }
+
+    @Test("an oversized remote error raises handlerFailed and sends no Return", arguments: profiles)
+    func contractOversizedRemoteError(profile: WireProfile) async throws {
+        let contract = try readContract()
+        let responder = try await Node(responderID, profile: profile) { builder in
+            try builder.respond(to: contract) { _ in
+                .remoteError(code: 1, message: String(repeating: "x", count: 1_024))
+            }
+        }
+        var diagnostics = await responder.runtime.diagnostics().makeAsyncIterator()
+        await responder.call(wrapped("parameters", object("offset", 1, profile), profile), profile)
+        #expect(try await nextValue(&diagnostics).kind == .handlerFailed)
+        #expect(await responder.transport.sentCount() == 0)
+        await responder.runtime.close()
+    }
+
+    @Test("Call parameters may be a bare object, but not a filter alone", arguments: profiles)
+    func contractBareParameters(profile: WireProfile) throws {
+        let wire = codec(profile)
+        let value = object("offset", 4, profile)
+        for payload in [wrapped("parameters", value, profile), value] {
+            #expect(try RuntimeContractWire.callParameters(payload, using: offsetCodec, wire: wire) == 4)
+        }
+        #expect(throws: RuntimeContractError.self) {
+            _ = try RuntimeContractWire.callParameters(
+                wrapped("filter", value, profile), using: offsetCodec, wire: wire
+            )
+        }
+    }
+
+    @Test("a null result goes to the codec and a null error is not a success", arguments: profiles)
+    func contractNullReturn(profile: WireProfile) {
+        let wire = codec(profile)
+        let null: [UInt8] = profile == .coaty3JSON ? Array("null".utf8) : [0xF6]
+        #expect(RuntimeContractWire.returnResult(
+            wrapped("result", null, profile), using: .encoded, wire: wire
+        ) == .success(null))
+        // An object codec refuses the same result, and `.encoded` must not see
+        // a bare payload behind a null error.
+        for result in [
+            RuntimeContractWire.returnResult(wrapped("result", null, profile), using: readingCodec, wire: wire)
+                .map { _ in null },
+            RuntimeContractWire.returnResult(wrapped("error", null, profile), using: .encoded, wire: wire),
+        ] {
+            guard case .failure(.undecodable) = result else {
+                Issue.record("unexpected \(result)")
+                continue
+            }
+        }
+    }
+
+    @Test("an object holds at most the indexed field count", arguments: profiles)
+    func contractFieldLimit(profile: WireProfile) throws {
+        let wire = codec(profile)
+        let limit = WireBufferConfig.maxIndexedFields
+        func encoded(_ count: Int) -> [UInt8] {
+            let keys = fieldKeys.prefix(count).map { "\($0)" }
+            guard profile == .coaty3JSON else {
+                return cborHead(5, count) + keys.flatMap { cborText($0) + cborInt(1) }
+            }
+            return Array("{\(keys.map { "\"\($0)\":1" }.joined(separator: ","))}".utf8)
+        }
+        let written = RuntimeValueCodec<Int>(
+            encode: { count, writer in
+                try writer.beginObject()
+                for index in 0..<count {
+                    if index > 0 { try writer.writeComma() }
+                    try writer.writeKey(fieldKeys[index])
+                    try writer.writeInt(1)
+                }
+                try writer.endObject()
+            },
+            decode: { _, _ in 0 }
+        )
+        #expect(try RuntimeContractWire.encodeValue(limit, using: written, wire: wire) == encoded(limit))
+        #expect(try RuntimeContractWire.encodeValue(encoded(limit), using: .encoded, wire: wire) == encoded(limit))
+        expectFieldLimit { try RuntimeContractWire.encodeValue(limit + 1, using: written, wire: wire) }
+        expectFieldLimit {
+            try RuntimeContractWire.encodeValue(encoded(limit + 1), using: .encoded, wire: wire)
+        }
+    }
+
+    private func expectFieldLimit(_ attempt: () throws -> [UInt8]) {
+        #expect {
+            _ = try attempt()
+        } throws: { error in
+            String(describing: error).contains("at most \(WireBufferConfig.maxIndexedFields) top-level fields")
+        }
+    }
+
+    @Test("a value that fits the limit while its envelope does not is not encodable", arguments: profiles)
+    func contractEnvelopeLimit(profile: WireProfile) throws {
+        let value = object("offset", 1, profile)
+        let wire = WireCodec(profile: profile, maximumPayloadBytes: value.count + 1)
+        #expect(try RuntimeContractWire.encodeValue(1, using: offsetCodec, wire: wire) == value)
+        do throws(RuntimeContractError) {
+            _ = try RuntimeContractWire.callPayload(1, using: offsetCodec, wire: wire)
+            Issue.record("expected a failure")
+        } catch {
+            #expect(String(describing: error).contains("does not fit its event"))
+        }
     }
 
     @Test("an earlier generic Call handler masks a later typed one", arguments: [true, false])
@@ -686,11 +850,23 @@ extension AxolotyRuntimeTests {
 
     @Test("an invocation's codec is not part of its value")
     func contractInvocationEquality() throws {
-        let action = OwnedProtocolAction.deliver(OwnedProtocolDelivery(
-            routingKey: try ProtocolRoutingKey(capability: .call, sourceID: .zero, correlationID: .zero),
-            deliveryKey: .capability(.call), routeClassification: .coaty, payload: []
-        ))
-        #expect(RuntimeInvocation(action: action, codec: codec(.coaty3JSON))
-            == RuntimeInvocation(action: action, codec: codec(.axoloty1CBOR)))
+        func invocation(
+            payload: UInt8 = 1, operation: String = "a", index: Int = 1, handler: UInt64 = 1,
+            profile: WireProfile = .coaty3JSON
+        ) throws -> RuntimeInvocation {
+            RuntimeInvocation(
+                action: .deliver(OwnedProtocolDelivery(
+                    routingKey: try ProtocolRoutingKey(capability: .call, sourceID: .zero, correlationID: .zero),
+                    deliveryKey: .capability(.call), routeClassification: .coaty, payload: [payload]
+                )),
+                operation: operation, registrationIndex: index, handlerID: handler, codec: codec(profile)
+            )
+        }
+        let base = try invocation()
+        #expect(try invocation(profile: .axoloty1CBOR) == base)
+        #expect(try invocation(payload: 2) != base)
+        #expect(try invocation(operation: "b") != base)
+        #expect(try invocation(index: 2) != base)
+        #expect(try invocation(handler: 2) != base)
     }
 }

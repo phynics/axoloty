@@ -280,21 +280,28 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
   for one profile only, and nothing transcodes them.
 - Codecs run on the caller's task or the handler's task, never on the runtime.
 - Call parameters must be an object or an array.
+- An object holds at most 24 top-level fields, for every contract value:
+  parameters, results, advertised objects, private data and `encoded` bytes.
 - `RuntimeObjectContract` makes Advertise publications. The codec writes the
   whole object. Its `objectType` must be the contract's.
 - `RuntimeChannelContract` publishes one object, with optional `privateData`.
-  The object needs `objectId`, `coreType`, `objectType` and `name`, and at most
-  24 top-level fields. `privateData` must be an object. Use raw publish for
-  several `objects`.
+  `privateData` must be an object. Use raw publish for several `objects`.
+- Both contracts need an object with `objectId`, `coreType`, `objectType` and
+  `name`, as CoatyJS does.
 - A value that cannot be encoded submits nothing: a request throws
   `RuntimeRequestError.notEncodable` and `publish` throws
   `RuntimePublicationError.notEncodable`. Admission stays on the receipt.
   Admission is not delivery.
 - A Return with an `error` is `RuntimeTypedEventFailure.remote(code:message:)`.
   A missing code or message is `nil`. A reply the codec refuses is
-  `.undecodable`. `accepting` sees both. A Return without `result`, `error` and
-  `executionInfo` is read as a bare result, and a Call without `parameters`
-  and `filter` as bare parameters.
+  `.undecodable`. `accepting` sees both. A `null` error counts as no error, and
+  a `null` result goes to the codec.
+- A Return without `result`, `error` and `executionInfo` fields is read as a
+  bare object result. A Call without `parameters` and `filter` is read as a
+  bare object of parameters.
+- A typed responder can return any integer error code. The error Return is
+  limited to 1,024 bytes. A longer one raises `handlerFailed` and sends no
+  Return.
 - A typed responder that cannot decode the parameters or encode the result
   raises `handlerFailed` and sends no Return. It does not receive a Call
   context filter. An earlier generic Call handler takes the Calls of a later

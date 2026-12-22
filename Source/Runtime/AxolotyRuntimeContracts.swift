@@ -12,6 +12,8 @@ public struct RuntimeCallContract<Parameters: Sendable, Output: Sendable>: Senda
 
     /// Creates a contract.
     ///
+    /// Parameter and result objects hold at most 24 top-level fields.
+    ///
     /// - Parameters:
     ///   - operation: The operation name, 1 to 128 UTF-8 bytes without route separators.
     ///   - parameters: Codec for the Call parameters. It must write an object or an array.
@@ -90,7 +92,11 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     /// Makes an Advertise publication of one object.
     ///
     /// The codec writes the whole object; this contract adds no field to it.
-    /// An object whose `objectType` differs from ``objectType`` makes
+    /// The object is checked as CoatyJS checks a Coaty object: `objectId`,
+    /// `coreType`, `objectType` and `name`, and the types of the optional
+    /// common fields. `objectId` must be a UUID. Fields that only one core type
+    /// requires are not checked. An object that fails, has another `objectType`
+    /// than ``objectType`` or has more than 24 top-level fields makes
     /// ``AxolotyRuntime/publish(_:)`` throw
     /// ``RuntimePublicationError/notEncodable(reason:)``.
     ///
@@ -155,8 +161,7 @@ public struct RuntimeChannelContract<Object: Sendable, PrivateData: Sendable>: S
     /// not an object, makes ``AxolotyRuntime/publish(_:)`` throw
     /// ``RuntimePublicationError/notEncodable(reason:)``.
     ///
-    /// The check reads the object's top-level fields, so an object with more
-    /// than 24 of them is not encodable.
+    /// The object and the private data hold at most 24 top-level fields each.
     ///
     /// - Parameters:
     ///   - object: The object to publish.
@@ -257,13 +262,16 @@ public struct RuntimeCallInvocation<Parameters: Sendable>: Sendable {
 }
 
 /// What a typed responder answers.
+///
+/// A remote error Return is limited to 1,024 bytes, as for raw handlers. A
+/// longer message raises `handlerFailed` and sends no Return.
 public enum RuntimeCallReply<Output: Sendable>: Sendable {
     /// Returns a result.
     case response(Output)
     /// Sends no Return.
     case noResponse
     /// Returns a remote error.
-    case remoteError(code: UInt16, message: String)
+    case remoteError(code: Int, message: String)
 }
 
 extension RuntimeBuilder {
@@ -287,14 +295,10 @@ extension RuntimeBuilder {
         maximumConcurrentInvocations: Int = 1,
         handler: @escaping @Sendable (RuntimeCallInvocation<Parameters>) async throws
             -> RuntimeCallReply<Output>
-    ) throws -> Int {
+    ) throws(AxolotyError) -> Int {
         let parameterCodec = contract.parameters
         let outputCodec = contract.output
-        return try respond(
-            to: ProtocolCapability.call,
-            operation: contract.operation,
-            maximumConcurrentInvocations: maximumConcurrentInvocations
-        ) { invocation in
+        let answer: @Sendable (RuntimeInvocation) async throws -> RuntimeHandlerResult = { invocation in
             let routingKey: ProtocolRoutingKey
             let payload: [UInt8]
             switch invocation.action {
@@ -317,8 +321,23 @@ extension RuntimeBuilder {
             case .noResponse:
                 return .noResponse
             case .remoteError(let code, let message):
-                return .remoteError(code: code, message: message)
+                return .response(try RuntimeContractWire.remoteErrorPayload(
+                    code: code, message: message, wire: invocation.codec
+                ))
             }
+        }
+        do {
+            return try respond(
+                to: ProtocolCapability.call,
+                operation: contract.operation,
+                maximumConcurrentInvocations: maximumConcurrentInvocations,
+                handler: answer
+            )
+        } catch let error as AxolotyError {
+            throw error
+        } catch {
+            // The raw registration only throws `AxolotyError`; its signature is untyped.
+            throw .caught(error)
         }
     }
 }

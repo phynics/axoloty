@@ -8,6 +8,11 @@ import AxolotyWire
 /// Both closures see that profile, through the writer and the codec, and may
 /// behave differently per profile. They never run on the runtime's executor:
 /// they run on the caller's task or on the handler's task.
+///
+/// An object holds at most `WireBufferConfig.maxIndexedFields` (24) top-level
+/// fields, for every contract value. A larger one is not encodable, and
+/// ``object(encode:decode:)`` cannot decode it. A CBOR writer also stops at 24
+/// items in one array.
 public struct RuntimeValueCodec<Value: Sendable>: Sendable {
     let encodeValue: @Sendable (Value, inout WireWriter) throws -> Void
     let decodeValue: @Sendable (ByteSlice, WireCodec) throws -> Value
@@ -71,8 +76,12 @@ extension RuntimeValueCodec where Value == [UInt8] {
         Self(
             encode: { value, writer in
                 try value.withUnsafeBufferPointer { buffer in
-                    let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) }
-                    try writer.writeRawValue(slice ?? .empty)
+                    let slice = buffer.baseAddress.map { ByteSlice(bytes: $0, length: buffer.count) } ?? .empty
+                    try RuntimeContractWire.requireFieldLimit(
+                        slice,
+                        wire: WireCodec(profile: writer.profile, maximumPayloadBytes: writer.capacity)
+                    )
+                    try writer.writeRawValue(slice)
                 }
             },
             decode: { bytes, _ in
