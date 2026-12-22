@@ -113,6 +113,10 @@ non-divergence checks without `g6-public-products-build`. The release
 checkpoint keeps the public-product build, which compiles every product in
 debug and release configurations.
 
+The `examples-tests` node runs `swift test` in the `Examples` package. It builds
+the published examples as a separate consumer package and runs the thermometer
+example against the in-process broker.
+
 Process-global signal, logging, environment, and fixed-port tests are declared
 as separate Swift invocations/lanes. The canonical graph executor overlaps two
 nodes only when both declare `"concurrency": "parallel"`, their dependencies

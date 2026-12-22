@@ -5,6 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "AxolotyExamples",
+    platforms: [.macOS("26.0")],
     products: [
         .executable(name: "HostRuntimeExample", targets: ["HostRuntimeExample"]),
         .executable(name: "WireExample", targets: ["WireExample"]),
