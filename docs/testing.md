@@ -163,7 +163,7 @@ a few, such as `build`, are shared by several.
 | `embedded` | `make test-tier TIER=embedded` | The pinned container; no firmware or hardware | Core Embedded Swift compatibility: portable-module compilation, macro expansion, and RISC-V linkage. |
 | `zenoh-offline` | `make test-tier TIER=zenoh-offline` | The pinned container and network access for the pinned `zenoh-c` archive; no router | `AxolotyZenoh` package tests and the `AxolotyZenohCore` Embedded Swift compile gate. |
 | `zenoh-live` | `make test-tier TIER=zenoh-live` | Network access and a pinned `zenohd` router, which the tier starts | Live host integration through the router. Opt-in. |
-| `release` | `make test-tier TIER=release` | Whatever the host has | Every test the host can run: all the categories above, the Apple-host oracle, and the release consumer checks. |
+| `release` | `make test-tier TIER=release` | Whatever the host has | The categories above except `wire` and `zenoh-live`, plus the Apple-host oracle and the release consumer checks. CI runs the two live categories, and the release checkpoint reports them as covered by CI. |
 
 `make verify` runs the `ci` category, and is the ordinary pre-PR command.
 `make test-one FILTER=...` runs one bounded suite or filter. There are no
@@ -196,7 +196,7 @@ the category that owns it.
 | `embedded` | Core Embedded Swift compatibility on the pinned Linux container | Container only | 60 min | Every PR |
 | `zenoh-offline` | Router-free Zenoh package tests and the portable-core compile gate | Container, pinned `zenoh-c` archive | 60 min | PRs that match the `zenoh-offline.yml` path list |
 | `zenoh-live` | Live host integration through a pinned `zenohd` | Container, network, pinned `zenohd` | 60 min | PRs that match the `zenoh-live-main.yml` path list |
-| `release` | Everything above plus the Apple-host oracle and release consumer checks | Whatever the host has | 300 min | Release candidates |
+| `release` | Everything above except `wire` and `zenoh-live`, plus the Apple-host oracle and release consumer checks | Whatever the host has | 300 min | Release candidates |
 
 The subsections below describe the kinds of test that make up `ci`; they are
 groupings of intent, not separate commands.
