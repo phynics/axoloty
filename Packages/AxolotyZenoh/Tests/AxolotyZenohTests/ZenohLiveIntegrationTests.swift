@@ -140,6 +140,16 @@ struct ZenohLiveIntegrationTests {
         }
     }
 
+    @Test("application code written on contracts runs through the real router")
+    func typedContractsThroughRouter() async throws {
+        try await CarrierSwitchingProofTests().runContractWorkflow(
+            namespace: "live-contracts-\(UUID().uuidString.lowercased())",
+            reader: try ZenohBinding(connectEndpoint: endpoint),
+            provider: try ZenohBinding(connectEndpoint: endpoint),
+            callAttempts: 10
+        )
+    }
+
     @Test("an independent C Zenoh client publishes to Axoloty")
     func cClientToAxoloty() async throws {
         let route = "external/c-peer/\(UUID().uuidString.lowercased())"

@@ -258,10 +258,16 @@ struct CarrierSwitchingProofTests {
     }
 
     /// The whole application: it names no profile and builds no event envelope.
-    private func runContractWorkflow(
+    ///
+    /// The call runs first. Its reply proves that both runtimes receive from each
+    /// other, so the single publications after it cannot outrun a subscription.
+    /// A carrier that sets up subscriptions asynchronously needs more than one
+    /// `callAttempts`.
+    func runContractWorkflow(
         namespace: String,
         reader readerTransport: some AxolotyRuntimeTransport,
-        provider providerTransport: some AxolotyRuntimeTransport
+        provider providerTransport: some AxolotyRuntimeTransport,
+        callAttempts: Int = 1
     ) async throws {
         let thermometers = try RuntimeObjectContract(
             objectType: ThermometerSchema.objectType, object: ThermometerSchema.objectCodec
@@ -298,14 +304,16 @@ struct CarrierSwitchingProofTests {
             try await reader.observe(thermometers, overflow: .lossSensitive(capacity: 4)) { advertised in
                 try await reader.observe(telemetry, overflow: .lossSensitive(capacity: 4)) { samples in
                     try await provider.withRunning { provider in
+                        let celsius = try await Self.firstReply(
+                            to: read.request(4), from: reader, attempts: callAttempts
+                        )
+                        #expect(celsius.value == 26)
+                        #expect(celsius.context.sourceID == providerID)
+
                         try await provider.publish(thermometers.advertisement(record)).requireAdmission()
                         let found = try await Self.firstEvent(of: advertised)
                         #expect(found.context.sourceID == providerID)
                         #expect(try found.get() == record)
-
-                        let celsius = try await reader.first(read.request(4), deadline: .now + .seconds(5))
-                        #expect(celsius.value == 26)
-                        #expect(celsius.context.sourceID == providerID)
 
                         try await provider.publish(telemetry.publication(record, privateData: preciseCounter))
                             .requireAdmission()
@@ -316,6 +324,19 @@ struct CarrierSwitchingProofTests {
                 }
             }
         }
+    }
+
+    private static func firstReply<Value: Sendable>(
+        to request: RuntimeScopedRequest<Value>, from runtime: AxolotyRuntime, attempts: Int
+    ) async throws -> (value: Value, context: RuntimeEventContext) {
+        for _ in 1..<attempts {
+            do {
+                return try await runtime.first(request, deadline: .now + .seconds(1))
+            } catch RuntimeRequestError.deadlineExpired {
+                continue
+            }
+        }
+        return try await runtime.first(request, deadline: .now + .seconds(5))
     }
 
     private static func firstEvent<Value: Sendable>(
