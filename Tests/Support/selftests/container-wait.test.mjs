@@ -135,7 +135,7 @@ test("no live script waits on a container without reading its status", () => {
   };
   visit(wireDirectory);
   // probe-broker-signals.sh waits for a SIGTERM'd broker and asserts the
-  // `exited` state instead of a status, which is not a pass/fail signal.
+  // stopped state instead of a status, which is not a pass/fail signal.
   const exempt = new Set(["probe-broker-signals.sh"]);
   const offenders = scripts
     .filter((script) => !exempt.has(path.basename(script)))
@@ -145,4 +145,38 @@ test("no live script waits on a container without reading its status", () => {
   assert.deepEqual(offenders, [], "these scripts discard the container exit status");
   const probe = fs.readFileSync(path.join(wireDirectory, "Lifecycle/Live/probe-broker-signals.sh"), "utf8");
   assert.equal(findBareWaits(probe).length, 1, "the exemption should still be needed");
+});
+
+test("the broker signal probe accepts every stopped state and rejects a live broker", () => {
+  const probe = path.join(wireDirectory, "Lifecycle/Live/probe-broker-signals.sh");
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "broker-signal-probe-"));
+  const runtime = path.join(temporary, "podman");
+  fs.writeFileSync(
+    runtime,
+    `#!/usr/bin/env bash
+case "$1" in
+    run) echo broker ;;
+    wait) echo 0 ;;
+    inspect) case "$*" in *State.Status*) echo "$PROBE_STATE" ;; esac ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const run = (state) =>
+    spawnSync("bash", [probe], {
+      encoding: "utf8",
+      env: { ...process.env, CONTAINER_RUNTIME: runtime, PROBE_STATE: state },
+    });
+  try {
+    for (const state of ["exited", "stopped"]) {
+      const result = run(state);
+      assert.equal(result.status, 0, `${state}: ${result.stderr}`);
+      assert.match(result.stdout, /Broker signal preflight passed/);
+    }
+    const live = run("running");
+    assert.equal(live.status, 1);
+    assert.match(live.stderr, /left the broker in state running/);
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 });
