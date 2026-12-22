@@ -74,7 +74,7 @@ extension ProtocolExecutor {
         // reconnecting state so the caller can restore the network path and
         // invoke `reconnect()` without losing the immutable definition.
         guard state == .running else {
-            if state == .reconnecting { softRecoveryConsumed = false }
+            sessionLost = true
             return
         }
         transition(to: .reconnecting)

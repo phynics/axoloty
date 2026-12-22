@@ -376,7 +376,7 @@ against the frame or byte limit that prevented admission.
 
 | Owner | Hosted accounting and release |
 |---|---|
-| Receive callback | The binding owns the incoming array. Check limits and reserve before copying its initialized bytes. Queue only a rejection marker for oversize input. A full ingress queue or pool fails the runtime. |
+| Receive callback | The binding owns the incoming array. Check limits and reserve before copying its initialized bytes. Queue only a rejection marker for oversize input. A full ingress queue or pool fails a running runtime, or the current start or reconnect attempt. |
 | Local operation | The caller owns its argument through admission. Copy the initialized bytes under one outbound reservation. Protocol rejection releases it. Offline one-way records transfer it to the pending effects on recovery. |
 | Actions and transport | A batch shares one array. The pump queues counts and takes each effect from the bounded FIFO. The binding owns any storage it retains after handoff. Failed requests are never replayed. Cancellation ends local response tracking and cannot retract an accepted publication. |
 | Streams and handlers | Each matching queue slot shares the lease. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The hosted runtime omits passive conformance history. |

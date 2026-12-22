@@ -76,3 +76,146 @@ extension AxolotyRuntimeTests {
         await runtime.stop()
     }
 }
+
+/// The two ways a runtime reaches `.running` through a blocked advertisement.
+enum RuntimeReadinessAttempt: CaseIterable, Sendable {
+    case start
+    case reconnect
+}
+
+/// A runtime whose start or reconnect waits in its identity advertisement.
+private struct BlockedAttempt {
+    let runtime: AxolotyRuntime
+    let transport = TestTransport()
+    let events: RuntimeEventStream
+    let attempt: Task<Void, any Error>
+
+    init(_ kind: RuntimeReadinessAttempt, ingress: Int = 64) async throws {
+        var builder = try RuntimeBuilder(
+            identity: try RuntimeIdentity(id: .zero, name: "attempt"),
+            namespace: "test",
+            capacities: try RuntimeCapacities(ingress: ingress)
+        )
+        events = try builder.events(matching: .channel(identifier: "probe"), buffering: .dropOldest(capacity: 8))
+        runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        if kind == .reconnect { try await runtime.start() }
+        await transport.blockNextPublication()
+        attempt = Task { [runtime] in
+            switch kind {
+            case .start: try await runtime.start()
+            case .reconnect: await runtime.reconnect()
+            }
+        }
+        try await waitUntil("blocked advertisement") { [transport] in await transport.waitingForPublication() }
+    }
+
+    /// Lets the advertisement finish and checks that the attempt failed
+    /// without ending a runtime that can still reconnect.
+    ///
+    /// - Parameters:
+    ///   - code: The error that a failed start throws.
+    ///   - cause: The one diagnostic that reports the cause.
+    func expectRetryableFailure(
+        _ kind: RuntimeReadinessAttempt, code: AxolotyError.RuntimeErrorCode, cause: RuntimeDiagnostic.Kind
+    ) async throws {
+        await transport.releasePublication()
+        switch kind {
+        case .start:
+            let error = await #expect(throws: AxolotyError.self) { try await attempt.value }
+            guard case .runtime(code: code, _)? = error else {
+                Issue.record("unexpected \(String(describing: error))")
+                return
+            }
+            try await waitUntil("failed start torn down") { [runtime] in await runtime.state() == .stopped }
+        case .reconnect:
+            try await attempt.value
+            #expect(await runtime.state() == .reconnecting)
+            await runtime.reconnect()
+            #expect(await runtime.state() == .running)
+            await transport.deliver(peerChannel(nowMS: 9))
+            var iterator = events.makeAsyncIterator()
+            #expect(try await nextValue(&iterator).context.receiptTimeMS == 9)
+        }
+        #expect(await transport.lifecycle.contains("stop"))
+        await runtime.close()
+
+        var failures: [RuntimeDiagnostic.Kind] = []
+        for await diagnostic in await runtime.diagnostics()
+        where diagnostic.kind == .transportFailed || diagnostic.kind == .capacityExceeded {
+            failures.append(diagnostic.kind)
+        }
+        // A failed start also ends the runtime, which has its own diagnostic.
+        #expect(failures == (kind == .start ? [cause, .transportFailed] : [cause]))
+    }
+}
+
+extension AxolotyRuntimeTests {
+    @Test("frames received before the runtime runs are delivered in order", arguments: RuntimeReadinessAttempt.allCases)
+    func framesReceivedBeforeRunningAreDelivered(_ kind: RuntimeReadinessAttempt) async throws {
+        let blocked = try await BlockedAttempt(kind)
+        for nowMS: UInt32 in 1...3 { await blocked.transport.deliver(peerChannel(nowMS: nowMS)) }
+        await blocked.transport.releasePublication()
+        try await blocked.attempt.value
+
+        var iterator = blocked.events.makeAsyncIterator()
+        for nowMS: UInt32 in 1...3 {
+            #expect(try await nextValue(&iterator).context.receiptTimeMS == nowMS)
+        }
+        await blocked.runtime.stop()
+    }
+
+    @Test("a burst above the ingress queue fails only that attempt", arguments: RuntimeReadinessAttempt.allCases)
+    func ingressBurstBeforeRunningFailsAttempt(_ kind: RuntimeReadinessAttempt) async throws {
+        let blocked = try await BlockedAttempt(kind, ingress: 2)
+        for nowMS: UInt32 in 1...3 { await blocked.transport.deliver(peerChannel(nowMS: nowMS)) }
+        try await blocked.expectRetryableFailure(kind, code: .capacityExceeded, cause: .capacityExceeded)
+        let snapshot = await blocked.runtime.diagnosticsSnapshot()
+        #expect(snapshot.ingressSaturation == 1)
+        #expect(snapshot.transportFailures == 0)
+    }
+
+    @Test("a connection lost before the runtime runs fails the attempt", arguments: RuntimeReadinessAttempt.allCases)
+    func connectionLostBeforeRunningFailsAttempt(_ kind: RuntimeReadinessAttempt) async throws {
+        let blocked = try await BlockedAttempt(kind)
+        await blocked.transport.reportFailure()
+        try await waitUntil("recorded failure") { await blocked.runtime.diagnosticsSnapshot().transportFailures == 1 }
+        try await blocked.expectRetryableFailure(kind, code: .brokerUnavailable, cause: .transportFailed)
+        #expect(await blocked.runtime.diagnosticsSnapshot().transportFailures == 1)
+    }
+
+    @Test(
+        "a second loss during soft recovery keeps reconnecting until the next recovery",
+        arguments: [false, true], [false, true]
+    )
+    func lossDuringSoftRecovery(recoversDuringAttempt: Bool, advertisementFails: Bool) async throws {
+        let builder = try RuntimeBuilder(identity: try RuntimeIdentity(id: .zero, name: "soft"), namespace: "test")
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+        await transport.reportFailure()
+        try await waitUntil("lost session") { await runtime.state() == .reconnecting }
+        await transport.blockNextPublication()
+        await transport.recover()
+        try await waitUntil("blocked advertisement") { await transport.waitingForPublication() }
+        await transport.reportFailure()
+        try await waitUntil("second loss") { await runtime.executor.sessionLost }
+
+        if recoversDuringAttempt {
+            await transport.recover()
+            try await waitUntil("second recovery") { await !runtime.executor.sessionLost }
+        }
+        if advertisementFails { await transport.failNextPublication() }
+        await transport.releasePublication()
+        if !recoversDuringAttempt {
+            try await waitUntil("failed attempt") { await runtime.executor.outboundContinuation == nil }
+            #expect(await runtime.state() == .reconnecting)
+            await transport.recover()
+        }
+        try await waitUntil("recovered session") { await runtime.state() == .running }
+        #expect(await transport.lifecycle.filter { $0 == "start" }.count == 1)
+        // A failed advertisement counts only if the session was not lost.
+        let failedAttempts = recoversDuringAttempt && advertisementFails ? 1 : 0
+        #expect(await runtime.diagnosticsSnapshot().transportFailures == 2 + failedAttempts)
+        await runtime.stop()
+    }
+}

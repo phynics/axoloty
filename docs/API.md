@@ -207,6 +207,12 @@ Application event streams are registered before startup and use one bounded
 protocol input. If its bounded queue is full, the runtime reports a structured
 overload failure and stops rather than continuing with a gap.
 
+Frames that arrive while the runtime starts or reconnects wait in the same
+queue and are processed in order once it is `.running`. If the queue fills
+first, only that attempt fails: `start()` throws, and a reconnect stays in
+`.reconnecting` so that you can call `reconnect()` again. The same applies when
+the connection is lost before the runtime is running.
+
 A host withdrawal or presence re-announcement can produce up to 129
 synchronous actions for 64 association rows. A local Deadvertise publication
 uses one ordinary dispatch slot. The outbound queue reserves up to 64
@@ -597,7 +603,8 @@ encoding scratch add to process memory. See the
 Read `diagnosticsSnapshot().ingressRetention` and `.outboundRetention` for
 current and peak reservations and separate size, count and byte rejections.
 Both are `nil` on legacy instances. Outbound saturation rejects admission.
-A full transport ingress queue or exhausted ingress pool fails the runtime.
+A full transport ingress queue or exhausted ingress pool fails a running
+runtime. Before that, it fails only the current start or reconnect attempt.
 An oversized response counts as a size rejection. A retention saturation
 diagnostic reports the exhausted frame count or byte capacity.
 Obtain and retain the hosted `runtime.events()` stream before starting to
