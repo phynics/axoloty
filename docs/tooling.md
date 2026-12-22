@@ -171,14 +171,14 @@ bundle is never presented as this evidence.
 ## Release checkpoint
 
 `make checkpoint` (or `axoloty-tool release checkpoint`) is the release
-certification gate. It runs every ordinary offline check, binary-size
-benchmarks, and release snapshot verification.
+certification gate. It runs the `release` category, except the nodes of
+attested categories (`wire` and `zenoh-live`) and the nodes that the host
+platform does not support. It also generates a SwiftPM SBOM.
 The tooling derives its `releaseGates` from the `tiers` array in the test-tier
-manifest. The current gates are `ci`, `wire`, `embedded`, `zenoh-live`, and
-`zenoh-offline`; the `release`
-category adds the Apple-host oracle and release consumer checks. The checkpoint
-manifest records
-a disposition for each gate:
+manifest. The current gates are `ci`, `wire`, `wire-cbor`, `embedded`,
+`zenoh-live`, and `zenoh-offline`; the `release` category is their union, plus
+the Apple-host oracle and the release consumer check. The checkpoint manifest
+records a disposition for each gate:
 
 - **executed** — a covering node ran and passed inside the checkpoint;
 - **failed** — a covering node ran and at least one failed;
@@ -195,7 +195,7 @@ a disposition for each gate:
 The command fails if any required gate is skipped or has invalid evidence, so a
 release cannot be certified with missing mandatory-tier proof. The live `wire`
 and `zenoh-live` tiers are attested but not required: CI owns them
-(`wire-compatibility.yml`, `zenoh-live.yml`), and nothing in this repository
+(`wire-compatibility.yml`, `zenoh-live-main.yml`), and nothing in this repository
 produces an evidence bundle for them, so the checkpoint reports them as
 covered by CI instead. Any bundle that is supplied for any gate, including
 these, is validated and fails the gate when invalid or when an explicit path
@@ -206,7 +206,9 @@ are rehashed. Every bundle must identify the repository, full commit SHA, Git
 tree, semantic version, clean checkout, producer, and schema version. Imported
 CI or device evidence must also carry external provenance. A legacy
 `AXOLOTY_ATTESTATION_<GATE>_PATH` path is accepted only when it points to the
-same typed bundle format; status-only JSON is rejected. The checkpoint manifest
+same typed bundle format; status-only JSON is rejected. Both
+`AXOLOTY_EVIDENCE_DIR` and the per-gate paths are read inside the development
+container, so give them relative to the checkout. The checkpoint manifest
 records the validated bundle digest alongside executed and failed gates. Set
 `AXOLOTY_EVIDENCE_PRODUCER_ID` to require a specific producer identity in every
 supplied bundle; a mismatch fails the gate instead of attesting it. When the
