@@ -166,6 +166,67 @@ struct InProcessBrokerBindingTests {
         }
     }
 
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
+        .timeLimit(.minutes(1))
+    )
+    func brokerDropEndsARequestAndKeepsATypedObservation() async throws {
+        let broker = TestMQTTBroker()
+        let port = try broker.start()
+        defer { broker.stop() }
+        let namespace = "drop-\(port)"
+        let observer = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: Self.sourceID, namespace: namespace).finish(),
+            transport: try makeBinding(port: port)
+        )
+        let peer = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: Self.peerID, namespace: namespace).finish(),
+            transport: try makeBinding(port: port)
+        )
+        let objects = try RuntimeObjectContract(objectType: "com.example.Drop", object: .encoded)
+        let unanswered = try RuntimeCallContract(operation: "unanswered", parameters: .encoded, output: .encoded)
+        func object(id: String) -> [UInt8] {
+            Array("""
+            {"objectId":"\(id)","coreType":"CoatyObject","objectType":"com.example.Drop","name":"d"}
+            """.utf8)
+        }
+        func advertise(_ object: [UInt8]) async -> RuntimeReceipt {
+            await peer.publish(.advertise(Array("{\"object\":".utf8) + object + Array("}".utf8)))
+        }
+
+        do {
+            try await observer.start()
+            let connection = try #require(broker.connections().first?.id)
+            try await peer.start()
+            try await observer.observe(objects, overflow: .lossSensitive(capacity: 8)) { stream in
+                var events = stream.makeAsyncIterator()
+                let before = object(id: Self.fixtureID)
+                #expect(await advertise(before) == .accepted)
+                #expect(try await events.next()?.get() == before)
+
+                let request = Task {
+                    try await observer.first(unanswered.request(Array("{}".utf8)), deadline: .now + .seconds(50))
+                }
+                try await waitUntil("the Call is in flight") {
+                    broker.publishedFrames().contains { $0.topic.contains("/CLL:unanswered/") }
+                }
+                try broker.injectDisconnect(connectionID: connection)
+                await #expect(throws: RuntimeRequestError.disconnected) { try await request.value }
+                try await waitUntil("the loss is reported") { await observer.state() == .reconnecting }
+
+                await observer.reconnect()
+                #expect(await observer.state() == .running)
+                let after = object(id: Self.peerIDString)
+                #expect(await advertise(after) == .accepted)
+                #expect(try await events.next()?.get() == after)
+            }
+        } catch {
+            Issue.record(error)
+        }
+        await observer.close()
+        await peer.close()
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
     func bindingLifecycleAgainstInProcessBroker() async throws {
         let timeout = Duration.seconds(15)
