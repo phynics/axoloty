@@ -326,20 +326,13 @@ treat the keys as complete. An observation selects its policy:
 `lossSensitive(capacity:)` ends that observation only, and `observe` throws
 `overflowed`. Each loss raises an `applicationEvents` / `dropped` diagnostic.
 
-**Hosted scope budget.** A queued reply or event keeps its ingress reservation.
-All scopes of a hosted runtime also share one budget of half
-`maximumRetainedFrames` and half `maximumRetainedBytes`, never below one
-maximum-size frame. A value that does not fit is dropped as described above; it
-does not fail the runtime. With the default hosted limits, the share is 32
-queued values (and 64 MiB) across all scopes. Other scopes can use it up, so a
-buffer can lose a value, and a `lossSensitive` observation can overflow, before
-its own capacity is full. The share counts values that wait to be read. It is
-separate from the `limit` of `collect`, which counts accepted replies. A lossy
-buffer evicts its own oldest values only when that makes room for the new one.
-The budget keeps scopes alone from exhausting ingress only when the hosted
-limits hold at least two maximum-size frames. With smaller limits, a caller
-that stops draining can still exhaust ingress, which is a terminal failure.
-Replies returned by `collect` belong to the caller and are outside the budget.
+**Hosted scope budget.** All scopes of a hosted runtime share one budget for
+values that wait to be read: 32 values and 64 MiB. A value that does not fit is
+dropped as described above; it does not fail the runtime. Other scopes can use
+the budget up, so a buffer can lose a value, and a `lossSensitive` observation
+can overflow, before its own capacity is full. A lossy buffer evicts its own
+oldest values only when that makes room for the new one. Replies returned by
+`collect` belong to the caller and are outside the budget.
 
 ### Typed contracts
 
@@ -546,16 +539,10 @@ var processor = ProtocolProcessor<2>(
 The processor applies its existing `maximumPayloadBytes` argument to every
 nested read. A profile-only codec inherits that argument. An explicit codec
 cap can reduce it further. A smaller action sink still rejects the operation
-atomically. Pass the same codec to `BorrowedWireEvent.owned(codec:)` or the
-owned field initializers. Those validate each field. Only the writer can
-check the combined envelope. Use the matching `maximumPayloadBytes` overload
-for a borrowed message, JSON value visitor, predicate or Coaty filter adapter.
-Configured filters report `capacityExceeded` when the input or predicate
-storage exceeds its bound. String comparison still uses at most 512 decoded
-scalars per operand.
+atomically. To read a nested string or array above 2,048 bytes, use
+`WireValueReader(_:maximumPayloadBytes:)`. String comparison in a filter uses at
+most 512 decoded scalars per operand.
 
-JSON needs 32 bytes of container scratch, supplied inline or through
-`codec.reader(bytes:length:workspace:)`. CBOR walks the input directly.
 Keep the input pinned while using a reader or its fields. The route bound
 remains 256 bytes. Object and endpoint storage retain their own limits.
 
@@ -579,10 +566,10 @@ limit. To run common and hosted runtimes side by side, follow
 
 ## Hosted frame admission
 
-Unreleased on `main`. For a separate hosted instance, explicitly replace the
-base payload ceiling and select retention limits. Use the
-[frame capacity table](#frame-capacity-by-version) and an adapter that supports
-the configured encoded size in both directions.
+By default a runtime carries payloads up to 2,048 bytes. To carry larger
+payloads, up to 8 MiB, create a separate runtime with a higher limit and give
+its transport the same limit. The
+[frame capacity table](#frame-capacity-by-version) lists every limit.
 
 ```swift
 let limits = try RuntimeHostedLimits(maximumPayloadBytes: 8 * 1024 * 1024)
@@ -592,37 +579,27 @@ let runtime = AxolotyRuntime(definition: try builder.finish(), transport: adapte
 try await runtime.start()
 ```
 
-The original initializer still rejects values above 2,048 bytes. The
-hosted initializer replaces the base payload limit, including a smaller
-custom value. It preserves the 256-byte route ceiling, any lower route
-bound, protocol capabilities and all slot counts. Object storage, typed IO
-encoding and static storage keep their own bounds.
+The limit replaces the base payload limit and adds
+[memory bounds](#memory-held-by-a-hosted-runtime). A buffer can therefore be
+full before it reaches its entry count. All other limits stay the same: routes
+hold at most 256 bytes, and object storage, typed IO encoding and static storage
+keep their own bounds.
 
-An adapter opts in by conforming to `RuntimeHostedTransport` and declaring an
-immutable `maximumPayloadBytes`. Startup rejects a runtime limit above that
-declaration before installing callbacks or opening a connection, even with
-the default runtime configuration. An undeclared adapter has the common
-2,048-byte ceiling. The runtime can hand the adapter larger publications
-and wills under the declared policy. Direct calls to the original message
-and will initializers retain the 1.x limits.
+A transport declares its limit in `maximumPayloadBytes`. The default is 2,048
+bytes. `start()` fails before it opens a connection if the runtime's limit is
+larger. The declaration says nothing about a peer, broker or router.
 
-`MQTTBinding` conforms to `RuntimeHostedTransport`. Existing
-`MQTTBindingConfiguration` initializers keep the 2,048-byte default; use
-`MQTTBindingConfiguration(maximumPayloadBytes:base:)` to opt into a narrower
-ceiling or hosted payloads up to 8 MiB. `MQTTBinding` rejects over-limit
-payloads on `start(receive:lastWill:)` and `perform(_:)` with
-`AxolotyError.invalidArgument(argument: "payload", ...)` without mutating
-binding state or publishing, and rejects oversized inbound frames on active
-profile or external routes in `oversizedSamples` before copying the payload
-into a Swift `[UInt8]`. Because pinned `mqtt-nio` 2.13.0 buffers the full MQTT
-packet before delivering it to the listener and MQTT 3.1.1 has no
-Maximum Packet Size negotiation, deployments must enforce broker packet-size
-limits and isolate publishers. Experimental `AxolotyZenoh` also conforms to
-`RuntimeHostedTransport`; see the [Zenoh configuration guide](transports/zenoh.md)
-for the host limit and its receive-storage requirements. A declaration alone
-provides no evidence about a remote peer, broker or router. Separate the
-common and hosted environments as described in
-[ADR 0017](adr/0017-configurable-payload-limits.md).
+- `MQTTBinding`: set the limit with
+  `MQTTBindingConfiguration(maximumPayloadBytes:base:)`, up to 8 MiB. The
+  binding refuses larger publications and counts larger received frames in
+  `oversizedSamples`.
+- Experimental `ZenohBinding`: see the
+  [Zenoh configuration guide](transports/zenoh.md).
+
+MQTT 3.1.1 cannot negotiate a packet size, and `mqtt-nio` buffers a complete
+packet before the binding can refuse it. Limit the packet size at the broker
+too. Keep the common and hosted environments apart, as
+[ADR 0017](adr/0017-configurable-payload-limits.md) describes.
 
 ### Namespace isolation
 
@@ -656,33 +633,26 @@ grammar, dynamic namespace selection, peer negotiation, or automatic
 forwarding is added. See the
 [Topology A qualification](performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124).
 
-Each direction independently allows up to `maximumRetainedFrames` (default
-64) and `maximumRetainedBytes` (default 128 MiB). The encoded frame limit
-is required. Smaller budgets must fit one full frame. The 64 MiB reference
-remains internal for qualification. With the default byte budget, sixteen
-8 MiB frames can fill one direction before its count limit is reached.
-Control messages share that budget. Application presence needs at least
-two frame slots because one is reserved for withdrawal.
-A shared payload counts once until its last runtime owner releases it.
-Application data after delivery, transport buffers, allocator overhead and
-encoding scratch add to process memory. See the
-[ownership table and measurements](performance-budgets.md#hosted-runtime-retention-1090).
+### Memory held by a hosted runtime
 
-Read `diagnosticsSnapshot().ingressRetention` and `.outboundRetention` for
-current and peak reservations and separate size, count and byte rejections.
-Both are `nil` on legacy instances. Outbound saturation rejects admission.
-A full transport ingress queue or exhausted ingress pool fails a running
-runtime. Before that, it fails only the current start or reconnect attempt.
-An oversized response counts as a size rejection and raises `handlerFailed`.
-A retention saturation diagnostic reports the exhausted frame count or byte
-capacity.
-Obtain and retain the hosted `runtime.events()` stream before starting to
-observe startup events. The general queue discards events while it has no
-readers. Keep consuming registered streams or release them. An unread
-stream can hold the last reservation. Cancelling a waiting general event
-reader finishes the shared general queue. Each
-builder registration has its own queue. Hosted shutdown discards unread
-values, and application-held values remain valid.
+A hosted runtime holds at most 64 payloads and 128 MiB in each direction. All
+scoped requests and observations together can hold 32 waiting values and 64 MiB,
+as [Hosted scope budget](#scoped-requests-and-observations) explains. These
+bounds are fixed. Sixteen 8 MiB payloads fill one direction. A shared payload
+counts once, until its last owner in the runtime releases it. Data your
+application keeps, transport buffers and encoding scratch are extra. See the
+[measurements](performance-budgets.md#hosted-runtime-retention-1090).
+
+- A publication or request that does not fit is refused with
+  `.rejected(.capacityExceeded)`.
+- Received traffic that does not fit fails a running runtime. During a start or
+  reconnect attempt it fails only that attempt.
+- A response above the payload limit is not sent and raises `handlerFailed`.
+
+A stream you do not read can hold payloads. Read every stream you register, or
+release it. `runtime.events()` discards events while it has no reader, so get
+that stream before you call `start()`. Shutdown discards unread values. Values
+your application holds stay valid.
 
 ## Static runtime
 

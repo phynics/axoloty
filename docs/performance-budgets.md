@@ -534,8 +534,7 @@ and returned runtime ingress/outbound retention counters to zero at shutdown.
 
 ### Hosted MQTT qualification (#1091)
 
-`MQTTBinding` conforms to `RuntimeHostedTransport`, keeps the 2,048-byte
-default, and opts into hosted payloads up to 8 MiB through
+`MQTTBinding` keeps the 2,048-byte default and opts into hosted payloads up to 8 MiB through
 `MQTTBindingConfiguration(maximumPayloadBytes:base:)`. Both publish and receive
 enforce `maximumPayloadBytes`; oversized inbound frames on active profile or
 external routes are counted in `oversizedSamples` before `Array` conversion.

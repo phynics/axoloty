@@ -92,7 +92,7 @@ public struct BorrowedMessage: ~Sendable {
     ///   - maximumPayloadBytes: Frame bound used for validation and decoding.
     /// - Returns: A message borrowing both inputs.
     /// - Throws: ``WireDecodeError`` on negative or oversized lengths.
-    public static func validated(
+    @_spi(AxolotyRuntimeAdapter) public static func validated(
         topicBytes: UnsafePointer<UInt8>, topicLength: Int,
         payloadBytes: UnsafePointer<UInt8>, payloadLength: Int, maximumPayloadBytes: Int
     ) throws(WireDecodeError) -> BorrowedMessage {

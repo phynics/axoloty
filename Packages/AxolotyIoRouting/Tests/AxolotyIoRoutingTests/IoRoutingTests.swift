@@ -300,7 +300,7 @@ private func objectID(_ value: StaticString) -> ObjectID {
     ObjectID(bytes: ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount))!
 }
 
-private actor RoutingRecordingTransport: RuntimeHostedTransport {
+private actor RoutingRecordingTransport: AxolotyRuntimeTransport {
     nonisolated var capabilities: RuntimeTransportCapabilities { [] }
     nonisolated let wireProfile: WireProfile
     nonisolated let maximumPayloadBytes = 16_384

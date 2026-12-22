@@ -46,7 +46,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     ///   - bytes: Complete borrowed JSON filter.
     ///   - maximumPayloadBytes: Largest admitted encoded payload.
     /// - Throws: ``ObjectError`` on malformed input or insufficient capacity.
-    public init(decoding bytes: ByteSlice, maximumPayloadBytes: Int) throws(ObjectError) {
+    @_spi(AxolotyRuntimeAdapter) public init(decoding bytes: ByteSlice, maximumPayloadBytes: Int) throws(ObjectError) {
         var candidate = Self()
         guard bytes.length <= maximumPayloadBytes else { throw ObjectError(.capacityExceeded) }
         guard bytes.wireValueKind == .object else { throw ObjectError(.invalidPredicate) }

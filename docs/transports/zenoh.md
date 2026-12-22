@@ -95,8 +95,7 @@ with an internal 64 MiB qualification reference ceiling from
   2,048 bytes publish with `Z_CONGESTION_CONTROL_BLOCK` so multi-fragment
   transfers back-pressure the TX queue instead of dropping fragments under burst
   load; payloads up to 2,048 bytes retain the default TX behavior.
-- **Pre-startup capacity enforcement**: `ZenohBinding` conforms to
-  `RuntimeHostedTransport`, so `AxolotyRuntime.start()` rejects a composition
+- **Pre-startup capacity enforcement**: `AxolotyRuntime.start()` rejects a composition
   whose protocol limit exceeds `ZenohBindingConfiguration.maximumPayloadBytes` or
   `receivePayloadCapacity` before connecting.
 - **Independent storage accounting and fairness**: Ready-sample queues inside the

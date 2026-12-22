@@ -473,7 +473,7 @@ public struct WireReader: ~Sendable {
     ///   - bytes: Borrowed JSON input, including scalars.
     ///   - maximumPayloadBytes: Maximum encoded length in bytes.
     /// - Returns: Whether the entire input is a valid value within the bound.
-    public static func isValidJSONValue(_ bytes: ByteSlice, maximumPayloadBytes: Int) -> Bool {
+    @_spi(AxolotyRuntimeAdapter) public static func isValidJSONValue(_ bytes: ByteSlice, maximumPayloadBytes: Int) -> Bool {
         guard bytes.length > 0, bytes.length <= maximumPayloadBytes else { return false }
         let reader = WireReader(bytes: bytes.pointer.assumingMemoryBound(to: UInt8.self),
                                 length: bytes.length, maximumPayloadBytes: maximumPayloadBytes)

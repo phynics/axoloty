@@ -9,9 +9,8 @@ import Foundation
 
 /// Bounded façade and receive-pump sample retention counters for ``ZenohBinding``.
 ///
-/// These counters account for sample storage outside the host runtime's shared
-/// ``RuntimeHostedLimits`` ingress and outbound pools: ready samples waiting
-/// inside the C façade's per-subscription receive rings, and the active or peak
+/// These counters account for sample storage outside the host runtime: ready
+/// samples waiting inside the C façade's per-subscription receive rings, and the active or peak
 /// Swift receive-pump poll batch prior to runtime admission.
 public struct ZenohBindingRetentionSnapshot: Sendable, Equatable {
     /// Frames currently queued inside the C façade's receive rings.
@@ -41,11 +40,9 @@ public struct ZenohBindingRetentionSnapshot: Sendable, Equatable {
 /// The host runtime transport backed by one serialized Zenoh façade session.
 ///
 /// This binding owns publication, subscription lifecycle, and one bounded
-/// receive pump for the façade's per-subscription queues. It conforms to
-/// ``RuntimeHostedTransport`` so ``AxolotyRuntime`` validates payload capacity
-/// before startup; the default ceiling remains 2,048 bytes and hosted opt-in
-/// supports up to 8 MiB.
-public final class ZenohBinding: RuntimeHostedTransport, @unchecked Sendable {
+/// receive pump for the façade's per-subscription queues. The default payload
+/// limit is 2,048 bytes; its configuration can raise it to 8 MiB.
+public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// Optional transport features implemented by this Zenoh adapter.
     public var capabilities: RuntimeTransportCapabilities {
         [.recoveryNotifications, .activityCounters, .profileInterest, .externalRouteSubscriptions]
@@ -213,8 +210,7 @@ public final class ZenohBinding: RuntimeHostedTransport, @unchecked Sendable {
         try performLocked(effect)
     }
 
-    /// Returns a snapshot of ready-sample and poll-batch retention outside
-    /// the host runtime's shared ``RuntimeHostedLimits`` pools.
+    /// Returns a snapshot of the samples held outside the host runtime.
     public func retentionSnapshot() -> ZenohBindingRetentionSnapshot {
         stateLock.withLock {
             let stats = session.memoryStats()

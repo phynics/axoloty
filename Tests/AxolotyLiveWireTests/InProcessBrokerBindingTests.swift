@@ -5,7 +5,7 @@
 import AxolotyProtocol
 import AxolotyTestBroker
 import AxolotyTestSupport
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
 #if canImport(Glibc)
 import Glibc

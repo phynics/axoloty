@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
 
 /// A value that a contract codec could not encode or decode.

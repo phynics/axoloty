@@ -4,7 +4,7 @@ import Testing
 @testable import Axoloty
 import AxolotyProtocol
 import AxolotyTestSupport
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
 
 private func mixedTrafficCapacities(limit: Int) throws(AxolotyError) -> RuntimeCapacities {

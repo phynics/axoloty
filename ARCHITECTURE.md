@@ -170,8 +170,8 @@ adds opt-in hosted admission without changing the common default. The runtime
 checks the transport declaration before startup and accounts for retained
 payloads in independent ingress and outbound pools. The
 [ownership table](docs/performance-budgets.md#hosted-runtime-retention-1090)
-describes their lifetime. MQTT and experimental host Zenoh both implement
-`RuntimeHostedTransport`. `StaticFramedRuntime` lets an opt-in static
+describes their lifetime. A transport declares its limit in
+`AxolotyRuntimeTransport.maximumPayloadBytes`. `StaticFramedRuntime` lets an opt-in static
 composition size frames and local IO values independently, without changing
 `StaticRuntime`. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
 for exact limits.

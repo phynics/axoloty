@@ -710,7 +710,7 @@ struct ZenohBindingTests {
         #expect(snapshot.publishedFrames >= 1)
     }
 
-    @Test("exposes binding payload capacity through RuntimeHostedTransport and rejects mismatches before startup")
+    @Test("declares its payload capacity and rejects mismatches before startup")
     func rejectsPayloadCapacityMismatchesBeforeStartup() async throws {
         let session = RecordingZenohSession()
         let defaultBinding = try makeBinding(session: session)

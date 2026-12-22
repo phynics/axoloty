@@ -4,7 +4,7 @@ import Axoloty
 import Synchronization
 import AxolotyObjectModel
 import AxolotySensorThingsModel
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 import ErrorKit
 

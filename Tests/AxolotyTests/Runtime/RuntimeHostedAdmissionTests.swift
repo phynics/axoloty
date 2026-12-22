@@ -78,7 +78,7 @@ extension AxolotyRuntimeTests {
         }
         for bytes in [2_048, 134_217_729, Int.max] {
             #expect(throws: AxolotyError.self) {
-                try RuntimeHostedLimits(maximumPayloadBytes: 2_049, maximumRetainedBytes: bytes)
+                try RuntimeHostedLimits(maximumPayloadBytes: 2_049, maximumRetainedFrames: 64, maximumRetainedBytes: bytes)
             }
         }
         let increment = 8 * 1024 * 1024

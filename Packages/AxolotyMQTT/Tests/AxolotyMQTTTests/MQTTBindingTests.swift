@@ -59,7 +59,7 @@ struct MQTTBindingTests {
 
         let defaultBinding = try MQTTBinding(configuration: defaulted)
         #expect(defaultBinding.maximumPayloadBytes == WireBufferConfig.maxPayloadSize)
-        #expect((defaultBinding as any RuntimeHostedTransport).maximumPayloadBytes == WireBufferConfig.maxPayloadSize)
+        #expect((defaultBinding as any AxolotyRuntimeTransport).maximumPayloadBytes == WireBufferConfig.maxPayloadSize)
 
         let base = try MQTTBindingConfiguration(
             host: "broker.example",
