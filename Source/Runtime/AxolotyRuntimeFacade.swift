@@ -110,6 +110,9 @@ public final class AxolotyRuntime: Sendable {
     public var io: RuntimeIO { RuntimeIO(executor: executor) }
 
     /// Starts the runtime transport and protocol executor.
+    ///
+    /// The runtime does not replace a connection that is lost later. Call
+    /// ``reconnect()``, or use ``withRunning(reconnect:_:)``.
     public func start() async throws {
         if let failure = await executor.start() {
             throw failure
@@ -119,6 +122,9 @@ public final class AxolotyRuntime: Sendable {
     /// Runs the runtime until a caller invokes ``stop()``. Task cancellation
     /// requests the same graceful stop and is consumed after cleanup. The
     /// transport remains owned by the runtime for the duration of this call.
+    ///
+    /// A lost connection does not end this call and is not replaced. Call
+    /// ``reconnect()``, or use ``withRunning(reconnect:_:)``.
     public func run() async throws {
         var stopOnExit = false
         defer {
@@ -169,7 +175,29 @@ public final class AxolotyRuntime: Sendable {
         await executor.close()
     }
 
-    /// Advances the transport epoch and clears transport-scoped pending work.
+    /// Makes one attempt to replace the connection.
+    ///
+    /// The attempt ends open requests. If it fails, the runtime stays
+    /// ``RuntimeState/reconnecting`` and you can call this again, so check
+    /// ``state()`` afterwards. In any state other than running or
+    /// reconnecting this does nothing.
+    ///
+    /// ``withRunning(reconnect:_:)`` calls this for you after a loss. After
+    /// ``start()`` or ``run()`` nothing reconnects by itself over MQTT, so run a
+    /// loop such as this one:
+    ///
+    /// ```swift
+    /// func keepConnected(_ runtime: AxolotyRuntime) async throws {
+    ///     while true {
+    ///         try await Task.sleep(for: .seconds(1))
+    ///         switch await runtime.state() {
+    ///         case .reconnecting: await runtime.reconnect()
+    ///         case .stopped, .failed, .closed: return
+    ///         default: break
+    ///         }
+    ///     }
+    /// }
+    /// ```
     public func reconnect() async {
         await executor.reconnect()
     }

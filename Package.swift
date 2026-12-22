@@ -281,6 +281,7 @@ let package = Package(
                 "Runtime/AxolotyRuntime.swift",
                 "Runtime/AxolotyRuntimeFacade.swift",
                 "Runtime/AxolotyRuntimeScopes.swift",
+                "Runtime/AxolotyRuntimeReconnect.swift",
                 "Runtime/AxolotyRuntimeScopeCalls.swift",
                 "Runtime/AxolotyRuntimeValueCodec.swift",
                 "Runtime/AxolotyRuntimeContractWire.swift",

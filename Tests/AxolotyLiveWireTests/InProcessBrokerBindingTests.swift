@@ -7,6 +7,9 @@ import AxolotyTestBroker
 import AxolotyTestSupport
 import AxolotyWire
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 import Testing
 
 /// Broker-backed coverage for the host MQTT transport boundary that needs no
@@ -102,6 +105,66 @@ struct InProcessBrokerBindingTests {
         #expect(await runtime.state() != .running)
         await runtime.close()
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func withRunningReconnectsAfterABrokerRestart() async throws {
+        let firstBroker = TestMQTTBroker()
+        let port = try firstBroker.start()
+        defer { firstBroker.stop() }
+        let secondBroker = TestMQTTBroker(configuration: TestMQTTBroker.Configuration(port: port))
+        defer { secondBroker.stop() }
+        let runtime = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: Self.sourceID, namespace: "restart").finish(),
+            transport: try makeBinding(port: port)
+        )
+        let policy = RuntimeReconnectPolicy.backoff(initial: .milliseconds(20), maximum: .milliseconds(100))
+        let payload = Array(#"{"privateData":{"n":1}}"#.utf8)
+
+        try await runtime.withRunning(reconnect: policy) { runtime in
+            try await runtime.observe(.channel(identifier: "probe"), overflow: .latestValue) { events in
+                firstBroker.stop()
+                try await waitUntil("an attempt fails", timeout: .seconds(15)) {
+                    // The loss is the first count, each attempt adds one.
+                    await runtime.diagnosticsSnapshot().reconnects >= 3
+                }
+                try secondBroker.start()
+                try await waitUntil("runtime reconnects", timeout: .seconds(15)) {
+                    await runtime.state() == .running
+                }
+                secondBroker.injectPublication(topic: "coaty/3/restart/CHN:probe/\(Self.peerIDString)", payload: payload)
+                var iterator = events.makeAsyncIterator()
+                #expect(await iterator.next()?.value == payload)
+            }
+        }
+        #expect(await runtime.state() == .closed)
+    }
+
+#if canImport(Glibc)
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func connectionTimeoutBoundsTheExitDuringAHangingConnect() async throws {
+        let broker = TestMQTTBroker()
+        let port = try broker.start()
+        defer { broker.stop() }
+        let runtime = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: Self.sourceID, namespace: "hang").finish(),
+            transport: try makeBinding(port: port, timeoutMS: 500)
+        )
+        let policy = RuntimeReconnectPolicy.backoff(initial: .milliseconds(20), maximum: .milliseconds(20))
+        let (listener, exit) = try await runtime.withRunning(reconnect: policy) { runtime in
+            broker.stop()
+            let listener = try UnresponsiveListener(port: port)
+            let attempts = await runtime.diagnosticsSnapshot().reconnects
+            try await waitUntil("a connect hangs", timeout: .seconds(15)) {
+                await runtime.diagnosticsSnapshot().reconnects > attempts
+            }
+            return (listener, ContinuousClock.now)
+        }
+        // The MQTT library alone would wait 10 seconds for the connect.
+        #expect(exit.duration(to: .now) < .seconds(5))
+        listener.close()
+        #expect(await runtime.state() == .closed)
+    }
+#endif
 
     /// Documents what `observe` delivers for a runtime's own publications.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
@@ -706,15 +769,50 @@ struct InProcessBrokerBindingTests {
         #endif
     }
 
-    private func makeBinding(port: Int) throws -> MQTTBinding {
+    private func makeBinding(port: Int, timeoutMS: UInt32 = 10_000) throws -> MQTTBinding {
         try MQTTBinding(configuration: MQTTBindingConfiguration(
             host: "127.0.0.1",
             port: UInt16(port),
-            connectionTimeoutMS: 10_000,
-            operationTimeoutMS: 10_000
+            connectionTimeoutMS: timeoutMS,
+            operationTimeoutMS: timeoutMS
         ))
     }
 }
+
+#if canImport(Glibc)
+/// A listener with a full accept queue, so a new connect gets no answer.
+private struct UnresponsiveListener {
+    private let descriptors: [Int32]
+
+    init(port: Int) throws {
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(port).bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        // The first socket listens. The others fill its queue and are never accepted.
+        descriptors = (0..<4).map { _ in socket(AF_INET, Int32(SOCK_STREAM.rawValue | SOCK_NONBLOCK.rawValue), 0) }
+        let size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let isListening = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                var reuse: Int32 = 1
+                setsockopt(descriptors[0], SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+                guard bind(descriptors[0], address, size) == 0, listen(descriptors[0], 0) == 0 else { return false }
+                for client in descriptors.dropFirst() { _ = connect(client, address, size) }
+                return true
+            }
+        }
+        guard isListening else {
+            let code = errno
+            close()
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
+    func close() {
+        for descriptor in descriptors { Glibc.close(descriptor) }
+    }
+}
+#endif
 
 private actor FrameInbox {
     private var frames: [RuntimeInboundFrame] = []

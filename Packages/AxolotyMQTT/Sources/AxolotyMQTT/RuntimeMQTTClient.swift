@@ -79,6 +79,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         // `deactivateProfileInterest(namespace:)` it starts with.
         let mqttConfiguration = MQTTClient.Configuration(
             keepAliveInterval: .seconds(30),
+            connectTimeout: .milliseconds(Int64(configuration.connectionTimeoutMS)),
             timeout: .milliseconds(Int64(configuration.operationTimeoutMS)),
             userName: configuration.username,
             password: configuration.password,

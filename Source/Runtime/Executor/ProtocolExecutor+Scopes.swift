@@ -67,11 +67,16 @@ extension ProtocolExecutor {
     /// The caller owns an instance that was never started. A cancelled owner
     /// starts nothing.
     ///
-    /// - Parameter claim: Set when the caller owns the instance.
+    /// - Parameters:
+    ///   - claim: Set when the caller owns the instance.
+    ///   - reconnect: The owner's automatic reconnect, if any.
     /// - Returns: The start failure, if any.
-    func startClaiming(_ claim: RuntimeStartClaim) async -> AxolotyError? {
+    func startClaiming(
+        _ claim: RuntimeStartClaim, reconnect: RuntimeAutomaticReconnect?
+    ) async -> AxolotyError? {
         if state == .stopped, !hasStarted {
             claim.claim()
+            automaticReconnect = reconnect
             // Read after claiming: a cancellation handler that saw no claim
             // ran before this read.
             guard !Task.isCancelled else { return nil }

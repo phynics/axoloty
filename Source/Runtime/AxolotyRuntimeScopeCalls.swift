@@ -3,13 +3,14 @@
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
-/// Test seams around the start that ``AxolotyRuntime/withRunning(_:)`` performs.
+/// Test seams around the start that ``AxolotyRuntime/withRunning(reconnect:_:)`` performs.
 struct RuntimeStartHooks: Sendable {
     var beforeStart: @Sendable () -> Void = {}
     var afterStart: @Sendable () -> Void = {}
+    var reconnectTiming = RuntimeReconnectTiming()
 }
 
-/// What ``AxolotyRuntime/withRunning(_:)`` waits for.
+/// What ``AxolotyRuntime/withRunning(reconnect:_:)`` waits for.
 private enum RunningEvent<Value: Sendable>: Sendable {
     case body(Result<Value, any Error>)
     case terminated
@@ -29,25 +30,42 @@ extension AxolotyRuntime {
     /// A runtime that another owner started, stopped or closed is left
     /// untouched and the start failure is thrown.
     ///
-    /// - Parameter body: The work to run while the runtime is running.
+    /// When the runtime loses its connection, `reconnect` decides who restores
+    /// it. `body` keeps running meanwhile. One-way publications are queued up to
+    /// the runtime's dispatch capacity. Open requests end with
+    /// ``RuntimeRequestError/disconnected`` and are never sent again. A
+    /// transport that reports its own recovery gets about 10 seconds for it
+    /// before the first attempt. Attempts continue until one succeeds or `body`
+    /// ends. If an attempt is still connecting when `body` ends, this call waits
+    /// until the transport gives it up.
+    ///
+    /// Only this call reconnects by itself. After ``start()`` or ``run()`` the
+    /// application must call ``reconnect()``.
+    ///
+    /// - Parameters:
+    ///   - reconnect: What to do when the connection is lost.
+    ///   - body: The work to run while this call owns the runtime.
     /// - Returns: The value `body` returns.
-    /// - Throws: The start failure, the terminal runtime failure, the error from
-    ///   `body`, or `CancellationError` when the caller is cancelled before
-    ///   `body` starts.
+    /// - Throws: The start failure, which includes a first connection that
+    ///   fails, the terminal runtime failure, the error from `body`, or
+    ///   `CancellationError` when the caller is cancelled before `body` starts.
     public func withRunning<Value: Sendable>(
+        reconnect: RuntimeReconnectPolicy = .backoff(),
         _ body: @escaping @Sendable (AxolotyRuntime) async throws -> Value
     ) async throws -> Value {
-        try await withRunning(hooks: RuntimeStartHooks(), body)
+        try await withRunning(reconnect: reconnect, hooks: RuntimeStartHooks(), body)
     }
 
     func withRunning<Value: Sendable>(
+        reconnect: RuntimeReconnectPolicy = .backoff(),
         hooks: RuntimeStartHooks,
         _ body: @escaping @Sendable (AxolotyRuntime) async throws -> Value
     ) async throws -> Value {
         let claim = RuntimeStartClaim()
+        let automatic = RuntimeAutomaticReconnect(policy: reconnect, timing: hooks.reconnectTiming)
         let failure = await withTaskCancellationHandler(operation: {
             hooks.beforeStart()
-            return await executor.startClaiming(claim)
+            return await executor.startClaiming(claim, reconnect: automatic)
         }, onCancel: {
             // Never stop a runtime that this call does not own.
             guard claim.isClaimed else { return }

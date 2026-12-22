@@ -183,9 +183,8 @@ public protocol AxolotyRuntimeTransport: AnyObject, Sendable {
     /// waits for it before it finishes its own shutdown.
     ///
     /// The wait is bounded by the carrier, not by a start deadline. The MQTT
-    /// adapter can wait for its TCP connect timeout (10 seconds by default)
-    /// plus its operation timeout for CONNACK; `connectionTimeoutMS` fails the
-    /// start caller early but does not shorten this cleanup.
+    /// adapter can wait up to `connectionTimeoutMS` for its TCP connect plus
+    /// `operationTimeoutMS` for CONNACK. Each is 10 seconds by default.
     ///
     /// Callers must serialize start and stop on one adapter instance. The host
     /// runtime does so through its lifecycle actor.
