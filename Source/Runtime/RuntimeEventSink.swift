@@ -19,10 +19,33 @@ enum RuntimeEventSink<Element: Sendable>: Sendable {
         }
     }
 
+    /// Yields into a scoped buffer.
+    ///
+    /// - Returns: `false` when a value was lost: this one, or an evicted one.
+    func yield(
+        _ value: Element, lease: RuntimeFrameLease?, charging budget: RuntimeFrameBudget?, bytes: Int
+    ) -> Bool {
+        switch self {
+        case .legacy:
+            return yield(value, lease: lease)
+        case .hosted(let events):
+            return events.yield(RuntimeHeld(value: value, lease: lease), charging: budget, bytes: bytes)
+        }
+    }
+
+    /// Finishes and discards anything a hosted stream still holds.
     func finish() {
         switch self {
         case .legacy(let continuation): continuation.finish()
         case .hosted(let events): events.finish()
+        }
+    }
+
+    /// Stops admission and leaves queued values readable.
+    func close() {
+        switch self {
+        case .legacy(let continuation): continuation.finish()
+        case .hosted(let events): events.close()
         }
     }
 }
@@ -93,11 +116,46 @@ final class RuntimeHostedEvents<Element: Sendable>: Sendable {
         }
     }
 
+    /// Yields a value that also needs a reservation from `budget`. A buffer
+    /// that keeps the newest evicts the oldest to make room; otherwise a value
+    /// that does not fit is dropped and queued values stay.
+    func yield(_ item: RuntimeHeld<Element>, charging budget: RuntimeFrameBudget?, bytes: Int) -> Bool {
+        state.withLock { state in
+            guard !state.finished, state.readers > 0 else { return true }
+            var item = item
+            var lost = false
+            if state.queue.count == capacity {
+                guard keepNewest else { return false }
+                state.queue.removeFirst()
+                lost = true
+            }
+            while let budget {
+                do throws(RuntimeRetentionRejection) {
+                    item.scopeLease = try budget.reserve(bytes)
+                    break
+                } catch {
+                    guard keepNewest, !state.queue.isEmpty else { return false }
+                    state.queue.removeFirst()
+                    lost = true
+                }
+            }
+            state.queue.append(item)
+            continuation.yield(())
+            return !lost
+        }
+    }
+
     func finish() {
         state.withLock {
             $0.finished = true
             $0.queue.removeAll()
         }
+        continuation.finish()
+    }
+
+    /// Buffered wakeups still drain the queue after the stream finishes.
+    func close() {
+        state.withLock { $0.finished = true }
         continuation.finish()
     }
 }

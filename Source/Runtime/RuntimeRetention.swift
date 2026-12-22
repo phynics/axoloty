@@ -20,6 +20,12 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
         maximumRetainedBytes = 128 * 1024 * 1024
     }
 
+    fileprivate init(payload: Int, frames: Int, bytes: Int) {
+        maximumPayloadBytes = payload
+        maximumRetainedFrames = frames
+        maximumRetainedBytes = bytes
+    }
+
     /// Largest encoded payload in bytes, including the event envelope.
     public let maximumPayloadBytes: Int
     /// Maximum simultaneously retained payload allocations per direction.
@@ -46,6 +52,18 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
         self.maximumPayloadBytes = maximumPayloadBytes
         self.maximumRetainedFrames = maximumRetainedFrames
         self.maximumRetainedBytes = maximumRetainedBytes
+    }
+}
+
+extension RuntimeHostedLimits {
+    /// The budget shared by all scoped registrations: half of each retention
+    /// limit, never below one maximum-size frame.
+    var scopeShare: RuntimeHostedLimits {
+        RuntimeHostedLimits(
+            payload: maximumPayloadBytes,
+            frames: max(1, maximumRetainedFrames / 2),
+            bytes: max(maximumPayloadBytes, maximumRetainedBytes / 2)
+        )
     }
 }
 
@@ -160,6 +178,8 @@ final class RuntimeFrameLease: Sendable {
 struct RuntimeHeld<Value: Sendable>: Sendable {
     let value: Value
     let lease: RuntimeFrameLease?
+    /// The additional charge against the scope budget, if a scope holds this.
+    var scopeLease: RuntimeFrameLease?
 }
 
 extension RuntimeOperation {

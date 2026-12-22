@@ -118,7 +118,14 @@ actor ProtocolExecutor {
     private var flushingOfflineOperations = false
     var state: RuntimeLifecycleState = .stopped
     private var stopTask: Task<Void, Never>?
-    private var terminationWaiter: CheckedContinuation<RuntimeLifecycleState, Never>?
+    private var terminationWaiters: [UInt64: CheckedContinuation<RuntimeLifecycleState, Never>] = [:]
+    private var lastTerminationWaiterID: UInt64 = 0
+    /// Scoped requests and observations, in installation order.
+    var scopes: [RuntimeScope] = []
+    /// Never reused, so a late retirement cannot reach a newer scope.
+    var lastScopeID: UInt64 = 0
+    /// Shared by all scopes of a hosted runtime.
+    let scopeBudget: RuntimeFrameBudget?
     private var hasStarted = false
     var lifecycleAdvertisementActive = false
     var activeHandlers = 0
@@ -169,13 +176,13 @@ actor ProtocolExecutor {
     var diagnosticsSnapshotValue = RuntimeDiagnostics()
     private let transportDiagnostics = RuntimeTransportDiagnostics()
     private var diagnosticSequence: UInt64 = 0
-    private var pendingRequestCapabilities: [UUID16: ProtocolCapability] = [:]
+    var pendingRequestCapabilities: [UUID16: ProtocolCapability] = [:]
     private var pendingReconnectCause: RuntimeReconnectCause = .requested
     var typedIoState: RuntimeTypedIoState
     var pendingTypedIoToken: RuntimeTypedIoPublicationToken? = nil
     var typedIoFlushAttempts = 0
     var runtimeModuleTasks: [Task<Void, Never>] = []
-    private let eventRegistrations: [RuntimeEventRegistration]
+    let eventRegistrations: [RuntimeEventRegistration]
 
     private let eventStream: @Sendable () -> AsyncStream<RuntimeEvent>
     let eventContinuation: RuntimeEventSink<RuntimeEvent>
@@ -200,6 +207,7 @@ actor ProtocolExecutor {
         let capacities = definition.capacities
         let ingress = capacities.hosted.map(RuntimeFrameBudget.init)
         self.ingressBudget = ingress
+        self.scopeBudget = capacities.hosted.map { RuntimeFrameBudget($0.scopeShare) }
         self.outboundBudget = capacities.hosted.map(RuntimeFrameBudget.init)
         self.transportIngressRelay = RuntimeTransportIngressRelay(
             budget: ingress, maximumRouteBytes: capacities.protocolMaximumTopicBytes
@@ -391,6 +399,7 @@ actor ProtocolExecutor {
         let epoch = transportEpoch
         transportCallbackEpoch = nil
         transition(to: .stopping)
+        endAllScopes(detail: "request cancelled by shutdown")
         presenceTask?.cancel()
         cancelIngressPump()
         // Stop and close callers share a teardown task that outlives any
@@ -545,6 +554,7 @@ actor ProtocolExecutor {
             processor.resetTransport()
         }
         resetTransportPresence()
+        endRequestScopes(detail: "request cancelled by transport reset")
         recordPendingCancellations(detail: "request cancelled by transport reset")
         clearIoTransportState()
         recordReconnectStart(cause)
@@ -1115,17 +1125,19 @@ actor ProtocolExecutor {
         if let terminalState = terminationState() {
             return terminalState
         }
+        lastTerminationWaiterID &+= 1
+        let id = lastTerminationWaiterID
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { continuation in
                 if let terminalState = self.terminationState() {
                     continuation.resume(returning: terminalState)
                 } else {
-                    self.terminationWaiter = continuation
+                    self.terminationWaiters[id] = continuation
                 }
             }
         }, onCancel: {
             Task { [weak self] in
-                await self?.cancelTerminationWaiter()
+                await self?.cancelTerminationWaiter(id)
             }
         })
     }
@@ -1138,15 +1150,14 @@ actor ProtocolExecutor {
     }
 
     private func signalTermination() {
-        guard let waiter = terminationWaiter, let terminalState = terminationState() else { return }
-        terminationWaiter = nil
-        waiter.resume(returning: terminalState)
+        guard let terminalState = terminationState() else { return }
+        let waiters = terminationWaiters
+        terminationWaiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning: terminalState) }
     }
 
-    private func cancelTerminationWaiter() {
-        guard let waiter = terminationWaiter else { return }
-        terminationWaiter = nil
-        waiter.resume(returning: state)
+    private func cancelTerminationWaiter(_ id: UInt64) {
+        terminationWaiters.removeValue(forKey: id)?.resume(returning: state)
     }
 
     func runtimeState() -> RuntimeState {
@@ -1213,6 +1224,11 @@ actor ProtocolExecutor {
             ))
         }
         diagnosticsSnapshotValue.pendingRequests = after.count
+        for scope in scopes {
+            if let correlationID = scope.correlationID, !after.contains(correlationID) {
+                endScope(scope.id, .deadlineExpired)
+            }
+        }
         return true
     }
 
@@ -1233,6 +1249,7 @@ actor ProtocolExecutor {
                 outcome: .cancelled
             ))
         ))
+        endRequestScope(correlationID: correlationID, .cancelled)
         return true
     }
 
@@ -1909,21 +1926,24 @@ actor ProtocolExecutor {
         case .associationChanged(let value): payload = value.delivery.payload
         case .externalRouteActivated, .externalRouteDeactivated: return
         }
-        for registration in eventRegistrations {
-            guard matches(registration.selector, delivery: delivery) else { continue }
-            let value = RuntimeEventValue(
-                family: eventFamily(for: delivery.routingKey.capability),
+        let makeValue = {
+            RuntimeEventValue(
+                family: self.eventFamily(for: delivery.routingKey.capability),
                 context: RuntimeEventContext(
                     sourceID: delivery.routingKey.sourceID,
                     correlationID: delivery.routingKey.correlationID,
-                    namespace: definition.namespace,
+                    namespace: self.definition.namespace,
                     route: delivery.routeClassification,
-                    channelIdentifier: channelIdentifier(for: delivery),
+                    channelIdentifier: self.channelIdentifier(for: delivery),
                     receiptTimeMS: nowMS,
                     provenance: owned.isPublication ? .local : .transport
                 ),
                 value: payload
             )
+        }
+        for registration in eventRegistrations {
+            guard matches(registration.selector, delivery: delivery) else { continue }
+            let value = makeValue()
             if !registration.continuation.yield(value, lease: lease) {
                 diagnosticsSnapshotValue.dispatchSaturation += 1
                 emitAdmission(
@@ -1944,9 +1964,10 @@ actor ProtocolExecutor {
                 }
             }
         }
+        deliverToScopes(delivery, lease: lease, value: makeValue)
     }
 
-    private func matches(_ selector: RuntimeEventSelector, delivery: BorrowedProtocolDelivery) -> Bool {
+    func matches(_ selector: RuntimeEventSelector, delivery: BorrowedProtocolDelivery) -> Bool {
         switch selector {
         case let .family(family):
             return eventFamily(for: delivery.routingKey.capability) == family
@@ -2195,6 +2216,7 @@ actor ProtocolExecutor {
         ))
         guard state != .stopping, state != .stopped, state != .closed else { return }
         transition(to: .failed)
+        endAllScopes(detail: "request cancelled by runtime failure")
         signalTermination()
         transportEpoch &+= 1
         transportCallbackEpoch = nil
