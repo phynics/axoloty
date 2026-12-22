@@ -93,9 +93,11 @@ extension ProtocolExecutor {
                         )
                         let capability = borrowed.routingKey.capability
                         let sourceID = borrowed.routingKey.sourceID
+                        // Only an Associate queues outbound effects beside its
+                        // delivery. Withdrawals are bounded by releaseCapacity.
                         let maximumActionCount = capability == .associate
                             ? min(definition.capacities.dispatch, remainingOutboundCapacity + 1)
-                            : remainingOutboundCapacity
+                            : definition.capacities.dispatch
                         let mayRelease = capability == .deadvertise
                             || (capability == .advertise && presencePolicy == .enabled)
                         actionSink.prepare(
@@ -115,6 +117,7 @@ extension ProtocolExecutor {
                         if outcome == .rejected(.malformedFrame) {
                             parseFailure = "route profile differs from the runtime profile"
                         }
+                        if outcome == .rejected(.capacityExceeded) { recordInboundCapacityRejection() }
                         if case .accepted = outcome {
                             if (capability == .advertise || capability == .deadvertise),
                                hasDelivery(for: capability) {
@@ -162,6 +165,7 @@ extension ProtocolExecutor {
                         maximumTopicLength: maximumTopicLength,
                         sink: &actionSink
                     )
+                    if outcome == .rejected(.capacityExceeded) { recordInboundCapacityRejection() }
                     if case .accepted = outcome {
                         dispatchActions(nowMS: nowMS, payload: payload, lease: lease)
                     }
@@ -184,6 +188,19 @@ extension ProtocolExecutor {
         eventContinuation.yield(.transition(receipt))
         guard case .accepted = receipt else { return receipt }
         return receipt
+    }
+
+    private func recordInboundCapacityRejection() {
+        guard actionSink.rejectedActionCount != nil || actionSink.releaseBlocked else {
+            emit(.init(kind: .capacityExceeded, detail: "inbound frame exceeds the protocol state capacity"))
+            return
+        }
+        diagnosticsSnapshotValue.dispatchSaturation += 1
+        emitAdmission(
+            .dispatch,
+            capacity: definition.capacities.dispatch,
+            detail: "inbound frame needs more dispatch capacity than is free"
+        )
     }
 
     private func hasDelivery(for capability: ProtocolCapability) -> Bool {
