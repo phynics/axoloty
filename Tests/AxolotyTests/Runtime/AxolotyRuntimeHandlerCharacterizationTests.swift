@@ -321,90 +321,70 @@ extension AxolotyRuntimeTests {
 
     // MARK: - Response Encoding and Publication Failures
 
-    @Test("empty handler response differs between non-hosted (silent drop) and hosted (handlerFailed)")
-    func emptyHandlerResponseCharacterization() async throws {
-        // Non-hosted (`outboundBudget == nil`): `retained(in: nil)` skips `.invalid("handler response is empty")`,
-        // `complete()` calls `publish()` which fails `guard !operation.payload.isEmpty` before yielding `.transition`,
-        // and `complete()` discards the receipt without emitting any diagnostic.
-        do {
-            var builder = try RuntimeBuilder(sourceID: .zero, namespace: "empty-nonhosted")
-            _ = try builder.respond(to: .call(operation: "op.empty")) { _ in .response([]) }
-            let transport = TestTransport()
-            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
-            try await runtime.start()
-            var events = await runtime.events().makeAsyncIterator()
+    /// A handler response that can never be sent.
+    enum UnsendableResponse: CaseIterable, Sendable {
+        case empty
+        case oversized
+        case malformed
 
-            try #require(await runtime.receive(callFrame(namespace: "empty-nonhosted", operation: "op.empty", correlation: 1)) == .accepted)
-            // Wait for invocation and handler completion by checking a follow-up invocation on maxConcurrent=1.
-            _ = try await nextValue(&events) // .transition(.accepted) for inbound
-            _ = try await nextValue(&events) // .invocation(...)
-            try #require(await runtime.receive(callFrame(namespace: "empty-nonhosted", operation: "op.empty", correlation: 2)) == .accepted)
-            _ = try await nextValue(&events) // .transition(.accepted)
-            _ = try await nextValue(&events) // .invocation(...) — confirms first handler already decremented slot
-
-            let snapshot = await runtime.diagnosticsSnapshot()
-            #expect(snapshot.diagnosticsEmitted == 0)
-            #expect(snapshot.handlerSaturation == 0)
-            #expect(await transport.sentCount() == 0)
-            await runtime.close()
-        }
-
-        // Hosted (`outboundBudget != nil`): `retained(in:)` returns `.invalid("handler response is empty")`
-        // and emits `.handlerFailed` diagnostic.
-        do {
-            var builder = try RuntimeBuilder(
-                sourceID: .zero,
-                namespace: "empty-hosted",
-                capacities: try runtimeRetentionTrial()
-            )
-            _ = try builder.respond(to: .call(operation: "op.empty")) { _ in .response([]) }
-            let transport = TestTransport()
-            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
-            try await runtime.start()
-            var diagnostics = await runtime.diagnostics().makeAsyncIterator()
-
-            try #require(await runtime.receive(callFrame(namespace: "empty-hosted", operation: "op.empty", correlation: 1)) == .accepted)
-            let diagnostic = try await nextValue(&diagnostics)
-            #expect(diagnostic.kind == .handlerFailed)
-            #expect(diagnostic.detail == "handler response is empty")
-            #expect(await transport.sentCount() == 0)
-            #expect((await runtime.diagnosticsSnapshot()).outboundRetention?.frames == 0)
-            await runtime.close()
+        var payload: [UInt8] {
+            switch self {
+            case .empty: return []
+            case .oversized: return Array(#"{"result":"\#(String(repeating: "x", count: 4_096))"}"#.utf8)
+            case .malformed: return Array("{malformed".utf8)
+            }
         }
     }
 
-    @Test("malformed DTO response payload is rejected by publish, discards receipt without handlerFailed, and releases lease")
-    func malformedResponsePayloadCharacterization() async throws {
+    @Test(
+        "an unsendable handler response reports one handler failure",
+        arguments: UnsendableResponse.allCases, [false, true]
+    )
+    func unsendableHandlerResponse(_ response: UnsendableResponse, hosted: Bool) async throws {
+        let base = try RuntimeCapacities(protocolMaximumPayloadBytes: 128)
+        let limits = try RuntimeHostedLimits(maximumPayloadBytes: 128)
         var builder = try RuntimeBuilder(
-            sourceID: .zero,
-            namespace: "bad-response",
-            capacities: try runtimeRetentionTrial()
+            sourceID: .zero, namespace: "unsendable",
+            capacities: hosted ? RuntimeCapacities(hosted: limits, base: base) : base
         )
-        // Discover expects Resolve (`{"object":{...}}`); `{}` or invalid JSON fails protocol validation.
-        _ = try builder.respond(to: .discover) { _ in
-            .response(Array("{malformed".utf8))
+        _ = try builder.respond(to: .call(operation: "op.reply")) { _ in .response(response.payload) }
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+        var diagnostics = await runtime.diagnostics().makeAsyncIterator()
+
+        try #require(await runtime.receive(callFrame(namespace: "unsendable", operation: "op.reply", correlation: 1)) == .accepted)
+        #expect(try await nextValue(&diagnostics).kind == .handlerFailed)
+        await runtime.close()
+
+        let snapshot = await runtime.diagnosticsSnapshot()
+        #expect(snapshot.diagnosticsEmitted == 1)
+        if hosted {
+            #expect(snapshot.outboundRetention?.frames == 0)
+            #expect(snapshot.outboundRetention?.sizeRejections == (response == .oversized ? 1 : 0))
+        }
+        #expect(await transport.sentCount() == 0)
+    }
+
+    @Test("a handler response refused because the connection is gone reports one handler failure")
+    func handlerResponseWhileReconnecting() async throws {
+        var builder = try RuntimeBuilder(sourceID: .zero, namespace: "refused")
+        let gate = HandlerGate()
+        _ = try builder.respond(to: .call(operation: "op.reply")) { _ in
+            await gate.wait()
+            return .response(Array(#"{"result":7}"#.utf8))
         }
         let transport = TestTransport()
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
         try await runtime.start()
-        var events = await runtime.events().makeAsyncIterator()
+        var diagnostics = await runtime.diagnostics().makeAsyncIterator()
+        try #require(await runtime.receive(callFrame(namespace: "refused", operation: "op.reply", correlation: 1)) == .accepted)
+        try await gate.waitUntilEntered(count: 1)
+        await transport.reportFailure()
+        try await waitUntil("lost connection") { await runtime.state() == .reconnecting }
+        await gate.releaseAll()
 
-        try #require(await runtime.receive(discoverFrame(namespace: "bad-response", correlation: 1)) == .accepted)
-
-        var sawRejectedTransition = false
-        for _ in 0..<6 {
-            let event = try await nextValue(&events)
-            if case .transition(.rejected(.protocol(.malformedPayload))) = event {
-                sawRejectedTransition = true
-                break
-            }
-        }
-        #expect(sawRejectedTransition)
-        let snapshot = await runtime.diagnosticsSnapshot()
-        #expect(snapshot.diagnosticsEmitted == 0)
-        #expect(snapshot.outboundRetention?.frames == 0)
-        #expect(snapshot.ingressRetention?.frames == 0)
-        #expect(await transport.sentCount() == 0)
+        while try await nextValue(&diagnostics).kind != .handlerFailed {}
         await runtime.close()
     }
 
@@ -437,58 +417,6 @@ extension AxolotyRuntimeTests {
 
         #expect(await transport.sentCount() == 0)
         await runtime.close()
-    }
-
-    @Test("response exceeding protocolMaximumPayloadBytes behaves differently on non-hosted vs hosted")
-    func oversizedHandlerResponseCharacterization() async throws {
-        // Non-hosted: `retained(in: nil)` admits 129 bytes; `publish()` rejects `.capacityExceeded`
-        // with `.transition(.rejected(.capacityExceeded))` and no diagnostic.
-        do {
-            let capacities = try RuntimeCapacities(protocolMaximumPayloadBytes: 128)
-            var builder = try RuntimeBuilder(sourceID: .zero, namespace: "over-nonhosted", capacities: capacities)
-            let oversized = Array(("{\"result\":\"" + String(repeating: "x", count: 120) + "\"}").utf8)
-            try #require(oversized.count > 128)
-            _ = try builder.respond(to: .call(operation: "op.big")) { _ in .response(oversized) }
-            let transport = TestTransport()
-            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
-            try await runtime.start()
-            var events = await runtime.events().makeAsyncIterator()
-
-            try #require(await runtime.receive(callFrame(namespace: "over-nonhosted", operation: "op.big", correlation: 1)) == .accepted)
-            var sawCapacityRejected = false
-            for _ in 0..<6 {
-                if case .transition(.rejected(.capacityExceeded)) = try await nextValue(&events) {
-                    sawCapacityRejected = true
-                    break
-                }
-            }
-            #expect(sawCapacityRejected)
-            #expect((await runtime.diagnosticsSnapshot()).diagnosticsEmitted == 0)
-            #expect(await transport.sentCount() == 0)
-            await runtime.close()
-        }
-
-        // Hosted: `outboundBudget.reserve` rejects with `.size`, emits `.capacityExceeded` diagnostic
-        // without `.handlerFailed`, and records `sizeRejections == 1`.
-        do {
-            let policy = try RuntimeHostedLimits(maximumPayloadBytes: 4_096, maximumRetainedFrames: 1)
-            let capacities = RuntimeCapacities(hosted: policy, base: try RuntimeCapacities())
-            var builder = try RuntimeBuilder(sourceID: .zero, namespace: "over-hosted", capacities: capacities)
-            let oversized = Array(("{\"result\":\"" + String(repeating: "x", count: 4_100) + "\"}").utf8)
-            _ = try builder.respond(to: .call(operation: "op.big")) { _ in .response(oversized) }
-            let transport = TestTransport(maximumPayloadBytes: 4_096)
-            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
-            try await runtime.start()
-            var diagnostics = await runtime.diagnostics().makeAsyncIterator()
-
-            try #require(await runtime.receive(callFrame(namespace: "over-hosted", operation: "op.big", correlation: 1)) == .accepted)
-            let diagnostic = try await nextValue(&diagnostics)
-            #expect(diagnostic.kind == .capacityExceeded)
-            #expect((await runtime.diagnosticsSnapshot()).outboundRetention?.sizeRejections == 1)
-            #expect((await runtime.diagnosticsSnapshot()).dispatchSaturation == 0)
-            #expect(await transport.sentCount() == 0)
-            await runtime.close()
-        }
     }
 
     @Test("response publication failure on full dispatch queue emits dispatch capacityExceeded without handlerFailed")
