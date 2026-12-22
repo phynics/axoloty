@@ -2,12 +2,15 @@
 
 @_spi(AxolotyObjectModel) import AxolotyWire
 
+// The bytes already sit in storage that the caller sized, so their own length
+// is the bound. The codec's default would cap every object at 2,048 bytes,
+// whatever its declared capacity.
 func objectJSONReader(bytes: UnsafePointer<UInt8>, length: Int) -> WireReader {
-    WireCodec(profile: .coaty3JSON).reader(bytes: bytes, length: length)
+    WireCodec(profile: .coaty3JSON, maximumPayloadBytes: length).reader(bytes: bytes, length: length)
 }
 
 func objectHasValidJSONValue(_ bytes: ByteSlice) -> Bool {
-    WireCodec(profile: .coaty3JSON).isValidJSONValue(bytes)
+    WireCodec(profile: .coaty3JSON, maximumPayloadBytes: bytes.length).isValidJSONValue(bytes)
 }
 
 /// A stable, structured failure raised while decoding or editing an object.
