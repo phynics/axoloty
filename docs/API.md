@@ -28,6 +28,9 @@ pre-1.0 declarations are recorded in the
 | `AxolotyIoRouting` | Optional typed routing between runtime events and fixed IO endpoints. |
 | `AxolotySensorThingsModel` | Portable bounded SensorThings schemas and JSON codecs. |
 | `AxolotySensorThings` | Optional bounded SensorThings source and observation workflows built on the model package. |
+| `AxolotyCoatyModels` | Portable bounded schemas for the first-party Coaty object types. |
+| `AxolotyZenoh` | Experimental host Zenoh binding for `axoloty/1`, behind the `Zenoh` package trait. |
+| `AxolotyTestBroker` | An in-process MQTT broker for [tests](#test-an-application). |
 
 Every host and static protocol transition enters `AxolotyProtocol`. The host
 runtime owns transport and concurrency policy; the static runtime holds fixed
@@ -177,8 +180,9 @@ Submit these values through the matching runtime entry point: `publish(_:)`
 for one-way operations, `request(_:)` for requests, and `respond(_:)` for
 responses. The runtime supplies its configured source identity when it
 translates each value to the shared protocol operation. Associate accepts a
-context name through `.associateInContext(contextName:payload:)`; use the
-existing `.associate(_:)` spelling when no context is required.
+context name through `.associateInContext(contextName:payload:)`. A context name
+is required: the runtime rejects `.associate(_:)`, and a `call` without an
+operation, with `malformedFrame`.
 
 `RuntimeEventValue` contains an owned payload and a `RuntimeEventContext` with
 source identity, optional correlation, namespace, route classification,
@@ -262,8 +266,8 @@ not replay accepted request commands or reopen their pending correlations.
 Application event streams are registered before startup and use one bounded
 `RuntimeBufferingPolicy`: `failAfterDrop` (the default), `fail`, `dropOldest`,
 `dropNewest`, or `coalesceLatest`. Transport ingress never silently discards
-protocol input. If its bounded queue is full, the runtime reports a structured
-overload failure and stops rather than continuing with a gap.
+protocol input. If its bounded queue is full, the runtime fails rather than
+continuing with a gap; see [queue limits](#queue-limits).
 
 Frames that arrive while the runtime starts or reconnects wait in the same
 queue and are processed in order once it is `.running`. If the queue fills
@@ -279,6 +283,24 @@ Removing a row without a transport effect uses no queue space. If the
 required slots are unavailable, the runtime rejects the operation before
 changing any rows. Graceful stop drains the queue before sending its own
 withdrawals directly.
+
+### Queue limits
+
+Every value in `RuntimeCapacities` that counts entries is at most 64. You can
+only make a queue smaller.
+
+| Queue | When it is full |
+|---|---|
+| Received messages (`ingress`) | The runtime fails with `capacityExceeded` and cannot be used again. `run()` and `withRunning` throw. |
+| Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. |
+| Open requests (`protocolMaximumPendingCorrelations`) | See [request delivery](#request-delivery-and-migration). |
+| Handlers that run (`handlersInFlight`, 16 by default) | The new message gets no handler. A `handlerSaturation` is counted. |
+| A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. |
+| A scoped observation | Its overflow policy decides. The runtime continues. |
+
+A burst of more than 64 received messages can therefore stop a runtime for good.
+A large fleet that answers one Discover at the same moment can cause this. Ask
+for one object, or divide the fleet into namespaces.
 
 ### Scoped requests and observations
 
@@ -340,12 +362,35 @@ A contract names an operation, object type or Channel and the codecs for its
 values. A `RuntimeValueCodec` writes and reads one complete value.
 
 ```swift
+import Axoloty
+import AxolotyWire
+
+struct MissingField: Error {}
+
+func integer(_ key: StaticString) -> RuntimeValueCodec<Int> {
+    .object(
+        encode: { value, writer in
+            try writer.beginObject()
+            try writer.writeIntField(key, value)
+            try writer.endObject()
+        },
+        decode: { reader, _ in
+            guard let value = reader.readInt(key) else { throw MissingField() }
+            return value
+        }
+    )
+}
+
+let offset = integer("offset")
+let celsius = integer("celsius")
 let read = try RuntimeCallContract(operation: "thermometer.read", parameters: offset, output: celsius)
 try builder.respond(to: read) { call in .response(21 + call.parameters) }
 
 let reading = try await runtime.first(read.request(1), deadline: .now + .seconds(5)).value
 ```
 
+- The [thermometer example](../Examples/Sources/HostRuntimeExample/SensorExample.swift)
+  has a codec for a complete object.
 - `RuntimeValueCodec.init` takes an `encode` closure and a `decode` closure.
   `object` is a form for object-shaped values. `encoded` passes bytes through
   unchanged, so unknown fields and number lexemes survive.
@@ -374,6 +419,13 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
 - A Return without `result`, `error` and `executionInfo` fields is read as a
   bare object result. A Call without `parameters` and `filter` is read as a
   bare object of parameters.
+- `first` throws `RuntimeRequestError`: `notEncodable`, `notAdmitted`,
+  `deadlineExpired`, `cancelled`, `disconnected` or `replyFailed`. `collect`
+  returns the replies it has and says in `completion` why it ended. A `limit` out
+  of range throws `invalidLimit(maximum:)`.
+- A typed Call responder returns `.response(value)`,
+  `.remoteError(code:message:)` or `.noResponse`, which sends no Return. The
+  invocation has `parameters`, `sourceID` and `correlationID`.
 - A typed responder can return any integer error code. The error Return is
   limited to 1,024 bytes. A longer one raises `handlerFailed` and sends no
   Return.
@@ -455,11 +507,15 @@ Advertise of one object by one source behaves as follows.
 
 | Who sees the repeat | Result |
 |---|---|
-| The publishing runtime | rejected with `.protocol(.duplicate)`, in both profiles |
+| The publishing runtime without presence | rejected with `.protocol(.duplicate)`, in both profiles |
+| The publishing runtime with presence | accepted and published again; rejected with `.protocol(.duplicate)` if presence manages the object |
 | A `coaty/3` peer | delivered |
 | An `axoloty/1` peer without presence | not delivered, also after the source restarts without Deadvertise |
-| An `axoloty/1` peer with presence, same `ownerEpoch` | lease renewed, not delivered |
-| An `axoloty/1` peer with presence, new `ownerEpoch` | delivered |
+| An `axoloty/1` peer with presence, Advertise without a lease | not delivered |
+| An `axoloty/1` peer with presence, leased Advertise, same `ownerEpoch` | lease renewed, not delivered |
+| An `axoloty/1` peer with presence, leased Advertise, new `ownerEpoch` | delivered |
+
+A contract advertisement carries no lease.
 
 This function announces one object and asks who else has that type. It uses
 contracts only. A test runs it in both wire profiles over an in-memory
@@ -482,6 +538,29 @@ func announceAndDiscover(
 
 The [thermometer example](../Examples/Sources/HostRuntimeExample/SensorExample.swift)
 runs contracts against a broker with two providers.
+
+### Typed IO endpoints
+
+Register sources and actors with `RuntimeBuilder.ioSource` and `ioActor`. Publish
+values and read the association state through `AxolotyRuntime.io`. A source sends
+values only while it is associated with an actor. The static runtime has the same
+model through `registerIoSource`, `registerIoActor`, `publishIoValue` and
+`flushIo`; see [embedded IO](embedded-io-endpoints.md).
+
+### Test an application
+
+`TestMQTTBroker` runs in your test process and needs no other service. Add the
+`AxolotyTestBroker` product to the test target only.
+
+```swift
+let broker = TestMQTTBroker()
+let port = try broker.start()
+defer { broker.stop() }
+let transport = try MQTTBinding(configuration: .init(host: "127.0.0.1", port: UInt16(port)))
+```
+
+The [example test](../Examples/Tests/HostRuntimeExampleTests/SensorExampleTests.swift)
+runs three runtimes this way.
 
 ## Soft-state presence
 
@@ -620,9 +699,8 @@ traffic before or after a broker or router restart. A runtime also rejects
 inbound frames above its configured protocol maximum with
 `.capacityExceeded`; `StaticRuntime<16, 2048>` and
 `StaticFramedRuntime<16, 8056, 512>` reject without changing state or actions.
-`AxolotyRuntime.receive(.externalIo(...))` applies the same protocol maximum
-and returns `.rejected(.capacityExceeded)` with a capacity diagnostic when an
-external route payload exceeds it.
+The host runtime applies the same maximum to external IO values. It rejects a
+larger value with `.capacityExceeded` and emits a capacity diagnostic.
 
 Exact external IO routes are outside profile namespace matching. Distinct
 route names isolate; reusing one exact route name in two namespaces lets
@@ -746,9 +824,10 @@ call.
 Public runtime boundaries wrap foreign failures in `AxolotyError`. Stable
 categories include invalid arguments, invalid configuration, decoding
 failures, runtime state failures, transport failures, and caught underlying
-errors. Runtime receipts preserve protocol categories such as malformed frame,
-malformed payload, capacity exceeded, duplicate, deadline expired, invalid or
-mismatched correlation, and unsupported capability.
+errors. `AxolotyError` and the errors of the scoped and typed calls have a
+`userFriendlyMessage` for people. Runtime receipts preserve protocol categories
+such as malformed frame, malformed payload, capacity exceeded, duplicate,
+deadline expired, invalid or mismatched correlation, and unsupported capability.
 
 `RuntimeDiagnostics` provides bounded counters for ingress, dispatch, and
 handler saturation, reconnects, expired requests, malformed frames, transport

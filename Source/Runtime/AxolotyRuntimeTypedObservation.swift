@@ -76,14 +76,14 @@ extension AxolotyRuntime {
     /// **Advertise is not a state-update channel.** A repeated Advertise of one
     /// object by one source is delivered as follows:
     ///
-    /// - The publishing runtime rejects its own repeat as a duplicate, in both
-    ///   profiles, until it publishes a Deadvertise.
+    /// - A publishing runtime without presence rejects its own repeat as a
+    ///   duplicate, in both profiles, until it publishes a Deadvertise.
     /// - A `coaty/3` observer receives a peer's repeat.
     /// - An `axoloty/1` observer without presence does not receive it, also
     ///   after the peer restarts without a Deadvertise.
-    /// - An `axoloty/1` observer with presence renews the lease without a
-    ///   delivery when the `ownerEpoch` is unchanged, and receives the object
-    ///   again when it has changed.
+    /// - An `axoloty/1` observer with presence does not receive a repeat without
+    ///   a lease. A leased repeat renews the lease, and is delivered only when
+    ///   its `ownerEpoch` has changed.
     ///
     /// Publish changing state on a Channel, or Deadvertise first.
     ///
@@ -92,8 +92,7 @@ extension AxolotyRuntime {
     /// `.local`. A broker's echo of it is rejected as a duplicate while the
     /// object stays advertised.
     ///
-    /// Attachment, overflow, detach and reconnect behave as for the raw
-    /// ``observe(_:from:overflow:isolation:_:)``.
+    /// Attachment, overflow, detach and reconnect behave as for the raw `observe`.
     ///
     /// - Parameters:
     ///   - contract: The object family.
@@ -136,8 +135,7 @@ extension AxolotyRuntime {
     /// with `.local` provenance, and again with `.transport` provenance when the
     /// transport echoes it, as an MQTT broker does.
     ///
-    /// Attachment, overflow, detach and reconnect behave as for the raw
-    /// ``observe(_:from:overflow:isolation:_:)``.
+    /// Attachment, overflow, detach and reconnect behave as for the raw `observe`.
     ///
     /// - Parameters:
     ///   - contract: The Channel.

@@ -10,7 +10,7 @@ Configure a ``RuntimeBuilder`` and finish it into a ``RuntimeDefinition``, then
 start one ``AxolotyRuntime`` with an ``AxolotyRuntimeTransport``. The
 `AxolotyMQTT` product supplies `MQTTBinding`, the default and validated
 transport. Transport bytes are
-copied at the transport boundary, processed by ``AxolotyProtocol``, and exposed
+copied at the transport boundary, processed by `AxolotyProtocol`, and exposed
 as owned ``RuntimeEventValue`` values. The host runtime owns lifecycle and
 concurrency; protocol semantics remain in the shared processor.
 
@@ -34,6 +34,29 @@ For a compiling introduction, see <doc:GettingStarted>.
 - ``RuntimeState``
 - ``RuntimeEventValue``
 - ``RuntimeDiagnostics``
+- ``RuntimeReconnectPolicy``
+- ``RuntimeHostedLimits``
+
+### Scoped requests and observation
+
+- ``RuntimeScopedRequest``
+- ``RuntimeCollectedReplies``
+- ``RuntimeCollectionCompletion``
+- ``RuntimeObservationSources``
+- ``RuntimeObservationOverflow``
+
+### Typed contracts
+
+- ``RuntimeValueCodec``
+- ``RuntimeCallContract``
+- ``RuntimeCallInvocation``
+- ``RuntimeCallReply``
+- ``RuntimeObjectContract``
+- ``RuntimeChannelContract``
+- ``RuntimeChannelValue``
+- ``RuntimeTypedPublication``
+- ``RuntimeTypedEvent``
+- ``RuntimeTypedEventStream``
 
 ### Transport
 
@@ -44,6 +67,11 @@ For a compiling introduction, see <doc:GettingStarted>.
 ### Errors
 
 - ``AxolotyError``
+- ``RuntimeAdmissionError``
+- ``RuntimePublicationError``
+- ``RuntimeRequestError``
+- ``RuntimeObservationError``
+- ``RuntimeTypedEventFailure``
 
 ### Articles
 

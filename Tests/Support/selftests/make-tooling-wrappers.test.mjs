@@ -189,24 +189,20 @@ test("device and hardware wrappers left with the migrated firmware", () => {
   }
 });
 
-test("README package integration links both products by repository identity", () => {
-  const readme = fs.readFileSync("README.md", "utf8");
-  const packageIntegration = readme.slice(
-    readme.indexOf("### Swift Package Manager"),
-    readme.indexOf("### Minimal host example"),
-  );
-  assert.match(packageIntegration, /\.product\(name: "Axoloty", package: "axoloty"\)/);
-  assert.match(packageIntegration, /\.product\(name: "AxolotyWire", package: "axoloty"\)/);
+test("README manifest links every product the quick start imports", () => {
+  const manifest = swiftCodeBlockAfter(fs.readFileSync("README.md", "utf8"), "### Quick start");
+  const imports = fs.readFileSync("Examples/Sources/QuickStart/main.swift", "utf8").matchAll(/^import (Axoloty\w*)$/gm);
+  for (const [, product] of imports) assert.ok(manifest.includes(`.product(name: "${product}", package: "axoloty")`), product);
 });
 
-test("host consumer journey stays synchronized across source and documentation", () => {
-  const fixture = fs.readFileSync("Tests/Support/fixtures/semver-consumer/AxolotyConsumer/main.swift", "utf8")
+test("documented programs match the compiled examples", () => {
+  const source = name => fs.readFileSync(`Examples/Sources/${name}/main.swift`, "utf8")
     .replace(/^\/\/ Copyright[^\n]*\n\n/, "")
     .trimEnd();
-  const readme = swiftCodeBlockAfter(fs.readFileSync("README.md", "utf8"), "### Minimal host example");
-  const docc = swiftCodeBlockAfter(fs.readFileSync("Source/Axoloty.docc/GettingStarted.md", "utf8"), "## Define and start a runtime");
-  assert.equal(readme, fixture, "README host example must match the compiled consumer fixture");
-  assert.equal(docc, fixture, "DocC host example must match the compiled consumer fixture");
+  const block = (path, marker) => swiftCodeBlockAfter(fs.readFileSync(path, "utf8"), marker);
+  assert.equal(block("README.md", "Put this in `Sources/MyAgent/main.swift`"), source("QuickStart"));
+  assert.equal(block("Source/Axoloty.docc/GettingStarted.md", "## Define and start a runtime"), source("QuickStart"));
+  assert.equal(block("README.md", "### Minimal AxolotyWire example"), source("WireExample"));
 });
 
 test("docs generation forwards the hosting base path across the container boundary", () => {

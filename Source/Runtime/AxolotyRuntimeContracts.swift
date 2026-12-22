@@ -93,11 +93,11 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     /// ``AxolotyRuntime/publish(_:)`` throw
     /// ``RuntimePublicationError/notEncodable(reason:)``.
     ///
-    /// **Advertise is not a state-update channel.** This runtime rejects a
-    /// second advertisement of one `objectId` as a duplicate, in both profiles,
+    /// **Advertise is not a state-update channel.** Without presence, this
+    /// runtime rejects a second advertisement of one `objectId` as a duplicate
     /// until it publishes a Deadvertise for it. A peer may not see a repeat
-    /// either; see ``AxolotyRuntime/observe(_:from:overflow:isolation:_:)``. Publish
-    /// changing state on a Channel, or Deadvertise first.
+    /// either; see the typed `observe` of ``AxolotyRuntime``. Publish changing
+    /// state on a Channel, or Deadvertise first.
     ///
     /// - Parameter object: The object to advertise.
     /// - Returns: The publication.
@@ -196,10 +196,10 @@ extension RuntimeChannelContract where PrivateData == Never {
 /// A typed publication, encoded when it is published.
 ///
 /// Make one with ``RuntimeObjectContract/advertisement(_:)`` or
-/// ``RuntimeChannelContract/publication(_:)``. A value can be submitted again,
-/// and the event family's admission rules then apply. A Channel publication
-/// repeats freely. A second advertisement of one `objectId` is rejected as a
-/// duplicate until a Deadvertise.
+/// ``RuntimeChannelContract/publication(_:privateData:)``. A value can be
+/// submitted again, and the event family's admission rules then apply. A Channel publication
+/// repeats freely. Without presence, a second advertisement of one `objectId`
+/// is rejected as a duplicate until a Deadvertise.
 public struct RuntimeTypedPublication: Sendable {
     let capability: ProtocolCapability
     let operationName: String?
