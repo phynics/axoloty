@@ -38,7 +38,8 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     ///   unrecoverable hang, while a premature ping timeout costs one
     ///   recoverable reconnect.
     public let operationTimeoutMS: UInt32
-    /// Largest Coaty profile topic admitted before runtime validation.
+    /// Largest Coaty profile topic admitted before runtime validation, at most
+    /// ``WireBufferConfig/maxTopicLength``.
     public let maximumProfileTopicBytes: Int
     /// Maximum exact external compatibility routes the binding will track
     /// and subscribe to simultaneously.
@@ -65,8 +66,8 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     ///     acknowledgement before failing the operation. Must be in
     ///     `1...120000`.
     ///   - maximumProfileTopicBytes: Largest Coaty profile topic admitted
-    ///     before runtime validation. Must be in
-    ///     `1...256` (``WireBufferConfig/maxTopicLength``).
+    ///     before runtime validation. Must be in `1...65536`. Values above
+    ///     ``WireBufferConfig/maxTopicLength`` (256) are stored as that limit.
     ///   - maximumExternalRoutes: Maximum exact external compatibility
     ///     routes tracked simultaneously. Must be in `1...64`.
     /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` when any
@@ -97,11 +98,10 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
                 reason: "must be in 1...120000"
             )
         }
-        guard maximumProfileTopicBytes > 0,
-              maximumProfileTopicBytes <= WireBufferConfig.maxTopicLength else {
+        guard maximumProfileTopicBytes > 0, maximumProfileTopicBytes <= 65_536 else {
             throw AxolotyError.invalidArgument(
                 argument: "maximumProfileTopicBytes",
-                reason: "must be in 1...\(WireBufferConfig.maxTopicLength)"
+                reason: "must be in 1...65536"
             )
         }
         guard maximumExternalRoutes > 0, maximumExternalRoutes <= 64 else {
@@ -117,7 +117,7 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
         self.password = password
         self.connectionTimeoutMS = connectionTimeoutMS
         self.operationTimeoutMS = operationTimeoutMS
-        self.maximumProfileTopicBytes = maximumProfileTopicBytes
+        self.maximumProfileTopicBytes = min(maximumProfileTopicBytes, WireBufferConfig.maxTopicLength)
         self.maximumExternalRoutes = maximumExternalRoutes
         self.maximumPayloadBytes = WireBufferConfig.maxPayloadSize
     }

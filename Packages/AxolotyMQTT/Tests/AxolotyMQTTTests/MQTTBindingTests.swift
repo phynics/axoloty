@@ -23,7 +23,7 @@ struct MQTTBindingTests {
         #expect(classification == .unrelated)
     }
 
-    @Test("configuration defaults maximumProfileTopicBytes to WireBufferConfig.maxTopicLength and rejects higher values")
+    @Test("configuration defaults maximumProfileTopicBytes to WireBufferConfig.maxTopicLength and caps higher values")
     func configurationProfileTopicBudgetBounds() throws {
         let defaulted = try MQTTBindingConfiguration()
         #expect(defaulted.maximumProfileTopicBytes == WireBufferConfig.maxTopicLength)
@@ -34,7 +34,12 @@ struct MQTTBindingTests {
         let maxValid = try MQTTBindingConfiguration(maximumProfileTopicBytes: WireBufferConfig.maxTopicLength)
         #expect(maxValid.maximumProfileTopicBytes == WireBufferConfig.maxTopicLength)
 
-        for invalid in [0, -1, WireBufferConfig.maxTopicLength + 1, 512] {
+        for capped in [WireBufferConfig.maxTopicLength + 1, 512, 65_536] {
+            let configuration = try MQTTBindingConfiguration(maximumProfileTopicBytes: capped)
+            #expect(configuration.maximumProfileTopicBytes == WireBufferConfig.maxTopicLength)
+        }
+
+        for invalid in [0, -1, 65_537] {
             do {
                 _ = try MQTTBindingConfiguration(maximumProfileTopicBytes: invalid)
                 Issue.record("expected invalidArgument for maximumProfileTopicBytes=\(invalid)")
