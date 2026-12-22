@@ -525,6 +525,7 @@ private struct HostRuntimeTraceReplay: RuntimeTraceDriver {
             case .complete: receipt = await runtime.respond(.complete(correlationID: correlation!, payload: payload), nowMS: UInt32(step.timeMilliseconds))
             case .return: receipt = await runtime.respond(.returnEvent(correlationID: correlation!, payload: payload), nowMS: UInt32(step.timeMilliseconds))
             }
+            try await consumeLocalTransition(receipt, sequence: step.sequence)
         } else {
             let correlationText = correlation.map(Self.uuidText)
             let topic = "\(wireInputs.routePrefix)/trace/\(traceEventLevel(input.family))/\(Self.uuidText(source))"
@@ -537,6 +538,24 @@ private struct HostRuntimeTraceReplay: RuntimeTraceDriver {
             receipt = try await injectAndAwaitReceipt(frame, sequence: step.sequence)
         }
         return (receipt, await runtime.conformanceObservation())
+    }
+
+    /// Consumes the transition event that the runtime emits for a local
+    /// operation, in addition to the receipt that the operation returns.
+    ///
+    /// An unconsumed event would settle the next inbound step before the
+    /// runtime processes its frame. The runtime emits no event for an
+    /// operation that it refuses before the protocol processor runs.
+    private mutating func consumeLocalTransition(_ receipt: RuntimeReceipt, sequence: Int) async throws {
+        switch receipt {
+        case .rejected(.notRunning), .rejected(.malformedPayload), .rejected(.invalidOperationName):
+            return
+        case .accepted, .ignored, .rejected:
+            let emitted = try await nextRuntimeReceipt(sequence: sequence)
+            guard emitted == receipt else {
+                throw TraceReplayError.missingRuntimeReceipt(traceID: trace.id, sequence: sequence)
+            }
+        }
     }
 
     private mutating func injectAndAwaitReceipt(
