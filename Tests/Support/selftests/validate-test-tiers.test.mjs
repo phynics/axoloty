@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { validate as validateResourceEvidence } from "../evidence/validate-g6-resource-evidence.mjs";
-import { collectFilterSymbols, collectFilterSymbolsByPackage, discoverSelfTests, discoverTargetSelfTests, expandFilterAlternatives, parseMakeTargets, tierNodeCommandsFrom, validate } from "../validate-test-tiers.mjs";
+import { collectFilterSymbols, collectFilterSymbolsByPackage, discoverSelfTests, discoverTargetSelfTests, expandFilterAlternatives, findUnselectedTests, parseMakeTargets, tierNodeCommandsFrom, validate } from "../validate-test-tiers.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -317,6 +317,32 @@ test("validator rejects tooling test inclusion and exclusion filters", () => {
     });
     assert.ok(errors.includes("test-tooling must run the full Tools test target without filters"), JSON.stringify({ argumentsToAdd, filter }));
   }
+});
+
+test("a listed test that no pull-request gate selects is reported", () => {
+  const swiftTest = (id, filter) => ({ id, filter, command: { executable: "swift", arguments: ["test", "--filter", filter] } });
+  const document = {
+    nodes: [
+      swiftTest("unit", "FirstTests|SecondTests"),
+      swiftTest("oracle", "ReleaseOnlyTests"),
+      { id: "script", filter: "ScriptTests", command: { executable: "check.sh", arguments: [] } },
+    ],
+    tiers: [{ id: "ci", nodes: ["unit", "script"] }, { id: "release", nodes: ["unit", "oracle"] }],
+  };
+  const listing = [
+    "Building for debugging...",
+    "warning: no rule to process file 'a.xcstrings'",
+    "Module.FirstTests/covered()",
+    "Module.ReleaseOnlyTests/onlyAtRelease()",
+    "Module.ForgottenTests/neverRuns()",
+    "Module.ScriptTests/notASwiftNode()",
+    "AxolotyLiveWireTests.BrokerTests/needsBroker()",
+  ].join("\n");
+  assert.deepEqual(findUnselectedTests(document, listing), [
+    "Module.ReleaseOnlyTests/onlyAtRelease()",
+    "Module.ForgottenTests/neverRuns()",
+    "Module.ScriptTests/notASwiftNode()",
+  ]);
 });
 
 test("filter discovery records preserve an empty root scratch path", () => {

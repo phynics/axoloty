@@ -189,6 +189,26 @@ export function expandFilterAlternatives(filter) {
   return expand(filter).map(alternative => alternative.trim()).filter(Boolean);
 }
 
+// Test targets that need a live MQTT broker. The wire tier runs them through
+// shell scripts that select each test by name, so no `swift test` node does.
+const brokerBoundTestTargets = new Set(["AxolotyLiveWireTests"]);
+
+// Return the tests in a SwiftPM listing that no pull-request gate selects. A
+// suite that no filter names compiles, looks maintained, and never runs. The
+// release tier does not count: its unfiltered node needs an Apple host.
+export function findUnselectedTests(document, listing) {
+  const gated = new Set(document.tiers.filter(tier => tier.id !== "release").flatMap(tier => tier.nodes));
+  const selectors = document.nodes
+    .filter(node => gated.has(node.id) && node.command?.executable === "swift"
+      && node.command.arguments?.[0] === "test" && node.filter)
+    .map(node => new RegExp(node.filter));
+  return listing.split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => /^[A-Za-z_]\w*\.\S+$/.test(line))
+    .filter(test => !brokerBoundTestTargets.has(test.split(".", 1)[0]))
+    .filter(test => !selectors.some(selector => selector.test(test)));
+}
+
 // Names a filter branch may legitimately select: a test module, a suite type
 // or its display name, or a source file -- SwiftPM scopes free `@Test`
 // functions by their file, so a file name is a real selector.
