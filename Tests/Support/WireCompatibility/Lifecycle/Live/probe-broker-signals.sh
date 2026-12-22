@@ -49,5 +49,10 @@ runtime exec --user mosquitto "$BROKER_ID" sh -c '
     kill -TERM 1
 '
 runtime wait "$BROKER_ID"
-[ "$(runtime inspect "$BROKER_ID" --format '{{.State.Status}}')" = exited ]
+# Podman can report `stopped` until it finishes cleaning up an exited container.
+state=$(runtime inspect "$BROKER_ID" --format '{{.State.Status}}')
+case "$state" in
+    exited|stopped) ;;
+    *) echo "Broker signal probe left the broker in state $state" >&2; exit 1 ;;
+esac
 echo 'Broker signal preflight passed'
