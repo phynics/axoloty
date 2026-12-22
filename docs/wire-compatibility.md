@@ -477,7 +477,8 @@ contract. Physical evidence was captured under #326 and is recorded under
 `.testing/embedded/`; it does not change the JS/modern columns above, which
 require separate pinned CoatyJS directions. The firmware, its device commands,
 and its evidence now live in `phynics/axoloty-embedded`; the commands below are
-retained as the historical capture record.
+retained as the historical capture record. The host side of
+`embedded-host-test` moved there as `EmbeddedHostPeer`.
 
 **Captured physical evidence (#326):**
 
