@@ -427,11 +427,14 @@ behavior.
 
 Place tests at the narrowest tier that proves the behavior. Name test methods
 as observable contracts, keep fixtures small, and include a replay path for
-generated or live failures. Update `test-tiers.json` when adding a new suite or
-changing cadence, timeout, ownership, or artifact policy. Protocol-facing
-changes should add an offline regression fixture and, where an Axoloty endpoint
-exists, a live CoatyJS interoperability scenario whenever the behavior can
-cross the wire. CoatyJS-only scenarios remain useful reference-wire evidence.
+generated or live failures. Update `test-tiers.json` when adding a new suite
+or changing cadence, timeout, ownership, or artifact policy. The filter
+contract check fails when no pull-request node selects a root-package test.
+Tests in `AxolotyLiveWireTests` are exempt, because they stay disabled without
+a live broker or device. Protocol-facing changes should add an offline
+regression fixture and, where an Axoloty endpoint exists, a live CoatyJS
+interoperability scenario whenever the behavior can cross the wire.
+CoatyJS-only scenarios remain useful reference-wire evidence.
 
 ## G5 optional products
 

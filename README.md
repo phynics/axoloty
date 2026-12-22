@@ -220,7 +220,12 @@ registration) with bounded capacities:
   can opt into frames up to 8 MiB with a compatible adapter. `MQTTBinding`
   retains the 2,048-byte default and opts into up to 8 MiB via
   `MQTTBindingConfiguration(maximumPayloadBytes:base:)`; the experimental
-  Zenoh adapter retains the common limit.
+  Zenoh binding also defaults to 2,048 bytes and opts into up to 8 MiB via
+  `ZenohBinding(connectEndpoint:maximumPayloadBytes:)`. Common 2 KiB and hosted
+  8 MiB runtimes coexist by using distinct immutable namespaces (Topology A);
+  exact external IO routes are not namespace-scoped and need distinct names
+  for isolation. See
+  [namespace isolation qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124).
 - Protocol state capacity is a compile-time preset of `ProtocolBufferConfig`.
   The ESP32-C6 firmware profile uses `esp32C6Static = 16` simultaneous
   objects and outstanding correlations.

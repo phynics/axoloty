@@ -112,7 +112,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case none
         case upsert(Int, UUID16, UUID16, Bool, ObjectRole)
         case replay(Int)
-        case remove(Int)
     }
 
     /// The shared fixed-inline object transition prepared before sink
@@ -1678,15 +1677,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         var semanticStorage = ProtocolRouteStorage(repeating: 0)
         let semanticLength: Int
-        do {
+        do throws(WireDecodeError) {
             semanticLength = try codec.copyDecodedString(route, into: &semanticStorage)
         } catch {
+            if case .payloadExceedsLimit = error.reason { return .rejected(.capacityExceeded) }
             return .rejected(.malformedPayload)
         }
         guard semanticLength > 0 else { return .rejected(.malformedPayload) }
-        guard semanticLength <= ProtocolBufferConfig.maxRouteBytes else {
-            return .rejected(.capacityExceeded)
-        }
         return withUnsafeBytes(of: semanticStorage) { buffer in
             let semanticRoute = ByteSlice(
                 bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self),
@@ -1818,8 +1815,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             objects[index] = ObjectRecord(id: objectID, sourceID: sourceID, active: true, local: local, announced: true, role: role)
         case .replay(let index):
             objects[index].announced = true
-        case .remove(let index):
-            objects[index] = ObjectRecord()
         }
     }
 

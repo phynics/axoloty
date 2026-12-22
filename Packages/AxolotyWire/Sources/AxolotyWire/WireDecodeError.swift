@@ -33,7 +33,8 @@ public struct WireDecodeError: Error, Sendable {
         case integerOverflow
         /// The topic length exceeded ``WireBufferConfig.maxTopicLength``.
         case topicExceedsLimit
-        /// The payload length exceeded the active frame bound.
+        /// The payload length exceeded the active frame bound, or the
+        /// duplicate-key check of an unsorted CBOR map exceeded its work limit.
         case payloadExceedsLimit
         /// The caller-provided parser workspace is too small for the container stack.
         case workspaceExceedsLimit

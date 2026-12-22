@@ -322,6 +322,80 @@ struct ZenohBindingTests {
         #expect(classify(profileRoute, with: binding) == .unrelated)
     }
 
+    @Test("audits axoloty/1 namespace key expressions, wildcard isolation, and external route boundaries")
+    func topologyAKeyExpressionAndRouteAudit() async throws {
+        #expect(ZenohBindingSupport.profileInterestRoutes(namespace: "common") == [
+            "axoloty/1/common/*/*",
+            "axoloty/1/common/*/*/*",
+        ])
+        #expect(ZenohBindingSupport.profileInterestRoutes(namespace: "hosted") == [
+            "axoloty/1/hosted/*/*",
+            "axoloty/1/hosted/*/*/*",
+        ])
+
+        for invalid in ["", "a/b", "a#b", "a+b", "a*b", "a\0b", String(repeating: "n", count: 65)] {
+            #expect(throws: AxolotyError.self) {
+                try ZenohBindingSupport.validateNamespace(invalid)
+            }
+        }
+
+        let commonKeyexprs = [
+            "axoloty/1/common/*/*",
+            "axoloty/1/common/*/*/*",
+            "axoloty/1/common/DSC/*/*",
+            "axoloty/1/common/**",
+        ]
+        let hostedSamples = [
+            "axoloty/1/hosted/ADV:Identity/10000000-0000-4000-8000-000000000002",
+            "axoloty/1/hosted/CHN:large/10000000-0000-4000-8000-000000000002",
+            "axoloty/1/hosted/DSC/10000000-0000-4000-8000-000000000002/20000000-0000-4000-8000-000000000001",
+            "axoloty/1/hosted/RSV/10000000-0000-4000-8000-000000000003/20000000-0000-4000-8000-000000000001",
+        ]
+        for keyexpr in commonKeyexprs {
+            for sample in hostedSamples {
+                #expect(!Self.zenohKeyMatches(filter: keyexpr, key: sample))
+            }
+        }
+        #expect(Self.zenohKeyMatches(filter: "axoloty/1/common/DSC/*/*", key: "axoloty/1/common/DSC/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001"))
+        #expect(!Self.zenohKeyMatches(filter: "axoloty/1/common/DSC/*/*", key: "axoloty/1/common/CHN:telemetry/10000000-0000-4000-8000-000000000001"))
+        #expect(Self.zenohKeyMatches(filter: "axoloty/1/common/**", key: "axoloty/1/common/CHN:telemetry/10000000-0000-4000-8000-000000000001"))
+
+        let routeState = ZenohInboundRouteState(
+            activeNamespace: "common",
+            externalRoutes: [Array("external/common/sensor".utf8)],
+            maximumProfileKeyLength: 256
+        )
+        #expect(ZenohBindingSupport.inboundFrame(
+            routeBytes: Array("axoloty/1/hosted/CHN:large/10000000-0000-4000-8000-000000000002".utf8),
+            payload: [0xA0],
+            nowMS: 1,
+            routeState: routeState
+        ) == nil)
+        #expect(ZenohBindingSupport.inboundFrame(
+            routeBytes: Array("external/hosted/blob".utf8),
+            payload: [0xA0],
+            nowMS: 1,
+            routeState: routeState
+        ) == nil)
+        #expect(ZenohBindingSupport.inboundFrame(
+            routeBytes: Array("external/common/sensor".utf8),
+            payload: [0xA0],
+            nowMS: 1,
+            routeState: routeState
+        ) == .externalIo(route: "external/common/sensor", payload: [0xA0], nowMS: 1))
+    }
+
+    private static func zenohKeyMatches(filter: String, key: String) -> Bool {
+        let f = filter.split(separator: "/", omittingEmptySubsequences: false)
+        let k = key.split(separator: "/", omittingEmptySubsequences: false)
+        if f.last == "**" {
+            guard k.count >= f.count - 1 else { return false }
+            return zip(f.dropLast(), k).allSatisfy { $0 == "*" || $0 == $1 }
+        }
+        guard f.count == k.count else { return false }
+        return zip(f, k).allSatisfy { $0 == "*" || $0 == $1 }
+    }
+
     @Test("ignores close failures during an intentional stop")
     func stopDoesNotReportCloseFailure() async throws {
         let session = RecordingZenohSession()

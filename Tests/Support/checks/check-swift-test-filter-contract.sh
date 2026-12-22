@@ -73,3 +73,20 @@ for (const node of manifest.nodes) {
 }
 NODE
 )
+
+# The loop above proves that every filter selects a test. This proves the
+# reverse for the root package: every test is selected by some filter.
+root_listing="$listing_dir/$(printf '%s\x1f%s' "." "" | cksum | tr ' ' '-').txt"
+node --input-type=module - "$manifest" "$root_listing" <<'NODE'
+import fs from "node:fs";
+import { findUnselectedTests } from "./Tests/Support/validate-test-tiers.mjs";
+const [manifest, listing] = process.argv.slice(2);
+const unselected = findUnselectedTests(
+  JSON.parse(fs.readFileSync(manifest, "utf8")), fs.readFileSync(listing, "utf8"));
+if (unselected.length > 0) {
+  console.error(`error: no pull-request gate runs these ${unselected.length} tests; add their suite to a node filter in test-tiers.json:`);
+  for (const test of unselected) console.error(`  ${test}`);
+  process.exit(1);
+}
+console.log("PASS: every root-package test is selected by a pull-request gate");
+NODE

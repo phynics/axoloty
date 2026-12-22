@@ -36,6 +36,3 @@ public struct ProtocolCapacityError: Error, Sendable {
         self.parameter = parameter
     }
 }
-
-/// Compatibility spelling for migrated callers; the definition is owned by
-/// `AxolotyProtocol`, never by `AxolotyWire`.
