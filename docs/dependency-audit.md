@@ -10,12 +10,12 @@ dependency's GitHub releases page on 2026-07-15.
 | Dependency | Declared | Latest | Resolved | License | Purpose | Status |
 |---|---|---|---|---|---|---|
 | mqtt-nio | `from: 2.13.0` | 2.13.0 | 2.13.0 | Apache-2.0 | MQTT 5 transport client backing `AxolotyRuntime` | current |
-| swift-nio | `from: 2.101.2` | 2.101.2 | 2.101.2 | Apache-2.0 | Async network primitives used transitively by mqtt-nio and our TLS code | current |
-| swift-nio-ssl | `from: 2.37.1` | 2.37.1 | 2.37.1 | Apache-2.0 | TLS on Linux (non-Apple platforms); Apple platforms use Network.framework via NIOTransportServices | current |
+| swift-nio | `from: 2.106.0` | 2.106.1 | 2.106.1 | Apache-2.0 | Async network primitives used transitively by mqtt-nio and our TLS code | current |
+| swift-nio-ssl | `from: 2.37.2` | 2.39.1 | 2.39.1 | Apache-2.0 | TLS on Linux (non-Apple platforms); Apple platforms use Network.framework via NIOTransportServices | current |
 | swift-log | `from: 1.14.0` | 1.14.0 | 1.14.0 | Apache-2.0 | Structured diagnostics logging for the Axoloty MCP server | current; MCP-only |
-| ErrorKit | `exact: 1.2.1` | 1.2.1 | 1.2.1 | MIT | `Throwable` error policy and user-facing error formatting (`AxolotyError`) | current; pinned exact |
+| ErrorKit | `from: 1.2.1` | 1.2.1 | 1.2.1 | MIT | `Throwable` error policy and user-facing error formatting (`AxolotyError`) | current |
 | swift-json (phynics fork) | `exact: 2.5.3` | n/a (fork) | 2.5.3 | MIT | `_JSONCore` structural parser behind `AxolotyWire` (product `IkigaJSONCore`) | pinned exact; see notes |
-| swift-syntax | `exact: 604.0.0` | 604.0.0 | 604.0.0 | Apache-2.0 | Swift macro implementation and macro-test support | pinned to Swift 6.4 |
+| swift-syntax | `604.0.0..<605.0.0` | 604.0.0 | 604.0.0 | Apache-2.0 | Swift macro implementation and macro-test support | pinned to Swift 6.4 |
 | swift-docc-plugin | `from: 1.5.0` | 1.5.0 | 1.5.0 | Apache-2.0 | Provides `swift package generate-documentation` used by `make docs` | current; build-tool only |
 
 The audited direct dependencies are current. SwiftSyntax is pinned to the
@@ -46,20 +46,20 @@ compatible with the Swift 6.4 container toolchain and the WASI feasibility
 target (T-030). The `2.13.0` release adds Android support and is the current
 latest; no action needed. Keep as a `from:` range.
 
-### swift-nio (`2.101.2`, Apache-2.0)
+### swift-nio (`2.106.1`, Apache-2.0)
 
 Imported directly in `Packages/AxolotyMQTT/Sources/AxolotyMQTT/RuntimeMQTTClient.swift` (`NIO`) and
 required transitively by mqtt-nio. Direct use is limited to buffer and event
 loop primitives in the MQTT client. No direct API surface beyond the client.
-Current at latest. No action needed.
+The minimum is the first release with the fixes for GHSA-f9ww-2gg7-g965 and
+GHSA-jxv2-8c92-h44j.
 
-### swift-nio-ssl (`2.37.1`, Apache-2.0)
+### swift-nio-ssl (`2.39.1`, Apache-2.0)
 
 Imported conditionally in `Packages/AxolotyMQTT/Sources/AxolotyMQTT/RuntimeMQTTClient.swift` via
 `.when(platforms: [.linux])` in `Package.swift`; on Apple platforms TLS goes
-through `NIOTransportServices`/Network.framework instead. The `2.37.1` release
-enables `x25519_MLKEM768` by default and is current at latest. No action
-needed. The platform-conditional linkage is the correct pattern and should be
+through `NIOTransportServices`/Network.framework instead. The minimum is the first release with the fix for
+GHSA-xfxg-9975-pc2j. The platform-conditional linkage is the correct pattern and should be
 preserved.
 
 ### swift-log (`1.14.0`, Apache-2.0)
@@ -73,14 +73,12 @@ The ErrorKit policy (T-025/T-031) routes user-facing error text through
 ErrorKit rather than duplicating formatting at the logging boundary. Current
 at latest. No action needed.
 
-### ErrorKit (`1.2.1` exact, MIT)
+### ErrorKit (`1.2.1`, MIT)
 
 Imported by `Source/Common/AxolotyError.swift`, which conforms `AxolotyError`
-to `Throwable` with a tested `userFriendlyMessage`. Pinned with `exact:`
-rather than `from:` to keep the error-policy contract reproducible, as
-recommended by T-025. Current at latest (1.2.1 adds `Logger` convenience
-overloads). No action needed. Relaxing the `exact:` pin to a `from:` range is
-possible once the policy surface is stable, but is out of scope here.
+to `Throwable` with a tested `userFriendlyMessage`. Declared as a `from:`
+range so an application can resolve a later 1.x release; `Package.resolved`
+keeps repository builds reproducible.
 
 ### swift-json (`2.5.3` exact, phynics fork, MIT)
 
@@ -121,8 +119,9 @@ action needed.
 
 ### swift-syntax (`604.0.0`, Apache-2.0)
 
-The macro implementation and test targets use SwiftSyntax. Keep its exact pin
-aligned with the compiler toolchain. SwiftSyntax 604 adds Swift Testing failure
+The macro implementation and test targets use SwiftSyntax. Keep its major version
+aligned with the compiler toolchain; the range lets an application with other
+macro packages choose a later 604 release. SwiftSyntax 604 adds Swift Testing failure
 reporting to `SwiftSyntaxMacrosTestSupport`, which the schema macro tests use.
 SwiftSyntax 603 routed those failures through XCTest and caused every macro
 expansion assertion to fail under the Swift 6.4 test runner.
