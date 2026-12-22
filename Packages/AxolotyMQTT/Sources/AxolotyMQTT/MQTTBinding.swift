@@ -81,7 +81,7 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
         operationTimeoutMS: UInt32 = 10_000,
         maximumProfileTopicBytes: Int = WireBufferConfig.maxTopicLength,
         maximumExternalRoutes: Int = 64
-    ) throws(AxolotyError) {
+    ) throws {
         guard !host.isEmpty, port > 0 else {
             throw AxolotyError.invalidArgument(argument: "broker", reason: "host and port are required")
         }
