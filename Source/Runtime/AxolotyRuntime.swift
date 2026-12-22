@@ -143,7 +143,7 @@ actor ProtocolExecutor {
     private var recoveryArrivedBeforeFailure = false
     private var softRecoveryConsumed = false
     private var softRecoveryEpoch: UInt64?
-    private var transportEpoch: UInt64 = 0
+    private(set) var transportEpoch: UInt64 = 0
     private var transportCallbackEpoch: UInt64?
     private var recoveredThroughNotification: UInt64 = 0
     private var transportIngressContinuation: AsyncStream<RuntimeIngress>.Continuation?
@@ -2067,7 +2067,9 @@ actor ProtocolExecutor {
         case .returnEvent: return .returnEvent
         }
     }
-    private func receiveTransport(_ frame: RuntimeIngress, epoch: UInt64) {
+
+    /// Admits one frame that the ingress pump of `epoch` dequeued.
+    func receiveTransport(_ frame: RuntimeIngress, epoch: UInt64) {
         guard epoch == transportEpoch else {
             // A frame from a superseded transport epoch is routine during a
             // reconnect, not capacity exhaustion -- keep it out of the
