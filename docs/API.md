@@ -260,6 +260,44 @@ limits hold at least two maximum-size frames. With smaller limits, a caller
 that stops draining can still exhaust ingress, which is a terminal failure.
 Replies returned by `collect` belong to the caller and are outside the budget.
 
+### Typed contracts
+
+A contract names an operation, object type or Channel and the codecs for its
+values. A `RuntimeValueCodec` writes and reads one complete value.
+
+```swift
+let read = try RuntimeCallContract(operation: "thermometer.read", parameters: offset, output: celsius)
+try builder.respond(to: read) { call in .response(21 + call.parameters) }
+
+let reading = try await runtime.first(read.request(1), deadline: .now + .seconds(5)).value
+```
+
+- `RuntimeValueCodec.init` takes an `encode` closure and a `decode` closure.
+  `object` is a form for object-shaped values. `encoded` passes bytes through
+  unchanged, so unknown fields and number lexemes survive.
+- The transport selects the wire profile. A value is encoded when it is
+  submitted, not when the request or publication is made. `encoded` bytes are
+  for one profile only, and nothing transcodes them.
+- Codecs run on the caller's task or the handler's task, never on the runtime.
+- Call parameters must be an object or an array. An advertised object and
+  Channel `privateData` must be objects.
+- `RuntimeObjectContract` makes Advertise publications. The codec writes the
+  whole object. `RuntimeChannelContract` carries its value as `privateData`.
+  CoatyJS subscribers reject a Channel event without `object` or `objects`.
+- A value that cannot be encoded submits nothing: a request throws
+  `RuntimeRequestError.notEncodable` and `publish` throws
+  `RuntimePublicationError.notEncodable`. Admission stays on the receipt.
+  Admission is not delivery.
+- A Return with an `error` is `RuntimeTypedEventFailure.remote(code:message:)`.
+  A missing code or message is `nil`. A reply the codec refuses is
+  `.undecodable`. `accepting` sees both. A Return without `result`, `error` and
+  `executionInfo` is read as a bare result, and a Call without `parameters`
+  and `filter` as bare parameters.
+- A typed responder that cannot decode the parameters or encode the result
+  raises `handlerFailed` and sends no Return. It does not receive a Call
+  context filter. An earlier generic Call handler takes the Calls of a later
+  typed one.
+
 ## Soft-state presence
 
 Soft-state presence is opt-in on `axoloty/1` and absent from `coaty/3`. Pass a

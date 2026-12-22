@@ -9,6 +9,18 @@ import AxolotyObjectModel
 enum RuntimeOperationValidation {
     static let maximumUTF8Bytes = 128
 
+    /// The rule the processor applies to the `objectType` route filter.
+    static func isValidObjectType(_ objectType: String) -> Bool {
+        guard objectType.utf8.count <= maximumUTF8Bytes else { return false }
+        var contiguous = objectType
+        return contiguous.withUTF8 { bytes in
+            guard let base = bytes.baseAddress else { return false }
+            return WireEventType.advertise.validatesFilter(
+                ByteSlice(bytes: base, length: bytes.count), isObjectType: true
+            )
+        }
+    }
+
     static func isValidCallOperation(_ operation: String) -> Bool {
         guard operation.utf8.count <= maximumUTF8Bytes else { return false }
         var contiguous = operation

@@ -237,8 +237,11 @@ extension AxolotyRuntimeTests {
         let fixture = try await ScopeFixture(hosted: false)
         let runtime = fixture.runtime
         let failing = RuntimeScopedRequest<Int>(
-            capability: .call, payload: Array("{}".utf8), operationName: "device.read"
-        ) { _ in .failure(.undecodable(reason: "nope")) }
+            capability: .call,
+            operationName: "device.read",
+            encode: { (_: WireCodec) throws(RuntimeRequestError) -> [UInt8] in Array("{}".utf8) },
+            decode: { _, _ in .failure(.undecodable(reason: "nope")) }
+        )
         let call = Task { try await runtime.first(failing, deadline: later()) }
         try await fixture.reply(try await fixture.correlations()[0])
         do {

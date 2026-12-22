@@ -28,9 +28,22 @@ public struct RuntimeAdmissionError: Error, Sendable, Equatable {
 /// can be reused for any number of calls.
 public struct RuntimeScopedRequest<Reply: Sendable>: Sendable {
     let capability: ProtocolCapability
-    let payload: [UInt8]
     let operationName: String?
-    let decode: @Sendable ([UInt8]) -> Result<Reply, RuntimeTypedEventFailure>
+    /// Produces the payload for the transport's profile, on the caller's task.
+    let encode: @Sendable (WireCodec) throws(RuntimeRequestError) -> [UInt8]
+    let decode: @Sendable ([UInt8], WireCodec) -> Result<Reply, RuntimeTypedEventFailure>
+
+    init(
+        capability: ProtocolCapability,
+        operationName: String?,
+        encode: @escaping @Sendable (WireCodec) throws(RuntimeRequestError) -> [UInt8],
+        decode: @escaping @Sendable ([UInt8], WireCodec) -> Result<Reply, RuntimeTypedEventFailure>
+    ) {
+        self.capability = capability
+        self.operationName = operationName
+        self.encode = encode
+        self.decode = decode
+    }
 
     /// The family of the replies that answer this request.
     var responseCapability: ProtocolCapability {
@@ -84,7 +97,12 @@ extension RuntimeScopedRequest where Reply == [UInt8] {
     private static func raw(
         _ capability: ProtocolCapability, payload: [UInt8], operationName: String? = nil
     ) -> Self {
-        Self(capability: capability, payload: payload, operationName: operationName) { .success($0) }
+        Self(
+            capability: capability,
+            operationName: operationName,
+            encode: { (_: WireCodec) throws(RuntimeRequestError) -> [UInt8] in payload },
+            decode: { reply, _ in .success(reply) }
+        )
     }
 }
 

@@ -83,12 +83,14 @@ extension ProtocolExecutor {
     ///
     /// - Parameters:
     ///   - request: The request to publish.
+    ///   - payload: The request's encoded payload.
     ///   - limit: The caller's reply limit.
     ///   - deadline: When the scope ends.
     /// - Returns: The caller's side of the scope.
     /// - Throws: ``RuntimeRequestError`` when nothing was submitted.
     func attachRequestScope<Reply: Sendable>(
         _ request: RuntimeScopedRequest<Reply>,
+        payload: [UInt8],
         limit: Int,
         deadline: ContinuousClock.Instant
     ) throws(RuntimeRequestError) -> RuntimeScopeHandle {
@@ -111,7 +113,7 @@ extension ProtocolExecutor {
                 capability: request.capability,
                 sourceID: definition.sourceID,
                 correlationID: correlationID,
-                payload: request.payload,
+                payload: payload,
                 requestTimeoutMS: ledgerTimeoutMS(remaining),
                 operationName: request.operationName
             ),

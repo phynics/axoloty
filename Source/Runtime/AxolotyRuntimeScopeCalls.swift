@@ -223,13 +223,18 @@ extension AxolotyRuntime {
         isolation: isolated (any Actor)?,
         consume: (RuntimeTypedEvent<Reply>) -> Bool
     ) async throws(RuntimeRequestError) -> (completion: RuntimeCollectionCompletion, dropped: Int) {
-        let handle = try await executor.attachRequestScope(request, limit: limit, deadline: deadline)
+        let wire = executor.contractCodec
+        // Encoding happens here, on the caller's task, never on the executor.
+        let payload = try request.encode(wire)
+        let handle = try await executor.attachRequestScope(
+            request, payload: payload, limit: limit, deadline: deadline
+        )
         var iterator = handle.stream.makeAsyncIterator()
         var satisfied = false
         while !satisfied, let value = await iterator.next(isolation: isolation) {
             // Both cancellations discard what is still queued.
             if Task.isCancelled || handle.status.end == .cancelled { break }
-            satisfied = consume(RuntimeTypedEvent(context: value.context, result: request.decode(value.value)))
+            satisfied = consume(RuntimeTypedEvent(context: value.context, result: request.decode(value.value, wire)))
         }
         await executor.endScope(handle.id, satisfied ? .completed : .cancelled)
         handle.sink.finish()
