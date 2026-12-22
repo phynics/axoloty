@@ -42,6 +42,7 @@ struct RuntimeScope: Sendable {
     /// The request's original wire ID, or `nil` for an observation.
     let correlationID: UUID16?
     let lossSensitive: Bool
+    let sources: RuntimeObservationSources
     var timer: Task<Void, Never>?
 }
 
@@ -145,11 +146,13 @@ extension ProtocolExecutor {
     ///
     /// - Parameters:
     ///   - selector: The events to observe.
+    ///   - sources: Whose events to observe.
     ///   - overflow: The buffering policy.
     /// - Returns: The caller's side of the scope.
     /// - Throws: ``RuntimeObservationError``.
     func attachObservationScope(
         _ selector: RuntimeEventSelector,
+        from sources: RuntimeObservationSources,
         overflow: RuntimeObservationOverflow
     ) throws(RuntimeObservationError) -> RuntimeScopeHandle {
         guard state == .running || state == .reconnecting else {
@@ -167,7 +170,8 @@ extension ProtocolExecutor {
             capacity: overflow.capacity,
             keepNewest: !lossSensitive,
             correlationID: nil,
-            lossSensitive: lossSensitive
+            lossSensitive: lossSensitive,
+            sources: sources
         )
     }
 
@@ -176,7 +180,8 @@ extension ProtocolExecutor {
         capacity: Int,
         keepNewest: Bool,
         correlationID: UUID16?,
-        lossSensitive: Bool
+        lossSensitive: Bool,
+        sources: RuntimeObservationSources = .all
     ) -> RuntimeScopeHandle {
         let stream: AsyncStream<RuntimeEventValue>
         let sink: RuntimeEventSink<RuntimeEventValue>
@@ -195,7 +200,7 @@ extension ProtocolExecutor {
         let status = RuntimeScopeStatus()
         scopes.append(RuntimeScope(
             id: lastScopeID, selector: selector, sink: sink, status: status, capacity: capacity,
-            correlationID: correlationID, lossSensitive: lossSensitive
+            correlationID: correlationID, lossSensitive: lossSensitive, sources: sources
         ))
         return RuntimeScopeHandle(id: lastScopeID, stream: stream, sink: sink, status: status)
     }
@@ -277,7 +282,9 @@ extension ProtocolExecutor {
         lease: RuntimeFrameLease?,
         value makeValue: () -> RuntimeEventValue
     ) {
+        let isOwn = delivery.routingKey.sourceID == definition.sourceID
         for scope in scopes where matches(scope.selector, delivery: delivery) {
+            if isOwn, scope.sources == .peers { continue }
             let value = makeValue()
             let lost = scope.sink.yield(value, lease: lease, charging: scopeBudget, bytes: value.value.count)
             guard lost > 0 else { continue }

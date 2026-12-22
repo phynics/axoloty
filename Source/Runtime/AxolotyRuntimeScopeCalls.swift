@@ -127,6 +127,9 @@ extension AxolotyRuntime {
     /// a remote error is a successful value here; inspect the bytes. Submission
     /// means local admission only, never remote execution.
     ///
+    /// The default accepts the first reply, also a failed one. Every provider of
+    /// a Call can answer, so filter in `accepts` when there are several.
+    ///
     /// - Parameters:
     ///   - request: The request to publish.
     ///   - accepts: Selects the reply. Runs on the caller's isolation.
@@ -280,6 +283,7 @@ extension AxolotyRuntime {
     ///
     /// - Parameters:
     ///   - selector: The events to observe.
+    ///   - sources: Whose events to observe.
     ///   - overflow: What happens when `body` falls behind.
     ///   - isolation: The caller's isolation.
     ///   - body: Reads the stream. The stream is finished when `body` returns.
@@ -288,12 +292,13 @@ extension AxolotyRuntime {
     ///   was already cancelled, or the error from `body`.
     public func observe<Value>(
         _ selector: RuntimeEventSelector,
+        from sources: RuntimeObservationSources = .all,
         overflow: RuntimeObservationOverflow,
         isolation: isolated (any Actor)? = #isolation,
         _ body: (RuntimeEventStream) async throws -> Value
     ) async throws -> Value {
         try Task.checkCancellation()
-        let handle = try await executor.attachObservationScope(selector, overflow: overflow)
+        let handle = try await executor.attachObservationScope(selector, from: sources, overflow: overflow)
         let result: Result<Value, any Error>
         do {
             result = .success(try await body(RuntimeEventStream(stream: handle.stream, continuation: handle.sink)))

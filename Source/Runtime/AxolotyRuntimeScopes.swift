@@ -171,6 +171,16 @@ public enum RuntimeCollectionCompletion: Sendable, Equatable {
     case disconnected
 }
 
+/// Whose events a scoped observation delivers.
+public enum RuntimeObservationSources: Sendable, Equatable {
+    /// Only events of other sources. The runtime's own events use no buffer
+    /// capacity.
+    case peers
+    /// All events, including the runtime's own. Over MQTT the runtime receives
+    /// its own Channel publication twice: once locally and once from the broker.
+    case all
+}
+
 /// What a scoped observation does when its reader falls behind.
 ///
 /// A hosted runtime also charges queued events against a budget that all scopes

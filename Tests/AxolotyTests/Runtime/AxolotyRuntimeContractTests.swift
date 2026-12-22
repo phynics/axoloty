@@ -350,7 +350,7 @@ extension AxolotyRuntimeTests {
         let node = try await Node(requesterID, profile: profile)
         let runtime = node.runtime
         let sensors = try RuntimeObjectContract(objectType: "com.example.Sensor", object: sensorCodec)
-        #expect(try await runtime.publish(sensors.advertisement(Sensor(id: id))) == .accepted)
+        try await runtime.publish(sensors.advertisement(Sensor(id: id)))
 
         let sensorObject = sensorBytes(id, profile)
         // One publication on the core type route, one on the object type route.
@@ -378,7 +378,7 @@ extension AxolotyRuntimeTests {
             marker.publication(Sensor(id: id)),
         ]
         for publication in publications {
-            try await node.runtime.publish(publication).requireAdmission()
+            try await node.runtime.publish(publication)
         }
         let published = try await node.published("CHN", count: 3)
         #expect(published.allSatisfy { $0.route.contains("/CHN:temperature/") })
@@ -430,13 +430,13 @@ extension AxolotyRuntimeTests {
         invalid.append(channel.publication(encoded(valid), privateData: text("scalar")))
         for publication in invalid {
             await #expect(throws: RuntimePublicationError.self) {
-                _ = try await node.runtime.publish(publication)
+                try await node.runtime.publish(publication)
             }
         }
         #expect(await node.transport.sentCount() == 0)
         // The unchanged object is accepted, so each rejection has its own cause.
-        try await node.runtime.publish(channel.publication(encoded(valid))).requireAdmission()
-        try await node.runtime.publish(advertised.advertisement(encoded(valid))).requireAdmission()
+        try await node.runtime.publish(channel.publication(encoded(valid)))
+        try await node.runtime.publish(advertised.advertisement(encoded(valid)))
         await node.runtime.close()
     }
 
@@ -446,7 +446,7 @@ extension AxolotyRuntimeTests {
         let id = try #require(UUID16(parsing: sensorID))
         let other = try RuntimeObjectContract(objectType: "com.example.Other", object: sensorCodec)
         do throws(RuntimePublicationError) {
-            _ = try await node.runtime.publish(other.advertisement(Sensor(id: id)))
+            try await node.runtime.publish(other.advertisement(Sensor(id: id)))
             Issue.record("expected a failure")
         } catch {
             #expect(String(describing: error).contains("objectType"))
@@ -583,6 +583,75 @@ extension AxolotyRuntimeTests {
         #expect(handled.withLock { $0 } == (badParameters ? 0 : 1))
         #expect(await responder.transport.sentCount() == 0)
         await responder.runtime.close()
+    }
+
+    @Test("a throwing handler sends a generic error and keeps the detail local", arguments: profiles)
+    func contractThrowingHandler(profile: WireProfile) async throws {
+        struct SecretFailure: Error { let text = "password=1234" }
+        let contract = try readContract()
+        let pair = try await Pair(profile: profile) { builder in
+            try builder.respond(to: contract) { _ in throw SecretFailure() }
+        }
+        var diagnostics = await pair.responder.runtime.diagnostics().makeAsyncIterator()
+        let runtime = pair.requester.runtime
+        let call = Task { try await runtime.collect(contract.request(1), limit: 1, deadline: later()) }
+        try await pair.forwardCall()
+        try await pair.forwardReturn()
+        #expect(try await call.value.replies.map(\.result)
+            == [.failure(.remote(code: -32603, message: "Internal error"))])
+        let diagnostic = try await nextValue(&diagnostics)
+        #expect(diagnostic.kind == .handlerFailed)
+        #expect(diagnostic.detail.contains("SecretFailure"))
+        await pair.close()
+    }
+
+    @Test("a cancelled handler raises handlerFailed and sends no Return", arguments: [false, true])
+    func contractCancelledHandler(byShutdown: Bool) async throws {
+        let contract = try readContract()
+        let started = AsyncStream<Void>.makeStream()
+        let responder = try await Node(responderID, profile: .coaty3JSON) { builder in
+            try builder.respond(to: contract) { _ in
+                started.continuation.yield()
+                guard byShutdown else { throw CancellationError() }
+                // The handler reports its own error after the shutdown cancelled it.
+                try? await Task.sleep(for: .seconds(60))
+                throw CodecFailure()
+            }
+        }
+        var diagnostics = await responder.runtime.diagnostics().makeAsyncIterator()
+        await responder.call(wrapped("parameters", object("offset", 1, .coaty3JSON), .coaty3JSON), .coaty3JSON)
+        var starts = started.stream.makeAsyncIterator()
+        _ = try await nextValue(&starts)
+        if byShutdown { await responder.runtime.stop() }
+        #expect(try await nextValue(&diagnostics).kind == .handlerFailed)
+        #expect(await responder.transport.publications().allSatisfy { routeEventType($0.route) != "RTN" })
+        await responder.runtime.close()
+    }
+
+    @Test("a typed responder runs four Calls at once within handlersInFlight", arguments: [(16, 4), (2, 2)])
+    func contractConcurrentCalls(handlersInFlight: Int, expected: Int) async throws {
+        let contract = try readContract()
+        var builder = try RuntimeBuilder(
+            sourceID: .zero, namespace: "test", capacities: try RuntimeCapacities(handlersInFlight: handlersInFlight)
+        )
+        let started = Mutex(0)
+        try builder.respond(to: contract) { _ in
+            started.withLock { $0 += 1 }
+            try await Task.sleep(for: .seconds(60))
+            return .noResponse
+        }
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+        try await runtime.start()
+        for number in 1...5 {
+            #expect(await runtime.receive(.profile(
+                route: "coaty/3/test/CLL:thermometer.read/\(requesterID)/00000000-0000-4000-8000-00000000000\(number)",
+                payload: wrapped("parameters", object("offset", 1, .coaty3JSON), .coaty3JSON), nowMS: monotonicNowMS()
+            )) == .accepted)
+        }
+        // Each Call was dispatched or refused before `receive` returned.
+        #expect(await runtime.diagnosticsSnapshot().handlerSaturation == 5 - expected)
+        try await waitUntil("handlers started") { started.withLock { $0 } == expected }
+        await runtime.close()
     }
 
     @Test("a typed remote error has the raw handler's bytes", arguments: profiles)
@@ -826,20 +895,21 @@ extension AxolotyRuntimeTests {
         let transport = TestTransport(wireProfile: profile)
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
 
-        let early = try await runtime.publish(channel.publication(sensor))
-        #expect(early != .accepted)
-        #expect(throws: RuntimeAdmissionError.self) { try early.requireAdmission() }
+        let refused = RuntimeAdmissionError(receipt: .rejected(.notRunning(.stopped)))
+        await #expect(throws: RuntimePublicationError.notAdmitted(refused)) {
+            try await runtime.publish(channel.publication(sensor))
+        }
         #expect(await transport.sentCount() == 0)
 
         try await runtime.start()
-        try await runtime.publish(channel.publication(sensor)).requireAdmission()
+        try await runtime.publish(channel.publication(sensor))
         try await waitUntil("published") { await transport.publications().count == 1 }
 
         // Channel private data must be an object.
         let scalar = RuntimeValueCodec<Int>(encode: { try $1.writeInt($0) }, decode: { _, _ in 0 })
         let invalid = try RuntimeChannelContract(identifier: "temperature", object: sensorCodec, privateData: scalar)
         do throws(RuntimePublicationError) {
-            _ = try await runtime.publish(invalid.publication(sensor, privateData: 1))
+            try await runtime.publish(invalid.publication(sensor, privateData: 1))
             Issue.record("expected a failure")
         } catch {
             #expect(String(describing: error).hasPrefix("notEncodable"))

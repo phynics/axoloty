@@ -148,17 +148,9 @@ private func announceAndDiscover(
     deadline: ContinuousClock.Instant
 ) async throws -> [Sensor] {
     try await runtime.withRunning { running in
-        try await running.observe(thermometers, overflow: .lossy(capacity: 8)) { advertised in
-            try await running.publish(thermometers.advertisement(sensor)).requireAdmission()
-            var iterator = advertised.makeAsyncIterator()
-            // This runtime's own Advertise. Its context says `provenance == .local`.
-            _ = try await iterator.next()?.get()
-
-            let found = try await running.collect(
-                thermometers.discovery(), limit: 1, deadline: deadline
-            )
-            return try found.replies.map { try $0.get() }
-        }
+        try await running.publish(thermometers.advertisement(sensor))
+        let found = try await running.collect(thermometers.discovery(), limit: 1, deadline: deadline)
+        return try found.replies.map { try $0.get() }
     }
 }
 
@@ -551,14 +543,17 @@ extension AxolotyRuntimeTests {
         let node = try await TypedNode(requesterID, profile: profile)
         let sensors = try sensorContract()
         let publication = sensors.advertisement(Sensor(id: try uuid(sensorID)))
-        #expect(try await node.runtime.publish(publication) == .accepted)
-        #expect(try await node.runtime.publish(publication) == .rejected(.protocol(.duplicate)))
+        try await node.runtime.publish(publication)
+        let duplicate = RuntimeAdmissionError(receipt: .rejected(.protocol(.duplicate)))
+        await #expect(throws: RuntimePublicationError.notAdmitted(duplicate)) {
+            try await node.runtime.publish(publication)
+        }
         let ids = profile == .coaty3JSON
             ? Array(#"{"objectIds":["\#(sensorID)"]}"#.utf8)
             : cborMap([("objectIds", cborHead(4, 1) + [0xD8, 0x25, 0x50]
                 + withUnsafeBytes(of: try uuid(sensorID).bytes) { Array($0) })])
         #expect(await node.runtime.publish(.deadvertise(ids)) == .accepted)
-        #expect(try await node.runtime.publish(publication) == .accepted)
+        try await node.runtime.publish(publication)
         await node.runtime.close()
     }
 
@@ -605,7 +600,7 @@ extension AxolotyRuntimeTests {
         let id = try uuid(sensorID)
         let publisher = try await TypedNode(responderID, profile: profile)
         let subscriber = try await TypedNode(requesterID, profile: profile)
-        try await publisher.runtime.publish(tasks.advertisement(Sensor(id: id))).requireAdmission()
+        try await publisher.runtime.publish(tasks.advertisement(Sensor(id: id)))
         let frame = try await publisher.published("ADV")[0]
         #expect(frame.route.contains("/ADV:Task/"))
         try await subscriber.runtime.observe(tasks, overflow: .lossy(capacity: 4)) { events in
@@ -629,9 +624,8 @@ extension AxolotyRuntimeTests {
         let first = try uuid(sensorID)
         let second = try uuid(otherSensorID)
         try await publisher.runtime.publish(others.advertisement(Sensor(id: try uuid(thirdSensorID))))
-            .requireAdmission()
-        try await publisher.runtime.publish(sensors.advertisement(Sensor(id: first))).requireAdmission()
-        try await publisher.runtime.publish(sensors.advertisement(Sensor(id: second))).requireAdmission()
+        try await publisher.runtime.publish(sensors.advertisement(Sensor(id: first)))
+        try await publisher.runtime.publish(sensors.advertisement(Sensor(id: second)))
         let frames = try await publisher.published("ADV", count: 6)
 
         let received = try await subscriber.runtime.observe(sensors, overflow: .lossSensitive(capacity: 8)) { events in
@@ -733,6 +727,54 @@ extension AxolotyRuntimeTests {
         #expect(try await run.value == [Sensor(id: id)])
     }
 
+    // MARK: - Own events
+
+    @Test("typed observations skip the runtime's own events unless asked", arguments: typedProfiles)
+    func observationSources(profile: WireProfile) async throws {
+        let sensors = try sensorContract()
+        let own = Sensor(id: try uuid(sensorID))
+        let peer = Sensor(id: try uuid(otherSensorID))
+        let node = try await TypedNode(requesterID, profile: profile)
+        let runtime = node.runtime
+        try await runtime.observe(sensors, from: .all, overflow: .lossy(capacity: 8)) { all in
+            // One slot: an own event that used it would end this observation.
+            try await runtime.observe(sensors, overflow: .lossSensitive(capacity: 1)) { peers in
+                try await runtime.publish(sensors.advertisement(own))
+                await node.advertise(otherSensorID, type: sensorType, profile: profile)
+                var fromPeers = peers.makeAsyncIterator()
+                #expect(try await fromPeers.next()?.get() == peer)
+            }
+            var fromAll = all.makeAsyncIterator()
+            #expect(try await fromAll.next()?.get() == own)
+            #expect(try await fromAll.next()?.get() == peer)
+        }
+        await runtime.close()
+    }
+
+    @Test("the raw observation delivers own events unless asked not to")
+    func rawObservationSources() async throws {
+        let node = try await TypedNode(requesterID, profile: .coaty3JSON)
+        let runtime = node.runtime
+        let channel = RuntimeEventSelector.channel(identifier: "c")
+        let route = "coaty/3/test/CHN:c/"
+        try await runtime.observe(channel, overflow: .lossy(capacity: 8)) { all in
+            try await runtime.observe(channel, from: .peers, overflow: .lossSensitive(capacity: 1)) { peers in
+                #expect(await runtime.publish(.channel(identifier: "c", payload: Array("{}".utf8))) == .accepted)
+                // The echo of a broker carries the runtime's own source.
+                await node.receive(route + requesterID, Array("{}".utf8))
+                await node.receive(route + responderID, Array("{}".utf8))
+                var fromPeers = peers.makeAsyncIterator()
+                let responder = try uuid(responderID)
+                #expect(await fromPeers.next()?.context.sourceID == responder)
+            }
+            var fromAll = all.makeAsyncIterator()
+            let requester = try uuid(requesterID)
+            #expect(await fromAll.next()?.context.provenance == .local)
+            #expect(await fromAll.next()?.context.sourceID == requester)
+        }
+        await runtime.close()
+    }
+
     // MARK: - Channel observation
 
     @Test("a typed Channel observation exposes the object and private data", arguments: typedProfiles)
@@ -745,8 +787,7 @@ extension AxolotyRuntimeTests {
         let subscriber = try await TypedNode(requesterID, profile: profile)
         let id = try uuid(sensorID)
         try await publisher.runtime.publish(channel.publication(Sensor(id: id), privateData: Reading(celsius: 22)))
-            .requireAdmission()
-        try await publisher.runtime.publish(channel.publication(Sensor(id: id))).requireAdmission()
+        try await publisher.runtime.publish(channel.publication(Sensor(id: id)))
         let frames = try await publisher.published("CHN", count: 2)
         let route = frames[0].route
         let object = sensorObject(sensorID, sensorType, profile)

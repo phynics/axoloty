@@ -84,8 +84,10 @@ permanently closes the instance and finishes its streams.
 ### Reconnecting
 
 When a running runtime loses its connection, it goes to `.reconnecting`. It
-keeps up to `capacities.dispatch` one-way publications and sends them after the
-reconnect. Open requests end and are never sent again.
+queues up to `capacities.dispatch` one-way publications. It checks and sends
+them after the reconnect. If it then refuses one, for example a duplicate
+Advertise, only a diagnostic says so. Open requests end and are never sent
+again.
 
 `withRunning` reconnects by itself:
 
@@ -301,10 +303,11 @@ try await runtime.withRunning { running in
   carry a remote error.
 - `observe` attaches a bounded stream for the duration of a closure. It can
   attach while running or reconnecting, survives a reconnect and shares
-  `eventStreams` capacity with builder streams.
+  `eventStreams` capacity with builder streams. With a selector it delivers
+  all events; pass `from: .peers` to leave out the runtime's own.
 
 **Admission caveat.** Admission is local. An accepted publication or request,
-or `requireAdmission()` returning, does not prove transport handoff, delivery,
+or a typed `publish` that returns, does not prove transport handoff, delivery,
 remote execution or processing. A missing reply does not prove that no peer
 acted, and one reply does not prove that only one peer acted.
 
@@ -366,10 +369,11 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
   `privateData` must be an object. Use raw publish for several `objects`.
 - Both contracts need an object with `objectId`, `coreType`, `objectType` and
   `name`, as CoatyJS does.
-- A value that cannot be encoded submits nothing: a request throws
-  `RuntimeRequestError.notEncodable` and `publish` throws
-  `RuntimePublicationError.notEncodable`. Admission stays on the receipt.
-  Admission is not delivery.
+- `publish` returns nothing. It throws `RuntimePublicationError.notEncodable`
+  for a value that cannot be encoded, and `.notAdmitted` with the rejection when
+  the runtime refuses it. A request throws the same cases of
+  `RuntimeRequestError`. Nothing is submitted then. The raw `publish` and
+  `request` calls still return a `RuntimeReceipt`.
 - A Return with an `error` is `RuntimeTypedEventFailure.remote(code:message:)`.
   A missing code or message is `nil`. A reply the codec refuses is
   `.undecodable`. `accepting` sees both. A `null` error counts as no error, and
@@ -380,10 +384,23 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
 - A typed responder can return any integer error code. The error Return is
   limited to 1,024 bytes. A longer one raises `handlerFailed` and sends no
   Return.
-- A typed responder that cannot decode the parameters or encode the result
-  raises `handlerFailed` and sends no Return. It does not receive a Call
-  context filter. An earlier generic Call handler takes the Calls of a later
-  typed one.
+- A typed responder runs up to 4 Calls at once, and never more than
+  `capacities.handlersInFlight`. Pass `maximumConcurrentInvocations: 1` for a
+  handler that must run alone. The raw `respond(to:)` still defaults to 1.
+- When a typed handler throws, the caller receives a Return with error code
+  -32603 and the message `Internal error`. The text of the thrown error stays in
+  the local `handlerFailed` diagnostic. Return `.remoteError` to send your own
+  code and message.
+- Nothing is sent, and a diagnostic is raised, when the handler was cancelled,
+  when the parameters cannot be decoded, when the result cannot be encoded, or
+  when a Call arrives while all invocations are busy. The caller then waits for
+  its deadline.
+- A Call reaches every provider of the operation, and `first` accepts the first
+  reply by default, also an error. A caller with several providers should filter
+  in `accepting`, for example by `context.sourceID`, or accept only successful
+  results.
+- A typed responder does not receive a Call context filter. An earlier generic
+  Call handler takes the Calls of a later typed one.
 
 A raw handler reply that is empty, above the payload limit, malformed or refused
 is not sent. It raises one `handlerFailed` diagnostic with or without hosted
@@ -427,19 +444,17 @@ with `first` and `collect`.
 selector. The stream yields `RuntimeTypedEvent` values and decodes each one on
 the reader's task.
 
-- An object contract yields the Advertise events of its `objectType`,
-  including this runtime's own. Its own advertisement arrives once, with
-  `.local` provenance.
+- Only events of other sources arrive. Pass `from: .all` to receive the
+  runtime's own events too. An own advertisement then arrives once, with
+  `.local` provenance. An own Channel publication arrives as `.local`, and again
+  as `.transport` when an MQTT broker echoes it.
+- An object contract yields the Advertise events of its `objectType`.
 - A Channel contract yields `RuntimeChannelValue`: the `object` and optional
   `privateData`. A contract without private data ignores any that arrives.
 - An event that cannot be decoded is delivered with `.undecodable`, and the
   stream continues. A Channel event with several `objects`, or with private
   data and no object, is one of them.
 - Overflow, detach and reconnect behave as for a raw scoped `observe`.
-- A Channel has no duplicate detection. A runtime that observes a Channel it
-  also publishes on receives its publication as `.local`, and again as
-  `.transport` when the broker echoes it. Filter by `provenance` or
-  `sourceID`.
 
 **Advertise is not a state-update channel.** Publish changing state on a
 Channel, or Deadvertise the object before you advertise it again. A repeated
@@ -465,17 +480,9 @@ func announceAndDiscover(
     deadline: ContinuousClock.Instant
 ) async throws -> [Sensor] {
     try await runtime.withRunning { running in
-        try await running.observe(thermometers, overflow: .lossy(capacity: 8)) { advertised in
-            try await running.publish(thermometers.advertisement(sensor)).requireAdmission()
-            var iterator = advertised.makeAsyncIterator()
-            // This runtime's own Advertise. Its context says `provenance == .local`.
-            _ = try await iterator.next()?.get()
-
-            let found = try await running.collect(
-                thermometers.discovery(), limit: 1, deadline: deadline
-            )
-            return try found.replies.map { try $0.get() }
-        }
+        try await running.publish(thermometers.advertisement(sensor))
+        let found = try await running.collect(thermometers.discovery(), limit: 1, deadline: deadline)
+        return try found.replies.map { try $0.get() }
     }
 }
 ```

@@ -310,13 +310,12 @@ struct CarrierSwitchingProofTests {
                         #expect(celsius.value == 26)
                         #expect(celsius.context.sourceID == providerID)
 
-                        try await provider.publish(thermometers.advertisement(record)).requireAdmission()
+                        try await provider.publish(thermometers.advertisement(record))
                         let found = try await Self.firstEvent(of: advertised)
                         #expect(found.context.sourceID == providerID)
                         #expect(try found.get() == record)
 
                         try await provider.publish(telemetry.publication(record, privateData: preciseCounter))
-                            .requireAdmission()
                         let sample = try await Self.firstEvent(of: samples).get()
                         #expect(sample.object == record)
                         #expect(sample.privateData == preciseCounter)
