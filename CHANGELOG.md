@@ -52,6 +52,9 @@ a minor release.
   frame bound (#1089). Existing compositions keep their 2,048-byte default.
   See [API migration guidance](docs/API.md#configuring-a-portable-frame-bound).
   Selecting a codec bound leaves runtime and transport limits unchanged.
+  An `axoloty/1` map with many unsorted keys fails with `payloadExceedsLimit`
+  when its duplicate-key check exceeds a fixed work limit. Sorted maps, which
+  every Axoloty writer emits, have no such limit.
 
 ### Changed
 
