@@ -7,9 +7,9 @@ import AxolotyObjectModel
 // Ingress: the transport pump, frame admission and inbound processing.
 extension ProtocolExecutor {
     private func ingressOverflow(epoch: UInt64, rejection: RuntimeRetentionRejection?) {
-        // An overflow task may arrive after this attempt has already failed.
-        guard epoch == transportEpoch, transportIngressContinuation != nil,
-              state == .running || state == .starting || state == .reconnecting else { return }
+        // Before `.running`, requireUsableSession() reports the overflow and
+        // fails only that attempt.
+        guard epoch == transportEpoch, state == .running else { return }
         diagnosticsSnapshotValue.ingressSaturation += 1
         failRuntime(
             code: .capacityExceeded,
@@ -23,13 +23,20 @@ extension ProtocolExecutor {
         )
     }
 
-    func installTransportIngressPump(epoch: UInt64) {
+    /// Admits frames for `epoch` into the bounded queue. They wait there until
+    /// ``startTransportIngressPump(epoch:)``.
+    func installTransportIngress(epoch: UInt64) {
         let ingressPipe = AsyncStream<RuntimeIngress>.makeStream(
             bufferingPolicy: .bufferingOldest(definition.capacities.ingress)
         )
-        transportIngressContinuation = ingressPipe.continuation
+        transportIngressStream = ingressPipe.stream
         transportIngressRelay.install(ingressPipe.continuation, epoch: epoch)
-        transportIngressTask = Task { [weak self, stream = ingressPipe.stream] in
+    }
+
+    func startTransportIngressPump(epoch: UInt64) {
+        guard let stream = transportIngressStream else { return }
+        transportIngressStream = nil
+        transportIngressTask = Task { [weak self] in
             for await frame in stream {
                 guard !Task.isCancelled else { break }
                 await self?.receiveTransport(frame, epoch: epoch)
@@ -283,8 +290,26 @@ extension ProtocolExecutor {
             emit(.init(kind: .staleTransportFrame, detail: "stale transport frame ignored"))
             return
         }
-        guard state == .running else { return }
         _ = receiveAdmitted(frame)
+    }
+
+    /// Fails an attempt whose session cannot carry a running runtime.
+    ///
+    /// - Throws: ``RuntimeUnusableSession`` when the transport reported this
+    ///   session lost, or when more frames arrived than the ingress queue holds.
+    func requireUsableSession() throws(RuntimeUnusableSession) {
+        guard !sessionLost else {
+            throw RuntimeUnusableSession(
+                code: .brokerUnavailable, detail: "the transport failed before the runtime was running"
+            )
+        }
+        guard let overflow = transportIngressRelay.overflow else { return }
+        let detail = overflow.rejection?.detail ?? "transport ingress queue is full"
+        diagnosticsSnapshotValue.ingressSaturation += 1
+        emitAdmission(
+            .ingress, capacity: overflow.rejection?.capacity ?? definition.capacities.ingress, detail: detail
+        )
+        throw RuntimeUnusableSession(code: .capacityExceeded, detail: detail)
     }
 
     func operationName(for delivery: BorrowedProtocolDelivery) -> String? {
@@ -303,8 +328,7 @@ extension ProtocolExecutor {
 
     func cancelIngressPump() {
         transportIngressRelay.finish()
-        transportIngressContinuation?.finish()
-        transportIngressContinuation = nil
+        transportIngressStream = nil
         transportIngressTask?.cancel()
     }
 

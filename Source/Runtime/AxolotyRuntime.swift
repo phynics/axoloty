@@ -15,7 +15,7 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     let budget: RuntimeFrameBudget?
     let maximumRouteBytes: Int
     var epoch: UInt64 = 0
-    private var saturated = false
+    private var firstOverflow: Overflow?
 
     init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
         self.budget = budget
@@ -27,7 +27,7 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
         lock.withLock {
             self.continuation = continuation
             self.epoch = epoch
-            saturated = false
+            firstOverflow = nil
         }
     }
 
@@ -40,21 +40,30 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
 
     typealias Overflow = (epoch: UInt64, rejection: RuntimeRetentionRejection?)
 
+    /// The first frame this epoch's queue refused. Later frames are refused too.
+    var overflow: Overflow? { lock.withLock { firstOverflow } }
+
     func yield(_ frame: RuntimeInboundFrame) -> Overflow? {
         lock.withLock { () -> Overflow? in
-            guard let continuation, !saturated else { return nil }
+            guard let continuation, firstOverflow == nil else { return nil }
             do throws(RuntimeRetentionRejection) {
                 let input = try RuntimeIngress(frame, budget: budget, maximumRouteBytes: maximumRouteBytes)
                 if case .enqueued = continuation.yield(input) { return nil }
-                saturated = true
-                return (epoch, nil)
+                firstOverflow = (epoch, nil)
             } catch {
-                saturated = true
-                return (epoch, error)
+                firstOverflow = (epoch, error)
             }
+            return firstOverflow
         }
     }
 
+}
+
+/// Why a session that starts or reconnects cannot carry a running runtime.
+/// The cause already has its own diagnostic.
+struct RuntimeUnusableSession: Error {
+    let code: AxolotyError.RuntimeErrorCode
+    let detail: String
 }
 
 final class RuntimeTransportNotificationSequence: Sendable {
@@ -139,10 +148,14 @@ actor ProtocolExecutor {
     var recoveryArrivedBeforeFailure = false
     var softRecoveryConsumed = false
     private var softRecoveryEpoch: UInt64?
+    private var recoveredDuringSoftRecovery = false
     var transportEpoch: UInt64 = 0
     var transportCallbackEpoch: UInt64?
+    /// Whether the transport reported this attempt's session lost.
+    var sessionLost = false
     private var recoveredThroughNotification: UInt64 = 0
-    var transportIngressContinuation: AsyncStream<RuntimeIngress>.Continuation?
+    /// Admitted frames that wait for `.running`.
+    var transportIngressStream: AsyncStream<RuntimeIngress>?
     var transportIngressTask: Task<Void, Never>?
     var outboundContinuation: AsyncStream<Int>.Continuation?
     var outboundTask: Task<Void, Never>?
@@ -324,7 +337,7 @@ actor ProtocolExecutor {
         transition(to: .starting)
         transportEpoch &+= 1
         let epoch = transportEpoch
-        installTransportIngressPump(epoch: epoch)
+        installTransportIngress(epoch: epoch)
         installOutboundPump()
         do {
             await transport.setDiagnostics(transportDiagnostics)
@@ -361,7 +374,9 @@ actor ProtocolExecutor {
                 await transport.stop()
                 return .runtime(code: .notStarted, reason: "runtime start was superseded during advertisement")
             }
+            try requireUsableSession()
             transition(to: .running)
+            startTransportIngressPump(epoch: epoch)
             if presencePolicy == .enabled {
                 startPresenceTimer(nowMS: presenceClock.nowMS())
             }
@@ -371,22 +386,21 @@ actor ProtocolExecutor {
             // A concurrent stop/close may have advanced the epoch while the
             // transport was suspended. Preserve that terminal transition
             // instead of resurrecting the runtime as failed.
+            let unusable = error as? RuntimeUnusableSession
+            let detail = unusable?.detail ?? runtimeErrorDetail(error)
+            let code = unusable?.code ?? .brokerUnavailable
             if state == .starting, transportEpoch == epoch {
-                let detail = runtimeErrorDetail(error)
                 failRuntime(
-                    code: .brokerUnavailable,
+                    code: code,
                     detail: detail,
                     diagnostic: .transportFailed,
-                    observation: .transportFailure(RuntimeTransportObservation(
-                        code: .brokerUnavailable,
-                        detail: detail
-                    ))
+                    observation: .transportFailure(RuntimeTransportObservation(code: code, detail: detail))
                 )
             }
             if let axolotyError = error as? AxolotyError, case .invalidConfiguration = axolotyError {
                 return axolotyError
             }
-            return .runtime(code: .brokerUnavailable, reason: runtimeErrorDetail(error))
+            return .runtime(code: code, reason: detail)
         }
     }
 
@@ -482,6 +496,7 @@ actor ProtocolExecutor {
         transportEpoch &+= 1
         let epoch = transportEpoch
         transportCallbackEpoch = nil
+        sessionLost = false
         suspendTransport(.requested)
         var attemptedStart = false
         do {
@@ -506,7 +521,7 @@ actor ProtocolExecutor {
             guard reconnectAttemptIsCurrent(epoch) else { return }
             try Task.checkCancellation()
             transportExternalRoutes.removeAll()
-            installTransportIngressPump(epoch: epoch)
+            installTransportIngress(epoch: epoch)
             installOutboundPump()
             await installTransportCallbacks(epoch: epoch)
             // A stop or a newer lifecycle transition may have advanced the
@@ -535,10 +550,7 @@ actor ProtocolExecutor {
             cancelIngressPump()
             finishOutboundPump(cancel: true)
             transportCallbackEpoch = nil
-            if !Task.isCancelled {
-                diagnosticsSnapshotValue.transportFailures += 1
-                emitTransportFailure(error)
-            }
+            if !Task.isCancelled { reportFailedReconnect(error) }
             if attemptedStart { await transport.stop() }
         }
     }
@@ -616,8 +628,10 @@ actor ProtocolExecutor {
             try await publishIoAdvertisements(nowMS: monotonicNowMS())
         }
         guard !Task.isCancelled, reconnectAttemptIsCurrent(epoch) else { return }
+        try requireUsableSession()
         if let presenceReadyMS { resumePresence(nowMS: presenceReadyMS) }
         transition(to: .running)
+        startTransportIngressPump(epoch: epoch)
         softRecoveryConsumed = true
         emitReconnectCompletion(cause: cause)
         // Replay effects that were accepted before failure ahead of work
@@ -635,14 +649,21 @@ actor ProtocolExecutor {
             recoveryArrivedBeforeFailure = true
             return
         }
-        guard !softRecoveryConsumed, softRecoveryEpoch == nil else { return }
         if let notification { recoveredThroughNotification = notification }
+        sessionLost = false
+        guard softRecoveryEpoch == nil else {
+            recoveredDuringSoftRecovery = true
+            return
+        }
+        recoveredDuringSoftRecovery = false
         // The recovered session can supersede an explicit reconnect. Its
         // pumps and timer must belong to a distinct epoch.
         transportEpoch &+= 1
         let epoch = transportEpoch
         softRecoveryEpoch = epoch
         defer { if softRecoveryEpoch == epoch { softRecoveryEpoch = nil } }
+        // An earlier attempt may have advertised the local objects already.
+        if presencePolicy == .disabled { processor.resetTransport() }
         finishOutboundPump(cancel: true)
         await stopPresenceTimer(epoch: epoch)
         guard reconnectAttemptIsCurrent(epoch) else { return }
@@ -650,7 +671,7 @@ actor ProtocolExecutor {
         guard reconnectAttemptIsCurrent(epoch) else { return }
         await joinOutboundPump(epoch: epoch)
         guard reconnectAttemptIsCurrent(epoch) else { return }
-        installTransportIngressPump(epoch: epoch)
+        installTransportIngress(epoch: epoch)
         installOutboundPump()
         do {
             try await releaseRetainedExternalRoutes(epoch: epoch)
@@ -665,9 +686,21 @@ actor ProtocolExecutor {
             // again. Shut down only the pumps installed for this attempt.
             cancelIngressPump()
             finishOutboundPump(cancel: true)
-            diagnosticsSnapshotValue.transportFailures += 1
-            emitTransportFailure(error)
+            reportFailedReconnect(error)
+            // The transport signals each recovery once, so the one that this
+            // attempt did not use must start the next attempt.
+            guard recoveredDuringSoftRecovery, !sessionLost else { return }
+            softRecoveryEpoch = nil
+            await transportRecovered()
         }
+    }
+
+    /// Reports a failed reconnect attempt, unless a lost connection or a full
+    /// ingress queue caused it. Those already have their own diagnostic.
+    private func reportFailedReconnect(_ error: any Error) {
+        guard !sessionLost, !(error is RuntimeUnusableSession) else { return }
+        diagnosticsSnapshotValue.transportFailures += 1
+        emitTransportFailure(error)
     }
 
     /// Releases exact external routes that a soft-recovered transport still
