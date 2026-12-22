@@ -119,7 +119,7 @@ struct RuntimeTraceReplayAdapter: TraceReplayAdapter {
 /// the same step, keyed by `TraceStep.sequence`, together with the matching
 /// route prefix. These inputs affect the replay only; they never change the
 /// trace schema or its canonical serialization.
-fileprivate struct TraceWireInputs {
+private struct TraceWireInputs {
     let profile: WireProfile
     let payloadOverride: [Int: [UInt8]]
 
@@ -647,7 +647,7 @@ private protocol TraceReplaySink: ~Copyable, ProtocolActionSink {
 extension InlineProtocolActionSink: TraceReplaySink {}
 extension ReusableProtocolActionSink: TraceReplaySink {}
 
-fileprivate struct TraceLabels {
+private struct TraceLabels {
     var objects: [(UUID16, String)] = []
     var correlations: [(UUID16, String)] = []
     var associations: [(UUID16, String)] = []
@@ -679,7 +679,7 @@ fileprivate struct TraceLabels {
         var hash: UInt32 = 2_166_136_261
         for byte in value.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
         let b0 = UInt8(truncatingIfNeeded: hash >> 24), b1 = UInt8(truncatingIfNeeded: hash >> 16), b2 = UInt8(truncatingIfNeeded: hash >> 8), b3 = UInt8(truncatingIfNeeded: hash)
-        return UUID16(bytes: (b0,b1,b2,b3,0,0,0x40,0,0x80,0,0,0,0,0,0,1))
+        return UUID16(bytes: (b0, b1, b2, b3, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
     }
 }
 
@@ -687,7 +687,7 @@ fileprivate struct TraceLabels {
 /// above enters the production ``AxolotyRuntime`` seam. The shared processor
 /// replay remains the static reference implementation used by the embedded
 /// profile verifier.
-fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
+private struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
     private var processor: ProtocolProcessor<capacity>
     private let wireInputs: TraceWireInputs
     private let assertExpected: Bool
@@ -1043,11 +1043,11 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
         var hash: UInt32 = 2_166_136_261
         for byte in value.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
         let b0 = UInt8(truncatingIfNeeded: hash >> 24), b1 = UInt8(truncatingIfNeeded: hash >> 16), b2 = UInt8(truncatingIfNeeded: hash >> 8), b3 = UInt8(truncatingIfNeeded: hash)
-        return UUID16(bytes: (b0,b1,b2,b3,0,0,0x40,0,0x80,0,0,0,0,0,0,1))
+        return UUID16(bytes: (b0, b1, b2, b3, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
     }
     private static func uuidText(_ id: UUID16) -> String {
         let b = id.bytes
-        return String(format: "%02x%02x%02x%02x-0000-4000-8000-000000000001", b.0,b.1,b.2,b.3)
+        return String(format: "%02x%02x%02x%02x-0000-4000-8000-000000000001", b.0, b.1, b.2, b.3)
     }
 
     fileprivate static func snapshot(_ state: borrowing ProtocolFixedStateSnapshot<capacity>, generation: UInt32, labels: borrowing TraceLabels) -> TraceState {
@@ -1083,7 +1083,7 @@ fileprivate struct SharedProtocolTraceReplay<let capacity: Int>: ~Copyable {
 /// compares the copied action/state/rejection projection before the trace can
 /// pass. This keeps the equality assertion honest without making borrowed
 /// static-runtime values escape their synchronous drain scope.
-fileprivate struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
+private struct StaticTraceVerifier<let traceCapacity: Int>: ~Copyable {
     private var runtime: StaticRuntimeESP32C6
     private let firstFamily: TraceEventFamily
     private let wireInputs: TraceWireInputs

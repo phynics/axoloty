@@ -496,7 +496,6 @@ struct AxolotyCanonicalTestPlanResolver: Sendable {
         throw AxolotyCanonicalTestManifestError.notFound(candidates.map(\.path))
     }
 
-
     /// Walks up from `directory` to the first checkout holding the canonical
     /// manifest.
     ///

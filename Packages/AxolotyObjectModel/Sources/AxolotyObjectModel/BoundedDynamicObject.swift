@@ -113,7 +113,7 @@ public struct BoundedDynamicObject<let byteCapacity: Int, let fieldCapacity: Int
         let localRawLength = bytes.length
         var localDescriptorCount = 0
         var failure: ObjectError?
-        bytes.withBytes { (pointer: UnsafeRawPointer, count: Int) -> Void in
+        bytes.withBytes { (pointer: UnsafeRawPointer, count: Int) in
             let reader = objectJSONReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
             do throws(WireDecodeError) { try reader.validate() } catch { failure = objectError(error); return }
             for index in 0..<count { localRaw[index] = pointer.load(fromByteOffset: index, as: UInt8.self) }
@@ -243,7 +243,7 @@ public struct BoundedDynamicObject<let byteCapacity: Int, let fieldCapacity: Int
         var nextLength = 0
         var nextCount = 0
         var failure: ObjectError?
-        withUnsafeBytes(of: editor.output) { (buffer: UnsafeRawBufferPointer) -> Void in
+        withUnsafeBytes(of: editor.output) { (buffer: UnsafeRawBufferPointer) in
             nextLength = editor.outputLength
             for index in 0..<nextLength { nextRaw[index] = buffer[index] }
             let reader = objectJSONReader(bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self), length: nextLength)
@@ -265,7 +265,7 @@ public struct BoundedDynamicObject<let byteCapacity: Int, let fieldCapacity: Int
     }
 }
 
-fileprivate struct EditOperation {
+private struct EditOperation {
     // Matches ObjectType's documented bounded UTF-8 key capacity.
     var key: InlineArray<128, UInt8> = InlineArray(repeating: 0)
     var keyLength: Int = 0
@@ -500,7 +500,7 @@ public struct ObjectEditor<let byteCapacity: Int> {
         // WireReader indexes at most 24 top-level fields.
         var descriptors = InlineArray<24, DynamicFieldDescriptor>(repeating: DynamicFieldDescriptor()); var count = 0
         var failure: ObjectError?
-        withUnsafeBytes(of: source) { (buffer: UnsafeRawBufferPointer) -> Void in
+        withUnsafeBytes(of: source) { (buffer: UnsafeRawBufferPointer) in
             let reader = objectJSONReader(bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self), length: sourceLength)
             do throws(WireDecodeError) { try reader.validate() } catch { failure = objectError(error); return }
             do throws(ObjectError) { try fillDescriptors(reader, descriptors: &descriptors, count: &count) }
@@ -510,7 +510,7 @@ public struct ObjectEditor<let byteCapacity: Int> {
         try outputByte(123); var wrote = false
         for index in 0..<count {
             let descriptor = descriptors[index]
-            var operationIndex: Int? = nil
+            var operationIndex: Int?
             for opIndex in 0..<operationCount {
                 let operation = operations[opIndex]
                 if operation.keyLength == descriptor.keyLength {

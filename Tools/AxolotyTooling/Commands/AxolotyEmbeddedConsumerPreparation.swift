@@ -77,6 +77,7 @@ struct AxolotyEmbeddedConsumerPreparation: Sendable {
         self.commandRunner = commandRunner
     }
 
+    // swiftlint:disable function_body_length
     func run(arguments: [String]) -> AxolotyCommandResult {
         if arguments == ["--help"] || arguments == ["-h"] {
             return AxolotyCommandResult(
@@ -338,6 +339,7 @@ struct AxolotyEmbeddedConsumerPreparation: Sendable {
         let output = (try? encoder.encode(report)).map { String(decoding: $0, as: UTF8.self) + "\n" } ?? ""
         return AxolotyCommandResult(standardOutput: output)
     }
+    // swiftlint:enable function_body_length
 
     private struct Paths { let scratch: String; let output: String; let profile: String? }
     private struct Package { let name: String; let sourcePath: String }

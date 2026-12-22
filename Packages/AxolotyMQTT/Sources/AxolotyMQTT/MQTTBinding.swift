@@ -175,11 +175,11 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     }
 }
 
+// @unchecked: transport state is serialized by NIOLock; the MQTT adapter and delegate are Sendable.
 /// MQTT transport binding used by the structured host runtime.
 ///
 /// The binding owns only transport concerns. It copies every callback payload
 /// before handing it to ``AxolotyRuntime`` and never parses protocol families.
-// @unchecked: transport state is serialized by NIOLock; the MQTT adapter and delegate are Sendable.
 public final class MQTTBinding: RuntimeHostedTransport, @unchecked Sendable {
     /// Optional transport features implemented by this MQTT adapter.
     public var capabilities: RuntimeTransportCapabilities {
