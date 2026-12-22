@@ -248,18 +248,17 @@ treat the keys as complete. An observation selects its policy:
 **Hosted scope budget.** A queued reply or event keeps its ingress reservation.
 All scopes of a hosted runtime also share one budget of half
 `maximumRetainedFrames` and half `maximumRetainedBytes`, never below one
-maximum-size frame. A value that does not fit is dropped as described above;
-it does not fail the runtime. With the default hosted limits, the share is
-32 queued values (and 64 MiB) across all scopes. Other scopes can use it up, so
-a buffer can lose a value, and a `lossSensitive` observation can overflow,
-before its own capacity is full. The share counts values that wait to be read.
-It is separate from the `limit` of `collect`, which counts accepted replies.
-A lossy buffer evicts its own oldest values only when that makes room for the
-new one. This keeps scopes alone from exhausting ingress
-only when the hosted limits hold at least two maximum-size frames. With smaller
-limits, a caller that stops draining can still exhaust ingress, which is a
-terminal failure. Replies returned by `collect` belong to the caller and are
-outside the budget.
+maximum-size frame. A value that does not fit is dropped as described above; it
+does not fail the runtime. With the default hosted limits, the share is 32
+queued values (and 64 MiB) across all scopes. Other scopes can use it up, so a
+buffer can lose a value, and a `lossSensitive` observation can overflow, before
+its own capacity is full. The share counts values that wait to be read. It is
+separate from the `limit` of `collect`, which counts accepted replies. A lossy
+buffer evicts its own oldest values only when that makes room for the new one.
+The budget keeps scopes alone from exhausting ingress only when the hosted
+limits hold at least two maximum-size frames. With smaller limits, a caller
+that stops draining can still exhaust ingress, which is a terminal failure.
+Replies returned by `collect` belong to the caller and are outside the budget.
 
 ## Soft-state presence
 
