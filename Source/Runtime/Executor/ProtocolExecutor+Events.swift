@@ -29,7 +29,7 @@ extension ProtocolExecutor {
             )
         }
         for registration in eventRegistrations {
-            guard matches(registration.selector, delivery: delivery) else { continue }
+            guard registration.selectors.contains(where: { matches($0, delivery: delivery) }) else { continue }
             let value = makeValue()
             if !registration.continuation.yield(value, lease: lease) {
                 diagnosticsSnapshotValue.dispatchSaturation += 1

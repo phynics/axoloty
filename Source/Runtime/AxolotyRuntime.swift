@@ -302,6 +302,12 @@ actor ProtocolExecutor {
                 reason: "soft-state presence requires the axoloty/1 profile"
             )
         }
+        if definition.moduleCount > 0, wireProfile != .coaty3JSON {
+            return .invalidConfiguration(
+                option: "modules",
+                reason: "IO routing and SensorThings modules require the coaty/3 JSON profile"
+            )
+        }
         let lifecycleCount = definition.ioEndpointCount + (definition.identity == nil ? 0 : 1)
         guard lifecycleCount <= definition.capacities.protocolMaximumObjects else {
             return .invalidConfiguration(option: "protocolMaximumObjects", reason: "not enough lifecycle object slots")

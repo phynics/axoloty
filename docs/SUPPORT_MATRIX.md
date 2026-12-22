@@ -59,14 +59,14 @@ API absences and typed failures; see
 |---|---|---|
 | Associate / IoValue | Supported (optional) | Shared protocol and binding support are implemented; typed endpoint and routing behavior is covered by `AxolotyIoRouting` and runtime tests. Cross-implementation evidence remains incomplete. |
 | IoState | Host-only | Internal diagnostic state; not exchanged cross-implementation. |
-| Rule-based IO routing | Supported (optional) | `AxolotyIoRouting` provides bounded host-side Basic IO routing with atomic registration and scoped endpoint matching. |
+| Rule-based IO routing | Supported (optional) | `AxolotyIoRouting` provides bounded host-side Basic IO routing with atomic registration and scoped endpoint matching. `coaty/3` JSON only: a runtime with this module refuses to start on `axoloty/1`. |
 
 ## SensorThings
 
 | Capability | Support level | Evidence |
 |---|---|---|
 | SensorThings models | Supported (optional) | `AxolotySensorThingsModel` provides bounded Foundation-free schemas and JSON codecs backed by retained portable fixtures. |
-| SensorThings workflows | Supported (optional) | One atomic module provides source, fixed-Sensor observation, and separate bounded Thing-driven Sensor-registry workflows over standard runtime operations; no controller hierarchy is exposed. |
+| SensorThings workflows | Supported (optional) | One atomic module provides source, fixed-Sensor observation, and separate bounded Thing-driven Sensor-registry workflows over standard runtime operations; no controller hierarchy is exposed. `coaty/3` JSON only: a runtime with this module refuses to start on `axoloty/1`. |
 
 ## Object model and lifecycle
 

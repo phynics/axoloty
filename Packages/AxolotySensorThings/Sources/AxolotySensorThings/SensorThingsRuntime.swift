@@ -593,23 +593,19 @@ private func sensorThingsErrorDetail(_ error: Error) -> String {
 }
 
 private func discoverMatches(_ payload: [UInt8], objectID: ObjectID, objectType: StaticString) -> Bool {
-    var match = false
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return }
-        let reader = WireReader(bytes: base, length: buffer.count)
-        guard let discover = try? DiscoverWireData(from: reader) else { return }
+    withAdmittedPayload(payload) { reader in
+        guard let discover = try? DiscoverWireData(from: reader) else { return false }
         if let requestedID = discover.objectId {
-            guard ObjectID(bytes: requestedID)?.uuid == objectID.uuid else { return }
+            guard ObjectID(bytes: requestedID)?.uuid == objectID.uuid else { return false }
         }
         if let types = discover.objectTypes {
-            guard rawArrayContains(types, objectType) else { return }
+            guard rawArrayContains(types, objectType) else { return false }
         }
         if let cores = discover.coreTypes {
-            guard rawArrayContains(cores, "CoatyObject") else { return }
+            guard rawArrayContains(cores, "CoatyObject") else { return false }
         }
-        match = true
-    }
-    return match
+        return true
+    } ?? false
 }
 
 private func objectType(
@@ -651,32 +647,28 @@ private func runtimeError(for rejection: RuntimeRejection) -> AxolotyError {
 }
 
 private func queryHasUnsupportedJoin(_ payload: [UInt8]) -> Bool {
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return false }
-        let reader = WireReader(bytes: base, length: buffer.count)
+    withAdmittedPayload(payload) { reader in
         guard let query = try? QueryWireData(from: reader) else { return true }
         return query.objectJoinConditions != nil
-    }
+    } ?? false
 }
 
 private func queryMatches(_ payload: [UInt8], objectType: StaticString, object: [UInt8]) -> Bool {
-    var match = false
-    payload.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress else { return }
-        let reader = WireReader(bytes: base, length: buffer.count)
-        guard let query = try? QueryWireData(from: reader) else { return }
-        if let types = query.objectTypes, !rawArrayContains(types, objectType) { return }
-        if let cores = query.coreTypes, !rawArrayContains(cores, "CoatyObject") { return }
-        guard let predicate = try? CoatyFilterAdapter<16, 16, 16, 2048>(query: query) else { return }
+    withAdmittedPayload(payload) { reader in
+        guard let query = try? QueryWireData(from: reader) else { return false }
+        if let types = query.objectTypes, !rawArrayContains(types, objectType) { return false }
+        if let cores = query.coreTypes, !rawArrayContains(cores, "CoatyObject") { return false }
+        guard let predicate = try? CoatyFilterAdapter<16, 16, 16, 2048>(
+            query: query, maximumPayloadBytes: payload.count
+        ) else { return false }
         var dynamic: BoundedDynamicObject<2048, 24>?
         object.withUnsafeBufferPointer { bytes in
             guard let base = bytes.baseAddress else { return }
             dynamic = try? BoundedDynamicObject<2048, 24>(decoding: base, length: bytes.count)
         }
-        guard let dynamic else { return }
-        match = predicate.matches(object: dynamic)
-    }
-    return match
+        guard let dynamic else { return false }
+        return predicate.matches(object: dynamic)
+    } ?? false
 }
 
 private func rawArrayContains(_ bytes: ByteSlice, _ literal: StaticString) -> Bool {
@@ -706,31 +698,20 @@ private func decodeSnapshot<Schema: SensorThingsTopLevelSchema>(
     _ type: Schema.Type,
     from payload: [UInt8]
 ) throws -> SensorThingsObjectSnapshot<Schema> {
-    guard !payload.isEmpty else {
-        throw AxolotyError.decodingFailure(type: "SensorThingsObject", reason: "empty payload")
-    }
-    var result: Result<SensorThingsObjectSnapshot<Schema>, Error>?
-    payload.withUnsafeBufferPointer { buffer in
-        guard let baseAddress = buffer.baseAddress else {
-            result = .failure(AxolotyError.decodingFailure(type: "SensorThingsObject", reason: "empty payload"))
-            return
-        }
-        let reader = WireReader(bytes: baseAddress, length: buffer.count)
+    let snapshot = try withAdmittedPayload(payload) { reader -> SensorThingsObjectSnapshot<Schema>? in
         guard let objectBytes = reader.readField("object") else {
-            result = .failure(AxolotyError.decodingFailure(type: "SensorThingsObject", reason: "missing object field"))
-            return
+            throw AxolotyError.decodingFailure(type: "SensorThingsObject", reason: "missing object field")
         }
         do {
-            let decoded = try Object<Schema>(decoding: objectBytes)
-            result = .success(try SensorThingsObjectSnapshot(object: decoded))
+            return try SensorThingsObjectSnapshot(object: Object<Schema>(decoding: objectBytes))
         } catch {
-            result = .failure(AxolotyError.caught(error))
+            throw AxolotyError.caught(error)
         }
     }
-    guard let result else {
-        throw AxolotyError.decodingFailure(type: "SensorThingsObject", reason: "missing payload")
+    guard let snapshot else {
+        throw AxolotyError.decodingFailure(type: "SensorThingsObject", reason: "empty payload")
     }
-    return try result.get()
+    return snapshot
 }
 
 private func encodeDiscover(objectID: ObjectID, objectType: StaticString) throws -> [UInt8] {

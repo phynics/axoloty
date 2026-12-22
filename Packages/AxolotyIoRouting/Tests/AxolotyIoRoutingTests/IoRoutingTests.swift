@@ -4,6 +4,7 @@ import AxolotyIoRouting
 import Axoloty
 import AxolotyObjectModel
 import AxolotyProtocol
+import AxolotyTestSupport
 import AxolotyWire
 import Testing
 
@@ -20,7 +21,7 @@ func basicRoutingLimitsRetainValues() {
     #expect(limits == IoRoutingLimits(maximumEndpoints: 4, maximumAssociations: 7))
 }
 
-@Test("late routing registration failure rolls back all provisional streams")
+@Test("late routing registration failure rolls back the provisional stream")
 func basicRoutingLateFailureRollsBackRegistration() throws {
     let identity = try RuntimeIdentity(id: objectID("00000000-0000-4000-8000-000000000121").uuid, name: "routing-atomic")
     let capacities = try RuntimeCapacities(eventStreams: 5)
@@ -36,7 +37,7 @@ func basicRoutingLateFailureRollsBackRegistration() throws {
         try builder.basicIoRouting(context: context)
         Issue.record("routing unexpectedly succeeded with a full module table")
     } catch {
-        // The five provisional streams must be discarded with the module.
+        // The provisional stream must be discarded with the module.
     }
 
     let sourceJSON: StaticString = "{\"objectId\":\"00000000-0000-4000-8000-000000000123\",\"objectType\":\"coaty.IoSource\",\"name\":\"source\",\"coreType\":\"IoSource\",\"valueType\":\"com.example.Bool\"}"
@@ -129,6 +130,168 @@ func associationLimitCoversAllValueTypes() async throws {
     #expect(associations.count - established.count == established.count)
 }
 
+@Test("routing follows peer endpoints in payloads above 2,048 bytes")
+func routingReadsLargePayloads() async throws {
+    let transport = RoutingRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try hostedRoutingDefinition(), transport: transport)
+    try await runtime.start()
+    let peer = "00000000-0000-4000-8000-000000000143"
+    let source = "00000000-0000-4000-8000-000000000144"
+    let actor = "00000000-0000-4000-8000-000000000145"
+    let padding = String(repeating: "x", count: 3_000)
+    for (id, type) in [(source, "IoSource"), (actor, "IoActor")] {
+        let payload = #"{"object":{"objectId":"\#(id)","objectType":"coaty.\#(type)","name":"\#(type)","coreType":"\#(type)","parentObjectId":"\#(routingContextID)","valueType":"com.example.Bool"},"privateData":{"padding":"\#(padding)"}}"#
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/routing-large/ADV:\(type)/\(peer)", payload: Array(payload.utf8), nowMS: 1
+        )) == .accepted)
+    }
+    #expect(await transport.waitForPublication(containing: "associatingRoute"))
+
+    let unknownIDs = (0..<60).map { "\"00000000-0000-4000-8000-0000000009\($0 + 10)\"" }
+    let deadvertise = #"{"objectIds":[\#(unknownIDs.joined(separator: ",")),"\#(actor)"]}"#
+    #expect(deadvertise.utf8.count > 2_048)
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/routing-large/DAD/\(peer)", payload: Array(deadvertise.utf8), nowMS: 2
+    )) == .accepted)
+    try await waitUntil("released association") {
+        await transport.publications(containing: "ioSourceId").contains { !$0.contains("associatingRoute") }
+    }
+    await runtime.stop()
+}
+
+@Test("a peer that withdraws its endpoints and advertises them again is associated again")
+func routingAppliesEndpointEventsInOrder() async throws {
+    let transport = RoutingRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try hostedRoutingDefinition(), transport: transport)
+    try await runtime.start()
+    await firstPeer.advertise(to: runtime)
+    for round in 1...20 {
+        try await waitUntil("association \(round)") {
+            await transport.associations(of: firstPeer).count { $0 } == round
+        }
+        #expect(await runtime.receive(firstPeer.withdrawal) == .accepted)
+        await firstPeer.advertise(to: runtime)
+    }
+    try await waitUntil("last association") { await transport.associations(of: firstPeer).count { $0 } == 21 }
+    #expect(await transport.associations(of: firstPeer).last == true)
+    await runtime.stop()
+}
+
+@Test("endpoints withdrawn while the runtime reconnects do not stay associated")
+func routingReleasesEndpointsWithdrawnDuringReconnect() async throws {
+    let transport = RoutingRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try hostedRoutingDefinition(), transport: transport)
+    try await runtime.start()
+    for round in 1...20 {
+        await firstPeer.advertise(to: runtime)
+        try await waitUntil("association in round \(round)") {
+            await transport.associations(of: firstPeer).last == true
+        }
+
+        async let reconnected: Void = runtime.reconnect()
+        try await waitUntil("restart in round \(round)", pollInterval: .zero) { await transport.starts == round + 1 }
+        try await waitUntil("withdrawal in round \(round)", pollInterval: .zero) {
+            await runtime.receive(firstPeer.withdrawal) == .accepted
+        }
+        await reconnected
+        // Routing applies events in order: once it reacts to the next peer, it
+        // has handled the withdrawal.
+        let handled = await transport.associations(of: secondPeer).count
+        await secondPeer.advertise(to: runtime)
+        #expect(await runtime.receive(secondPeer.withdrawal) == .accepted)
+        try await waitUntil("next peer in round \(round)") {
+            let associations = await transport.associations(of: secondPeer)
+            return associations.count > handled && associations.last == false
+        }
+        try #require(await transport.associations(of: firstPeer).last == false, "round \(round)")
+    }
+    await runtime.stop()
+}
+
+@Test("routing reports an endpoint advertisement that it cannot decode")
+func routingReportsUndecodableEndpoints() async throws {
+    let runtime = AxolotyRuntime(definition: try hostedRoutingDefinition(), transport: RoutingRecordingTransport())
+    var diagnostics = await runtime.diagnostics().makeAsyncIterator()
+    try await runtime.start()
+    let payload = #"{"object":{"objectId":"00000000-0000-4000-8000-000000000144","objectType":"coaty.IoSource","name":"source","coreType":"IoSource"}}"#
+    #expect(await runtime.receive(.profile(
+        route: "coaty/3/routing-large/ADV:IoSource/00000000-0000-4000-8000-000000000143", payload: Array(payload.utf8), nowMS: 1
+    )) == .accepted)
+
+    var diagnostic: RuntimeDiagnostic
+    repeat {
+        diagnostic = try await nextValue(&diagnostics)
+    } while diagnostic.kind != .malformedPayload
+    #expect(diagnostic.detail.contains("Advertise"))
+    await runtime.stop()
+}
+
+@Test("a runtime with a routing module refuses to start on axoloty/1")
+func routingRequiresCoatyProfile() async throws {
+    let runtime = AxolotyRuntime(
+        definition: try hostedRoutingDefinition(),
+        transport: RoutingRecordingTransport(wireProfile: .axoloty1CBOR)
+    )
+    let error = await #expect(throws: AxolotyError.self) { try await runtime.start() }
+    guard case .invalidConfiguration(option: "modules", reason: _) = error else {
+        Issue.record("expected invalidConfiguration, got \(String(describing: error))")
+        return
+    }
+}
+
+private let routingContextID = "00000000-0000-4000-8000-000000000142"
+
+private func hostedRoutingDefinition() throws -> RuntimeDefinition {
+    var builder = try RuntimeBuilder(
+        sourceID: .zero,
+        namespace: "routing-large",
+        capacities: RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 16_384), base: RuntimeCapacities())
+    )
+    try builder.basicIoRouting(context: Object<IoContext>(decoding: slice(
+        #"{"objectId":"00000000-0000-4000-8000-000000000142","objectType":"coaty.IoContext","name":"context","coreType":"IoContext"}"#
+    )))
+    return try builder.finish()
+}
+
+/// A remote peer with one IoSource and one IoActor in the routing context.
+private struct RoutingPeer: Sendable {
+    let source: String
+    let actor: String
+    let valueType: String
+
+    var withdrawal: RuntimeInboundFrame {
+        frame("DAD", #"{"objectIds":["\#(source)","\#(actor)"]}"#)
+    }
+
+    func advertise(to runtime: AxolotyRuntime) async {
+        for (id, type) in [(source, "IoSource"), (actor, "IoActor")] {
+            #expect(await runtime.receive(frame(
+                "ADV:\(type)",
+                #"{"object":{"objectId":"\#(id)","objectType":"coaty.\#(type)","name":"\#(type)","coreType":"\#(type)","parentObjectId":"\#(routingContextID)","valueType":"\#(valueType)"}}"#
+            )) == .accepted)
+        }
+    }
+
+    private func frame(_ event: String, _ payload: String) -> RuntimeInboundFrame {
+        .profile(
+            route: "coaty/3/routing-large/\(event)/00000000-0000-4000-8000-000000000143",
+            payload: Array(payload.utf8),
+            nowMS: 1
+        )
+    }
+}
+
+private let firstPeer = RoutingPeer(
+    source: "00000000-0000-4000-8000-000000000151",
+    actor: "00000000-0000-4000-8000-000000000152",
+    valueType: "com.example.First"
+)
+private let secondPeer = RoutingPeer(
+    source: "00000000-0000-4000-8000-000000000153",
+    actor: "00000000-0000-4000-8000-000000000154",
+    valueType: "com.example.Second"
+)
+
 private func slice(_ value: StaticString) -> ByteSlice {
     ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount)
 }
@@ -137,14 +300,22 @@ private func objectID(_ value: StaticString) -> ObjectID {
     ObjectID(bytes: ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount))!
 }
 
-private actor RoutingRecordingTransport: AxolotyRuntimeTransport {
+private actor RoutingRecordingTransport: RuntimeHostedTransport {
     nonisolated var capabilities: RuntimeTransportCapabilities { [] }
+    nonisolated let wireProfile: WireProfile
+    nonisolated let maximumPayloadBytes = 16_384
     private var publications: [[UInt8]] = []
+    private(set) var starts = 0
+
+    init(wireProfile: WireProfile = .coaty3JSON) { self.wireProfile = wireProfile }
 
     func start(
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void,
         lastWill: RuntimeTransportLastWill?
-    ) async throws(AxolotyError) { _ = (receive, lastWill) }
+    ) async throws(AxolotyError) {
+        _ = (receive, lastWill)
+        starts += 1
+    }
     func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async { _ = handler }
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
         guard case .publish(let publication) = effect else { return }
@@ -153,6 +324,10 @@ private actor RoutingRecordingTransport: AxolotyRuntimeTransport {
     func stop() async {}
     func publications(containing text: String) -> [String] {
         publications.map { String(decoding: $0, as: UTF8.self) }.filter { $0.contains(text) }
+    }
+    /// Whether each published Associate event for the peer sets an association.
+    func associations(of peer: RoutingPeer) -> [Bool] {
+        publications(containing: "ioSourceId").filter { $0.contains(peer.source) }.map { $0.contains("associatingRoute") }
     }
     func waitForPublication(containing text: String) async -> Bool {
         for _ in 0..<100 {

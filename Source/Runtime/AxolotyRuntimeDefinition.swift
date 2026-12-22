@@ -308,6 +308,22 @@ public struct RuntimeBuilder: Sendable {
         matching selector: RuntimeEventSelector,
         buffering policy: RuntimeBufferingPolicy = .failAfterDrop(capacity: 64)
     ) throws -> RuntimeEventStream {
+        try events(matchingAny: [selector], buffering: policy)
+    }
+
+    /// Registers one stream that delivers events for several selectors in
+    /// receipt order.
+    ///
+    /// - Parameters:
+    ///   - selectors: The normalized event selectors. An event that matches more
+    ///     than one is delivered once.
+    ///   - policy: The bounded buffering policy. Its capacity counts for each selector.
+    /// - Returns: An owned stream of normalized event values.
+    /// - Throws: ``AxolotyError`` when policy or stream capacity validation fails.
+    package mutating func events(
+        matchingAny selectors: [RuntimeEventSelector],
+        buffering policy: RuntimeBufferingPolicy
+    ) throws -> RuntimeEventStream {
         return try commit { draft in
             let capacity: Int
             switch policy {
@@ -315,7 +331,7 @@ public struct RuntimeBuilder: Sendable {
                 guard value > 0, value <= draft.capacities.stream else {
                     throw AxolotyError.invalidArgument(argument: "capacity", reason: "stream capacity must be in 1...runtime stream capacity")
                 }
-                capacity = value
+                capacity = value * selectors.count
             case .coalesceLatest: capacity = 1
             }
             guard draft.eventRegistrations.count < draft.capacities.eventStreams else {
@@ -339,7 +355,7 @@ public struct RuntimeBuilder: Sendable {
                 stream = pair.stream
                 sink = .legacy(pair.continuation)
             }
-            draft.eventRegistrations.append(RuntimeEventRegistration(selector: selector, policy: policy, continuation: sink))
+            draft.eventRegistrations.append(RuntimeEventRegistration(selectors: selectors, policy: policy, continuation: sink))
             return RuntimeEventStream(stream: stream, continuation: sink)
         }
     }

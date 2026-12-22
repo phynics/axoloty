@@ -115,7 +115,7 @@ public struct RuntimeEventStream: AsyncSequence, Sendable {
 }
 
 struct RuntimeEventRegistration: Sendable {
-    let selector: RuntimeEventSelector
+    let selectors: [RuntimeEventSelector]
     let policy: RuntimeBufferingPolicy
     let continuation: RuntimeEventSink<RuntimeEventValue>
 }
