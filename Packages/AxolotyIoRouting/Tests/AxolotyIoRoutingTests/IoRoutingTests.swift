@@ -90,6 +90,49 @@ func basicRoutingMatchesScopedEndpoints() async throws {
     await runtime.stop()
 }
 
+/// Sources with different value types belong to different routing groups, but
+/// the association limit covers the whole policy.
+@Test("the association limit holds across value types and every association is released")
+func associationLimitCoversAllValueTypes() async throws {
+    let identity = try RuntimeIdentity(id: objectID("00000000-0000-4000-8000-000000000131").uuid, name: "routing-limit")
+    var builder = try RuntimeBuilder(identity: identity, namespace: "routing-limit")
+    let context = try Object<IoContext>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000132\",\"objectType\":\"coaty.IoContext\",\"name\":\"context\",\"coreType\":\"IoContext\"}"))
+    _ = try builder.ioSource(
+        metadata: Object<IoSourceMetadata>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000133\",\"objectType\":\"coaty.IoSource\",\"name\":\"source\",\"coreType\":\"IoSource\",\"parentObjectId\":\"00000000-0000-4000-8000-000000000132\",\"valueType\":\"com.example.First\"}")),
+        as: Bool.self
+    )
+    _ = try builder.ioSource(
+        metadata: Object<IoSourceMetadata>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000134\",\"objectType\":\"coaty.IoSource\",\"name\":\"source\",\"coreType\":\"IoSource\",\"parentObjectId\":\"00000000-0000-4000-8000-000000000132\",\"valueType\":\"com.example.Second\"}")),
+        as: Bool.self
+    )
+    _ = try builder.ioActor(
+        metadata: Object<IoActorMetadata>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000135\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\",\"coreType\":\"IoActor\",\"parentObjectId\":\"00000000-0000-4000-8000-000000000132\",\"valueType\":\"com.example.First\"}")),
+        as: Bool.self
+    ) { _, _ in }
+    _ = try builder.ioActor(
+        metadata: Object<IoActorMetadata>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000136\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\",\"coreType\":\"IoActor\",\"parentObjectId\":\"00000000-0000-4000-8000-000000000132\",\"valueType\":\"com.example.Second\"}")),
+        as: Bool.self
+    ) { _, _ in }
+    try builder.basicIoRouting(context: context, limits: IoRoutingLimits(maximumAssociations: 1))
+    let transport = RoutingRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+
+    try await runtime.start()
+    #expect(await transport.waitForPublication(containing: "associatingRoute"))
+    // Leave time for the second value type to publish an association too.
+    try await Task.sleep(for: .milliseconds(200))
+    await runtime.stop()
+
+    let associations = await transport.publications(containing: "ioSourceId")
+    let established = associations.filter { $0.contains("associatingRoute") }
+    #expect(established.count == 1)
+    #expect(associations.count - established.count == established.count)
+}
+
+private func slice(_ value: StaticString) -> ByteSlice {
+    ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount)
+}
+
 private func objectID(_ value: StaticString) -> ObjectID {
     ObjectID(bytes: ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount))!
 }
@@ -108,6 +151,9 @@ private actor RoutingRecordingTransport: AxolotyRuntimeTransport {
         publications.append(publication.payload)
     }
     func stop() async {}
+    func publications(containing text: String) -> [String] {
+        publications.map { String(decoding: $0, as: UTF8.self) }.filter { $0.contains(text) }
+    }
     func waitForPublication(containing text: String) async -> Bool {
         for _ in 0..<100 {
             if publications.contains(where: { String(decoding: $0, as: UTF8.self).contains(text) }) {
