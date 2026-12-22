@@ -198,11 +198,13 @@ test("retired make test alias stays removed so no stale integration tier can ret
 
 test("cold semver consumer gates allow a full dual-configuration build", () => {
   const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
-  for (const id of ["checkpoint-semver-consumer", "release-semver-consumer"]) {
-    const node = document.nodes.find(candidate => candidate.id === id);
-    assert.equal(node.timeoutSeconds, 1800, id);
-    assert.equal(node.expectedDurationSeconds, 900, id);
-  }
+  const nodes = document.nodes.filter(candidate =>
+    candidate.command.executable === "Tests/Support/checks/check-axoloty-semver-consumer.sh");
+  assert.deepEqual(nodes.map(node => node.id), ["release-semver-consumer"]);
+  const [node] = nodes;
+  assert.equal(node.timeoutSeconds, 1800);
+  assert.equal(node.expectedDurationSeconds, 900);
+  assert.equal(node.network, "external");
 });
 
 test("cold semver consumer bounds SwiftPM build parallelism", () => {

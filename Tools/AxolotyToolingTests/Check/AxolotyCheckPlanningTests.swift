@@ -385,11 +385,11 @@ func namedPlanRejectsRequestedNodesOutsideItsResolvedClosure() throws {
     )
 
     #expect(throws: AxolotyCanonicalTestManifestError.unavailableNode(
-        "checkpoint-semver-consumer"
+        "release-semver-consumer"
     )) {
         _ = try resolver.resolve(.tier(name: CanonicalTier.ci.rawValue, ci: false,
             platform: .linux,
-            requested: ["checkpoint-semver-consumer"]
+            requested: ["release-semver-consumer"]
         ))
     }
 }

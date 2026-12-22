@@ -114,8 +114,9 @@ swift run --package-path Tools axoloty-tool test-tier zenoh-live
 The scenarios cover two host `ZenohBinding` clients, an independent C client in
 both directions, an external IO route, runtime soft recovery after killing and
 restarting `zenohd`, and graceful transport shutdown. This tier is separate
-from `make verify`; it is selected by the `Zenoh live integration` workflow on
-`exploration/zenoh`.
+from `make verify`. The `Zenoh live integration (main)` workflow
+(`zenoh-live-main.yml`) runs it for pushes and pull requests to `main` that
+touch its listed paths.
 
 ## Offline host verification
 
