@@ -260,6 +260,53 @@ limits hold at least two maximum-size frames. With smaller limits, a caller
 that stops draining can still exhaust ingress, which is a terminal failure.
 Replies returned by `collect` belong to the caller and are outside the budget.
 
+### Typed contracts
+
+A contract names an operation, object type or Channel and the codecs for its
+values. A `RuntimeValueCodec` writes and reads one complete value.
+
+```swift
+let read = try RuntimeCallContract(operation: "thermometer.read", parameters: offset, output: celsius)
+try builder.respond(to: read) { call in .response(21 + call.parameters) }
+
+let reading = try await runtime.first(read.request(1), deadline: .now + .seconds(5)).value
+```
+
+- `RuntimeValueCodec.init` takes an `encode` closure and a `decode` closure.
+  `object` is a form for object-shaped values. `encoded` passes bytes through
+  unchanged, so unknown fields and number lexemes survive.
+- The transport selects the wire profile. A value is encoded when it is
+  submitted, not when the request or publication is made. `encoded` bytes are
+  for one profile only, and nothing transcodes them.
+- Codecs run on the caller's task or the handler's task, never on the runtime.
+- Call parameters must be an object or an array.
+- An object holds at most 24 top-level fields, for every contract value:
+  parameters, results, advertised objects, private data and `encoded` bytes.
+- `RuntimeObjectContract` makes Advertise publications. The codec writes the
+  whole object. Its `objectType` must be the contract's.
+- `RuntimeChannelContract` publishes one object, with optional `privateData`.
+  `privateData` must be an object. Use raw publish for several `objects`.
+- Both contracts need an object with `objectId`, `coreType`, `objectType` and
+  `name`, as CoatyJS does.
+- A value that cannot be encoded submits nothing: a request throws
+  `RuntimeRequestError.notEncodable` and `publish` throws
+  `RuntimePublicationError.notEncodable`. Admission stays on the receipt.
+  Admission is not delivery.
+- A Return with an `error` is `RuntimeTypedEventFailure.remote(code:message:)`.
+  A missing code or message is `nil`. A reply the codec refuses is
+  `.undecodable`. `accepting` sees both. A `null` error counts as no error, and
+  a `null` result goes to the codec.
+- A Return without `result`, `error` and `executionInfo` fields is read as a
+  bare object result. A Call without `parameters` and `filter` is read as a
+  bare object of parameters.
+- A typed responder can return any integer error code. The error Return is
+  limited to 1,024 bytes. A longer one raises `handlerFailed` and sends no
+  Return.
+- A typed responder that cannot decode the parameters or encode the result
+  raises `handlerFailed` and sends no Return. It does not receive a Call
+  context filter. An earlier generic Call handler takes the Calls of a later
+  typed one.
+
 ## Soft-state presence
 
 Soft-state presence is opt-in on `axoloty/1` and absent from `coaty/3`. Pass a

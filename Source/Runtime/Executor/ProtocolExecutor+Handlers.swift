@@ -41,7 +41,8 @@ extension ProtocolExecutor {
             action: action,
             operation: operation,
             registrationIndex: registrationIndex,
-            handlerID: handlerID
+            handlerID: handlerID,
+            codec: contractCodec
         )
         eventContinuation.yield(.invocation(invocation), lease: lease)
         let task = Task { [weak self, outboundBudget] in

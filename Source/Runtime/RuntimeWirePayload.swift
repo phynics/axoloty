@@ -275,7 +275,7 @@ enum RuntimeWirePayload {
     }
 
     /// Writes one plain UTF-8 string field from a Swift string.
-    private static func writeStringField(
+    static func writeStringField(
         _ writer: inout WireWriter,
         _ key: StaticString,
         _ value: String

@@ -196,18 +196,28 @@ public struct RuntimeInvocation: Sendable, Equatable {
     let registrationIndex: Int
     /// Internal task identity used to cancel and drain handler work.
     let handlerID: UInt64
+    /// The codec of the transport's profile, for typed responders.
+    let codec: WireCodec
 
     /// Creates an invocation from an owned action.
     init(
         action: OwnedProtocolAction,
         operation: String? = nil,
         registrationIndex: Int = -1,
-        handlerID: UInt64 = 0
+        handlerID: UInt64 = 0,
+        codec: WireCodec = WireCodec(profile: .coaty3JSON)
     ) {
         self.action = action
         self.operation = operation
         self.registrationIndex = registrationIndex
         self.handlerID = handlerID
+        self.codec = codec
+    }
+
+    /// Compares invocations. The codec is not part of an invocation's value.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.action == rhs.action && lhs.operation == rhs.operation
+            && lhs.registrationIndex == rhs.registrationIndex && lhs.handlerID == rhs.handlerID
     }
 }
 
