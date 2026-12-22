@@ -139,7 +139,11 @@ struct RuntimeExecutorIoTests {
             nowMS: 5
         )) == .accepted)
         #expect(await ioGate.startedCount == 1)
-        let ioSaturation = try await nextValue(&diagnosticIterator)
+        // Each attempt above that came before the free slot also reported saturation.
+        var ioSaturation = try await nextValue(&diagnosticIterator)
+        while ioSaturation.detail == ordinarySaturation.detail {
+            ioSaturation = try await nextValue(&diagnosticIterator)
+        }
         #expect(ioSaturation.kind == .handlerFailed)
         #expect(ioSaturation.detail == "IO actor delivery dropped: handler capacity is full")
 
