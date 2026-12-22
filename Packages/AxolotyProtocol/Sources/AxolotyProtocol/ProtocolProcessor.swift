@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+// swiftlint:disable file_length type_body_length
+
 @_spi(AxolotyProtocol) import AxolotyWire
 
 /// Opt-in soft-state presence handling for `axoloty/1` Advertise frames.
@@ -510,6 +512,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return false
     }
 
+    // swiftlint:disable cyclomatic_complexity
     private mutating func processProfileInbound<Classifier: ProtocolRouteClassifier, S: ~Copyable & ProtocolActionSink>(
         _ frame: BorrowedProtocolFrame,
         nowMS: UInt32,
@@ -666,6 +669,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         )
         return .accepted
     }
+    // swiftlint:enable cyclomatic_complexity
 
     /// Emits the deliveries for one IoValue frame's matching associations.
     ///
@@ -796,7 +800,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         if localActor,
            let oldAssociation,
            oldAssociation.routeKind == .external,
-           (proposedAssociation == nil || proposedAssociation!.routeKind != .external || !Self.routeEquals(oldAssociation, proposedAssociation!)),
+           proposedAssociation == nil || proposedAssociation!.routeKind != .external || !Self.routeEquals(oldAssociation, proposedAssociation!),
            let route = associationRouteSnapshot(oldAssociation) {
             guard emitExternalRouteDeactivated(
                 sourceID: oldAssociation.sourceID,
@@ -818,7 +822,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         if localActor,
            let proposedAssociation,
            proposedAssociation.routeKind == .external,
-           (oldAssociation == nil || oldAssociation!.routeKind != .external || !Self.routeEquals(oldAssociation!, proposedAssociation)),
+           oldAssociation == nil || oldAssociation!.routeKind != .external || !Self.routeEquals(oldAssociation!, proposedAssociation),
            let route = associationRouteSnapshot(proposedAssociation) {
             guard emitExternalRouteActivated(
                 sourceID: proposedAssociation.sourceID,
@@ -1345,6 +1349,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         processOutbound(operation, nowMS: nowMS, classifier: AnyProtocolRouteClassifier(), sink: &sink)
     }
 
+    // swiftlint:disable cyclomatic_complexity
     /// Processes a local operation with a binding-owned route classifier.
     ///
     /// - Parameters:
@@ -1504,6 +1509,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         )
         return .accepted
     }
+    // swiftlint:enable cyclomatic_complexity
 
     private func deliveryKey(for frame: BorrowedProtocolFrame) -> BorrowedProtocolDeliveryKey {
         switch frame.routingKey.capability {

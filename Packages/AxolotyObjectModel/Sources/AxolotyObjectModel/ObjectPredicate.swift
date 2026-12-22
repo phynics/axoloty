@@ -3,6 +3,7 @@
 import AxolotyWire
 
 #if canImport(_JSONCore)
+// swiftlint:disable type_body_length
 /// A compact, fixed-inline predicate program.
 public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let literalCapacity: Int, let arenaCapacity: Int>: ~Copyable {
     private var nodes: InlineArray<nodeCapacity, PredicateNode>
@@ -693,6 +694,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
 }
+// swiftlint:enable type_body_length
 
 private struct PredicateNode {
     var kind: UInt8 = 0

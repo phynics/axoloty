@@ -8,7 +8,6 @@ import Glibc
 import Darwin
 #endif
 
-// swiftlint:disable file_length function_parameter_count optional_data_string_conversion
 public enum AxolotyCommandOutputMode: String, Codable, Equatable, Sendable {
     /// Keep command standard output available for the final machine result.
     case json
@@ -18,7 +17,6 @@ public enum AxolotyCommandOutputMode: String, Codable, Equatable, Sendable {
     /// diagnostics while retaining complete raw artifacts.
     case progress
 }
-// swiftlint:enable file_length function_parameter_count optional_data_string_conversion
 
 /// Identifies the stream from which a live command output event originated.
 public enum AxolotyCommandOutputStream: String, Codable, Equatable, Sendable {

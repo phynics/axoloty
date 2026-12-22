@@ -20,7 +20,7 @@ private let lifecyclePollHup = Int16(Darwin.POLLHUP)
 private let lifecyclePollErr = Int16(Darwin.POLLERR)
 #endif
 
-// swiftlint:disable type_body_length file_length function_body_length function_parameter_count optional_data_string_conversion
+// swiftlint:disable type_body_length function_body_length function_parameter_count optional_data_string_conversion
 final class FoundationCommandExecution: Sendable {
     /// The synthetic exit code reported when a Swift test command succeeded
     /// without running a non-skipped test. `test-one` uses it to decide whether
@@ -645,7 +645,7 @@ final class FoundationCommandExecution: Sendable {
         collector.emitProgress(heartbeat)
     }
 }
-// swiftlint:enable type_body_length file_length function_body_length function_parameter_count optional_data_string_conversion
+// swiftlint:enable type_body_length function_body_length function_parameter_count optional_data_string_conversion
 
 private struct CommandProcessResources {
     let process: FoundationProcessHandle
