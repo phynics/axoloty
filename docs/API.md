@@ -333,6 +333,10 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
   context filter. An earlier generic Call handler takes the Calls of a later
   typed one.
 
+A raw handler reply that is empty, above the payload limit, malformed or refused
+is not sent. It raises one `handlerFailed` diagnostic with or without hosted
+limits. A full dispatch queue raises `capacityExceeded` instead.
+
 #### Object requests
 
 `RuntimeObjectContract` also makes the requests for its object type. Use them
@@ -610,8 +614,9 @@ current and peak reservations and separate size, count and byte rejections.
 Both are `nil` on legacy instances. Outbound saturation rejects admission.
 A full transport ingress queue or exhausted ingress pool fails a running
 runtime. Before that, it fails only the current start or reconnect attempt.
-An oversized response counts as a size rejection. A retention saturation
-diagnostic reports the exhausted frame count or byte capacity.
+An oversized response counts as a size rejection and raises `handlerFailed`.
+A retention saturation diagnostic reports the exhausted frame count or byte
+capacity.
 Obtain and retain the hosted `runtime.events()` stream before starting to
 observe startup events. The general queue discards events while it has no
 readers. Keep consuming registered streams or release them. An unread

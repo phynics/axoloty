@@ -45,6 +45,7 @@ extension ProtocolExecutor {
             codec: contractCodec
         )
         eventContinuation.yield(.invocation(invocation), lease: lease)
+        let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
         let task = Task { [weak self, outboundBudget] in
             defer { withExtendedLifetime(lease) {} }
             do {
@@ -52,7 +53,7 @@ extension ProtocolExecutor {
                 if Task.isCancelled {
                     await self?.handlerCancelled(invocation)
                 } else {
-                    switch result.retained(in: outboundBudget) {
+                    switch result.retained(in: outboundBudget, maximumPayloadBytes: maximumPayloadBytes) {
                     case .retained(let held):
                         await self?.complete(invocation: invocation, result: held)
                     case .invalid(let detail):
@@ -80,7 +81,6 @@ extension ProtocolExecutor {
     }
 
     func complete(invocation: RuntimeInvocation, result held: RuntimeHeld<RuntimeHandlerResult>) {
-        let result = held.value
         activeHandlers = max(0, activeHandlers - 1)
         decrementHandler(registrationIndex: invocation.registrationIndex)
         let routingKey: ProtocolRoutingKey
@@ -101,29 +101,21 @@ extension ProtocolExecutor {
             emit(.init(kind: .handlerFailed, detail: "handler completion is not a request family"))
             return
         }
-        guard case let .response(payload) = result else {
-            if case let .remoteError(code, message) = result {
-                guard let payload = makeErrorResponsePayload(
-                    capability: responseCapability,
-                    code: code,
-                    message: message
-                ) else {
-                    emit(.init(kind: .handlerFailed, detail: "remote error could not be encoded"))
-                    return
-                }
-                _ = publish(
-                    RuntimeOperation(
-                        capability: responseCapability,
-                        sourceID: definition.sourceID,
-                        correlationID: correlation,
-                        payload: payload
-                    ),
-                    nowMS: monotonicNowMS()
-                )
-            }
+        let payload: [UInt8]
+        switch held.value {
+        case .noResponse:
             return
+        case .response(let bytes):
+            payload = bytes
+        case let .remoteError(code, message):
+            guard let bytes = makeErrorResponsePayload(capability: responseCapability, code: code, message: message),
+                  bytes.count <= definition.capacities.protocolMaximumPayloadBytes else {
+                emit(.init(kind: .handlerFailed, detail: "remote error could not be encoded"))
+                return
+            }
+            payload = bytes
         }
-        _ = publish(
+        let receipt = publish(
             RuntimeOperation(
                 capability: responseCapability,
                 sourceID: definition.sourceID,
@@ -132,7 +124,12 @@ extension ProtocolExecutor {
             ),
             nowMS: monotonicNowMS(), reservation: held.lease
         )
+        // A full dispatch queue or retention budget has already reported itself.
+        if case .rejected(let rejection) = receipt, rejection != .capacityExceeded {
+            emit(.init(kind: .handlerFailed, detail: "handler response was rejected: \(rejection)"))
+        }
     }
+
     func handlerFailed(_ detail: String, registrationIndex: Int = -1) {
         activeHandlers = max(0, activeHandlers - 1)
         decrementHandler(registrationIndex: registrationIndex)
@@ -176,11 +173,15 @@ private enum HandlerResultAdmission: Sendable {
 private extension RuntimeHandlerResult {
     // Validate and acquire the response before handing it back to the actor.
     // The existing generated remote-error envelope has its own 1 KiB limit.
-    func retained(in budget: RuntimeFrameBudget?) -> HandlerResultAdmission {
-        guard let budget else { return .retained(RuntimeHeld(value: self, lease: nil)) }
+    func retained(in budget: RuntimeFrameBudget?, maximumPayloadBytes: Int) -> HandlerResultAdmission {
         switch self {
         case .response(let payload):
             guard !payload.isEmpty else { return .invalid("handler response is empty") }
+            guard payload.count <= maximumPayloadBytes else {
+                budget?.recordOversize()
+                return .invalid("handler response exceeds the payload limit")
+            }
+            guard let budget else { return .retained(RuntimeHeld(value: self, lease: nil)) }
             let lease: RuntimeFrameLease
             do throws(RuntimeRetentionRejection) {
                 lease = try budget.reserve(payload.count)

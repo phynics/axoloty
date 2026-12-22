@@ -31,7 +31,10 @@ public struct RuntimeIO: Sendable {
     ///   - value: The value to encode and publish.
     ///   - source: The registered source handle.
     ///   - nowMS: Optional wrapping monotonic time; the runtime clock is used when omitted.
-    /// - Returns: The bounded publication admission receipt.
+    /// - Returns: The bounded publication admission receipt. While the runtime
+    ///   is not running, for example during a reconnect, every value is
+    ///   `.rejected(.malformedPayload)`, because the receipt has no code for a
+    ///   lifecycle state. Check ``AxolotyRuntime/state()`` to tell the two apart.
     /// - Throws: ``AxolotyError`` when encoding or handle validation fails.
     public func publish<Value: IoEndpointValue>(
         _ value: borrowing Value, from source: IoSource<Value>, nowMS: UInt32? = nil

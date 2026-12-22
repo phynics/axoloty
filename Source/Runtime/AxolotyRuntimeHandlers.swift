@@ -37,6 +37,10 @@ public struct RuntimeHandlerRegistration: Sendable {
     /// Maximum number of concurrent invocations for this registration.
     public let maximumConcurrentInvocations: Int
     /// The bounded asynchronous handler.
+    ///
+    /// A response that is empty, above the payload limit, malformed or refused
+    /// is not sent and raises one `handlerFailed` diagnostic. A full dispatch
+    /// queue or retention budget raises `capacityExceeded` instead.
     public let handler: @Sendable (RuntimeInvocation) async throws -> RuntimeHandlerResult
 
     /// Creates a handler registration.
