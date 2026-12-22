@@ -87,15 +87,18 @@ extension AxolotyRuntime {
     ///
     /// Publish changing state on a Channel, or Deadvertise first.
     ///
-    /// The runtime's own advertisement of this type is delivered once, with the
-    /// context's ``RuntimeEventContext/provenance`` `.local`. A broker's echo
-    /// of it is rejected as a duplicate while the object stays advertised.
+    /// With ``RuntimeObservationSources/all``, the runtime's own advertisement
+    /// arrives once, with the context's ``RuntimeEventContext/provenance``
+    /// `.local`. A broker's echo of it is rejected as a duplicate while the
+    /// object stays advertised.
     ///
     /// Attachment, overflow, detach and reconnect behave as for the raw
-    /// ``observe(_:overflow:isolation:_:)``.
+    /// ``observe(_:from:overflow:isolation:_:)``.
     ///
     /// - Parameters:
     ///   - contract: The object family.
+    ///   - sources: Whose events to observe. The runtime's own are left out by
+    ///     default.
     ///   - overflow: What happens when `body` falls behind.
     ///   - isolation: The caller's isolation.
     ///   - body: Reads the stream. The stream is finished when `body` returns.
@@ -104,6 +107,7 @@ extension AxolotyRuntime {
     ///   was already cancelled, or the error from `body`.
     public func observe<Object, Output>(
         _ contract: RuntimeObjectContract<Object>,
+        from sources: RuntimeObservationSources = .peers,
         overflow: RuntimeObservationOverflow,
         isolation: isolated (any Actor)? = #isolation,
         _ body: (RuntimeTypedEventStream<Object>) async throws -> Output
@@ -112,7 +116,7 @@ extension AxolotyRuntime {
         let objectType = contract.objectType
         let wire = executor.contractCodec
         return try await observe(
-            .advertise(objectType: objectType), overflow: overflow, isolation: isolation
+            .advertise(objectType: objectType), from: sources, overflow: overflow, isolation: isolation
         ) { events in
             try await body(RuntimeTypedEventStream(base: events, wire: wire) { payload, wire in
                 RuntimeContractWire.eventObject(payload, using: codec, objectType: objectType, wire: wire)
@@ -127,18 +131,18 @@ extension AxolotyRuntime {
     /// ``RuntimeTypedEventFailure/undecodable(reason:)``, as is one a codec
     /// refuses. A contract without private data ignores any the event carries.
     ///
-    /// A Channel has no duplicate detection. A runtime that observes a Channel
-    /// it also publishes on receives its publication with `.local` provenance,
-    /// and again with `.transport` provenance when the transport echoes it, as
-    /// an MQTT broker does. Filter by the context's
-    /// ``RuntimeEventContext/provenance`` or
-    /// ``RuntimeEventContext/sourceID``.
+    /// A Channel has no duplicate detection. With
+    /// ``RuntimeObservationSources/all``, the runtime's own publication arrives
+    /// with `.local` provenance, and again with `.transport` provenance when the
+    /// transport echoes it, as an MQTT broker does.
     ///
     /// Attachment, overflow, detach and reconnect behave as for the raw
-    /// ``observe(_:overflow:isolation:_:)``.
+    /// ``observe(_:from:overflow:isolation:_:)``.
     ///
     /// - Parameters:
     ///   - contract: The Channel.
+    ///   - sources: Whose events to observe. The runtime's own are left out by
+    ///     default.
     ///   - overflow: What happens when `body` falls behind.
     ///   - isolation: The caller's isolation.
     ///   - body: Reads the stream. The stream is finished when `body` returns.
@@ -147,6 +151,7 @@ extension AxolotyRuntime {
     ///   was already cancelled, or the error from `body`.
     public func observe<Object, PrivateData, Output>(
         _ contract: RuntimeChannelContract<Object, PrivateData>,
+        from sources: RuntimeObservationSources = .peers,
         overflow: RuntimeObservationOverflow,
         isolation: isolated (any Actor)? = #isolation,
         _ body: (RuntimeTypedEventStream<RuntimeChannelValue<Object, PrivateData>>) async throws -> Output
@@ -155,7 +160,7 @@ extension AxolotyRuntime {
         let privateCodec = contract.privateData
         let wire = executor.contractCodec
         return try await observe(
-            .channel(identifier: contract.identifier), overflow: overflow, isolation: isolation
+            .channel(identifier: contract.identifier), from: sources, overflow: overflow, isolation: isolation
         ) { events in
             try await body(RuntimeTypedEventStream(base: events, wire: wire) { payload, wire in
                 RuntimeContractWire.channelValue(payload, using: objectCodec, privateData: privateCodec, wire: wire)

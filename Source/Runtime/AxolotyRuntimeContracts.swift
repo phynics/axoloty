@@ -96,7 +96,7 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     /// **Advertise is not a state-update channel.** This runtime rejects a
     /// second advertisement of one `objectId` as a duplicate, in both profiles,
     /// until it publishes a Deadvertise for it. A peer may not see a repeat
-    /// either; see ``AxolotyRuntime/observe(_:overflow:isolation:_:)``. Publish
+    /// either; see ``AxolotyRuntime/observe(_:from:overflow:isolation:_:)``. Publish
     /// changing state on a Channel, or Deadvertise first.
     ///
     /// - Parameter object: The object to advertise.
@@ -210,22 +210,25 @@ public struct RuntimeTypedPublication: Sendable {
 public enum RuntimePublicationError: Error, Sendable, Equatable {
     /// The value could not be encoded. Nothing was submitted.
     case notEncodable(reason: String)
+    /// The runtime did not admit the publication. Nothing was submitted.
+    case notAdmitted(RuntimeAdmissionError)
 }
 
 extension AxolotyRuntime {
     /// Encodes a publication for the transport's profile, then publishes it.
     ///
-    /// Encoding runs on the caller's task. Admission is on the receipt, as for
-    /// the raw publish calls, and admission does not prove transport handoff,
+    /// Encoding runs on the caller's task. When this returns, the runtime has
+    /// admitted the publication. That does not prove transport handoff,
     /// delivery, or processing.
     ///
+    /// While the runtime is reconnecting, a publication is only queued. The
+    /// runtime checks it after the reconnect. If it then refuses it, only a
+    /// diagnostic says so.
+    ///
     /// - Parameter publication: The typed publication.
-    /// - Returns: The admission receipt.
-    /// - Throws: ``RuntimePublicationError`` when the value cannot be encoded.
-    ///   Nothing is submitted then.
-    public func publish(
-        _ publication: RuntimeTypedPublication
-    ) async throws(RuntimePublicationError) -> RuntimeReceipt {
+    /// - Throws: ``RuntimePublicationError`` when the value cannot be encoded
+    ///   or the runtime refuses it. Nothing is submitted then.
+    public func publish(_ publication: RuntimeTypedPublication) async throws(RuntimePublicationError) {
         let payload: [UInt8]
         do throws(RuntimeContractError) {
             payload = try publication.encode(executor.contractCodec)
@@ -235,12 +238,17 @@ extension AxolotyRuntime {
                 throw .notEncodable(reason: reason)
             }
         }
-        return await publish(RuntimeOperation(
+        let receipt = await publish(RuntimeOperation(
             capability: publication.capability,
             sourceID: executor.definition.sourceID,
             payload: payload,
             operationName: publication.operationName
         ))
+        do throws(RuntimeAdmissionError) {
+            try receipt.requireAdmission()
+        } catch {
+            throw .notAdmitted(error)
+        }
     }
 }
 
@@ -275,25 +283,46 @@ public enum RuntimeCallReply<Output: Sendable>: Sendable {
     case remoteError(code: Int, message: String)
 }
 
+/// A typed Call handler that did not answer.
+struct RuntimeCallHandlerFailure: Error {
+    let detail: String
+    /// The error Return for the caller, or `nil` to send none.
+    let reply: [UInt8]?
+}
+
 extension RuntimeBuilder {
     /// Registers a typed responder for one Call operation.
     ///
-    /// The handler runs on its own task, as do both codecs. Parameters that
-    /// cannot be decoded, and a result that cannot be encoded, raise the
-    /// `handlerFailed` diagnostic and send no Return. A Call context filter is
-    /// not passed to the handler. Registrations are matched in order, so an
-    /// earlier handler for any Call takes this operation's Calls.
+    /// The handler runs on its own task, as do both codecs. A Call context
+    /// filter is not passed to the handler. Registrations are matched in order,
+    /// so an earlier handler for any Call takes this operation's Calls.
+    ///
+    /// When `handler` throws, the caller receives a Return with error code
+    /// -32603 and the message `Internal error`. The text of the thrown error
+    /// stays in the local `handlerFailed` diagnostic.
+    ///
+    /// These cases send no Return and raise a diagnostic, so the caller waits
+    /// for its deadline: a cancelled handler, parameters that cannot be decoded,
+    /// a result that cannot be encoded, and a Call that arrives while
+    /// `maximumConcurrentInvocations` handlers run.
+    ///
+    /// - Note: A Call reaches every provider of the operation. One provider that
+    ///   fails can answer before another succeeds, so a caller with several
+    ///   providers should accept only the replies it wants, with the `accepting`
+    ///   argument of ``AxolotyRuntime/first(_:accepting:deadline:isolation:)``.
     ///
     /// - Parameters:
     ///   - contract: The operation.
-    ///   - maximumConcurrentInvocations: The handler's in-flight bound.
+    ///   - maximumConcurrentInvocations: How many Calls run at once. The
+    ///     runtime's ``RuntimeCapacities/handlersInFlight`` caps it. Pass 1 for a
+    ///     handler that must not run concurrently.
     ///   - handler: Answers one decoded Call.
     /// - Returns: The registration index in the finished definition.
     /// - Throws: ``AxolotyError`` when validation or capacity checks fail.
     @discardableResult
     public mutating func respond<Parameters, Output>(
         to contract: RuntimeCallContract<Parameters, Output>,
-        maximumConcurrentInvocations: Int = 1,
+        maximumConcurrentInvocations: Int = 4,
         handler: @escaping @Sendable (RuntimeCallInvocation<Parameters>) async throws
             -> RuntimeCallReply<Output>
     ) throws(AxolotyError) -> Int {
@@ -313,9 +342,20 @@ extension RuntimeBuilder {
             let parameters = try RuntimeContractWire.callParameters(
                 payload, using: parameterCodec, wire: invocation.codec
             )
-            let reply = try await handler(RuntimeCallInvocation(
-                parameters: parameters, sourceID: routingKey.sourceID, correlationID: correlationID
-            ))
+            let reply: RuntimeCallReply<Output>
+            do {
+                reply = try await handler(RuntimeCallInvocation(
+                    parameters: parameters, sourceID: routingKey.sourceID, correlationID: correlationID
+                ))
+            } catch {
+                let isCancelled = Task.isCancelled || error is CancellationError
+                throw RuntimeCallHandlerFailure(
+                    detail: runtimeErrorDetail(error),
+                    reply: isCancelled ? nil : try RuntimeContractWire.remoteErrorPayload(
+                        code: -32603, message: "Internal error", wire: invocation.codec
+                    )
+                )
+            }
             switch reply {
             case .response(let output):
                 return .response(try RuntimeContractWire.returnPayload(output, using: outputCodec, wire: invocation.codec))
@@ -331,7 +371,7 @@ extension RuntimeBuilder {
             return try respond(
                 to: ProtocolCapability.call,
                 operation: contract.operation,
-                maximumConcurrentInvocations: maximumConcurrentInvocations,
+                maximumConcurrentInvocations: min(maximumConcurrentInvocations, capacities.handlersInFlight),
                 handler: answer
             )
         } catch let error as AxolotyError {

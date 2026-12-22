@@ -46,7 +46,7 @@ struct HostRuntimeExample {
         try await receiver.withRunning { receiver in
             try await receiver.observe(channel, overflow: .lossSensitive(capacity: 4)) { events in
                 try await sender.withRunning { sender in
-                    try await sender.publish(channel.publication(sensor, privateData: 42)).requireAdmission()
+                    try await sender.publish(channel.publication(sensor, privateData: 42))
                     let received = try await firstEvent(of: events)
                     let value = try received.get()
                     guard received.context.provenance == .transport,

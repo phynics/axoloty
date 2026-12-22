@@ -125,8 +125,8 @@ enum SensorExample {
             try await reader.observe(thermometers, overflow: .lossSensitive(capacity: 8)) { advertisements in
                 try await insideProvider.withRunning { insideProvider in
                     try await outsideProvider.withRunning { outsideProvider in
-                        try await insideProvider.publish(thermometers.advertisement(inside)).requireAdmission()
-                        try await outsideProvider.publish(thermometers.advertisement(outside)).requireAdmission()
+                        try await insideProvider.publish(thermometers.advertisement(inside))
+                        try await outsideProvider.publish(thermometers.advertisement(outside))
                         guard try await bySource(advertisements, count: 2) == expected else {
                             throw Failure.unexpectedValue
                         }

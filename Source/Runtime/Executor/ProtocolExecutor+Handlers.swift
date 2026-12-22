@@ -62,6 +62,8 @@ extension ProtocolExecutor {
                         await self?.handlerResponseRejected(invocation, rejection: rejection)
                     }
                 }
+            } catch let failure as RuntimeCallHandlerFailure {
+                await self?.callHandlerFailed(failure, invocation: invocation)
             } catch is CancellationError {
                 await self?.handlerCancelled(invocation)
             } catch {
@@ -135,6 +137,16 @@ extension ProtocolExecutor {
         decrementHandler(registrationIndex: registrationIndex)
         emit(.init(kind: .handlerFailed, detail: detail))
     }
+
+    private func callHandlerFailed(_ failure: RuntimeCallHandlerFailure, invocation: RuntimeInvocation) {
+        guard let reply = failure.reply else {
+            handlerFailed(failure.detail, registrationIndex: invocation.registrationIndex)
+            return
+        }
+        emit(.init(kind: .handlerFailed, detail: failure.detail))
+        complete(invocation: invocation, result: RuntimeHeld(value: .response(reply), lease: nil))
+    }
+
     func handlerCancelled(_ invocation: RuntimeInvocation) {
         activeHandlers = max(0, activeHandlers - 1)
         decrementHandler(registrationIndex: invocation.registrationIndex)
