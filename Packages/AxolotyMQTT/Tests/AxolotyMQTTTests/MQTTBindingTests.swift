@@ -39,7 +39,7 @@ struct MQTTBindingTests {
                 _ = try MQTTBindingConfiguration(maximumProfileTopicBytes: invalid)
                 Issue.record("expected invalidArgument for maximumProfileTopicBytes=\(invalid)")
             } catch {
-                guard case .invalidArgument(argument: "maximumProfileTopicBytes", reason: _) = error else {
+                guard case AxolotyError.invalidArgument(argument: "maximumProfileTopicBytes", reason: _) = error else {
                     Issue.record("expected invalidArgument for maximumProfileTopicBytes, got \(error)")
                     return
                 }
