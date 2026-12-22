@@ -116,9 +116,47 @@ external payloads are application-defined. The façade reserves two of eight
 subscriber slots for profile subscriptions, so the binding supports at most six
 exact external routes. A route containing `*` is not exact and is rejected.
 
+#### Namespace isolation
+
+Profile interest on Zenoh is namespace-scoped:
+`axoloty/1/<namespace>/*/*` and `axoloty/1/<namespace>/*/*/*`. A binding
+activates interest only for the runtime's immutable namespace, so a Zenoh
+router never delivers profile samples from another namespace to a constrained
+subscriber, even when that subscriber uses `axoloty/1/<namespace>/**` or
+`DSC/*/*` wildcards. Constrained receivers still reject oversized payloads
+defensively: `ZenohBinding` drops keys or payloads above its configured
+`receiveKeyCapacity` or `receivePayloadCapacity` before C sample allocation
+and increments `oversizedSamples`, while `StaticRuntime` and
+`StaticFramedRuntime` return `.rejected(.capacityExceeded)` without state
+change. `AxolotyRuntime.receive(.externalIo(...))` rejects payloads above the
+protocol limit the same way.
+
+Exact external routes are not namespace-scoped. Distinct exact routes such as
+`external/common/sensor` and `external/hosted/blob` isolate because each
+binding subscribes only to its associated routes. Reusing one exact route name
+in both namespaces deliberately bypasses profile namespace isolation at
+`zenohd`; the constrained binding still rejects an oversized value before C
+allocation. Applications must choose distinct exact external route names when
+isolation is required. Zenoh keeps the 256-byte key bound and the six exact
+external route limit per session.
+
+The live qualification
+`ZenohLiveIntegrationTests/topologyANamespaceIsolationBeforeAndAfterRouterRestart`
+runs two independent host runtimes (`common` at 2,048 bytes, `hosted` at
+8 MiB) plus a constrained observer against a dedicated `zenohd`, stops and
+restarts the router with `SIGKILL`, and verifies that hosted 8 MiB traffic
+never matches the constrained namespace wildcards before or after recovery.
+The offline `ZenohBindingTests/topologyAKeyExpressionAndRouteAudit` audits key
+expression matching, namespace validation, and external route classification.
+Reproduce with `make test-tier TIER=zenoh-offline` and
+`CONTAINER_NETWORK=host make test-tier TIER=zenoh-live`. See
+[Topology A qualification](../performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
+for the complete evidence and the MQTT counterpart.
+
 Note that the `AxolotyZenoh` binding remains **experimental** in this release;
-see [ADR 0017](../adr/0017-configurable-payload-limits.md) and
-[#1093](https://github.com/phynics/axoloty/issues/1093) for qualification scope
+see [ADR 0017](../adr/0017-configurable-payload-limits.md),
+[#1093](https://github.com/phynics/axoloty/issues/1093), and
+[#1124](https://github.com/phynics/axoloty/issues/1124) for qualification scope
 and [`docs/performance-budgets.md`](../performance-budgets.md#zenoh-hosted-sample-qualification)
 for measured memory and latency behavior.
 
@@ -374,7 +412,7 @@ accepts them.
 
 | Symptom | Cause and fix |
 |---|---|
-| `publishedFrames` rises on the sender but `receivedFrames` stays at zero on the receiver | Routes include the namespace and the channel or object identifier, so both runtimes must use the same namespace and identifier. Zenoh v1 keeps no history: a subscriber that starts after a publication never receives it, and `PUBLISHED` confirms only that the local session accepted the frame. |
+| `publishedFrames` rises on the sender but `receivedFrames` stays at zero on the receiver | Routes include the namespace and the channel or object identifier, so both runtimes must use the same namespace and identifier. Separate namespaces are intentionally isolated and require separate discovery and lifecycle. Zenoh v1 keeps no history: a subscriber that starts after a publication never receives it, and `PUBLISHED` confirms only that the local session accepted the frame. |
 | `receivedFrames` rises but the application sees no event | `malformedFrames` counts inbound routes the runtime could not parse, and each one emits a `malformedFrame` diagnostic. Payloads that are not valid for their operation family are rejected by the protocol processor and reported as a rejected transition, not delivered to handlers. Validate the payload against the Coaty operation, for example a Channel payload with `privateData`. |
 | An MQTT agent, such as CoatyJS, never sees Zenoh traffic | Axoloty does not bridge transports. A runtime receives only what its own binding carries, so MQTT peers and Zenoh peers do not see each other's traffic. |
 
@@ -391,7 +429,7 @@ router rejected or lost a connection.
 | Connect endpoint is invalid | Check the exact `connectEndpoint` string. Configuration rejects whitespace, quotes, backslashes, non-ASCII bytes, and strings longer than 512 bytes. Client mode additionally rejects an empty string. `ZenohBindingConfiguration(connectEndpoint:)` throws `ZenohBindingConfigurationError.invalidConnectEndpoint`. `ZenohBinding(connectEndpoint:)` maps that failure to `AxolotyError.invalidConfiguration`. |
 | Peers do not discover each other | Peer mode listens on an ephemeral port, so a fixed connect endpoint is not a discovery address. Confirm that multicast scouting is enabled, or pass the peer's actual reachable endpoint. Check that the network forwards multicast traffic. |
 | Oversized frames or receive drops | Inspect `oversizedSamples` for keys or payloads above configured limits, and `receiveDrops` for full fixed-depth per-subscription façade queues or frames the binding could not admit. `receivedFrames` counts frames admitted to the runtime callback. |
-| External route subscription is rejected | The host binding accepts at most six exact external routes per session. Routes containing `*` are not exact Zenoh key expressions. See the [documented MQTT and Zenoh route difference](../../Packages/AxolotyZenoh/CONFORMANCE.md#mqtt-and-zenoh-protocol-trace-parity-811). |
+| External route subscription is rejected | The host binding accepts at most six exact external routes per session. Routes containing `*` are not exact Zenoh key expressions. Exact external routes are not namespace-scoped: use distinct route names per namespace to isolate external IO. See the [documented MQTT and Zenoh route difference](../../Packages/AxolotyZenoh/CONFORMANCE.md#mqtt-and-zenoh-protocol-trace-parity-811). |
 | Router loss and recovery debounce | The binding reports loss only after all connected routers remain absent for one second. Inspect `sessionFailures`, runtime state, `transportFailures`, `reconnects`, and `transportReconnects`. A short router interruption can end before the debounce and produce no reconnect. Peer mode never reports router loss. |
 | Live tier does not run | `zenoh-live` requires Linux x86_64 with host container networking, or macOS arm64 with the native toolchain. Check the tier output and `.build/zenoh-live` logs. The tier provisions pinned artifacts and verifies their checksums. |
 

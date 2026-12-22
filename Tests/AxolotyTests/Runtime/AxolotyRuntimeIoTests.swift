@@ -283,6 +283,15 @@ struct AxolotyRuntimeIoTests {
             nowMS: nowMS &+ 3
         ))
         #expect(emptyExternalReceipt == .rejected(.protocol(.malformedPayload)))
+
+        // Oversized external IO frames reject with capacityExceeded on non-hosted runtimes too.
+        let oversizedExternal = Array(repeating: UInt8(0x41), count: WireBufferConfig.maxPayloadSize + 1)
+        let oversizedExternalReceipt = await runtime.receive(.externalIo(
+            route: externalRoute,
+            payload: oversizedExternal,
+            nowMS: nowMS &+ 4
+        ))
+        #expect(oversizedExternalReceipt == .rejected(.capacityExceeded))
         let finalRawCount = await collector.rawDeliveries.count
         let finalTypedJsonCount = await collector.jsonDeliveries.count
         let finalDynamicJsonCount = await collector.dynamicJsonDeliveries.count
