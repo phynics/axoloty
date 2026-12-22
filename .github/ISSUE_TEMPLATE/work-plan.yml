@@ -64,7 +64,7 @@ body:
       label: Validation commands
       description: List the exact commands that demonstrate the acceptance criteria.
       value: |
-        make build
-        make test
+        make test-one FILTER='SuiteOrTest'
+        make verify
     validations:
       required: true

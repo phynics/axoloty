@@ -10,13 +10,14 @@ belong to the canonical verification plan.
 
 Run `axoloty-tool repository validate` (or `--format json`) to validate the
 current `VERSION`, known release consumers, current-document links, AGENTS
-jurisdiction, architecture invariant identifiers, and the machine-readable
-architecture-exception ledger. The command is a required node of the
+jurisdiction, architecture invariant identifiers, the machine-readable
+architecture-exception ledger, and target imports against
+`docs/module-policy.yml`. The command is a required node of the
 canonical verification graph and exits nonzero on any drift.
 
 ## Platform entry points
 
-Linux product and ESP-IDF work is containerized:
+Linux product work is containerized:
 
 ```sh
 make verify
@@ -48,8 +49,9 @@ the `axoloty-mcp` product before starting `serve mcp` or `serve dev`, unless
 `AXOLOTY_MCP_EXECUTABLE` supplies an executable path.
 
 The macOS plan runs host build, lint, tooling tests, and offline wire fixtures.
-The Linux plan adds the hardware-free Core Embedded Swift gate. Neither plan
-starts MQTT or accesses hardware.
+The Linux plan adds the hardware-free Core Embedded Swift gate and the Core API
+comparison. Neither plan needs an external MQTT broker or accesses hardware. The
+Linux plan tests the MQTT adapter against an in-process broker.
 
 ## Command tiers
 
@@ -60,22 +62,13 @@ starts MQTT or accesses hardware.
 | `axoloty-tool wire capture` | local | no | Live reference-agent capture (host-side orchestration) |
 | `axoloty-tool embedded consumer prepare` | no | no | Prepare a supported external consumer from `AXOLOTY_SOURCE_DIR` |
 
-The `ci` category includes the required optional-product boundary and tests
-for the bounded host SensorThings source and direct-observation workflows.
+The `ci` category includes the required tests for the bounded host SensorThings
+source and direct-observation workflows.
 
 Live CoatyJS capture retains focused Make
 targets while their existing evidence contracts remain in place. Wire parsing
 correctness belongs to the offline tier; fresh broker evidence belongs to the
 live-wire capture workflow.
-
-The tooling test suite preserves an end-to-end development-service test as
-opt-in evidence. Ordinary `test tooling` runs skip it before looking up or
-starting Mosquitto and MCP. On Linux, run it explicitly with:
-
-```sh
-AXOLOTY_RUN_DEV_SERVICE_E2E=1 make axoloty-tool AXOLOTY_TOOL_ARGS='test tooling' \
-	AXOLOTY_TOOL_CONTAINER_ENV_VARS=AXOLOTY_RUN_DEV_SERVICE_E2E
-```
 
 ## Structured output
 
@@ -150,8 +143,8 @@ types.
 ### Live wire gate
 
 The CI `Live CoatyJS compatibility gate` ('wire capture', issue #457) enforces
-live evidence for protocol-affecting changes. The gate always runs (it is a
-reliable required check): when a change set touches protocol-affecting paths it
+live evidence for protocol-affecting changes. The gate always runs and is a required check on `main`:
+when a change set touches protocol-affecting paths it
 runs the containerized live capture and verifier and uploads the captures,
 manifest, and verifier logs; otherwise it fast-paths to a pass. The
 `live-wire-exemption` label records a dated, expiring reviewed exemption that
@@ -170,6 +163,39 @@ bundle is never presented as this evidence.
 
 ## Release checkpoint
 
+### Release checklist
+
+Steps 1 to 6 prepare the release pull request. Steps 8 to 11 use the merged
+commit. If you change anything after step 8, start again at step 5.
+
+1. Set `VERSION` and update the version in the documents. The
+   `repository-authority` node of `make verify` names each file that you missed.
+2. Read `git log <last tag>..HEAD`. Give every change that a user can notice an
+   entry in `CHANGELOG.md` and `docs/releases/<version>.md`, with migration steps
+   where a program can break. Set the date and the compare links.
+3. Check the documentation claims. Compare examples, limits, and support levels
+   with the source, and the roadmap with the state of its issues.
+4. Run `make api-baseline API_BASELINE_MODE=update` and review the diff. Remove
+   entries from `ACCEPTED` in `compare-core-api-release.py` that the last release
+   already contains.
+5. Commit, then run `make verify`.
+6. Run both allocation checks, which no CI job runs:
+   `make benchmark-wire-allocation` and
+   `make benchmark-static-io-ownership-allocation`.
+7. Merge the pull request when the required checks pass.
+8. Start these workflows manually on `main`: `Live Wire Compatibility` with
+   `run-live` enabled, `Zenoh live integration (main)`, and `macOS smoke`. A push
+   runs the live tests only when it changes certain paths. Record the macOS
+   result; see the [manual macOS oracle](./testing.md#manual-macos-oracle).
+9. Run `make checkpoint` on the clean commit. Set `AXOLOTY_CI_RUN_URL_WIRE` and
+   `AXOLOTY_CI_RUN_URL_ZENOH_LIVE` to the runs of step 8.
+10. Tag that commit `v<version>`, push the tag, and publish the GitHub release
+    from the release notes.
+11. Check the published package:
+    `make test-axoloty-semver-consumer AXOLOTY_CONSUMER_LOCAL=0`.
+
+### Checkpoint command
+
 `make checkpoint` (or `axoloty-tool release checkpoint`) is the release
 certification gate. It runs the `release` category, except the nodes of
 attested categories (`wire` and `zenoh-live`) and the nodes that the host
@@ -182,8 +208,7 @@ records a disposition for each gate:
 
 - **executed** — a covering node ran and passed inside the checkpoint;
 - **failed** — a covering node ran and at least one failed;
-- **attested** — no covering node ran, but external attestation evidence was
-  supplied for the gate;
+- **attested** — a valid external evidence bundle was supplied for the gate;
 - **covered-by-ci** — the tier is declared `"required": false`, no covering
   node ran, and no bundle was supplied. The checkpoint records
   `covered by CI, see <workflow>` (the tier's `workflow`) and, when
@@ -225,19 +250,22 @@ ESP-IDF/CMake receipt through `AXOLOTY_G6_HOST_RECEIPT` and
 `AXOLOTY_G6_EMBEDDED_RECEIPT`. `Tests/Support/evidence/emit-g6-source-receipt.mjs`
 derives a receipt from an actual `compile_commands.json`; the validator then
 compares canonical repository-relative path/hash sets for `AxolotyWire` and
-`AxolotyProtocol`. Configured globs are retained only as a development
-preflight and are not release evidence.
+`AxolotyProtocol`. Without receipts, the checker still validates
+the package manifests, the consumer contract, copied portable sources, and
+Embedded conditionals. That result is not release evidence.
 
 The public-product gate derives its inventory from `swift package dump-package`
 and builds every expected library and executable in both configurations before
 running side-effect-free `--help` smoke commands. The wire matrix validator
 requires exact set equality with `g6-scenario-matrix.json`, normalized capture
 artifacts, broker/Axoloty/CoatyJS logs, and exact commit, executable,
-CoatyJS-lockfile, broker, and matrix identities. Resource evidence is bound to
-the exact bytes of `Tests/Support/evidence/g6-resource-policy.json`. The policy
+CoatyJS-lockfile, broker, and matrix identities. No test node runs the
+resource-evidence validator; run
+`Tests/Support/evidence/validate-g6-resource-evidence.mjs` manually. Resource
+evidence is bound to the exact bytes of `Tests/Support/evidence/g6-resource-policy.json`. The policy
 requires two independent host runs, two physical ESP32-C6 power-cycle runs,
 production Embedded Swift, the sustained workload limits, and each required
-device metric. A C surrogate can never satisfy the gate.
+device metric. The validator rejects a C surrogate.
 
 ## Adding tooling
 

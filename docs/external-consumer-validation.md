@@ -19,8 +19,9 @@ the acquisition unit for all six stable products:
 `make test-axoloty-semver-consumer` resolves the root URL into a fresh temporary
 consumer. Set `AXOLOTY_CONSUMER_REVISION` to a full immutable 40-character git
 revision and explicitly set `AXOLOTY_CONSUMER_LOCAL=0` for revision-based
-validation, or set `AXOLOTY_CONSUMER_VERSION` for a published semantic
-version. `make checkpoint` accepts the same revision input for its release
+validation. To test a published version, set `AXOLOTY_CONSUMER_VERSION` together
+with `AXOLOTY_CONSUMER_LOCAL=0`. The version is a minimum, so SwiftPM can select a
+newer compatible release; use the revision input to test one exact commit. `make checkpoint` accepts the same revision input for its release
 consumer gate; set `AXOLOTY_CONSUMER_LOCAL=0` there too for public revision
 resolution. By default, the check builds and runs every consumer in debug and
 release configurations. `AXOLOTY_CONSUMER_SCOPE=core-wire` limits it to fresh
@@ -28,8 +29,9 @@ Core-only and Wire-only consumers for packaging-boundary checks. The focused
 scope still uses the canonical public root URL when local mode is disabled.
 `AXOLOTY_CONSUMER_EVIDENCE_DIR` retains the
 manifest, resolution, build and run logs, toolchain, platform, and provenance
-outside the temporary consumer directory. Without that override, evidence is
-retained under `.build/external-consumer-evidence/`.
+outside the temporary consumer directory. Without that override, evidence
+goes to `external-consumer-evidence/` in the Make `BUILD_DIR`, which is outside the
+checkout by default. To keep it, use a path under `.testing/`.
 
 The Make target defaults `AXOLOTY_CONSUMER_LOCAL=1` for pre-release use.
 `AXOLOTY_CONSUMER_LOCAL=1` is a synthetic fixture. It creates a

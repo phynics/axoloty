@@ -46,7 +46,7 @@ Record a temporary architecture violation as a narrow, expiring entry in `docs/a
 Use repository entry points:
 
 1. `make test-one FILTER='SuiteOrTest'` — focused feedback while iterating.
-2. `make verify` — run the ordinary pre-PR plan once for a code change. The full local `make test-tier TIER=ci` selects the same plan; do not run both for the same revision.
+2. `make verify` — run the ordinary pre-PR plan once for a code change. Commit first: the `embedded-core-consumer` node rejects a dirty checkout. The full local `make test-tier TIER=ci` selects the same plan; do not run both for the same revision.
 3. `make test-tier TIER=<tier> [NODE=<node>]` — select a particular tier or node. The tiers are `ci`, `wire`, `wire-cbor`, `embedded`, `zenoh-offline`, `zenoh-live`, and `release`. [`docs/testing.md`](docs/testing.md#the-test-categories) lists what each one needs.
 4. `make explain TIER=ci` — print the plan without running its nodes. The Make wrapper can still build the pinned image and bootstrap tooling. For read-only audits, inspect `Tests/Support/test-tiers.json` directly when the container is not already available.
 

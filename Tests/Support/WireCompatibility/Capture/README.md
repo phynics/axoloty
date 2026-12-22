@@ -11,7 +11,7 @@ Run it beside a pinned reference agent:
 make wire-tool
 node Tests/Support/WireCompatibility/tool/dist/index.js capture 'coaty/#' \
   --producer coatyjs \
-  --producer-version 2.0.0 \
+  --producer-version 2.4.0 \
   --scenario advertise \
   --count 1 \
   /tmp/coatyjs-advertise.jsonl

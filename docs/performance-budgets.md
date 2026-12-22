@@ -7,7 +7,7 @@ scope, issue #277).
 
 > **Provisional state.** The checked-in manifest is currently
 > `approvalStatus: "provisional"`. Host latency and binary-size baselines
-> are measured but their budgets still await a second clean run (`#303`).
+> are measured but their budgets still await a second clean run.
 > The C surrogate (`#302`) that did not exercise production AxolotyWire
 > Swift interfaces is now recorded only as historical evidence. Production
 > Embedded Swift measurements for the `esp32c6-mqtt` profile (JSON) are
@@ -159,8 +159,7 @@ are re-derived from CBOR measurements, while the JSON numbers below remain the
 (100% headroom) to account for temperature variation, flash access
 patterns, and watchdog interference. The `esp32c6-mqtt` budgets are
 derived from the production smoke measurements. The JSON decode cost is
-about 34× the retired C-surrogate figure and that gap is tracked in
-phynics/axoloty-embedded#66; the budget records the current production
+about 34× the retired C-surrogate figure; the budget records the current production
 cost so it fails on further regression. The validator enforces
 `budgetP50us > measuredP50us` and `budgetP95us > measuredP95us`.
 
@@ -308,9 +307,8 @@ frames remain part of `phynics/axoloty-embedded#154`.
 [ADR 0017](adr/0017-configurable-payload-limits.md) requires separate
 measurements at 8 MiB before qualification at the 64 MiB hosted target.
 
-The subscriber and family-capacity rows were removed in 0.8.0 together with
-the `WireBufferConfig` constants that named them; nothing enforced those
-values. Protocol state capacity is a `ProtocolBufferConfig` preset chosen per
+The budget manifest still carries `maxSubscribers`, `maxFamilyEntries`, and
+`maxFamilySubscribers`, but nothing in the code enforces them. Protocol state capacity is a `ProtocolBufferConfig` preset chosen per
 runtime.
 
 Each size limit must declare `overLimitRejected: true`; a hard-coded
@@ -363,7 +361,9 @@ in [ADR 0017](adr/0017-configurable-payload-limits.md) still apply.
 
 The runtime counts one frame and its encoded payload length per distinct
 retained allocation. Each direction has its own pool of 64 frames and
-128 MiB. A reservation follows the array until its final runtime owner lets
+128 MiB. All scoped requests and observations also share one budget of half of
+each limit; see [Scoped requests and observations](API.md#scoped-requests-and-observations).
+A reservation follows the array until its final runtime owner lets
 go. Duplicate references do not add charges. Route metadata, allocator
 rounding, parser state, encoding scratch and external owners contribute to
 RSS outside those totals. Each direction counts rejected frame sizes,
@@ -710,7 +710,7 @@ At least 5 gates, each with `id`, `description`, `threshold`, and
    This repository no longer has `make embedded-swift-flash` or
    `make embedded-device-smoke`.
 2. **`max-size-wire-pass`** — `make benchmark-wire-bounds` passes with
-   all 36 bounds tests green (numeric).
+   all bounds tests green (numeric).
 3. **`no-reset-watchdog-race-exhaustion`** — the device benchmark
    completes without watchdog reset, heap exhaustion, or stack overflow
    (pass-fail).

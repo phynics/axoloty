@@ -57,18 +57,12 @@ Two slots accommodate the profile-interest expressions
 external routes. The host configuration therefore caps
 `maximumExternalRoutes` at six instead of the former 64.
 
-Each subscriber has its own four-frame queue. At the maximum 256-byte key and
-2048-byte payload bounds, the queue's fixed byte arrays occupy
-`4 × (256 + 2048) = 9,216` bytes per subscription. Four per-frame sequence
-counters and frame lengths/validity metadata add bounded overhead; a further
-256-byte key copy is retained per slot. Thus eight subscriptions require at
-least `8 × (9,216 + 256) = 75,776` bytes of fixed key/payload arrays per
-session, plus bounded metadata and Zenoh subscriber handles. Queue capacity in
+Each subscriber has its own four-frame queue. Each frame holds a fixed 256-byte key array and a
+pointer to a heap buffer. The façade allocates that buffer at the actual payload
+length, up to the session's `maximumPayloadBytes`. Queue capacity in
 the host binding is per subscription, not shared across the session.
 
-The façade supports four sessions. Its maximum fixed key/payload array cost is
-therefore `4 × 75,776 = 303,104` bytes (about 303 KB), plus bounded metadata and
-Zenoh subscriber handles across those sessions.
+The façade supports four sessions.
 
 ## Required behavior
 
@@ -122,7 +116,7 @@ The suite documents no backend-specific tolerances. Divergence status:
 
 `AxolotyProtocolTraceTestSupport` owns one trace schema, fixture corpus,
 canonical observations, and runtime replay adapter. The Zenoh tests reuse this
-module for 33 protocol-eligible traces. They run each trace through `MQTTBinding`
+module for 34 protocol-eligible traces. They run each trace through `MQTTBinding`
 with the root package's in-process broker and through `ZenohBinding` with an
 injected session. They do not start `zenohd`. The MQTT leg carries the sealed
 `coaty/3` JSON contract; the Zenoh leg carries the `axoloty/1` CBOR contract

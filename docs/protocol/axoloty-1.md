@@ -160,7 +160,9 @@ associate = {
   ? "isExternalRoute": true,
   ? "updateRate": uint,
 }
-ioValue = { "payload": any }
+; An IOV route carries the bare application value, not a map.
+; The IoValue wire DTO and the golden corpus wrap that value:
+ioValueEnvelope = { "payload": any }
 
 ; Discover / Resolve
 discover = {
@@ -237,14 +239,14 @@ Senders emit both together or neither; a receiver with presence on rejects a
 partial pair as malformed, while the wire DTO itself carries whatever fields are
 present. `leaseMs` is 1,000 to 3,600,000
 and `ownerEpoch` is 1 to 2,147,483,647. A receiver with presence enabled renews
-a held entry silently when the epoch matches, treats a changed epoch or an
-unleased announce as a re-announce, and expires an entry after
-`lastSeen + leaseMs` without a refresh. A processor with presence disabled
+a held entry silently when the epoch matches, treats a changed epoch, or a change between leased and unleased, as a
+re-announce, rejects an unleased repeat of an unleased entry as `duplicate`,
+and expires a leased entry after `lastSeen + leaseMs` without a refresh. A processor with presence disabled
 ignores well-formed fields (malformed presence fields are still rejected at
 decode); `coaty/3` never carries them. The fields are an additive
 `axoloty/1` extension ([ADR 0015](../adr/0015-axoloty-1-soft-state-presence.md)).
-Receiver behavior is specified by ADR 0015, summarized here, and implemented
-across #1060 (presence policy, processor, and runtime land in follow-up PRs).
+ADR 0015 specifies the receiver behavior. The shared processor, the host runtime,
+and the static runtime implement it.
 
 The CDDL shows the emitted field set. Map keys are sorted by their
 deterministic encoded bytes, so key order in a payload is not the order above.

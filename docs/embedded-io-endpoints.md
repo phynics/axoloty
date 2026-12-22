@@ -1,29 +1,47 @@
-# Embedded static IO processing
+# IO endpoints in the static runtime
 
-The ESP32-C6 profile uses the fixed-inline `ProtocolProcessor<16>` for
-association state and `ProtocolSubscriptionRegistry<16>` for synchronous
-delivery. There is no separate endpoint registry or router. A host transport
-remains responsible for selecting topics and sending the existing `Associate`
-messages.
+`StaticRuntime` and `StaticFramedRuntime` have one fixed IO endpoint registry.
+The number of endpoints is limited by the runtime's `capacity`. This page
+applies to both runtimes.
 
-The processor retains bounded source/actor routes, permits one actor to have
-multiple source associations, and clears actor state only after its final
-source detaches. Handlers are noncapturing thin functions with caller-owned
-numeric contexts; borrowed payloads are valid only during the synchronous
-dispatch call.
+## Register endpoints
 
-Route classification is supplied by the binding. The pinned external route is
-`external/wire-compat-v1/io-external-1`; unrelated routes are ignored and
-contradictory optional flags are rejected before state mutation.
+Register typed endpoints with `registerIoSource` and `registerIoActor`. Use
+`registerDynamicIoSource` and `registerDynamicIoActor` when the program selects
+the JSON or binary representation at registration. Registration needs the
+`coaty/3` profile. On `axoloty/1` it throws `unsupportedCapability`.
 
-Input is bounded by `WireBufferConfig.maxTopicLength` and
-`WireBufferConfig.maxPayloadSize`. The ESP-MQTT transport rejects fragmented
-PUBLISH deliveries for this profile; it does not assemble partial input. Actor
-handlers run synchronously with a borrowed payload and must not retain it.
+An actor handler is an enum with the `@StaticIoActor` macro. The handler cannot
+capture state; it receives a numeric context that you supply. It runs
+synchronously while the caller drains the runtime.
 
-The runtime exposes, but does **not** enforce, the negotiated update rate.
-Rate limiting belongs to the application/sensor scheduler because it owns
-sampling policy and can decide whether a negotiated limit is a maximum,
-minimum, or advisory cadence. TLS, QoS 1/2, persistence, raw MQTT APIs,
-`IoRouter`, rule evaluation, and dynamic endpoint registration remain
-unavailable on embedded targets.
+## Associate endpoints
+
+The static runtime has no IO router. A peer selects the routes and sends the
+`Associate` messages. An actor can have several sources. It keeps its
+association state until the last source detaches.
+
+The transport binding supplies the route classifier. Pass an
+`ExactProtocolRouteClassifier` to name one external route. Without a classifier,
+`StaticFramedRuntime` accepts no external route, and `StaticRuntime` accepts only
+the CoatyJS test route `external/wire-compat-v1/io-external-1`. The runtime
+rejects an `Associate` that marks another route as external.
+
+## Publish values
+
+`publishIoValue` limits the update rate. It uses the longer of two intervals: the
+interval of the source's publication policy, and the recommended rate of the
+association. The policy decides what happens to a value that comes too early:
+
+- `.latest` keeps it until `flushIo(nowMS:)` sends it. A newer value replaces it.
+- `.immediate` and `.throttle` drop it, and the receipt says `throttled`.
+
+A raw `send(.ioValue(...))` has no rate limit. The application must limit it.
+
+## Limits
+
+A topic can have up to `WireBufferConfig.maxTopicLength` bytes. An inbound
+payload can have up to `payloadCapacity` bytes, or `frameCapacity` bytes for
+`StaticFramedRuntime`. That runtime also limits each IO value to
+`ioValueCapacity` bytes. See
+[Separated frame and IO value capacity](./API.md#separated-frame-and-io-value-capacity).

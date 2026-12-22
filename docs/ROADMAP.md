@@ -20,19 +20,25 @@ and explicit resource limits. The owner accepted this direction on
 2026-12-19 in [#1125](https://github.com/phynics/axoloty/issues/1125).
 
 - Resolve protocol and wire defects first. Keep `coaty/3` sealed and
-  resolve parity questions against pinned CoatyJS evidence in
-  [#1119](https://github.com/phynics/axoloty/issues/1119). Use
+  resolve parity questions against pinned CoatyJS evidence. The five decisions
+  in [#1119](https://github.com/phynics/axoloty/issues/1119) ship in 1.3.0. Use
   `axoloty/1` for native evolution with host/static parity.
 - Qualify bounded common and hosted compositions using
   [ADR 0017](./adr/0017-configurable-payload-limits.md).
-  [#1085](https://github.com/phynics/axoloty/issues/1085) tracks implementation
-  and qualification, starting with 8 MiB frames before the 64 MiB hosted target.
+  [#1085](https://github.com/phynics/axoloty/issues/1085) tracks this work.
+  Opt-in hosted frames up to 8 MiB ship in 1.3.0. The 64 MiB hosted target and
+  the deployment and device evidence remain.
   Keep frame admission and semantic value storage independent. Test
   transport deployment and device limits before claiming compatibility.
 - Improve soft-state presence, recovery and operation outcome reporting.
   Keep existing authority boundaries. Reconnect does not authorize replay of
   accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
   qualify Zenoh on its own evidence. Zenoh remains experimental.
+- Ship the hosted application API in 1.3.0: scoped requests, typed contracts, and
+  typed observation for host runtimes
+  ([#1128](https://github.com/phynics/axoloty/issues/1128)). Its effect in a real
+  consumer is measured in
+  [phynics/Gnostic#784](https://github.com/phynics/Gnostic/issues/784).
 - Use [Gnostic](https://github.com/phynics/Gnostic) as one source of hosted
   consumer evidence and axoloty-embedded for device evidence. Evaluate
   optional observable-object workflows through real consumers under

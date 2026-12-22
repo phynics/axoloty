@@ -10,8 +10,9 @@ interop target.
 
 Ordinary Swift tests live under `Tests/AxolotyTests` and are safe for the
 hardware-free verification path. Live interoperability subjects live under
-`Tests/AxolotyLiveWireTests`; every test there is environment-gated and the
-live runners select the corresponding suite filters. Shared deadline and confirmation
+`Tests/AxolotyLiveWireTests`. The live runners enable them through environment
+variables. The same target holds `InProcessBrokerBindingTests`, which uses an
+in-process broker and runs in the `ci` category. Shared deadline and confirmation
 helpers live in the non-product `AxolotyTestSupport` target. Portable wire tests
 live under `Packages/AxolotyWire/Tests/AxolotyWireTests`; both the standalone
 package and root package expose that package-owned test target. `Tests/Support`
@@ -26,8 +27,8 @@ dependencies, and artifacts:
 [`Tests/Support/test-tiers.json`](../Tests/Support/test-tiers.json). Swift
 `AxolotyTooling` loads this file for every plan; the Node validator and its
 self-tests validate the same document. Each maintained `Tests/**/*.test.mjs` /
-`Tests/**/test-*.sh` harness self-test is mapped to exactly one owning Make
-target. Validate the contract with:
+`Tests/**/test-*.sh` harness self-test is mapped to exactly one owning category.
+Validate the contract with:
 
 ```sh
 node Tests/Support/validate-test-tiers.mjs
@@ -66,7 +67,9 @@ make test-tier TIER=ci
 make explain TIER=ci
 ```
 
-`make verify` runs the ordinary pre-PR plan from the manifest. The full local
+`make verify` runs the ordinary pre-PR plan from the manifest. Commit your
+changes first: the `embedded-core-consumer` node rejects a checkout with
+uncommitted or untracked files. The full local
 `make test-tier TIER=ci` selects the same plan; run one, not both, for a given
 revision. `make verify-ci` runs the mandatory CI plan and support gates. Use
 `AXOLOTY_OUTPUT=json` for parseable manifests or `AXOLOTY_OUTPUT=human` for
@@ -84,9 +87,10 @@ tooling plans, use
 ### Required Linux timing and cache policy
 
 The required Linux plan warns when its warm-cache duration reaches 20 minutes.
-This warning does not fail the plan or replace a deadline. The plan retains its
-80-minute hard deadline, and the GitHub Actions job retains its 90-minute outer
-timeout so it can restore caches, start the container, and publish diagnostics.
+This warning does not fail the plan or replace a deadline. The plan has a hard
+deadline of 60 minutes. The container command has an outer limit of 80 minutes,
+and the GitHub Actions job has a limit of 90 minutes, so the job can restore
+caches, start the container, and publish diagnostics.
 The six-run investigation baseline was:
 
 | Measurement | Median | p95 |
@@ -129,9 +133,9 @@ or reserves a device; device qualification runs in `phynics/axoloty-embedded`.
 
 On macOS, `axoloty-tool check` selects the same host and offline-wire checks but omits the
 Linux-only Embedded Swift gate and the Core API comparison. This is an explicit
-platform capability difference, not a silent skip. Ordinary verification has no
-broker-backed integration tier; wire parser correctness never requires a broker.
-Fresh broker evidence is collected only by the explicit live-wire workflow.
+platform capability difference, not a silent skip. Ordinary verification uses
+only an in-process MQTT broker, and wire parser correctness never requires a
+broker. Evidence from an external broker comes only from the live-wire workflow.
 
 The G3 object-model foundation is required coverage within the `ci` category.
 The category validates the bounded model tests, schema/model packages, and
@@ -146,9 +150,8 @@ release size/timing under `.testing/g3-object-model/<candidate-sha>/`.
 
 G4 runtime boundaries are required nodes in the `ci` category, not a deferred
 migration tier. The manifest covers the protocol lifecycle, static runtime,
-host runtime, MQTT, IO routing, package boundaries, and runtime-consumer
-boundaries. The same category also runs the optional-product boundary and
-workflow tests. Use `make test-one FILTER=...` for a focused suite and
+host runtime, MQTT, and IO routing. The same category also runs the
+optional-product workflow tests. Use `make test-one FILTER=...` for a focused suite and
 `make test-tier TIER=ci` for the complete hardware-free coverage; a filtered
 process must select a real test target rather than a root-package zero-test
 selection.
@@ -207,10 +210,10 @@ groupings of intent, not separate commands.
 
 ### Smoke
 
-The smoke tier builds the package in the canonical development container and
-runs one minimal test that imports `Axoloty`. It catches manifest,
-dependency, and basic linkage failures. It must not start a broker or download
-anything after the container image and Swift dependencies are cached.
+The `build` node compiles the package in the canonical development container.
+It catches manifest, dependency, and compile failures. It must not start a
+broker or download anything after the container image and Swift dependencies are
+cached. The `macOS smoke` workflow is a separate best-effort check.
 
 ### Unit
 
@@ -239,10 +242,9 @@ closed.
 
 ### Broker-backed transport evidence
 
-The repository currently has no maintained canonical broker-backed integration
-tier. The former `integration-tests` and `logging-global` nodes selected test
-files whose production APIs were removed, so they are retired rather than
-replaced with duplicate or zero-test filters. Use `make test-tier TIER=wire` for
+The required `g4-mqtt-binding-inprocess` node tests `MQTTBinding` against the
+in-process `AxolotyTestBroker`. It needs no external broker or fixed port. No
+required node uses an external broker. Use `make test-tier TIER=wire` for
 fresh broker/reference-agent evidence; it owns the broker lifecycle and records
 the required captures and logs. A new broker-backed product contract must add a
 real test target and evidence plan before it joins a required category.
@@ -257,11 +259,15 @@ interoperability gate uses representative coverage in both directions:
 | CoatyJS producer -> Axoloty consumer | The offline CoatyJS Advertise fixture is decoded by Axoloty |
 | Axoloty producer -> CoatyJS consumer | The live Axoloty Advertise is received and decoded by CoatyJS |
 
-The live Deadvertise, Channel, Discover/Resolve, Query/Retrieve,
-Update/Complete, and Call/Return scenarios create both endpoints in CoatyJS.
-They are reference-wire protocol coverage for exact topics, correlations,
-flags, and semantic payloads; they do not claim Axoloty feature parity or
-additional cross-language endpoint coverage.
+The `wire-capture-core` scenarios create both endpoints in CoatyJS. They are
+reference-wire coverage for exact topics, correlations, flags, and semantic
+payloads. Other live nodes test Axoloty against CoatyJS:
+
+- `wire-capture-reverse-core` sends Deadvertise, Channel, Discover/Resolve,
+  Query/Retrieve, Update/Complete, and Call/Return from Axoloty.
+- `wire-capture-js-to-axoloty` and `wire-capture-js-to-axoloty-core` send
+  Advertise, Deadvertise, and Channel from CoatyJS.
+- `wire-capture-io-js-to-modern` sends an IO association from CoatyJS.
 
 For each supported communication pattern, tests verify exact MQTT topic,
 protocol version, namespace, correlation relationships, QoS and retain flags,
@@ -290,7 +296,9 @@ protocol-affecting PRs must run the live suite to completion and upload the
 captures, manifest, and verifier logs as artifacts. See
 `docs/wire-compatibility.md` for the authoritative
 protocol-affecting path list and the `live-wire-exemption` label convention
-for a recorded, expiring reviewed exemption.
+for a recorded, expiring reviewed exemption. The path list does not include every
+package that can change wire behavior; run `make test-tier TIER=wire` for the
+[packages it leaves out](./wire-compatibility.md#ci-enforcement-of-live-wire-evidence).
 
 ## Determinism and isolation
 
@@ -446,22 +454,23 @@ as observable contracts, keep fixtures small, and include a replay path for
 generated or live failures. Update `test-tiers.json` when adding a new suite
 or changing cadence, timeout, ownership, or artifact policy. The filter
 contract check fails when no pull-request node selects a root-package test.
-Tests in `AxolotyLiveWireTests` are exempt, because they stay disabled without
-a live broker or device. Protocol-facing changes should add an offline
+The check does not cover `AxolotyLiveWireTests`, because most tests there need a
+live broker. If you add a test there that runs by default, make sure that a node
+filter selects it. Protocol-facing changes should add an offline
 regression fixture and, where an Axoloty endpoint exists, a live CoatyJS
 interoperability scenario whenever the behavior can cross the wire.
 CoatyJS-only scenarios remain useful reference-wire evidence.
 
 ## G5 optional products
 
-The `ci` category proves the host-only SensorThings product boundary and its
-source, fixed-Sensor, and Thing-driven registry workflows without a broker or
-hardware:
+The `ci` category tests the host-only SensorThings source, fixed-Sensor, and
+Thing-driven registry workflows without a broker or hardware:
 
 ```sh
 make test-tier TIER=ci
 ```
 
-This category is also a checkpoint release gate. Its boundary checker and paired
-negative self-test verify the single atomic SensorThings module API and
-retired API removal.
+This category is also a checkpoint release gate. The
+`g5-optional-products-tests` node runs the workflow tests. The
+`repository-authority` node checks target imports against
+[`docs/module-policy.yml`](./module-policy.yml).

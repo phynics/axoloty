@@ -32,9 +32,11 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots or error stack traces to help explain your problem.
 
 **Your Environment (please complete the following information):**
- - Axoloty Version: [e.g. 0.1.0]
- - OS: [e.g. iOS, iPadOS, or macOS]
- - Device: [e.g. iPhone 8 Plus, or iPad Pro (12.9-inch) (3rd generation)]
+ - Axoloty version: [e.g. 1.2.0]
+ - OS and version: [e.g. Ubuntu 24.04, macOS 26, or iOS 26]
+ - Swift version: [output of `swift --version`]
+ - Transport and wire profile: [e.g. MQTT with `coaty/3`, or Zenoh with `axoloty/1`]
+ - Device or board, if relevant:
 
 **Additional context**
 Add any other relevant context about the problem here.

@@ -9,13 +9,13 @@ Reference versions must be pinned before captured fixtures become normative:
 
 | Capability | JS → modern | Modern → JS | Legacy → modern | Modern → legacy | Gate |
 |---|---|---|---|---|---|
-| Advertise | Compatible | Compatible with normalization | Compatible | Not tested (the macOS runner is producer-only) | PR |
-| Deadvertise | Compatible | Compatible with normalization | Compatible | Not tested (the macOS runner is producer-only) | PR |
-| Discover / Resolve | Compatible | Compatible with normalization | Compatible | Not tested (the macOS runner is producer-only) | PR |
-| Query / Retrieve | Compatible | Compatible with normalization (filters exercised) | Not tested | Not tested (the macOS runner is producer-only) | PR |
-| Update / Complete | Compatible | Compatible with normalization | Not tested | Not tested (the macOS runner is producer-only) | PR |
-| Call / Return | Compatible | Compatible with normalization | Not tested | Not tested (the macOS runner is producer-only) | PR |
-| Channel | Compatible | Compatible with normalization | Not tested | Not tested (the macOS runner is producer-only) | PR |
+| Advertise | Compatible | Compatible with normalization | Compatible | Not tested (no recorded macOS run) | PR |
+| Deadvertise | Compatible | Compatible with normalization | Compatible | Not tested (no recorded macOS run) | PR |
+| Discover / Resolve | Compatible | Compatible with normalization | Compatible | Not tested (no recorded macOS run) | PR |
+| Query / Retrieve | Compatible | Compatible with normalization (filters exercised) | Not tested | Not tested (no recorded macOS run) | PR |
+| Update / Complete | Compatible | Compatible with normalization | Not tested | Not tested (no consumer scenario) | PR |
+| Call / Return | Compatible | Compatible with normalization | Not tested | Not tested (no recorded macOS run) | PR |
+| Channel | Compatible | Compatible with normalization | Not tested | Not tested (no recorded macOS run) | PR |
 | Identity lifecycle / last will | Not tested | [IO will replay](#io-lifecycle-ownership-and-migration) | Not tested | Not tested | Live CoatyJS gate (`wire` tier) |
 | Associate / IoState / IoValue | Partial | Partial | Not tested | Not tested | Live CoatyJS gate (`wire` tier) |
 | Decentralized logging | Not tested | Not tested | Not tested | Not tested | No gate (not implemented) |
@@ -561,7 +561,7 @@ required `Live CoatyJS compatibility gate` check (issue #457).
 `Tests/Support/wire/classify-wire-change.mjs`, `PROTOCOL_AFFECTING`):
 
 - `Packages/AxolotyWire/**` — AxolotyWire codec, routing, and package-owned tests.
-- `Source/**` — host wire codecs, events, core types, IO routing, SensorThings.
+- `Source/**` — host runtime, lifecycle payloads, and route construction.
 - `Tests/AxolotyTests/WireCompatibility/**` — offline Swift wire tests and committed fixtures.
 - `Tests/AxolotyLiveWireTests/**` — live Swift subjects, compiled separately and gated by the live environment.
 - `Tests/Support/WireCompatibility/**` — live scenarios, reference agents,
@@ -574,6 +574,11 @@ The `Source/Axoloty.docc/**` documentation tree, and changes to test
 orchestration (`Makefile`, `Tests/Support/test-tiers.json`, `Tools/`,
 `.github/`), do not change the bytes that flow across a wire and stay on the
 fast path.
+
+The list does not include `Packages/AxolotyProtocol`, `Packages/AxolotyMQTT`,
+`Packages/AxolotyObjectModel`, `Packages/AxolotyStaticRuntime`,
+`Packages/AxolotyIoRouting`, or `Packages/AxolotySensorThings`. For a
+protocol-facing change in those packages, run `make test-tier TIER=wire`.
 
 **Gate behavior.** The `Live CoatyJS compatibility gate` job always runs (it is
 a reliable required status check). When a change set contains a

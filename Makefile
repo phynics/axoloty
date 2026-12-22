@@ -156,7 +156,8 @@ resolve: image
 worktree-bootstrap: resolve
 	@mkdir -p "$(BUILD_DIR)"
 
-worktree-warm: worktree-bootstrap build
+worktree-warm: worktree-bootstrap
+	@$(MAKE) --no-print-directory test-tier TIER=ci NODE=build
 
 # Run axoloty-tool inside the container. The stable image path is a launcher
 # for the mounted worktree product, built in BUILD_DIR with the mounted SwiftPM

@@ -312,7 +312,7 @@ let package = Package(
             ]
         ),
         // The MQTT transport adapter. Every MQTT and NIO dependency lives
-        // here, so a consumer of the runtime alone resolves none of them.
+        // here, so a consumer of the runtime alone links none of them.
         .target(
             name: "AxolotyMQTT",
             dependencies: [

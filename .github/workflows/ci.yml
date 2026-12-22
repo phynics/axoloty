@@ -22,7 +22,7 @@ jobs:
   required-checks:
     name: Required Linux checks
     runs-on: ubuntu-latest
-    # The canonical verify plan has an 80-minute budget. Keep enough room for
+    # The container command has an 80-minute limit. Keep enough room for
     # image setup, cache restoration, and durable artifact upload before the
     # runner's hard deadline.
     timeout-minutes: 90

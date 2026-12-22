@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 export const PROTOCOL_AFFECTING = [
   { glob: "Packages/AxolotyWire/**", description: "AxolotyWire codec and routing" },
-  { glob: "Source/**", description: "host wire codecs, events, core types, IO, SensorThings" },
+  { glob: "Source/**", description: "host runtime, lifecycle payloads, and route construction" },
   { glob: "Tests/AxolotyTests/WireCompatibility/**", description: "offline wire tests and fixtures" },
   { glob: "Tests/AxolotyLiveWireTests/**", description: "live wire Swift subjects" },
   { glob: "Tests/Support/WireCompatibility/**", description: "wire scenarios, reference agents, and tooling" },

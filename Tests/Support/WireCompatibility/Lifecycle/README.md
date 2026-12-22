@@ -9,16 +9,12 @@ disappear while the live runner is being built.
 
 ## Runner protocol
 
-The runner executes every catalog scenario three times, substituting the
-scenario subject with modern Swift, CoatySwift 2.4.0, and the pinned CoatyJS
-reference agent. A passive MQTT capture records topic, payload, QoS, retain
+The runner executes each supported catalog scenario with one recorded subject:
+Axoloty or the pinned CoatyJS reference agent. `Live/README.md` lists the subject
+of each scenario. CoatySwift 2.4.0 is not a live subject. A passive MQTT capture records topic, payload, QoS, retain
 flag, ordering, and broker session state. Dynamic identifiers and timestamps
 may be normalized; delivery count, ordering, QoS, session state, and lifecycle
 event kind must not be normalized.
-
-The subject and observer must be different implementations where an observer
-is required. Rotate observers so the matrix covers modern Swift ↔ legacy Swift
-and modern Swift ↔ CoatyJS in both directions.
 
 ## Deterministic controls
 
@@ -38,8 +34,9 @@ occur. Offline publications must retain order and appear once. Reconnection and
 broker restart must restore subscriptions. Graceful shutdown must publish a
 deadvertise event without triggering the last will; network loss must trigger
 the last will. A clean session reconnect must report no previous session and
-restore subscriptions. Only the first timely reply is accepted. QoS 0, 1, and
-2 probes must be observed at the declared level.
+restore subscriptions. Every matching reply is delivered until the
+request is cancelled or its deadline passes. A reply after the deadline is
+rejected. The QoS 0 probe must be observed at QoS 0.
 
 `Live/run-lifecycle-matrix.sh` turns this catalog into live-gated evidence
 manifests. A manifest is `executed` only after application and MQTT-capture
