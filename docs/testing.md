@@ -374,6 +374,36 @@ Testing issues. The wire gate already preserves `capture.jsonl`, verifier logs,
 and replay commands in its failure artifact bundle. Attaching the same frames
 would duplicate that data.
 
+### Counting tests
+
+Do not count or compare the "started" and "passed" lines of a captured run. Both
+can be missing for a test that ran:
+
+- In Swift 6.4, `swift test` reads the output of the tests in pieces of up to
+  4,096 bytes. It drops a piece that is not valid UTF-8, for example because the
+  piece ends inside a symbol such as `✔`
+  ([swift-package-manager#10636](https://github.com/swiftlang/swift-package-manager/issues/10636)).
+  The rest of the symbol makes the next piece invalid too. The
+  [fix](https://github.com/swiftlang/swift-package-manager/pull/10647) is on the
+  branch for Swift 6.5 and is not in 6.4.0 to 6.4.4.
+- A test argument that contains a NUL byte cuts its line, and the next line
+  continues on it.
+  [swift-testing#1888](https://github.com/swiftlang/swift-testing/pull/1888)
+  removes this fault.
+
+Use these facts instead:
+
+- The exit code says whether the run passed.
+- The summary line "Test run with N tests" of each test product gives the number
+  of tests. It includes skipped tests. If the line is missing, the number is
+  unknown, not zero.
+- Test arguments and the output of a test can contain lines that look like
+  summary lines. The tooling tests print some. Do not add up all lines that
+  match.
+- For an exact list of results, open `make shell` and run `swift test` with
+  `--event-stream-output-path <file> --event-stream-version 0`. The console
+  output does not affect that file.
+
 ## Timeouts
 
 The tier timeout is a hard upper bound for the complete tier. Individual

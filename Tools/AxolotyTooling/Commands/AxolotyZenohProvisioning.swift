@@ -272,11 +272,8 @@ struct AxolotyZenohToolchain {
         let output = try runCommand(
             "swift", arguments: ["test"] + arguments, environment: environment, streamsOutput: true
         )
-        let passedTest = output.split(whereSeparator: \.isNewline).contains { line in
-            line.hasPrefix("✔ Test ") && !line.hasPrefix("✔ Test run ") && line.contains(" passed after ")
-        }
-        guard passedTest else {
-            throw .invalidOutput("Zenoh test command completed without a passing test")
+        guard SwiftTestingRunEvidence.showsTestThatRan(in: output) else {
+            throw .invalidOutput("Zenoh test command completed without running a test")
         }
     }
 

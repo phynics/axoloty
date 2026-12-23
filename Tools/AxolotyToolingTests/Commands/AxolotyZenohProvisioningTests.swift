@@ -57,12 +57,13 @@ private func makeInstallation(host: AxolotyZenohHost, root: URL) -> AxolotyZenoh
     )
 }
 
-@Test("Zenoh qualification requires a passing test", arguments: [
-    "warning: No matching test cases were run",
-    "➜ Test probe() skipped.\n✔ Test run with 1 test in 1 suite passed after 0.001 seconds.",
-    "✔ Test probe() passed after 0.001 seconds.",
+@Test("Zenoh qualification requires a test that ran", arguments: [
+    ("warning: No matching test cases were run", false),
+    ("➜ Test probe() skipped.\n✔ Test run with 1 test in 1 suite passed after 0.001 seconds.", false),
+    ("◇ Test probe() started.\n✔ Test run with 1 test in 1 suite passed after 0.001 seconds.", true),
+    ("✔ Test probe() passed after 0.001 seconds.", true),
 ])
-func zenohQualificationRequiresPassingTest(output: String) throws {
+func zenohQualificationRequiresTestThatRan(output: String, isAccepted: Bool) throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -74,7 +75,7 @@ func zenohQualificationRequiresPassingTest(output: String) throws {
 
     let environment = ["PATH": directory.path, "ZENOH_TEST_OUTPUT": output]
     let toolchain = AxolotyZenohToolchain(environment: environment)
-    if output.hasPrefix("✔ Test probe()") {
+    if isAccepted {
         try toolchain.runSwiftTests(arguments: [], environment: environment)
     } else {
         #expect(throws: AxolotyZenohCommandError.self) {
