@@ -9,6 +9,21 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Fixed
+
+- The object filter operators `contains` and `notContains` now give the results
+  of CoatyJS (#1204). **Check your filters before you upgrade:**
+  - `contains` no longer looks for a part of a string. `contains "ell"` does not
+    match `"hello"` any more, and `notContains "ell"` now does. Use `like` with
+    `%ell%` instead.
+  - Arrays are compared on all levels: `[{"a":1,"b":2}]` now contains
+    `[{"a":1}]`.
+  - An object as the operand no longer matches an array. Write `[{"a":1}]`
+    instead of `{"a":1}`.
+  - Strings above 512 characters are compared too.
+  - Very large nested values can exceed a new work limit. Then neither operator
+    matches. See [Object filters](docs/protocol/coaty-core-3.md#object-filters).
+
 ## [1.3.0] - 2026-12-23
 
 Read [Before you upgrade](docs/releases/1.3.0.md#before-you-upgrade) first.

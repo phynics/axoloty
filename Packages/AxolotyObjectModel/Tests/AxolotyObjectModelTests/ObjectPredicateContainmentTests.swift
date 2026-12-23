@@ -68,6 +68,30 @@ func anObjectDoesNotContainNull(value: String, operand: String) throws {
         #expect(!result.notContains)
     }
 }
+
+/// Nested arrays multiply the work, so a peer could ask for too much of it.
+/// Work above the limit proves nothing, although CoatyJS finds a match here.
+@Test(arguments: [(20, 100, true), (400, 400, false)])
+func nestedContainmentHasAWorkLimit(operandCount: Int, valueCount: Int, isDecided: Bool) throws {
+    let operand = "[" + (0..<operandCount).map { _ in "[2]" }.joined(separator: ",") + "]"
+    let value = "[" + (0..<valueCount).map { _ in "[1]," }.joined() + "[2]]"
+    let result = try containment(of: operand, in: value)
+    #expect(result.contains == isDecided)
+    #expect(!result.notContains)
+}
+
+/// Flat arrays that fill a frame of the default size stay below the work limit.
+@Test func longFlatArraysAreAlwaysCompared() throws {
+    let value = "[" + (100..<580).map { String($0) }.joined(separator: ",") + "]"
+    let last = (0..<480).map { _ in "579" }.joined(separator: ",")
+    let missing = (0..<479).map { _ in "579" }.joined(separator: ",") + ",580"
+    let found = try containment(of: "[\(last)]", in: value)
+    #expect(found.contains)
+    #expect(!found.notContains)
+    let absent = try containment(of: "[\(missing)]", in: value)
+    #expect(!absent.contains)
+    #expect(absent.notContains)
+}
 }
 
 /// A value, an operand, and the result of `ObjectMatcher` in `@coaty/core` 2.4.0.

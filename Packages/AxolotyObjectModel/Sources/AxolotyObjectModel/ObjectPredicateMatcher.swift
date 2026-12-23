@@ -88,46 +88,15 @@ enum ObjectPredicateMatcher {
     }
 
     static func jsonContains(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        let leftKind = lhs.wireValueKind; let rightKind = rhs.wireValueKind
-        if leftKind == .string && rightKind == .string { return stringContains(lhs, rhs, &exceeded) }
-        if leftKind == .object && rightKind == .object { return objectContains(lhs, rhs, &exceeded) }
-        if leftKind == .array {
-            if rightKind == .array {
-                var result = true
-                do throws(WireDecodeError) {
-                    try reader(rhs).withArrayElements { requested in
-                        if !arrayContains(lhs, requested, &exceeded) { result = false }
-                    }
-                } catch {
-                    exceeded = true
-                    return false
-                }
-                return result
-            }
-            return arrayContains(lhs, rhs, &exceeded)
+        let rightKind = rhs.wireValueKind
+        // Only a top-level array accepts a primitive operand.
+        if lhs.wireValueKind == .array && rightKind != .array && rightKind != .object {
+            return hasEqualElement(lhs, rhs, &exceeded)
         }
-        return jsonEqual(lhs, rhs, &exceeded)
+        return PredicateContainment.contains(lhs, rhs, &exceeded)
     }
 
-    private static func objectContains(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        var result = true
-        do throws(WireDecodeError) { try reader(rhs).withObjectFields { wanted in wanted.withBorrowedKey { key in
-            var found = false
-            do throws(WireDecodeError) { try reader(lhs).withObjectFields { candidate in candidate.withBorrowedKey { candidateKey in
-                if key.semanticEquals(candidateKey) {
-                    candidate.withBorrowedValue { cv in wanted.withBorrowedValue { wv in
-                        cv.withBorrowedByteSlice { candidateBytes in wv.withBorrowedByteSlice { wantedBytes in
-                            found = jsonContains(candidateBytes, wantedBytes, &exceeded)
-                        } }
-                    } }
-                }
-            } } } catch { exceeded = true }
-            if !found { result = false }
-        } } } catch { exceeded = true; return false }
-        return result
-    }
-
-    private static func arrayContains(_ lhs: ByteSlice, _ wanted: ByteSlice, _ exceeded: inout Bool) -> Bool {
+    private static func hasEqualElement(_ lhs: ByteSlice, _ wanted: ByteSlice, _ exceeded: inout Bool) -> Bool {
         var found = false
         do throws(WireDecodeError) {
             try reader(lhs).withArrayElements { candidate in
@@ -138,7 +107,7 @@ enum ObjectPredicateMatcher {
     }
 
     static func jsonIn(_ value: ByteSlice, _ values: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        arrayContains(values, value, &exceeded)
+        hasEqualElement(values, value, &exceeded)
     }
 
     private static func arrayElementEquals(
@@ -153,25 +122,6 @@ enum ObjectPredicateMatcher {
             }
         } catch { exceeded = true }
         return result
-    }
-
-    private static func stringContains(_ value: ByteSlice, _ part: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        var text = InlineArray<512, UInt32>(repeating: 0)
-        var wanted = InlineArray<512, UInt32>(repeating: 0)
-        guard let textCount = readScalars(value, into: &text), let wantedCount = readScalars(part, into: &wanted) else {
-            exceeded = true
-            return false
-        }
-        guard wantedCount <= textCount else { return false }
-        for start in 0...(textCount - wantedCount) {
-            var matches = true
-            for index in 0..<wantedCount where text[start + index] != wanted[index] {
-                matches = false
-                break
-            }
-            if matches { return true }
-        }
-        return false
     }
 
     /// Matches a Coaty LIKE pattern. A string that exceeds the scalar limit

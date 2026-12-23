@@ -27,7 +27,7 @@ public enum ObjectPredicateOperator: UInt8, Sendable, Equatable {
     case exists = 9
     /// Tests field absence.
     case notExists = 10
-    /// Recursive containment.
+    /// Recursive containment. Strings and other primitive values must be equal.
     case contains = 11
     /// Negated recursive containment.
     case notContains = 12
@@ -76,6 +76,11 @@ public enum ObjectPredicateExpression {
     /// Absence test.
     case notExists
     /// Recursive containment.
+    ///
+    /// Each operand element must be contained in some element of the array, and
+    /// each operand property in the same property of the object. A string must
+    /// be equal; use ``like(_:)`` to look for a part of a string. An array
+    /// property also accepts a primitive operand that equals one element.
     case contains(ObjectPredicateLiteral)
     /// Negated recursive containment.
     case notContains(ObjectPredicateLiteral)
