@@ -117,9 +117,9 @@ static int32_t axoloty_zenoh_test_publisher_put_with_encoding(
     }
     z_put_options_t options;
     z_put_options_default(&options);
-    if (payload_length > 2048) {
-        options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
-    }
+    // A burst must reach the receive queue complete, so that only the queue
+    // under test can drop samples.
+    options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     switch (encoding_kind) {
         case AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_CBOR: {
             z_owned_encoding_t cbor_encoding;

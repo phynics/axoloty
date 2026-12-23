@@ -46,7 +46,7 @@ struct CAxolotyZenohSessionLifecycleTests {
 
     private func contractVectors() throws(ZenohFacadeContract.FixtureError) -> ZenohFacadeContract.Vectors {
         let document = try ZenohFacadeContract.load()
-        #expect(document.contractVersion == "2.2.0")
+        #expect(document.contractVersion == "2.3.0")
         return document.vectors
     }
 

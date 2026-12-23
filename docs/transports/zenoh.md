@@ -77,8 +77,9 @@ drains on other bindings in the same process. One process can hold at most four
 open Zenoh sessions. A fifth `start` fails with the runtime error code
 `capacityExceeded`.
 
-The binding's receive queues hold up to four frames per subscription. This is a
-fixed façade bound and cannot be configured. It accepts keys up to 256 UTF-8
+The binding's receive queues hold up to 1,024 frames per subscription and 128 MiB
+of payload per session. These are fixed façade bounds and cannot be configured.
+See [Bursts and full queues](#bursts-and-full-queues). The binding accepts keys up to 256 UTF-8
 bytes and defaults to 2,048-byte payloads to match the common communication
 environment. On host platforms, opt-in configurations may set
 `ZenohBindingConfiguration.maximumPayloadBytes` up to 8 MiB (`8_388_608` bytes;
@@ -118,6 +119,36 @@ any encoding, because the route prefix is the authoritative profile signal and
 external payloads are application-defined. The façade reserves two of eight
 subscriber slots for profile subscriptions, so the binding supports at most six
 exact external routes. A route containing `*` is not exact and is rejected.
+
+#### Bursts and full queues
+
+All profile messages of a namespace arrive on two subscriptions. Every 10 ms the
+binding empties the receive queues into the runtime. It takes only as many
+messages as the runtime has room for, so a burst waits in the receive queue and
+does not end the runtime. In a hosted runtime, a stream that you do not read
+[holds payloads](../API.md#memory-held-by-a-hosted-runtime). If the streams hold
+all 64 payloads, the runtime receives nothing more until you read one.
+
+A receive queue is full when it holds 1,024 messages, or when the queues of the
+session hold 128 MiB of payload together. Zenoh then drops the newest messages.
+When the binding finds this:
+
+1. It delivers the messages that arrived before the gap.
+2. It adds one to `receiveDrops`, which counts full queues and not lost messages.
+3. It reports a transport failure with the code `capacityExceeded`. The runtime
+   goes to `.reconnecting`.
+
+`withRunning` then reconnects by itself, unless you pass `reconnect: .manual`.
+With `start()` or `run()`, call `reconnect()`. The lost messages are not sent again, so request current state
+with a Discover or Query after the reconnect.
+
+Two other limits can lose messages in a burst:
+
+- An event stream buffers at most 64 events. If the application reads it too
+  slowly, its [buffering policy](../API.md#queue-limits) applies.
+- A publisher sends payloads up to 2,048 bytes with the default congestion
+  control of Zenoh. On a congested network, Zenoh can drop them before they reach
+  the receiver, and neither side is told.
 
 #### Namespace isolation
 
@@ -432,7 +463,8 @@ router rejected or lost a connection.
 | Router is not reachable | Check that `zenohd` is running and that its listener matches the binding endpoint. Inspect `sessionOpens` and `sessionFailures`, but do not treat a successful session open as proof of a router connection. Check router logs and network reachability. After an established connection drops, inspect `transportFailures` and `reconnects`. |
 | Connect endpoint is invalid | Check the exact `connectEndpoint` string. Configuration rejects whitespace, quotes, backslashes, non-ASCII bytes, and strings longer than 512 bytes. Client mode additionally rejects an empty string. `ZenohBindingConfiguration(connectEndpoint:)` throws `ZenohBindingConfigurationError.invalidConnectEndpoint`. `ZenohBinding(connectEndpoint:)` maps that failure to `AxolotyError.invalidConfiguration`. |
 | Peers do not discover each other | Peer mode listens on an ephemeral port, so a fixed connect endpoint is not a discovery address. Confirm that multicast scouting is enabled, or pass the peer's actual reachable endpoint. Check that the network forwards multicast traffic. |
-| Oversized frames or receive drops | Inspect `oversizedSamples` for keys or payloads above configured limits, and `receiveDrops` for full fixed-depth per-subscription façade queues or frames the binding could not admit. `receivedFrames` counts frames admitted to the runtime callback. |
+| Oversized frames | Inspect `oversizedSamples` for keys or payloads above configured limits. `receivedFrames` counts frames admitted to the runtime callback. |
+| The runtime goes to `.reconnecting` with `capacityExceeded` and `receiveDrops` increases | A receive queue was full and messages were lost. See [Bursts and full queues](#bursts-and-full-queues). |
 | External route subscription is rejected | The host binding accepts at most six exact external routes per session. Routes containing `*` are not exact Zenoh key expressions. Exact external routes are not namespace-scoped: use distinct route names per namespace to isolate external IO. See the [documented MQTT and Zenoh route difference](../../Packages/AxolotyZenoh/CONFORMANCE.md#mqtt-and-zenoh-protocol-trace-parity-811). |
 | Router loss and recovery debounce | The binding reports loss only after all connected routers remain absent for one second. Inspect `sessionFailures`, runtime state, `transportFailures`, `reconnects`, and `transportReconnects`. A short router interruption can end before the debounce and produce no reconnect. Peer mode never reports router loss. |
 | Live tier does not run | `zenoh-live` requires Linux x86_64 with host container networking, or macOS arm64 with the native toolchain. Check the tier output and `.build/zenoh-live` logs. The tier provisions pinned artifacts and verifies their checksums. |

@@ -135,6 +135,16 @@ final class RuntimeFrameBudget: Sendable {
         }
     }
 
+    /// How many frames of the largest size surely fit now.
+    var room: Int {
+        usage.withLock {
+            min(
+                limits.maximumRetainedFrames - $0.frames,
+                (limits.maximumRetainedBytes - $0.bytes) / limits.maximumPayloadBytes
+            )
+        }
+    }
+
     /// Includes frames rejected at a route or payload boundary before any reservation.
     func recordOversize() {
         usage.withLock { $0.sizeRejections &+= 1 }

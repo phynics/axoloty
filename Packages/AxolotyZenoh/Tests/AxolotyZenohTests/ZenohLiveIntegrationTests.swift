@@ -81,6 +81,8 @@ struct ZenohLiveIntegrationTests {
         try await withStoppedBindings([binding]) {
             let counters = RuntimeTransportDiagnostics()
             await binding.setDiagnostics(counters)
+            let failures = LiveFailureRecorder()
+            await binding.setFailureHandler { failures.append($0) }
             try await binding.start { frame in blockedReceiver.append(frame) }
             try await binding.perform(.externalRouteActivated(OwnedExternalRouteTransition(
                 sourceID: .zero,
@@ -89,7 +91,8 @@ struct ZenohLiveIntegrationTests {
             )))
             try await waitFor("bounded receiver connection to zenohd") { bindingRouterCount(binding) > 0 }
 
-            let (publisher, _) = try makeCPeer(mode: "flood", route: route)
+            let burst = 4_000
+            let (publisher, _) = try makeCPeer(mode: "flood", route: route, count: burst)
             publisher.standardOutput = FileHandle.nullDevice
             try publisher.run()
             try await waitForProcessExit(publisher, description: "native burst publisher")
@@ -107,9 +110,11 @@ struct ZenohLiveIntegrationTests {
 
             let snapshot = counters.snapshot()
             #expect(blockedReceiver.frameCount > 0)
-            #expect(blockedReceiver.frameCount < 256, "native queue saturation did not drop any burst publications")
+            #expect(blockedReceiver.frameCount < burst, "native queue saturation did not drop any burst publications")
             #expect(snapshot.receiveDrops > 0, "native subscriber queue did not report its dropped newest frames")
             #expect(snapshot.receivedFrames == UInt64(blockedReceiver.frameCount))
+            // The application learns about the gap: the connection counts as lost.
+            #expect(failures.codes == [.capacityExceeded])
         }
 
         let oversizedRoute = "external/live/oversized/\(UUID().uuidString.lowercased())"
@@ -137,6 +142,85 @@ struct ZenohLiveIntegrationTests {
             }
             #expect(oversizedCounters.snapshot().receivedFrames == 0)
             #expect(oversizedCounters.snapshot().receiveDrops == 0)
+        }
+    }
+
+    @Test("a burst of 200 frames arrives complete and in order")
+    func burstArrivesCompleteAndInOrder() async throws {
+        let route = "external/live/burst/\(UUID().uuidString.lowercased())"
+        let receiver = FrameRecorder()
+        let counters = RuntimeTransportDiagnostics()
+        let binding = try ZenohBinding(connectEndpoint: endpoint)
+        try await withStoppedBindings([binding]) {
+            await binding.setDiagnostics(counters)
+            try await binding.start { frame in receiver.append(frame) }
+            try await binding.perform(.externalRouteActivated(OwnedExternalRouteTransition(
+                sourceID: .zero, actorID: .zero, route: Array(route.utf8)
+            )))
+            try await waitFor("burst receiver connection") { bindingRouterCount(binding) > 0 }
+
+            try await flood([route], count: 200)
+            _ = await eventually { receiver.snapshot().count >= 200 }
+
+            #expect(receiver.sequences(route: route) == Array(0..<200))
+            #expect(counters.snapshot().receiveDrops == 0)
+        }
+    }
+
+    @Test("a runtime receives the simultaneous bursts of three publishers")
+    func runtimeReceivesSimultaneousBursts() async throws {
+        let namespace = "burst-\(UUID().uuidString.lowercased())"
+        let routes = (1...3).map {
+            "axoloty/1/\(namespace)/CHN:burst/00000000-0000-4000-8000-00000000000\($0)"
+        }
+        let binding = try ZenohBinding(connectEndpoint: endpoint)
+        var builder = try RuntimeBuilder(sourceID: .zero, namespace: namespace)
+        // The runtime does not wait for the reader of a stream. Without
+        // `dropOldest` a slow test machine could end the runtime.
+        let events = try builder.events(
+            matching: .channel(identifier: "burst"), buffering: .dropOldest(capacity: 64)
+        )
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: binding)
+        let reader = Task {
+            var last: [UInt8: Int] = [:]
+            for await event in events {
+                let source = event.context.sourceID.bytes.15
+                let sequence = burstSequence(event.value)
+                #expect(sequence > last[source, default: -1])
+                last[source] = sequence
+            }
+            // The newest event is never dropped, and it is the last one of a publisher.
+            return last.values.contains(199)
+        }
+        try await withStoppedRuntime(runtime, otherBindings: []) {
+            try await runtime.start()
+            try await waitFor("burst runtime connection") { bindingRouterCount(binding) > 0 }
+
+            let room = try #require(binding.stateLock.withLock { binding.receiveRoom })
+            let emptyQueueRoom = room()
+            try await flood(routes, count: 200)
+            _ = await eventually { await runtime.diagnosticsSnapshot().receivedFrames >= 600 }
+            try await waitFor("the runtime to process the burst") { room() >= emptyQueueRoom }
+
+            let snapshot = await runtime.diagnosticsSnapshot()
+            #expect(snapshot.receivedFrames == 600)
+            #expect(snapshot.receiveDrops == 0)
+            #expect(await runtime.state() == .running)
+        }
+        await runtime.close()
+        #expect(await reader.value, "the last frame of a publisher did not reach the application")
+    }
+
+    /// Publishes `count` frames without a pause on every route at the same time.
+    private func flood(_ routes: [String], count: Int) async throws {
+        let publishers = try routes.map { try makeCPeer(mode: "flood", route: $0, count: count).0 }
+        for publisher in publishers {
+            publisher.standardOutput = FileHandle.nullDevice
+            try publisher.run()
+        }
+        for publisher in publishers {
+            try await waitForProcessExit(publisher, description: "burst publisher")
+            #expect(publisher.terminationStatus == 0)
         }
     }
 
@@ -568,13 +652,15 @@ struct ZenohLiveIntegrationTests {
         binding.stateLock.withLock { binding.hasObservedRouter }
     }
 
-    private func makeCPeer(mode: String, route: String, sizeBytes: Int? = nil) throws -> (Process, Pipe) {
+    private func makeCPeer(
+        mode: String, route: String, sizeBytes: Int? = nil, count: Int? = nil
+    ) throws -> (Process, Pipe) {
         let executable = try #require(ProcessInfo.processInfo.environment["AXOLOTY_ZENOH_LIVE_C_PEER"])
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         var arguments = [mode, endpoint, route]
-        if let sizeBytes {
-            arguments.append(String(sizeBytes))
+        if let argument = sizeBytes ?? count {
+            arguments.append(String(argument))
         }
         process.arguments = arguments
         let outputPipe = Pipe()
@@ -848,8 +934,30 @@ private final class FrameRecorder: @unchecked Sendable {
 
     func snapshot() -> [RuntimeInboundFrame] { lock.withLock { storage } }
 
+    /// Returns the sequence numbers of the burst frames received on `route`.
+    func sequences(route: String) -> [Int] {
+        snapshot().compactMap { frame in
+            guard case .externalIo(route, let payload, _) = frame else { return nil }
+            return burstSequence(payload)
+        }
+    }
+
     func append(_ frame: RuntimeInboundFrame) { lock.withLock { storage.append(frame) }
     }
+}
+
+/// Reads the number at the end of a payload from the `flood` mode of the C peer.
+private func burstSequence(_ payload: [UInt8]) -> Int {
+    payload.suffix(2).reduce(0) { $0 << 8 | Int($1) } - 256
+}
+
+private final class LiveFailureRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [RuntimeTransportFailure] = []
+
+    var codes: [AxolotyError.RuntimeErrorCode] { lock.withLock { storage.map(\.code) } }
+
+    func append(_ failure: RuntimeTransportFailure) { lock.withLock { storage.append(failure) } }
 }
 
 private final class BlockingFrameReceiver: @unchecked Sendable {

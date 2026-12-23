@@ -16,6 +16,9 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     let maximumRouteBytes: Int
     var epoch: UInt64 = 0
     private var firstOverflow: Overflow?
+    private var capacity = 0
+    /// Frames in the stream that the ingress pump has not taken yet.
+    private var waitingFrames = 0
 
     init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
         self.budget = budget
@@ -23,11 +26,37 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     }
     var continuation: AsyncStream<RuntimeIngress>.Continuation?
 
-    func install(_ continuation: AsyncStream<RuntimeIngress>.Continuation, epoch: UInt64) {
+    func install(
+        _ continuation: AsyncStream<RuntimeIngress>.Continuation, epoch: UInt64, capacity: Int
+    ) {
         lock.withLock {
             self.continuation = continuation
             self.epoch = epoch
+            self.capacity = capacity
+            waitingFrames = 0
             firstOverflow = nil
+        }
+    }
+
+    /// Counts a frame that the ingress pump of `epoch` took from the stream.
+    func frameTaken(epoch: UInt64) {
+        lock.withLock {
+            if self.epoch == epoch, waitingFrames > 0 { waitingFrames -= 1 }
+        }
+    }
+
+    /// How many more frames a transport that can hold frames back should pass on.
+    ///
+    /// Half of the queue stays free. A hosted runtime also needs a free payload
+    /// reservation for each frame. Unread events, running handlers and the frame
+    /// in processing hold reservations too, so the queue length is not enough.
+    /// While nothing reads the queue, received frames are discarded, so there is
+    /// no reason to hold them back.
+    var room: Int {
+        lock.withLock {
+            guard continuation != nil, firstOverflow == nil else { return .max }
+            let queueRoom = max(1, capacity / 2) - waitingFrames
+            return max(0, min(queueRoom, budget?.room ?? .max))
         }
     }
 
@@ -48,7 +77,10 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
             guard let continuation, firstOverflow == nil else { return nil }
             do throws(RuntimeRetentionRejection) {
                 let input = try RuntimeIngress(frame, budget: budget, maximumRouteBytes: maximumRouteBytes)
-                if case .enqueued = continuation.yield(input) { return nil }
+                if case .enqueued = continuation.yield(input) {
+                    waitingFrames += 1
+                    return nil
+                }
                 firstOverflow = (epoch, nil)
             } catch {
                 firstOverflow = (epoch, error)
@@ -373,6 +405,9 @@ actor ProtocolExecutor {
         installOutboundPump()
         do {
             await transport.setDiagnostics(transportDiagnostics)
+            if let transport = transport as? any RuntimePacedTransport {
+                await transport.setReceiveRoom { [transportIngressRelay] in transportIngressRelay.room }
+            }
             await installTransportCallbacks(epoch: epoch)
             // A stop may have advanced the epoch while the callbacks were
             // installed. Starting now would open a connection after the host

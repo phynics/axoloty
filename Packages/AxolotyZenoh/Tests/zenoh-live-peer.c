@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
          strcmp(argv[1], "subscribe") != 0 &&
          strcmp(argv[1], "flood") != 0 &&
          strcmp(argv[1], "oversized") != 0)) {
-        fprintf(stderr, "usage: zenoh-live-peer publish|subscribe|flood|oversized ENDPOINT KEY [BYTES]\n");
+        fprintf(stderr, "usage: zenoh-live-peer publish|subscribe|flood|oversized ENDPOINT KEY [BYTES|COUNT]\n");
         return 64;
     }
     z_owned_session_t session;
@@ -70,24 +70,36 @@ int main(int argc, char **argv) {
             if (status == 0) puts("PUBLISHED");
         }
     } else if (strcmp(argv[1], "flood") == 0) {
-        enum { message_count = 256 };
-        for (unsigned index = 0; index < message_count; index++) {
-            char message[32];
-            int length = snprintf(message, sizeof(message), "burst-%u", index);
+        unsigned long message_count = 200;
+        if (argc == 5) {
+            char *end = NULL;
+            message_count = strtoul(argv[4], &end, 10);
+            if (end == argv[4] || *end != '\0' || message_count == 0 || message_count > UINT16_MAX - 256) return 64;
+        }
+        for (unsigned long index = 0; index < message_count; index++) {
+            // CBOR for {"privateData":{"seq":256 + index}}, a valid Channel
+            // event. axoloty/1 refuses two bytes for a number below 256.
+            unsigned long sequence = 256 + index;
+            uint8_t message[] = {
+                0xA1, 0x6B, 'p', 'r', 'i', 'v', 'a', 't', 'e', 'D', 'a', 't', 'a',
+                0xA1, 0x63, 's', 'e', 'q', 0x19, (uint8_t)(sequence >> 8), (uint8_t)sequence,
+            };
             z_owned_bytes_t payload;
-            if (length <= 0 || (size_t)length >= sizeof(message) ||
-                z_bytes_copy_from_buf(&payload, message, (size_t)length) != Z_OK) {
+            if (z_bytes_copy_from_buf(&payload, message, sizeof(message)) != Z_OK) {
                 status = 3;
                 break;
             }
             z_put_options_t options;
             z_put_options_default(&options);
+            // Zenoh must not drop samples on the way: these tests examine
+            // what the receiver loses.
+            options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
             if (z_put(z_session_loan(&session), z_keyexpr_loan(&key), z_bytes_move(&payload), &options) != Z_OK) {
                 status = 3;
                 break;
             }
         }
-        if (status == 0) printf("PUBLISHED_COUNT %d\n", message_count);
+        if (status == 0) printf("PUBLISHED_COUNT %lu\n", message_count);
     } else if (strcmp(argv[1], "oversized") == 0) {
         size_t length = 2049;
         if (argc == 5) {

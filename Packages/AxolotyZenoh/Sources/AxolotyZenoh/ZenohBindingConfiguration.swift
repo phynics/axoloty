@@ -36,7 +36,7 @@ public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
 /// Opt-in hosted configurations may raise ``maximumPayloadBytes`` up to 8 MiB
 /// (`8 * 1024 * 1024` bytes); the façade allocates actual-length owned buffers
 /// per queued sample instead of fixed per-slot arrays. The receive queue has a
-/// fixed depth of four frames per subscription. Two façade subscriber slots are
+/// fixed depth of 1,024 frames per subscription. Two façade subscriber slots are
 /// reserved for profile-interest shapes.
 /// ``maximumExternalRouteCapacity`` derives the remaining route slots from the
 /// façade limit.

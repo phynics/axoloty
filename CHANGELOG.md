@@ -87,6 +87,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - Experimental Zenoh: a receive error at the moment when the router returns no
   longer puts the runtime back in `.running` without a receive loop (#1237). The
   runtime stays in `.reconnecting`, so a reconnect restores the connection.
+- Experimental Zenoh: a host no longer loses messages when more than four arrive
+  within 10 ms (#1255). The receive queue of a subscription now holds 1,024
+  frames instead of 4, and the runtime takes them as fast as it can process
+  them. If the queue is full, the runtime now goes to `.reconnecting` with the
+  code `capacityExceeded`; before, it only counted a `receiveDrops`. See
+  [Bursts and full queues](docs/transports/zenoh.md#bursts-and-full-queues).
 
 ## [1.3.0] - 2026-12-23
 

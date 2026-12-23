@@ -30,14 +30,17 @@ extension ProtocolExecutor {
             bufferingPolicy: .bufferingOldest(definition.capacities.ingress)
         )
         transportIngressStream = ingressPipe.stream
-        transportIngressRelay.install(ingressPipe.continuation, epoch: epoch)
+        transportIngressRelay.install(
+            ingressPipe.continuation, epoch: epoch, capacity: definition.capacities.ingress
+        )
     }
 
     func startTransportIngressPump(epoch: UInt64) {
         guard let stream = transportIngressStream else { return }
         transportIngressStream = nil
-        transportIngressTask = Task { [weak self] in
+        transportIngressTask = Task { [weak self, transportIngressRelay] in
             for await frame in stream {
+                transportIngressRelay.frameTaken(epoch: epoch)
                 guard !Task.isCancelled else { break }
                 await self?.receiveTransport(frame, epoch: epoch)
             }

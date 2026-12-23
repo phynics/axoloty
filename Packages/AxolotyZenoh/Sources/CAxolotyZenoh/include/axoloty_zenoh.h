@@ -85,7 +85,17 @@ typedef enum {
 #define AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES 67108864
 
 /// The fixed number of inbound frames held per subscription.
-#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY 4
+///
+/// All profile traffic of a namespace arrives on two subscriptions, and the
+/// host empties them every 10 ms. The queue must therefore hold what all peers
+/// send in that time. It uses about 290 KB for each subscription in use, plus
+/// the payloads. Must be a power of two, because positions wrap around.
+#define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY 1024
+
+/// The largest sum of payload bytes that one session holds in its receive
+/// queues (128 MiB). A frame that would exceed it is dropped as if its queue
+/// were full.
+#define AXOLOTY_ZENOH_MAX_READY_SAMPLE_BYTES 134217728
 
 /// A bounded session configuration.
 ///

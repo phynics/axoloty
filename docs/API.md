@@ -312,7 +312,12 @@ only make a queue smaller.
 | A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. |
 | A scoped observation | Its overflow policy decides. The runtime continues. |
 
-A burst of more than 64 received messages can therefore stop a runtime for good.
+Experimental Zenoh holds received messages back in its own queue until the
+runtime has room, so a burst does not fill `ingress`. If its own queue is full,
+the runtime goes to `.reconnecting`. See
+[Bursts and full queues](transports/zenoh.md#bursts-and-full-queues).
+
+Over MQTT, a burst of more than 64 received messages can stop a runtime for good.
 A large fleet that answers one Discover at the same moment can cause this. Ask
 for one object, or divide the fleet into namespaces.
 
@@ -886,7 +891,8 @@ application keeps, transport buffers and encoding scratch are extra. See the
 - A publication or request that does not fit is refused with
   `.rejected(.capacityExceeded)`.
 - Received traffic that does not fit fails a running runtime. During a start or
-  reconnect attempt it fails only that attempt.
+  reconnect attempt it fails only that attempt. Experimental Zenoh holds received
+  messages back until they fit.
 - A response above the payload limit is not sent and raises `handlerFailed`.
 
 A stream you do not read can hold payloads. Read every stream you register, or

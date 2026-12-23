@@ -36,7 +36,30 @@ struct ZenohBindingReceivePumpTests {
         await binding.stop()
     }
 
-    @Test("consumes queue and advisory notifications without delivering frames")
+    @Test("a full receive queue ends the session as a failure after the frames before it")
+    func fullReceiveQueueIsAFailure() async throws {
+        let session = RecordingZenohSession()
+        let binding = try makeBinding(session: session)
+        let counters = RuntimeTransportDiagnostics()
+        await binding.setDiagnostics(counters)
+        let failures = FailureRecorder()
+        await binding.setFailureHandler { failures.append($0) }
+        let recorder = FrameRecorder()
+        try await binding.start { recorder.append($0) }
+        try await binding.activateProfileInterest(namespace: "node")
+        let route = "axoloty/1/node/IOV/00000000-0000-4000-8000-000000000001"
+        session.enqueue(.frame(PollFrameSource(key: Array(route.utf8), payload: [1])), for: 1)
+        session.enqueue(.result(.queueFull), for: 1)
+
+        #expect(!binding.drainReceiveQueues())
+
+        #expect(recorder.snapshot() == [.profile(route: route, payload: [1], nowMS: 0)])
+        #expect(counters.snapshot().receiveDrops == 1)
+        #expect(failures.snapshot().map(\.code) == [.capacityExceeded])
+        await binding.stop()
+    }
+
+    @Test("consumes advisory notifications without delivering frames")
     func consumesDropNotifications() async throws {
         let session = RecordingZenohSession()
         let binding = try makeBinding(session: session)
@@ -45,15 +68,14 @@ struct ZenohBindingReceivePumpTests {
         let recorder = FrameRecorder()
         try await binding.start { recorder.append($0) }
         try await binding.activateProfileInterest(namespace: "node")
-        session.enqueue(.result(.queueFull), for: 1)
         session.enqueue(.result(.frameTooLarge), for: 1)
         session.enqueue(.result(.unsupportedEncoding), for: 1)
 
         binding.drainReceiveQueues()
 
         #expect(recorder.snapshot().isEmpty)
-        #expect(session.pollCount >= 4)
-        #expect(counters.snapshot().receiveDrops == 1)
+        #expect(session.pollCount >= 3)
+        #expect(counters.snapshot().receiveDrops == 0)
         #expect(counters.snapshot().oversizedSamples == 1)
         #expect(counters.snapshot().sessionOpens == 1)
         await binding.stop()

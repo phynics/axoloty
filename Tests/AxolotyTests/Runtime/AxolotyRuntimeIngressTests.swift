@@ -16,6 +16,53 @@ private func peerChannel(nowMS: UInt32) -> RuntimeInboundFrame {
 }
 
 extension AxolotyRuntimeTests {
+    @Test("the ingress relay offers half of its queue as room and counts the waiting frames")
+    func ingressRelayReportsRoom() throws {
+        let relay = RuntimeTransportIngressRelay(budget: nil, maximumRouteBytes: 256)
+        // Nothing reads the queue yet, so received frames are discarded.
+        #expect(relay.room == .max)
+
+        let pipe = AsyncStream<RuntimeIngress>.makeStream(bufferingPolicy: .bufferingOldest(4))
+        relay.install(pipe.continuation, epoch: 1, capacity: 4)
+        #expect(relay.room == 2)
+        for expected in [1, 0, 0] {
+            #expect(relay.yield(peerChannel(nowMS: 1)) == nil)
+            #expect(relay.room == expected)
+        }
+        relay.frameTaken(epoch: 0)
+        #expect(relay.room == 0)
+        relay.frameTaken(epoch: 1)
+        relay.frameTaken(epoch: 1)
+        #expect(relay.room == 1)
+
+        let next = AsyncStream<RuntimeIngress>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        relay.install(next.continuation, epoch: 2, capacity: 1)
+        #expect(relay.room == 1)
+        relay.finish()
+        #expect(relay.room == .max)
+    }
+
+    @Test("the ingress relay counts payloads that a hosted runtime holds outside the queue")
+    func ingressRelayRoomCountsReservations() throws {
+        let limits = try RuntimeHostedLimits(
+            maximumPayloadBytes: 100, maximumRetainedFrames: 6, maximumRetainedBytes: 500
+        )
+        let budget = RuntimeFrameBudget(limits)
+        let relay = RuntimeTransportIngressRelay(budget: budget, maximumRouteBytes: 256)
+        let pipe = AsyncStream<RuntimeIngress>.makeStream(bufferingPolicy: .bufferingOldest(64))
+        relay.install(pipe.continuation, epoch: 1, capacity: 64)
+        // The bytes allow five frames of the largest size.
+        #expect(relay.room == 5)
+
+        var held = try (0..<5).map { _ in try budget.reserve(1) }
+        #expect(held.count == 5)
+        #expect(relay.room == 1)
+        #expect(relay.yield(peerChannel(nowMS: 1)) == nil)
+        #expect(relay.room == 0)
+        held.removeAll()
+        #expect(relay.room == 4)
+    }
+
     @Test("a full outbound queue does not refuse inbound deliveries")
     func inboundDeliverySurvivesFullOutboundQueue() async throws {
         let builder = try RuntimeBuilder(
