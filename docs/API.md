@@ -801,7 +801,7 @@ envelope but excluding the route and transport packet overhead.
 | Frozen `StaticRuntime` | Up to 2,048 bytes | Unchanged |
 | Experimental `StaticFramedRuntime` | Not available | Frame capacity up to 8 MiB, local IO values up to the lesser of frame capacity and 2,048 bytes; device qualification is separate |
 
-The 64 MiB hosted reference remains internal qualification, not a public
+The 64 MiB hosted reference is used only in internal tests. It is not a public
 limit. To run common and hosted runtimes side by side, follow
 [namespace isolation](#namespace-isolation).
 
