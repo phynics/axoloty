@@ -23,6 +23,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
   - Strings above 512 characters are compared too.
   - Very large nested values can exceed a new work limit. Then neither operator
     matches. See [Object filters](docs/protocol/coaty-core-3.md#object-filters).
+- `AxolotyRuntime.io.publish` returns `.notAssociated` while the runtime is not
+  running, for example during a reconnect (#1186). Before, it returned
+  `.rejected(.malformedPayload)` although the value was fine. Read
+  `AxolotyRuntime.state()` to tell "not running" from "no association". A handle
+  from another runtime is now `.rejected(.invalidEndpoint)` in every state.
 
 ## [1.3.0] - 2026-12-23
 

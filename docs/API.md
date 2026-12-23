@@ -90,7 +90,8 @@ When a running runtime loses its connection, it goes to `.reconnecting`. It
 queues up to `capacities.dispatch` one-way publications. It checks and sends
 them after the reconnect. If it then refuses one, for example a duplicate
 Advertise, only a diagnostic says so. Open requests end and are never sent
-again.
+again. Values that you publish through [typed IO](#typed-io-endpoints) are not
+queued.
 
 `withRunning` reconnects by itself:
 
@@ -551,6 +552,17 @@ values and read the association state through `AxolotyRuntime.io`. A source send
 values only while it is associated with an actor. The static runtime has the same
 model through `registerIoSource`, `registerIoActor`, `publishIoValue` and
 `flushIo`; see [embedded IO](embedded-io-endpoints.md).
+
+`AxolotyRuntime.io.publish` returns `.notAssociated` in two cases:
+
+- The runtime is running, but the source has no association.
+- The runtime is not running, for example during a reconnect.
+
+Read `AxolotyRuntime.state()` to tell them apart. In both cases the runtime drops
+the value, and a later value can succeed, so a sensor loop can continue while it
+waits for a reconnect. After `.stopped`, `.failed` or `.closed`, end the loop.
+`.rejected(.malformedPayload)` means that the value itself is wrong, and
+`.rejected(.invalidEndpoint)` that the handle belongs to another runtime.
 
 ### Test an application
 

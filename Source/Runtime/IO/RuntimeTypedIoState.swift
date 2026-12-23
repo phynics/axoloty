@@ -217,14 +217,8 @@ struct RuntimeTypedIoState: Sendable {
             case .some(.rejected):
                 break
             }
-            let receipt: IoPublicationReceipt
-            switch outcome {
-            case .some(.accepted): receipt = .published
-            case .some(.ignored): receipt = .notAssociated
-            case .some(.rejected(.capacityExceeded)): receipt = .rejected(.capacityExceeded)
-            case let .some(.rejected(.protocol(code))): receipt = .rejected(code)
-            case .some(.rejected), .none: receipt = .rejected(.malformedPayload)
-            }
+            // Without an outcome the value was never submitted.
+            let receipt = outcome.map(ioPublicationReceipt(for:)) ?? .notAssociated
             return PublicationCompletion(receipt: receipt, flushRequest: nil)
         }
     }

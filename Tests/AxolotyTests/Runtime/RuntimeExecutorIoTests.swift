@@ -203,6 +203,100 @@ struct RuntimeExecutorIoTests {
         #expect(await transport.ioPayloads == [Array("true".utf8)])
         await runtime.stop()
     }
+
+    @Test("a value is not associated while the runtime is not running, and a later one is published")
+    func publishWhileNotRunning() async throws {
+        let sourceID = "00000000-0000-4000-8000-000000000761"
+        var builder = try RuntimeBuilder(
+            sourceID: try #require(UUID16(parsing: sourceID)),
+            namespace: "not-running"
+        )
+        let source = try builder.ioSource(metadata: try runtimeIoSourceMetadata(sourceID), as: Bool.self)
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        func associate() async -> RuntimeReceipt {
+            let association = "{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"00000000-0000-4000-8000-000000000762\",\"associatingRoute\":\"coaty/not-running\"}"
+            return await runtime.receive(.profile(
+                route: "coaty/3/not-running/ASC:test-context/\(sourceID)",
+                payload: Array(association.utf8),
+                nowMS: 1
+            ))
+        }
+
+        #expect(await runtime.state() == .initialized)
+        #expect(try await runtime.io.publish(true, from: source) == .notAssociated)
+
+        await transport.blockNextStart()
+        let starting = Task { try await runtime.start() }
+        try await waitUntil("transport start to block") { await transport.waitingForStart() }
+        #expect(await runtime.state() == .starting)
+        #expect(try await runtime.io.publish(true, from: source) == .notAssociated)
+        await transport.releaseStart()
+        try await starting.value
+
+        #expect(await associate() == .accepted)
+        #expect(try await runtime.io.publish(true, from: source) == .published)
+
+        await transport.reportFailure()
+        try await waitUntil("runtime to lose its connection") { await runtime.state() == .reconnecting }
+        #expect(try await runtime.io.publish(true, from: source) == .notAssociated)
+
+        await transport.recover()
+        try await waitUntil("runtime to recover") { await runtime.state() == .running }
+        #expect(await associate() == .accepted)
+        #expect(try await runtime.io.publish(true, from: source) == .published)
+
+        await runtime.stop()
+        #expect(await runtime.state() == .stopped)
+        #expect(try await runtime.io.publish(true, from: source) == .notAssociated)
+    }
+
+    @Test("a handle from another runtime is invalid in every lifecycle state")
+    func foreignHandleWhileNotRunning() async throws {
+        let sourceID = "00000000-0000-4000-8000-000000000771"
+        let uuid = try #require(UUID16(parsing: sourceID))
+        var builder = try RuntimeBuilder(sourceID: uuid, namespace: "foreign-handle")
+        _ = try builder.ioSource(metadata: try runtimeIoSourceMetadata(sourceID), as: Bool.self)
+        var other = try RuntimeBuilder(sourceID: uuid, namespace: "foreign-handle")
+        let foreign = try other.ioSource(metadata: try runtimeIoSourceMetadata(sourceID), as: Bool.self)
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+
+        #expect(try await runtime.io.publish(true, from: foreign) == .rejected(.invalidEndpoint))
+        try await runtime.start()
+        #expect(try await runtime.io.publish(true, from: foreign) == .rejected(.invalidEndpoint))
+        await runtime.stop()
+        #expect(try await runtime.io.publish(true, from: foreign) == .rejected(.invalidEndpoint))
+    }
+
+    @Test("a malformed value is still reported as malformed")
+    func malformedValue() async throws {
+        let jsonID = "00000000-0000-4000-8000-000000000781"
+        let rawID = "00000000-0000-4000-8000-000000000782"
+        var builder = try RuntimeBuilder(sourceID: .zero, namespace: "malformed-value")
+        let jsonSource = try builder.dynamicIoSource(
+            metadata: try runtimeIoSourceMetadata(jsonID), representation: .json
+        )
+        let rawSource = try builder.dynamicIoSource(
+            metadata: try runtimeIoSourceMetadata(rawID), representation: .binary
+        )
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+        let empty = DynamicIoValue.binary(BoundedIoBytes())
+
+        // Binary data does not fit a JSON source in any state.
+        #expect(try await runtime.io.publish(empty, from: jsonSource) == .rejected(.malformedPayload))
+        try await runtime.start()
+        #expect(try await runtime.io.publish(empty, from: jsonSource) == .rejected(.malformedPayload))
+
+        // An associated source passes the value on, and the runtime refuses an empty payload.
+        let association = "{\"ioSourceId\":\"\(rawID)\",\"ioActorId\":\"00000000-0000-4000-8000-000000000783\",\"associatingRoute\":\"coaty/malformed-value\"}"
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/malformed-value/ASC:test-context/\(rawID)",
+            payload: Array(association.utf8),
+            nowMS: 1
+        )) == .accepted)
+        #expect(try await runtime.io.publish(empty, from: rawSource) == .rejected(.malformedPayload))
+        await runtime.stop()
+    }
 }
 
 private actor InvocationGate {

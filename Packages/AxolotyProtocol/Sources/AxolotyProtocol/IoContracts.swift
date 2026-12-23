@@ -454,6 +454,8 @@ public enum IoPublicationReceipt: Sendable, Equatable {
     /// The value was constrained by the effective interval.
     case throttled
     /// No active association accepted the value.
+    ///
+    /// The host runtime also returns this while it is not running.
     case notAssociated
     /// The processor rejected the value.
     case rejected(ProtocolError.Code)
