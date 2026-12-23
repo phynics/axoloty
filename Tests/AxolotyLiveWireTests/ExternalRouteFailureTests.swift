@@ -86,7 +86,11 @@ extension InProcessBrokerBindingTests {
         try await advertiseActor(on: runtime, broker: broker)
         associate(source: 1, route: "plant/second", broker: broker)
         try await waitUntil("route subscribed on the new connection") { broker.hasSubscription("plant/second") }
-        #expect(await runtime.diagnosticsSnapshot().activeExternalSubscriptions == 1)
+        // The runtime counts the route after the SUBACK, which the broker sends
+        // after it has recorded the subscription.
+        try await waitUntil("the runtime to count the route") {
+            await runtime.diagnosticsSnapshot().activeExternalSubscriptions == 1
+        }
         await runtime.close()
     }
 
