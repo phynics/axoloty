@@ -417,6 +417,11 @@ let reading = try await runtime.first(read.request(1), deadline: .now + .seconds
   parameters, results, advertised objects, private data and `encoded` bytes.
 - `RuntimeObjectContract` makes Advertise publications. The codec writes the
   whole object. Its `objectType` must be the contract's.
+- `deadvertisement(objectID:)` withdraws an object that the runtime advertises.
+  For any other object, `publish` throws `.notAdmitted` with the rejection
+  `.protocol(.malformedFrame)`. A graceful stop does not withdraw contract
+  advertisements, so withdraw them first. Do not withdraw the runtime's own
+  identity, because peers then see it leave.
 - `RuntimeChannelContract` publishes one object, with optional `privateData`.
   `privateData` must be an object. Use raw publish for several `objects`.
 - Both contracts need an object with `objectId`, `coreType`, `objectType` and
@@ -516,8 +521,9 @@ the reader's task.
 - Overflow, detach and reconnect behave as for a raw scoped `observe`.
 
 **Advertise is not a state-update channel.** Publish changing state on a
-Channel, or Deadvertise the object before you advertise it again. A repeated
-Advertise of one object by one source behaves as follows.
+Channel, or withdraw the object with `deadvertisement(objectID:)` before you
+advertise it again. A repeated Advertise of one object by one source behaves as
+follows.
 
 | Who sees the repeat | Result |
 |---|---|

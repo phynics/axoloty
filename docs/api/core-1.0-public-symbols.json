@@ -2782,6 +2782,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty21RuntimeObjectContractV15deadvertisement8objectIDAA0B16TypedPublicationV0A4Wire6UUID16V_tF",
+          "name": "deadvertisement(objectID:)",
+          "kind": "swift.method",
+          "declaration": "func deadvertisement(objectID: UUID16) -> RuntimeTypedPublication",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty21RuntimeObjectContractV5queryAA0B13ScopedRequestVySayxGGyF",
           "name": "query()",
           "kind": "swift.method",
