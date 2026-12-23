@@ -12,8 +12,8 @@ private let peerA = "00000000-0000-4000-8000-00000000000a"
 private let peerB = "00000000-0000-4000-8000-00000000000b"
 private let callRequest = RuntimeScopedRequest<[UInt8]>.call(operation: "device.read", payload: Array("{}".utf8))
 
-private func later(_ duration: Duration = .seconds(20)) -> ContinuousClock.Instant {
-    ContinuousClock.now.advanced(by: duration)
+private func later() -> ContinuousClock.Instant {
+    ContinuousClock.now.advanced(by: .seconds(20))
 }
 
 private func result(_ value: Int) -> [UInt8] {
@@ -158,6 +158,14 @@ private struct ScopeFixture: Sendable {
         ))
     }
 
+    /// Ends the only scope with the call its deadline timer makes.
+    func expireScope() async throws {
+        let ids = await runtime.scopeSnapshotForTesting().scopeIDs
+        try #require(ids.count == 1)
+        await runtime.expireScopeForTesting(ids[0])
+        #expect(await runtime.scopeSnapshotForTesting().scopeIDs.isEmpty)
+    }
+
     func expectRetired() async {
         let snapshot = await runtime.scopeSnapshotForTesting()
         #expect(snapshot.scopeIDs.isEmpty)
@@ -291,15 +299,12 @@ extension AxolotyRuntimeTests {
         let runtime = fixture.runtime
         let gate = Gate()
         let caller = StalledCaller()
-        let deadline = later(.seconds(5))
-        let call = Task { try await caller.collect(runtime, limit: 8, deadline: deadline, gate: gate) }
+        let call = Task { try await caller.collect(runtime, limit: 8, deadline: later(), gate: gate) }
         let correlation = try await fixture.correlations()[0]
         try await fixture.reply(correlation, value: 1)
         try await waitUntil("caller stalled") { gate.entered }
         try await fixture.reply(correlation, value: 2)
-        try await waitUntil("timer retired the scope", timeout: .seconds(20)) {
-            await runtime.scopeSnapshotForTesting().scopeIDs.isEmpty
-        }
+        try await fixture.expireScope()
         gate.open()
         let collected = try await call.value
         #expect(collected.completion == .deadlineExpired)
@@ -461,7 +466,7 @@ extension AxolotyRuntimeTests {
         let runtime = fixture.runtime
         let gate = Gate()
         let caller = StalledCaller()
-        let call = Task { try await caller.collect(runtime, limit: 8, deadline: later(.seconds(8)), gate: gate) }
+        let call = Task { try await caller.collect(runtime, limit: 8, deadline: later(), gate: gate) }
         let correlation = try await fixture.correlations()[0]
         try await fixture.reply(correlation, value: 1)
         try await waitUntil("caller stalled") { gate.entered }
@@ -469,6 +474,7 @@ extension AxolotyRuntimeTests {
         #expect(await runtime.state() == .running)
         #expect(await runtime.scopeSnapshotForTesting().retention?.frames == 2)
         #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 2)
+        try await fixture.expireScope()
         gate.open()
         let collected = try await call.value
         #expect(collected.replies.count == 3)
@@ -671,14 +677,14 @@ extension AxolotyRuntimeTests {
         let runtime = fixture.runtime
         let gate = Gate()
         let caller = StalledCaller()
-        let deadline = later(.seconds(8))
-        let call = Task { try await caller.collectBySource(runtime, limit: 2, deadline: deadline, gate: gate) }
+        let call = Task { try await caller.collectBySource(runtime, limit: 2, deadline: later(), gate: gate) }
         let correlation = try await fixture.correlations()[0]
         try await fixture.reply(correlation, from: peerA, value: 1)
         try await waitUntil("caller stalled") { gate.entered }
         try await fixture.reply(correlation, from: peerA, value: 2)
         try await fixture.reply(correlation, from: peerA, value: 3)
         try await fixture.reply(correlation, from: peerB, value: 4)
+        try await fixture.expireScope()
         gate.open()
         let collected = try await call.value
         #expect(try collected.replies.map { try $0.get() } == [result(3)])
