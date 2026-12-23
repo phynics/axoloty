@@ -146,10 +146,11 @@ extension ByteSlice {
     /// Package-visible so the transport adapter can compare a borrowed route
     /// against a literal without this becoming public API.
     package func utf8Equals(_ value: String) -> Bool {
-        let bytes = Array(value.utf8)
-        guard bytes.count == length else { return false }
-        for index in 0..<length where byte(at: index) != bytes[index] {
-            return false
+        guard value.utf8.count == length else { return false }
+        var index = 0
+        for expected in value.utf8 {
+            guard byte(at: index) == expected else { return false }
+            index += 1
         }
         return true
     }

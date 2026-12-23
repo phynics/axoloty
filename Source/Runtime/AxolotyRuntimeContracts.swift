@@ -299,10 +299,10 @@ public enum RuntimeCallReply<Output: Sendable>: Sendable {
     case remoteError(code: Int, message: String)
 }
 
-/// A typed Call handler that did not answer.
+/// A typed handler that threw an error.
 struct RuntimeCallHandlerFailure: Error {
     let detail: String
-    /// The error Return for the caller, or `nil` to send none.
+    /// The error reply for the requester, or `nil` to send none.
     let reply: [UInt8]?
 }
 
@@ -318,9 +318,9 @@ extension RuntimeBuilder {
     /// stays in the local `handlerFailed` diagnostic.
     ///
     /// These cases send no Return and raise a diagnostic, so the caller waits
-    /// for its deadline: a cancelled handler, parameters that cannot be decoded,
-    /// a result that cannot be encoded, and a Call that arrives while
-    /// `maximumConcurrentInvocations` handlers run.
+    /// for its deadline: a handler that throws because it was cancelled,
+    /// parameters that cannot be decoded, a result that cannot be encoded, and a
+    /// Call that arrives while `maximumConcurrentInvocations` handlers run.
     ///
     /// - Note: A Call reaches every provider of the operation. One provider that
     ///   fails can answer before another succeeds, so a caller with several
@@ -344,35 +344,17 @@ extension RuntimeBuilder {
     ) throws(AxolotyError) -> Int {
         let parameterCodec = contract.parameters
         let outputCodec = contract.output
-        let answer: @Sendable (RuntimeInvocation) async throws -> RuntimeHandlerResult = { invocation in
-            let routingKey: ProtocolRoutingKey
-            let payload: [UInt8]
-            switch invocation.action {
-            case .deliver(let value): (routingKey, payload) = (value.routingKey, value.payload)
-            case .publish(let value): (routingKey, payload) = (value.routingKey, value.payload)
-            case .associationChanged(let value):
-                (routingKey, payload) = (value.delivery.routingKey, value.delivery.payload)
-            case .externalRouteActivated, .externalRouteDeactivated: return .noResponse
-            }
-            guard let correlationID = routingKey.correlationID else { return .noResponse }
-            let parameters = try RuntimeContractWire.callParameters(
-                payload, using: parameterCodec, wire: invocation.codec
+        return try registerTyped(
+            .call, operation: contract.operation, maximumConcurrentInvocations: maximumConcurrentInvocations
+        ) { invocation in
+            guard let request = invocation.request else { return .noResponse }
+            let call = RuntimeCallInvocation(
+                parameters: try RuntimeContractWire.callParameters(
+                    request.payload, using: parameterCodec, wire: invocation.codec
+                ),
+                sourceID: request.sourceID, correlationID: request.correlationID
             )
-            let reply: RuntimeCallReply<Output>
-            do {
-                reply = try await handler(RuntimeCallInvocation(
-                    parameters: parameters, sourceID: routingKey.sourceID, correlationID: correlationID
-                ))
-            } catch {
-                let isCancelled = Task.isCancelled || error is CancellationError
-                throw RuntimeCallHandlerFailure(
-                    detail: runtimeErrorDetail(error),
-                    reply: isCancelled ? nil : try RuntimeContractWire.remoteErrorPayload(
-                        code: -32603, message: "Internal error", wire: invocation.codec
-                    )
-                )
-            }
-            switch reply {
+            switch try await invocation.runTypedHandler({ try await handler(call) }) {
             case .response(let output):
                 return .response(try RuntimeContractWire.returnPayload(output, using: outputCodec, wire: invocation.codec))
             case .noResponse:
@@ -382,19 +364,6 @@ extension RuntimeBuilder {
                     code: code, message: message, wire: invocation.codec
                 ))
             }
-        }
-        do {
-            return try respond(
-                to: ProtocolCapability.call,
-                operation: contract.operation,
-                maximumConcurrentInvocations: min(maximumConcurrentInvocations, capacities.handlersInFlight),
-                handler: answer
-            )
-        } catch let error as AxolotyError {
-            throw error
-        } catch {
-            // The raw registration only throws `AxolotyError`; its signature is untyped.
-            throw .caught(error)
         }
     }
 }

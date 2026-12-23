@@ -488,7 +488,7 @@ let read = try RuntimeCallContract(
 - A typed Call responder returns `.response(value)`,
   `.remoteError(code:message:)` or `.noResponse`, which sends no Return. The
   invocation has `parameters`, `sourceID` and `correlationID`.
-- A typed responder can return any integer error code. The error Return is
+- A typed Call responder can return any integer error code. The error Return is
   limited to 1,024 bytes. A longer one raises `handlerFailed` and sends no
   Return.
 - A typed responder runs up to 4 Calls at once, and never more than
@@ -498,15 +498,15 @@ let read = try RuntimeCallContract(
   -32603 and the message `Internal error`. The text of the thrown error stays in
   the local `handlerFailed` diagnostic. Return `.remoteError` to send your own
   code and message.
-- Nothing is sent, and a diagnostic is raised, when the handler was cancelled,
-  when the parameters cannot be decoded, when the result cannot be encoded, or
+- Nothing is sent, and a diagnostic is raised, when the handler throws because it
+  was cancelled, when the parameters cannot be decoded, when the result cannot be encoded, or
   when a Call arrives while all invocations are busy. The caller then waits for
   its deadline.
 - A Call reaches every provider of the operation, and `first` accepts the first
   reply by default, also an error. A caller with several providers should filter
   in `accepting`, for example by `context.sourceID`, or accept only successful
   results.
-- A typed responder does not receive a Call context filter. An earlier generic
+- A typed Call responder does not receive a Call context filter. An earlier generic
   Call handler takes the Calls of a later typed one.
 
 A raw handler reply that is empty, above the payload limit, malformed or refused
@@ -542,8 +542,55 @@ with `first` and `collect`.
   source.
 - Object filters, join conditions, `externalId`, related objects and private
   data need the raw request factories.
-- Typed responders exist only for Call. Discover, Query and Update responders
-  stay raw, because their matching rules are application policy.
+
+#### Object responders
+
+`respondToDiscovery(of:)` and `respondToQuery(of:)` answer the requests for one
+object type. Return `nil` to send no reply.
+
+```swift
+try builder.respondToDiscovery(of: thermometers) { request in
+    request.objectID == nil || request.objectID == thermometer.objectId ? thermometer : nil
+}
+try builder.respondToQuery(of: thermometers) { _ in [thermometer] }
+```
+
+The runtime reads the request before a handler starts. It runs the first
+registration that matches, in registration order:
+
+| Registration | Matches |
+|---|---|
+| `respondToDiscovery(of:)` | a Discover with the contract's type in `objectTypes`, or with an `objectId` alone |
+| `respondToQuery(of:)` | a Query with the contract's type in `objectTypes` |
+| raw `respond(to: .discover)` or `respond(to: .query)` | every request of the family |
+
+- Responders for different types can share one runtime. Each answers only its own
+  type. When a request lists several types, only the first responder that matches
+  answers.
+- **An `objectId` alone does not tell the type.** The typed Discover responders
+  are asked one after another, in registration order, until one returns an object
+  or throws. Return `nil` for an identifier that you do not know. A responder
+  that already runs its maximum of handlers ends the sequence. A raw handler
+  that is registered later is not asked.
+- A Discover with `externalId`, `coreTypes` or an `objectId` that is not a UUID,
+  and a Query with `coreTypes`, `objectFilter` or `objectJoinConditions`, never
+  match a typed responder. Neither does a request with more than 512
+  `objectTypes`. A raw handler that is registered later gets them.
+- A raw handler that is registered earlier takes all requests of its family, so
+  register it last. `sensorThings` registers raw handlers for Discover and Query.
+  Call it after the typed responders. A typed responder then takes the requests
+  with an `objectId` alone, also for Sensors and Things.
+- A request that no registration matches is not answered. It raises no
+  diagnostic, and the requester waits for its deadline.
+- `request.objectID` is the wanted object, or `nil` for any object of the type.
+  An object with another `objectId` is not sent and raises `handlerFailed`.
+- A Discover responder returns one object. A Query responder returns all objects
+  of one Retrieve, which must fit one payload. An empty array sends an empty
+  Retrieve.
+- The limit of 4 handlers at once, a thrown error and the cases that send nothing
+  are as for a typed Call responder. A thrown error reaches `first` and `collect`
+  as `.remote(code: -32603, message: "Internal error")`.
+- An Update responder stays raw.
 
 #### Typed observation
 

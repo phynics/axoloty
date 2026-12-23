@@ -62,12 +62,11 @@ enum SensorExample {
 
         func provider(_ sensor: Thermometer, celsius: Int, sourceID: UUID16) throws -> AxolotyRuntime {
             var builder = try RuntimeBuilder(sourceID: sourceID, namespace: namespace)
-            // Typed responders exist for Call only. This one answers any Discover from the
-            // reader. A real provider also matches the requested types.
-            try builder.respond(to: .discover) { invocation in
-                guard case let .deliver(delivery) = invocation.action,
-                      delivery.routingKey.sourceID == readerID else { return .noResponse }
-                return .response(try resolve(sensor))
+            // A Discover for thermometers arrives here, with or without an identifier, and
+            // a Discover with an identifier alone, which can be for an object of any type.
+            try builder.respondToDiscovery(of: thermometers) { request in
+                guard request.sourceID == readerID else { return nil }
+                return request.objectID == nil || request.objectID == sensor.objectId ? sensor : nil
             }
             try builder.respond(to: read) { call in
                 call.sourceID == readerID
@@ -143,11 +142,6 @@ enum SensorExample {
                 }
             }
         }
-    }
-
-    /// A Resolve carries the object in its `object` member.
-    private static func resolve(_ sensor: Thermometer) throws -> [UInt8] {
-        Array(try JSONEncoder().encode(["object": sensor]))
     }
 
     /// Reads one value from each of `count` sources, within five seconds.

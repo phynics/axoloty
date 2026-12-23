@@ -43,6 +43,9 @@ public struct RuntimeHandlerRegistration: Sendable {
     /// queue or retention budget raises `capacityExceeded` instead.
     public let handler: @Sendable (RuntimeInvocation) async throws -> RuntimeHandlerResult
 
+    /// The object type of a typed Discover or Query responder. A raw handler has none.
+    var objectType: String?
+
     /// Creates a handler registration.
     public init(
         capability: ProtocolCapability,

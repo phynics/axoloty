@@ -30,6 +30,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - `UUID16` is `Codable` as lowercase text in host builds (#1216).
   `UUID16(uuid)` and `UUID(uuid16)` convert to and from Foundation's `UUID`. If
   your application already declares `UUID16: Codable`, remove that declaration.
+- `RuntimeBuilder.respondToDiscovery(of:)` and `respondToQuery(of:)` answer
+  Discover and Query requests for one object type (#1215). The runtime runs the
+  first registration that matches, so responders for different types can share
+  one runtime. Return `nil` to send no reply. A Discover with only an `objectId`
+  names no type, so the runtime asks the typed Discover responders in turn until
+  one replies. Requests with `externalId`, `coreTypes`, a filter or a join still
+  need a raw handler; register it after the typed responders. See
+  [Object responders](docs/API.md#object-responders).
 
 ### Fixed
 

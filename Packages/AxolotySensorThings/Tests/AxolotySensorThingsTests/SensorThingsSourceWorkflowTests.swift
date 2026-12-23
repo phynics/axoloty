@@ -472,3 +472,48 @@ private actor ProducerProbe {
 }
 
 private struct ProducerFailure: Error, Sendable {}
+
+private struct Lamp: Codable, Sendable {
+    let objectId: UUID16
+    var name = "lamp"
+    var coreType = "CoatyObject"
+    var objectType = "com.example.Lamp"
+}
+
+@Test("A typed responder registered first leaves Things and Sensors to SensorThings")
+func typedResponderBeforeSensorThings() async throws {
+    let lamps = try RuntimeObjectContract<Lamp>(objectType: "com.example.Lamp", object: .json())
+    let lamp = Lamp(objectId: try #require(UUID16(parsing: sourceIDTwo)))
+    var builder = try RuntimeBuilder(sourceID: .zero, namespace: "sensor-tests")
+    try builder.respondToDiscovery(of: lamps) { _ in lamp }
+    try builder.sensorThings { configuration in
+        try configuration.source(
+            sensor: fixtureSensor(id: sourceIDOne, parentID: thingIDOne),
+            thing: fixtureThing(id: thingIDOne),
+            observationChannel: try SensorThingsChannel<Observation>("observations"),
+            run: { _ in }
+        )
+    }
+    let transport = SensorThingsRecordingTransport()
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+    try await runtime.start()
+    // The registry of a peer sends the identifier and the type of a Thing.
+    let requests = [
+        (#"{"objectTypes":["com.example.Lamp"]}"#, sourceIDTwo),
+        (#"{"objectId":"\#(thingIDOne)","objectTypes":["coaty.sensorThings.Thing"]}"#, thingIDOne),
+        (#"{"objectTypes":["coaty.sensorThings.Sensor"]}"#, sourceIDOne),
+    ]
+    for (number, request) in requests.enumerated() {
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/sensor-tests/DSC/\(thingIDTwo)/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa\(number)",
+            payload: Array(request.0.utf8), nowMS: 30
+        )) == .accepted)
+        try await waitForPublicationCount(transport, capability: .resolve, count: number + 1)
+        let resolved = await transport.allPublications().last {
+            routeEventType($0.route) == ProtocolCapability.resolve.wireEventType.wireCode.description
+        }
+        let resolve = try #require(resolved)
+        #expect(publicationObjectID(resolve) == request.1)
+    }
+    await runtime.stop()
+}

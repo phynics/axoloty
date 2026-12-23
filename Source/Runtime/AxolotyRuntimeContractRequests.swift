@@ -28,7 +28,9 @@ extension RuntimeObjectContract {
     /// Makes a Discover request for one object by its identifier.
     ///
     /// The request carries the `objectId` alone, as CoatyJS requires. A reply
-    /// must still be an object of ``objectType``.
+    /// must still be an object of ``objectType``. The request does not name that
+    /// type, so a provider with several typed Discover responders asks them one
+    /// after another.
     ///
     /// - Parameter objectID: The object's identifier.
     /// - Returns: The request.

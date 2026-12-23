@@ -7,14 +7,19 @@ import AxolotyWire
 // concurrency, invocation lifecycle, and response publication.
 extension ProtocolExecutor {
     func dispatchToHandler(_ action: OwnedProtocolAction, operation: String?, lease: RuntimeFrameLease?) {
-        guard let match = definition.registrations.handlers.enumerated().first(where: {
-            guard $0.element.capability == action.capability else { return false }
-            return $0.element.operation == nil || $0.element.operation == operation
-        }) else {
+        let registrations = definition.registrations.handlers
+        guard let registrationIndex = RuntimeRequestMatching.registrationIndex(
+            in: registrations, for: action, operation: operation, wire: contractCodec
+        ) else {
             return
         }
-        let registrationIndex = match.offset
-        let registration = match.element
+        startHandler(registrationIndex, for: action, operation: operation, lease: lease)
+    }
+
+    private func startHandler(
+        _ registrationIndex: Int, for action: OwnedProtocolAction, operation: String?, lease: RuntimeFrameLease?
+    ) {
+        let registration = definition.registrations.handlers[registrationIndex]
         guard activeHandlers < definition.capacities.handlersInFlight else {
             diagnosticsSnapshotValue.handlerSaturation += 1
             emitAdmission(
@@ -55,7 +60,7 @@ extension ProtocolExecutor {
                 } else {
                     switch result.retained(in: outboundBudget, maximumPayloadBytes: maximumPayloadBytes) {
                     case .retained(let held):
-                        await self?.complete(invocation: invocation, result: held)
+                        await self?.complete(invocation: invocation, result: held, lease: lease)
                     case .invalid(let detail):
                         await self?.handlerFailed(detail, registrationIndex: registrationIndex)
                     case .budgetRejected(let rejection):
@@ -82,7 +87,12 @@ extension ProtocolExecutor {
         recordOutboundPressure(rejection)
     }
 
-    func complete(invocation: RuntimeInvocation, result held: RuntimeHeld<RuntimeHandlerResult>) {
+    /// Publishes the result of a handler, on the handler's own task.
+    ///
+    /// - Parameter lease: The lease of the request, for the next responder.
+    func complete(
+        invocation: RuntimeInvocation, result held: RuntimeHeld<RuntimeHandlerResult>, lease: RuntimeFrameLease? = nil
+    ) {
         activeHandlers = max(0, activeHandlers - 1)
         decrementHandler(registrationIndex: invocation.registrationIndex)
         let routingKey: ProtocolRoutingKey
@@ -106,6 +116,12 @@ extension ProtocolExecutor {
         let payload: [UInt8]
         switch held.value {
         case .noResponse:
+            // A stopping runtime cancels its handlers and must not start another one.
+            guard state == .running || state == .reconnecting, let next = RuntimeRequestMatching.registrationIndex(
+                in: definition.registrations.handlers, after: invocation.registrationIndex,
+                for: invocation.action, wire: contractCodec
+            ) else { return }
+            startHandler(next, for: invocation.action, operation: invocation.operation, lease: lease)
             return
         case .response(let bytes):
             payload = bytes

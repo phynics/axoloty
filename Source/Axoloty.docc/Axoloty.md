@@ -51,6 +51,8 @@ For a compiling introduction, see <doc:GettingStarted>.
 - ``RuntimeCallContract``
 - ``RuntimeCallInvocation``
 - ``RuntimeCallReply``
+- ``RuntimeDiscoveryInvocation``
+- ``RuntimeQueryInvocation``
 - ``RuntimeObjectContract``
 - ``RuntimeChannelContract``
 - ``RuntimeChannelValue``

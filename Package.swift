@@ -274,6 +274,8 @@ let package = Package(
                 "Runtime/AxolotyRuntimeContracts.swift",
                 "Runtime/AxolotyRuntimeContractRemoteErrors.swift",
                 "Runtime/AxolotyRuntimeContractRequests.swift",
+                "Runtime/AxolotyRuntimeContractResponders.swift",
+                "Runtime/AxolotyRuntimeRequestMatching.swift",
                 "Runtime/AxolotyRuntimeTypedObservation.swift",
                 "Runtime/IO/ExternalIoRoute.swift",
                 "Runtime/IO/RuntimeIO.swift",

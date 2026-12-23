@@ -763,10 +763,24 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty14RuntimeBuilderV14respondToQuery2of28maximumConcurrentInvocations7handlerSiAA0B14ObjectContractVyxG_SiSayxGSgAA0bF10InvocationVYaYbKctAA0A5ErrorOYKs8SendableRzlF",
+          "name": "respondToQuery(of:maximumConcurrentInvocations:handler:)",
+          "kind": "swift.method",
+          "declaration": "@discardableResult mutating func respondToQuery<Object>(of contract: RuntimeObjectContract<Object>, maximumConcurrentInvocations: Int = 4, handler: @escaping @Sendable (RuntimeQueryInvocation) async throws -> [Object]?) throws(AxolotyError) -> Int where Object : Sendable",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty14RuntimeBuilderV15dynamicIoSource8metadata14representation11publication13externalRoute0A8Protocol0eF0VyAI07DynamicE5ValueOG0A11ObjectModel07BoundedO0VyAI0eF8MetadataV$2047_$23_Gn_AI0eN14RepresentationOAI0E17PublicationPolicyOAA08ExternaleK0VSgtKF",
           "name": "dynamicIoSource(metadata:representation:publication:externalRoute:)",
           "kind": "swift.method",
           "declaration": "mutating func dynamicIoSource(metadata: consuming Object<IoSourceMetadata>, representation: IoValueRepresentation, publication: IoPublicationPolicy = .immediate, externalRoute: ExternalIoRoute? = nil) throws -> IoSource<DynamicIoValue>",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty14RuntimeBuilderV18respondToDiscovery2of28maximumConcurrentInvocations7handlerSiAA0B14ObjectContractVyxG_SixSgAA0bF10InvocationVYaYbKctAA0A5ErrorOYKs8SendableRzlF",
+          "name": "respondToDiscovery(of:maximumConcurrentInvocations:handler:)",
+          "kind": "swift.method",
+          "declaration": "@discardableResult mutating func respondToDiscovery<Object>(of contract: RuntimeObjectContract<Object>, maximumConcurrentInvocations: Int = 4, handler: @escaping @Sendable (RuntimeDiscoveryInvocation) async throws -> Object?) throws(AxolotyError) -> Int where Object : Sendable",
           "classification": "intentional-stable-api"
         },
         {
@@ -3195,6 +3209,30 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty22RuntimeQueryInvocationV",
+          "name": "RuntimeQueryInvocation",
+          "kind": "swift.struct",
+          "declaration": "struct RuntimeQueryInvocation",
+          "classification": "intentional-stable-api",
+          "conformances": [
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:7Axoloty22RuntimeQueryInvocationV13correlationID0A4Wire6UUID16Vvp",
+          "name": "correlationID",
+          "kind": "swift.property",
+          "declaration": "let correlationID: UUID16",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty22RuntimeQueryInvocationV8sourceID0A4Wire6UUID16Vvp",
+          "name": "sourceID",
+          "kind": "swift.property",
+          "declaration": "let sourceID: UUID16",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty22RuntimeReconnectPolicyV",
           "name": "RuntimeReconnectPolicy",
           "kind": "swift.struct",
@@ -3887,6 +3925,37 @@
           "name": "rejection",
           "kind": "swift.property",
           "declaration": "let rejection: RuntimeRejection?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty26RuntimeDiscoveryInvocationV",
+          "name": "RuntimeDiscoveryInvocation",
+          "kind": "swift.struct",
+          "declaration": "struct RuntimeDiscoveryInvocation",
+          "classification": "intentional-stable-api",
+          "conformances": [
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:7Axoloty26RuntimeDiscoveryInvocationV13correlationID0A4Wire6UUID16Vvp",
+          "name": "correlationID",
+          "kind": "swift.property",
+          "declaration": "let correlationID: UUID16",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty26RuntimeDiscoveryInvocationV8objectID0A4Wire6UUID16VSgvp",
+          "name": "objectID",
+          "kind": "swift.property",
+          "declaration": "let objectID: UUID16?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty26RuntimeDiscoveryInvocationV8sourceID0A4Wire6UUID16Vvp",
+          "name": "sourceID",
+          "kind": "swift.property",
+          "declaration": "let sourceID: UUID16",
           "classification": "intentional-stable-api"
         },
         {
