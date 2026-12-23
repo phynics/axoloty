@@ -84,6 +84,7 @@ DOC_HOSTING_BASE_PATH ?=
 	ci-preflight ci shell docs lint \
 	wire-tool clean serve-mqtt serve-mcp serve-dev \
 	benchmark-wire-allocation benchmark-static-io-ownership-allocation benchmark-wire-bounds \
+	measure-receive-stack \
 	check-embedded-core-consumer check-embedded-cutover \
 	check-budget-manifest api-baseline
 
@@ -113,6 +114,7 @@ help:
 		'make wire-tool   Build the npx-runnable wire-compatibility CLI' \
 		'make benchmark-wire-allocation  Host zero-per-iteration allocation gate for wire decode/route' \
 		'make benchmark-static-io-ownership-allocation  Host zero-growth allocation gate for static IO ownership primitives' \
+		'make measure-receive-stack [STACK_CONFIGURATION=release|debug]  Print the x86-64 stack frames of the receive path' \
 		'make check-embedded-core-consumer  Compile every portable module and a real macro consumer for Embedded Swift' \
 		'make check-embedded-cutover  Validate the Core/firmware repository boundary' \
 		'make benchmark-wire-bounds  Run malformed-input and capacity bounds tests' \
@@ -310,6 +312,11 @@ benchmark-wire-allocation: resolve
 # fixed owning action-buffer operations introduced by G5.
 benchmark-static-io-ownership-allocation: resolve
 	$(call run_container,$(AXOLOTY_CONTAINER_COMMAND_TIMEOUT_SECONDS)) /workspace/Tests/Support/checks/check-static-io-ownership-allocation.sh
+
+# Prints stack frames for docs/performance-budgets.md. It sets no limit.
+STACK_CONFIGURATION ?= release
+measure-receive-stack: resolve
+	$(call run_container,$(AXOLOTY_CONTAINER_COMMAND_TIMEOUT_SECONDS)) /workspace/Tests/Support/checks/measure-receive-stack.sh $(call shell_quote,$(STACK_CONFIGURATION))
 
 check-embedded-core-consumer: image
 	CONTAINER_ENV_VARS="$(AXOLOTY_RUN_CONTAINER_ENV_VARS)" \

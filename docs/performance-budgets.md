@@ -205,31 +205,31 @@ values are large: an association row is about 300 bytes (including its
 256-byte route) and one borrowed action is about 400 bytes.
 
 That function now keeps only validation, planning, and commit. Per-family
-emission lives in separate helpers:
+emission lives in separate helpers. In #1061 the split reduced the frame of
+`processProfileInbound` from 9,208 to 1,672 bytes in a release build and from
+34,968 to 5,768 bytes in a debug build. The three helpers are
+`@inline(never)`; inlining them restores the merged frame.
+
+`make measure-receive-stack` prints the current frames. Add
+`STACK_CONFIGURATION=debug` for the debug build. These are the values for the
+protocol sources at `d0ec734d`:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` (before) | 9,208 B | 34,968 B |
-| `processProfileInbound` (after) | 1,672 B | 5,768 B |
-| `emitDeliveryAndReleases` | 2,904 B | 2,712 B |
+| `processProfileInbound` | 1,800 B | 5,848 B |
+| `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
-| `emitAssociationChange` | 6,488 B | 19,480 B |
+| `emitAssociationChange` | 6,728 B | 21,432 B |
 
-Frames come from `objdump -d` (`sub $…,%rsp`) on x86_64 Linux with Swift
-6.4.3: release from `swift build -c release` (`-O`) and debug from the test
-build (`-Onone`). Runtime size uses `MemoryLayout<StaticRuntime<2, 512>>.size`.
-The three family helpers are `@inline(never)`; inlining them restores the
-merged frame.
+The target builds `WireAllocation` and reads the first `sub $…,%rsp` of each
+function with `objdump`. It does not count saved registers, stack space of
+variable size, or the functions that these call. It reports only and sets no
+limit. The values are for x86-64 Linux and are not device values. Measure with
+the embedded toolchain before you claim a device budget.
 
-For the common one-way frame, the `processProfileInbound` subtree's peak fell
-from about 9.2 KB to about 4.6 KB in a release build and from about 35 KB to
-about 8.5 KB in a debug build. An Associate frame now peaks at about 8.2 KB
-release and 25.2 KB debug, also below the previous single frame. The
-`emitAssociationChange` helper is now the largest remaining frame and the next
-reduction target. Frames above `processProfileInbound` (`StaticRuntime.receive`
-and its callers) still add to the end-to-end peak. Host frame sizes are a
-proxy: regenerate them for the embedded toolchain before claiming a device
-budget.
+`emitAssociationChange` has the largest frame. Frames above
+`processProfileInbound` (`StaticRuntime.receive` and its callers) add to the
+end-to-end peak.
 
 The quoted 3x difference between CBOR and JSON `State` initialization is not
 visible in this receive path. The processor layout is profile-independent;
@@ -301,6 +301,10 @@ JSON parsing uses 32 bytes of stack container scratch (`InlineWireParserWorkspac
 and CBOR uses fixed container/key stacks independent of `frameCapacity`. Endpoint
 advertisement assembly uses `2 * ioValueCapacity` stack scratch (1,024 bytes at
 `512`). Reproduce these layout checks with `make test-one FILTER=storageFootprintAndDimensionAccounting`.
+The test `storageSizesMatchRecordedValues` compares the `StaticRuntime`,
+`ProtocolProcessor`, `ProtocolSubscriptionRegistry`, and
+`StaticIoEndpointRegistry` sizes with exact values on Linux x86-64. When a size
+changes, update the test and this document in the same change.
 Device heap, peak stack, and carrier partial-reception behavior for 8,056-byte
 frames remain part of `phynics/axoloty-embedded#154`.
 
