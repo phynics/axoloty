@@ -20,8 +20,8 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     public let password: String?
     /// Maximum time to wait for the broker to report an online state.
     public let connectionTimeoutMS: UInt32
-    /// Maximum time to wait for a broker acknowledgement (SUBACK, UNSUBACK,
-    /// PUBACK) before failing the operation.
+    /// Maximum time to wait for a broker answer (CONNACK, SUBACK, UNSUBACK,
+    /// PINGRESP) before failing the operation.
     ///
     /// Without this bound the underlying client waits for an acknowledgement
     /// forever. A broker that disappears without resetting the connection --
@@ -30,13 +30,14 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     /// `deactivateProfileInterest(namespace:)` that opens a reconnect. That hang is
     /// unrecoverable: no reconnect can run while it is pending.
     ///
-    /// - Note: MQTTNIO applies one timeout to every acknowledged exchange, so
-    ///   this also bounds the keepalive `PINGRESP`. A broker that fails to
-    ///   answer a ping within this window is treated as a transport failure and
-    ///   the runtime enters `.reconnecting`, which it recovers from by
-    ///   retrying. The trade is deliberate: an unbounded wait is an
-    ///   unrecoverable hang, while a premature ping timeout costs one
-    ///   recoverable reconnect.
+    /// - Note: This also bounds the answer to a keepalive ping. The binding
+    ///   sends a ping 25 seconds after the connection opens and 25 seconds
+    ///   after each answer, with or without other traffic. When an answer does
+    ///   not arrive in time, the binding reports a lost connection and the
+    ///   runtime enters `.reconnecting`. It thus finds a broker that vanished
+    ///   without closing the connection within 25 seconds plus this timeout.
+    ///   Use a larger value for a slow link: a ping and its answer can wait
+    ///   behind a large payload.
     public let operationTimeoutMS: UInt32
     /// Largest Coaty profile topic admitted before runtime validation, at most
     /// ``WireBufferConfig/maxTopicLength``.
@@ -64,7 +65,7 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     ///     report an online state. Also limits the TCP connect, which
     ///     ``MQTTBinding/stop()`` waits for. Must be in `1...120000`.
     ///   - operationTimeoutMS: Maximum time to wait for a broker
-    ///     acknowledgement before failing the operation. Must be in
+    ///     acknowledgement or the answer to a keepalive ping. Must be in
     ///     `1...120000`.
     ///   - maximumProfileTopicBytes: Largest Coaty profile topic admitted
     ///     before runtime validation. Must be in `1...65536`. Values above
