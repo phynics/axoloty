@@ -624,8 +624,9 @@ The processor applies its existing `maximumPayloadBytes` argument to every
 nested read. A profile-only codec inherits that argument. An explicit codec
 cap can reduce it further. A smaller action sink still rejects the operation
 atomically. To read a nested string or array above 2,048 bytes, use
-`WireValueReader(_:maximumPayloadBytes:)`. String comparison in a filter uses at
-most 512 decoded scalars per operand.
+`WireValueReader(_:maximumPayloadBytes:)`. String ordering and `like` in a filter
+use at most 512 decoded scalars per operand. Equality and `contains` have no such
+limit. See [Object filters](protocol/coaty-core-3.md#object-filters).
 
 Keep the input pinned while using a reader or its fields. The route bound
 remains 256 bytes. Object and endpoint storage retain their own limits.

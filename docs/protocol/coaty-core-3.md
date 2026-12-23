@@ -176,11 +176,22 @@ The operators differ from the CoatyJS `ObjectMatcher` in these cases:
 - Axoloty does not convert types. An ordering operator, `between` or
   `notBetween` matches only if the value and the operands are all numbers or all
   strings.
-- `contains` on a string looks for a substring. CoatyJS requires the same string.
-- `contains` on an array looks for equal elements. CoatyJS also accepts an
-  element that contains the operand's element, and only a primitive value as an
-  operand that is not an array.
+- `contains` finds no match if the value is an object and the operand is `null`.
+  CoatyJS throws an error.
 - A path in dot notation with an empty segment is refused. Use an array.
+
+`contains` and `notContains` otherwise give the results of CoatyJS. On an array,
+each operand element must be contained in some element, on all levels. On an
+object, each operand property must be contained in the same property. A string
+must be equal: use `like` to look for a part of a string. An operand that is not
+an array matches an array only at the top level, and only if it is a primitive
+value that equals an element.
+
+Filter evaluation has limits. It can read arrays of up to 512 elements and nested
+objects of up to 24 properties. One `contains` test reads and compares at most
+4,194,304 bytes, where each read of an array or object counts its length plus
+256 bytes. Two flat arrays of 2,048 bytes always fit. If a limit leaves the
+result open, neither the operator nor its negation matches.
 
 ## External IO routes
 
