@@ -79,6 +79,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - The reason in `notEncodable(reason:)` now names the error that a
   `RuntimeValueCodec` threw. Before, the reason could end after "the value codec
   failed:".
+- Experimental Zenoh: a receive error at the moment when the router returns no
+  longer puts the runtime back in `.running` without a receive loop (#1237). The
+  runtime stays in `.reconnecting`, so a reconnect restores the connection.
 
 ## [1.3.0] - 2026-12-23
 

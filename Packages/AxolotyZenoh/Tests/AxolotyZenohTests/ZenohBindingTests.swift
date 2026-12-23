@@ -507,6 +507,50 @@ struct ZenohBindingTests {
         await binding.stop()
     }
 
+    @Test("a poll that ends the receive loop does not report a recovery", arguments: [1, 2])
+    func fatalPollHidesRecovery(failingSubscription: Int) async throws {
+        let session = RecordingZenohSession()
+        let now = NanosecondTestClock()
+        let binding = try makeBinding(session: session, now: { now.value }, debounce: 1_000)
+        let failures = FailureRecorder()
+        let recoveries = RecoveryRecorder()
+        await binding.setFailureHandler { failures.append($0) }
+        await binding.setRecoveryHandler { recoveries.append() }
+        func loseRouter() {
+            session.connectedRouters = 0
+            binding.drainReceiveQueues()
+            now.advance(by: 1_000)
+            binding.drainReceiveQueues()
+        }
+        try await binding.start { _ in }
+        try await binding.activateProfileInterest(namespace: "node")
+        session.connectedRouters = 1
+        binding.drainReceiveQueues()
+        loseRouter()
+        #expect(failures.snapshot().count == 1)
+
+        session.connectedRouters = 1
+        session.enqueue(.result(.transportError), for: failingSubscription)
+        #expect(!binding.drainReceiveQueues())
+        #expect(failures.snapshot().count == 2)
+        #expect(recoveries.snapshot() == 0)
+        binding.drainReceiveQueues()
+        #expect(recoveries.snapshot() == 0)
+
+        // A new session starts without the state of the old one.
+        await binding.stop()
+        try await binding.start { _ in }
+        try await binding.activateProfileInterest(namespace: "node")
+        #expect(binding.drainReceiveQueues())
+        #expect(recoveries.snapshot() == 0)
+        loseRouter()
+        session.connectedRouters = 1
+        binding.drainReceiveQueues()
+        #expect(failures.snapshot().count == 3)
+        #expect(recoveries.snapshot() == 1)
+        await binding.stop()
+    }
+
     @Test("router presence query failures use the same debounced loss path")
     func routerPresenceQueryFailureIsDebounced() async throws {
         let session = RecordingZenohSession()
@@ -904,6 +948,8 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private var _subscribeFailureOnAttempt: Int?
     private var _connectedRouters: UInt32 = 0
     private var _connectedRouterQueryFailure: ZenohResult?
+    private var _pollFailureOnRouterReturn: ZenohResult?
+    private var _nextPollFailure: ZenohResult?
 
     var operations: [Operation] { lock.withLock { _operations } }
     var pollCount: Int { lock.withLock { _pollCount } }
@@ -935,6 +981,12 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     var connectedRouterQueryFailure: ZenohResult? {
         get { lock.withLock { _connectedRouterQueryFailure } }
         set { lock.withLock { _connectedRouterQueryFailure = newValue } }
+    }
+    /// Fails the first poll after the router count is above zero again. The
+    /// binding reads the count and polls in one step, so both events meet there.
+    var pollFailureOnRouterReturn: ZenohResult? {
+        get { lock.withLock { _pollFailureOnRouterReturn } }
+        set { lock.withLock { _pollFailureOnRouterReturn = newValue } }
     }
 
     enum PollEntry {
@@ -1022,6 +1074,10 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     func poll(_ subscription: Int, into storage: inout ZenohFrameStorage) -> ZenohPollResult {
         lock.withLock {
             _pollCount += 1
+            if let failure = _nextPollFailure {
+                _nextPollFailure = nil
+                return .result(failure)
+            }
             guard var entries = queuedPolls[subscription], !entries.isEmpty else { return .result(.queueEmpty) }
             let entry = entries.removeFirst()
             queuedPolls[subscription] = entries
@@ -1044,6 +1100,10 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     func connectedRouterCount() -> ZenohRouterCountResult {
         lock.withLock {
             if let _connectedRouterQueryFailure { return .failure(_connectedRouterQueryFailure) }
+            if _connectedRouters > 0, let failure = _pollFailureOnRouterReturn {
+                _pollFailureOnRouterReturn = nil
+                _nextPollFailure = failure
+            }
             return .count(_connectedRouters)
         }
     }
