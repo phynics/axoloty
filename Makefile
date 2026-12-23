@@ -213,8 +213,14 @@ test-tier:
 		test -n "$$tier" || { echo 'TIER is required' >&2; exit 2; }; \
 		case "$$node" in '' ) node_argument=;; *[!A-Za-z0-9._-]*) echo 'NODE must contain only letters, numbers, dots, underscores, or hyphens' >&2; exit 2;; *) node_argument=" --node $$node";; esac; \
 		case "$(TIER)" in wire) bridge=1;; *) bridge="$(AXOLOTY_HOST_RUNTIME_BRIDGE)";; esac; \
+		container_env="$(AXOLOTY_TOOL_CONTAINER_ENV_VARS)"; \
+		if [ "$(TIER)" = "release" ]; then \
+			release_env="$$(sh Tests/Support/lib/tool-container-env.sh release-checkpoint)" || exit 1; \
+			container_env="$$container_env $$release_env"; \
+		fi; \
 		$(MAKE) --no-print-directory axoloty-tool \
 			AXOLOTY_TOOL_ARGS="test-tier $$tier$$node_argument" \
+			AXOLOTY_TOOL_CONTAINER_ENV_VARS="$$container_env" \
 			AXOLOTY_CONTAINER_COMMAND_TIMEOUT_SECONDS=$(AXOLOTY_TIER_TIMEOUT_SECONDS) \
 			AXOLOTY_HOST_RUNTIME_BRIDGE="$$bridge"
 	@if [ "$(TIER)" = "wire" ] && test -n "$${AXOLOTY_G6_WIRE_EVIDENCE:-}"; then \

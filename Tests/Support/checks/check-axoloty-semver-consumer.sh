@@ -351,6 +351,7 @@ enum Consumer {
 EOF
 
 cd "$consumer"
+echo "Checking Axoloty $ref_kind $ref_value from $url"
 swift --version >"$evidence/swift-version.txt"
 uname -a >"$evidence/platform.txt"
 cp Package.swift "$evidence/Package.swift"
@@ -374,10 +375,12 @@ for configuration in debug release; do
     fi
     for target in $targets; do
         log="$evidence/build-$configuration-$target.log"
+        started=$(date +%s)
         if ! consumer_swiftpm build --jobs "$jobs" --configuration "$configuration" --target "$target" >"$log" 2>&1; then
             cat "$log" >&2
             fail "$configuration build failed for $target"
         fi
+        echo "Built $target in $configuration: $(($(date +%s) - started)) s"
     done
     if ! axoloty_check_wire_build_isolation "$evidence/build-$configuration-WireConsumer.log"; then
         cat "$evidence/build-$configuration-WireConsumer.log" >&2
@@ -385,10 +388,12 @@ for configuration in debug release; do
     fi
     for executable in $executables; do
         log="$evidence/run-$configuration-$executable.log"
+        started=$(date +%s)
         if ! consumer_swiftpm run --jobs "$jobs" --configuration "$configuration" "$executable" >"$log" 2>&1; then
             cat "$log" >&2
             fail "$configuration linked execution failed for $executable"
         fi
+        echo "Ran $executable in $configuration: $(($(date +%s) - started)) s"
     done
     grep -Fqx AXOLOTY_WIRE_CONSUMER_OK "$evidence/run-$configuration-WireConsumer.log" || fail "Wire consumer execution marker missing"
     grep -Fqx AXOLOTY_CORE_CONSUMER_OK "$evidence/run-$configuration-CoreConsumer.log" || fail "Core consumer execution marker missing"
