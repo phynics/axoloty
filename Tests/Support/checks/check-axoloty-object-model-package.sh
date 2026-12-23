@@ -106,8 +106,7 @@ if ! grep -Fq 'name: "AxolotyCoatyModelsTests"' "$root_manifest" || \
     echo "error: root package does not wire AxolotyCoatyModels tests" >&2
     exit 1
 fi
-# Use the flags of the Swift nodes in test-tiers.json. Other flags rebuild a
-# shared build folder.
+# Reject warnings, as the Swift nodes in test-tiers.json do.
 if [ "${AXOLOTY_OBJECT_MODEL_SKIP_BUILD:-0}" != "1" ]; then
     swift build -Xswiftc -warnings-as-errors --package-path "$package_dir" \
         --scratch-path "$root/.build/packages/axoloty-object-model" \

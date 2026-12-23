@@ -48,8 +48,7 @@ if printf '%s' "$manifest_without_comments" | grep -Eq '(Foundation|MQTTNIO|NIO|
     exit 1
 fi
 
-# Use the flags of the Swift nodes in test-tiers.json. Other flags rebuild a
-# shared build folder.
+# Reject warnings, as the Swift nodes in test-tiers.json do.
 swift build -Xswiftc -warnings-as-errors --package-path "$package_dir" \
     --scratch-path "$root/.build/packages/axoloty-protocol" \
     --disable-automatic-resolution \

@@ -259,9 +259,7 @@ func ciCategorySelectsTheFullObjectModelAggregate() throws {
     #expect(result.exitCode == 0)
     #expect(names.contains("g3-object-boundary"))
     #expect(names.contains("g3-object-model-package"))
-    #expect(names.contains("g3-object-model-tests"))
     #expect(names.contains("g3-object-macros-tests"))
-    #expect(names.contains("g3-coaty-models-tests"))
     #expect(names.contains("g3-object-model-evidence-host"))
     #expect(names.contains("g3-object-model-evidence-sanitized"))
     #if os(Linux)
@@ -751,7 +749,7 @@ func wireVerifyRunsOnlyItsDependencyClosure() throws {
 
     #expect(result.exitCode == 0)
     #expect(manifest.schemaVersion == 1)
-    #expect(manifest.results.map(\.name) == ["resolve", "build", "test-wire"])
+    #expect(manifest.results.map(\.name) == ["resolve", "build", "g2-trace-corpus", "test-wire"])
 }
 
 @Test

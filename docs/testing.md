@@ -470,7 +470,6 @@ Thing-driven registry workflows without a broker or hardware:
 make test-tier TIER=ci
 ```
 
-This category is also a checkpoint release gate. The
-`g5-optional-products-tests` node runs the workflow tests. The
-`repository-authority` node checks target imports against
-[`docs/module-policy.yml`](./module-policy.yml).
+This category is also a checkpoint release gate. The `test-module` node runs
+the workflow tests. The `repository-authority` node checks target imports
+against [`docs/module-policy.yml`](./module-policy.yml).
