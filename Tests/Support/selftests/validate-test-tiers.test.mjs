@@ -347,6 +347,28 @@ test("a listed test that no pull-request gate selects is reported", () => {
   ]);
 });
 
+test("the test listing and the nodes in the root build folder use the same compiler flags", () => {
+  const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
+  const compilerFlags = args => args.flatMap((argument, index) =>
+    /^-X(swiftc|cc|cxx|linker)$/.test(argument) ? [`${argument} ${args[index + 1]}`] : []);
+  const compilingNodes = document.nodes.filter(node => {
+    const args = node.command.arguments;
+    return node.command.executable === "swift" && ["build", "test"].includes(args[0])
+      && !["--package-path", "--scratch-path", "--skip-build"].some(option => args.includes(option));
+  });
+  assert.ok(compilingNodes.some(node => node.id === "build"));
+  assert.ok(compilingNodes.some(node => node.id === "g4-host-runtime"));
+
+  const script = fs.readFileSync(path.join(root, "Tests/Support/checks/check-swift-test-filter-contract.sh"), "utf8");
+  const listing = /args=\((test --list-tests[^)]*)\)/.exec(script)?.[1];
+  assert.ok(listing, "the filter contract no longer lists tests with one argument array");
+  const expected = compilerFlags(listing.split(/\s+/));
+  assert.deepEqual(expected, ["-Xswiftc -warnings-as-errors"]);
+  for (const node of compilingNodes) {
+    assert.deepEqual(compilerFlags(node.command.arguments), expected, node.id);
+  }
+});
+
 test("filter discovery records preserve an empty root scratch path", () => {
   const script = fs.readFileSync(path.join(root, "Tests/Support/checks/check-swift-test-filter-contract.sh"), "utf8");
   // Bash treats adjacent tabs as one separator. ASCII unit separator keeps the

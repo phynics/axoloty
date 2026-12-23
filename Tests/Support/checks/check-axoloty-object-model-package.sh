@@ -106,15 +106,17 @@ if ! grep -Fq 'name: "AxolotyCoatyModelsTests"' "$root_manifest" || \
     echo "error: root package does not wire AxolotyCoatyModels tests" >&2
     exit 1
 fi
+# Use the flags of the Swift nodes in test-tiers.json. Other flags rebuild a
+# shared build folder.
 if [ "${AXOLOTY_OBJECT_MODEL_SKIP_BUILD:-0}" != "1" ]; then
-    swift build --package-path "$package_dir" \
+    swift build -Xswiftc -warnings-as-errors --package-path "$package_dir" \
         --scratch-path "$root/.build/packages/axoloty-object-model" \
         --disable-automatic-resolution \
         --cache-path "$root/.swiftpm-cache" \
         --target AxolotyObjectModel
 fi
 if [ "${AXOLOTY_COATY_MODELS_SKIP_BUILD:-${AXOLOTY_OBJECT_MODEL_SKIP_BUILD:-0}}" != "1" ]; then
-    swift build --package-path "$coaty_package_dir" \
+    swift build -Xswiftc -warnings-as-errors --package-path "$coaty_package_dir" \
         --scratch-path "$root/.build/packages/axoloty-coaty-models" \
         --disable-automatic-resolution \
         --cache-path "$root/.swiftpm-cache" \
