@@ -167,6 +167,10 @@ enum SensorExample {
                             }
                         }
                         print("Cancelled the unanswered Call. No requests remain pending.")
+
+                        try await insideProvider.publish(thermometers.deadvertisement(objectID: inside.id))
+                        try await outsideProvider.publish(thermometers.deadvertisement(objectID: outside.id))
+                        print("Withdrew both thermometers.")
                     }
                 }
             }

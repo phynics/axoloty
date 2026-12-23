@@ -119,6 +119,15 @@ extension RuntimeContractWire {
         }
     }
 
+    /// The Deadvertise that the runtime also sends for its own objects.
+    static func deadvertisePayload(objectID: UUID16, wire: WireCodec) throws(RuntimeContractError) -> [UInt8] {
+        do {
+            return try RuntimeWirePayload.deadvertise(uuid: objectID, profile: wire.profile)
+        } catch {
+            throw .notEncodable(reason: "the Deadvertise could not be encoded: \(String(describing: error))")
+        }
+    }
+
     /// Encodes a Coaty object that must carry the contract's `objectType`.
     static func contractObject<Value>(
         _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec

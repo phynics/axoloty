@@ -9,6 +9,13 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- `RuntimeObjectContract.deadvertisement(objectID:)` withdraws an advertised
+  object (#1213). You no longer write the Deadvertise payload for the wire
+  profile yourself. `publish` throws `RuntimePublicationError.notAdmitted` for
+  an object that the runtime does not advertise.
+
 ### Fixed
 
 - The object filter operators `contains` and `notContains` now give the results

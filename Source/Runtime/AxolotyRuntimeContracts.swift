@@ -95,9 +95,9 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     ///
     /// **Advertise is not a state-update channel.** Without presence, this
     /// runtime rejects a second advertisement of one `objectId` as a duplicate
-    /// until it publishes a Deadvertise for it. A peer may not see a repeat
-    /// either; see the typed `observe` of ``AxolotyRuntime``. Publish changing
-    /// state on a Channel, or Deadvertise first.
+    /// until it publishes a ``deadvertisement(objectID:)`` for it. A peer may not
+    /// see a repeat either; see the typed `observe` of ``AxolotyRuntime``.
+    /// Publish changing state on a Channel, or withdraw the object first.
     ///
     /// - Parameter object: The object to advertise.
     /// - Returns: The publication.
@@ -106,6 +106,23 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
         let objectType = objectType
         return RuntimeTypedPublication(capability: .advertise, operationName: nil) { wire throws(RuntimeContractError) in
             try RuntimeContractWire.advertisePayload(object, using: codec, objectType: objectType, wire: wire)
+        }
+    }
+
+    /// Makes a Deadvertise publication that withdraws one object.
+    ///
+    /// A graceful stop does not withdraw what ``advertisement(_:)`` announced, so
+    /// withdraw it first. For an object that this runtime does not advertise,
+    /// ``AxolotyRuntime/publish(_:)`` throws
+    /// ``RuntimePublicationError/notAdmitted(_:)`` with the rejection
+    /// `.protocol(.malformedFrame)`. The object's type is not checked. Do not
+    /// withdraw the runtime's own identity: peers then see it leave.
+    ///
+    /// - Parameter objectID: The object's `objectId`.
+    /// - Returns: The publication.
+    public func deadvertisement(objectID: UUID16) -> RuntimeTypedPublication {
+        RuntimeTypedPublication(capability: .deadvertise, operationName: nil) { wire throws(RuntimeContractError) in
+            try RuntimeContractWire.deadvertisePayload(objectID: objectID, wire: wire)
         }
     }
 }
@@ -195,11 +212,10 @@ extension RuntimeChannelContract where PrivateData == Never {
 
 /// A typed publication, encoded when it is published.
 ///
-/// Make one with ``RuntimeObjectContract/advertisement(_:)`` or
-/// ``RuntimeChannelContract/publication(_:privateData:)``. A value can be
-/// submitted again, and the event family's admission rules then apply. A Channel publication
-/// repeats freely. Without presence, a second advertisement of one `objectId`
-/// is rejected as a duplicate until a Deadvertise.
+/// Make one with ``RuntimeObjectContract`` or ``RuntimeChannelContract``. A value
+/// can be submitted again, and the event family's admission rules then apply. A
+/// Channel publication repeats freely. Without presence, a second advertisement
+/// of one `objectId` is rejected as a duplicate until a Deadvertise.
 public struct RuntimeTypedPublication: Sendable {
     let capability: ProtocolCapability
     let operationName: String?

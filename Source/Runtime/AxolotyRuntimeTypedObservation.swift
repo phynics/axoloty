@@ -85,7 +85,8 @@ extension AxolotyRuntime {
     ///   a lease. A leased repeat renews the lease, and is delivered only when
     ///   its `ownerEpoch` has changed.
     ///
-    /// Publish changing state on a Channel, or Deadvertise first.
+    /// Publish changing state on a Channel, or withdraw the object first with
+    /// ``RuntimeObjectContract/deadvertisement(objectID:)``.
     ///
     /// With ``RuntimeObservationSources/all``, the runtime's own advertisement
     /// arrives once, with the context's ``RuntimeEventContext/provenance``

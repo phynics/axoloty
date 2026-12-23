@@ -455,6 +455,39 @@ extension AxolotyRuntimeTests {
         await node.runtime.close()
     }
 
+    @Test("an object can be advertised, withdrawn and advertised again", arguments: profiles)
+    func contractDeadvertisement(profile: WireProfile) async throws {
+        let id = try #require(UUID16(parsing: sensorID))
+        let node = try await Node(requesterID, profile: profile)
+        let runtime = node.runtime
+        let sensors = try RuntimeObjectContract(objectType: "com.example.Sensor", object: sensorCodec)
+        let advertisement = sensors.advertisement(Sensor(id: id))
+        let withdrawal = sensors.deadvertisement(objectID: id)
+        let notAdvertised = RuntimePublicationError.notAdmitted(
+            RuntimeAdmissionError(receipt: .rejected(.protocol(.malformedFrame)))
+        )
+
+        #expect(notAdvertised.userFriendlyMessage.contains("Deadvertise"))
+        await #expect(throws: notAdvertised) { try await runtime.publish(withdrawal) }
+        #expect(await node.transport.sentCount() == 0)
+        try await runtime.publish(advertisement)
+        try await runtime.publish(withdrawal)
+        await #expect(throws: notAdvertised) { try await runtime.publish(withdrawal) }
+        try await runtime.publish(advertisement)
+
+        // Each advertisement has two routes, and the last one comes after the withdrawal.
+        #expect(try await node.published("ADV", count: 4).count == 4)
+        let withdrawn = try await node.published("DAD")
+        let own = try RuntimeWirePayload.deadvertise(uuid: id, profile: profile)
+        let literal = profile == .coaty3JSON
+            ? Array(#"{"objectIds":["\#(sensorID)"]}"#.utf8)
+            : cborMap([("objectIds", cborHead(4, 1) + cborUUID(id))])
+        #expect(withdrawn.map(\.payload) == [own])
+        #expect(own == literal)
+        #expect(withdrawn.first?.route.hasSuffix("/DAD/\(requesterID)") == true)
+        await runtime.close()
+    }
+
     @Test("a typed responder publishes the existing Return envelope", arguments: profiles)
     func contractReturnBytes(profile: WireProfile) async throws {
         let contract = try readContract()

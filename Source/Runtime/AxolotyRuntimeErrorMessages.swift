@@ -82,6 +82,8 @@ private extension RuntimeRejection {
             "The runtime is \(state), not running; wait until it runs, or create a new runtime if this one has ended."
         case .protocol(.duplicate):
             "The object is already advertised, or the correlation ID is in use; publish a Deadvertise first, or use a new ID."
+        case .protocol(.malformedFrame):
+            "The protocol rejected the operation (malformedFrame); check its event family, name, correlation and payload. A Deadvertise can name only objects that this runtime advertises."
         case .malformedFrame(let code), .protocol(let code):
             "The protocol rejected the operation (\(code)); check its event family, name, correlation and payload."
         case .malformedPayload:
