@@ -32,11 +32,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
-    private enum ObjectRole {
-        case other
-        case ioSource
-        case ioActor
-    }
+    private typealias ObjectRole = ProtocolPayloadReader.ObjectRole
+    private typealias PresenceLease = ProtocolPayloadReader.PresenceLease
 
     private struct Association {
         var sourceID = UUID16.zero
@@ -136,11 +133,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case suspended
     }
 
-    private struct PresenceLease {
-        var leaseMS: UInt32
-        var ownerEpoch: UInt32
-    }
-
     /// Mark each row once, even when both endpoints are withdrawn.
     private struct AssociationReleasePlan {
         var remove = InlineArray<capacity, Bool>(repeating: false)
@@ -154,7 +146,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private var pending: InlineArray<capacity, PendingRecord>
     private var generation: UInt32 = 0
     private let capabilities: ProtocolCapabilities
-    private let codec: WireCodec
+    private let payloadReader: ProtocolPayloadReader
+    private var codec: WireCodec { payloadReader.codec }
     private var maximumPayloadBytes: Int { codec.maximumPayloadBytes }
     private let maximumObjects: Int
     private let maximumPendingCorrelations: Int
@@ -237,7 +230,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         presenceState: PresenceState
     ) {
         self.capabilities = capabilities
-        self.codec = wireCodec.constrained(to: maximumPayloadBytes)
+        self.payloadReader = ProtocolPayloadReader(codec: wireCodec.constrained(to: maximumPayloadBytes))
         self.associations = InlineArray(repeating: Association())
         self.objects = InlineArray(repeating: ObjectRecord())
         self.pending = InlineArray(repeating: PendingRecord())
@@ -582,13 +575,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               frame.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        let valid = validatePayload(frame.payload, for: frame.routingKey.capability)
+        let valid = payloadReader.validatePayload(frame.payload, for: frame.routingKey.capability)
         guard valid else { return .rejected(.malformedPayload) }
         // CoatyJS also publishes noncanonical objects on ADV::<objectType>.
         // Only the core topic drives delivery, even if the alternate arrives first.
         if frame.profile == .coaty3JSON, frame.routingKey.capability == .advertise,
            frame.filterKind == .objectType {
-            guard case .identified = advertisedObjectIdentity(frame.payload) else {
+            guard case .identified = payloadReader.advertisedObjectIdentity(frame.payload) else {
                 return .rejected(.malformedPayload)
             }
             return .ignored
@@ -680,8 +673,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             : max(1, ioActorActionCount) + releases.actionCount
         let frameDeliveryKey = responseRequestID.map {
             BorrowedProtocolDeliveryKey.correlated(frame.routingKey.capability, $0)
-        } ?? deliveryKey(for: frame)
-        guard Self.deliveryKeyFits(frameDeliveryKey) else { return .rejected(.capacityExceeded) }
+        } ?? payloadReader.deliveryKey(for: frame)
+        guard ProtocolPayloadReader.deliveryKeyFits(frameDeliveryKey) else { return .rejected(.capacityExceeded) }
         // Classification and all rejection-only validation precede sink
         // capacity so unrelated routes and contradictory flags retain their
         // semantic outcomes even when the caller's sink is full.
@@ -808,14 +801,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         routeClassification: ProtocolRouteClassification,
         sink: inout S
     ) -> ProtocolProcessOutcome? {
-        // Capture the small codec value, not `self`, inside the borrowed
-        // payload closure. An unoptimized build otherwise materializes the
-        // whole fixed processor for the closure context.
-        let codec = self.codec
-        let reader = frame.payload.withBytes { pointer, length in
-            codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-        }
-        guard let event = try? AssociateWireData(from: reader) else { return .rejected(.malformedPayload) }
+        guard let event = payloadReader.associateData(from: frame.payload) else { return .rejected(.malformedPayload) }
         let oldAssociation: Association?
         let proposedAssociation: Association?
         let change: ProtocolIoAssociationChange
@@ -942,35 +928,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         )))
     }
 
-    private enum PresenceParseResult {
-        case success(PresenceLease?)
-        case rejected(ProtocolError.Code)
-    }
-
-    private borrowing func presenceLease(from payload: ByteSlice) -> PresenceParseResult {
-        let codec = self.codec
-        let reader = payload.withBytes { pointer, length in
-            codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-        }
-        guard let advertised = try? AdvertiseWireData(from: reader) else {
-            return .rejected(.malformedPayload)
-        }
-        let declaredLease = advertised.leaseMS
-        let declaredEpoch = advertised.ownerEpoch
-        guard (declaredLease == nil) == (declaredEpoch == nil) else {
-            return .rejected(.malformedPayload)
-        }
-        guard let declaredLease, let declaredEpoch else { return .success(nil) }
-        guard (1_000...3_600_000).contains(declaredLease),
-              (1...2_147_483_647).contains(declaredEpoch) else {
-            return .rejected(.malformedPayload)
-        }
-        return .success(PresenceLease(
-            leaseMS: UInt32(declaredLease),
-            ownerEpoch: UInt32(declaredEpoch)
-        ))
-    }
-
     /// Processes one `axoloty/1` Advertise with opt-in presence.
     ///
     /// Kept out of line so the presence planner and release batch do not
@@ -982,18 +939,18 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         sink: inout S
     ) -> ProtocolProcessOutcome {
         let presence: PresenceLease?
-        switch presenceLease(from: frame.payload) {
+        switch payloadReader.presenceLease(from: frame.payload) {
         case .success(let value): presence = value
         case .rejected(let code): return .rejected(code)
         }
 
         let sourceID = frame.routingKey.sourceID
         let objectID: UUID16
-        switch advertisedObjectIdentity(frame.payload) {
+        switch payloadReader.advertisedObjectIdentity(frame.payload) {
         case .identified(let value): objectID = value
         case .malformed: return .rejected(.malformedPayload)
         }
-        let role = advertisedObjectRole(frame.payload)
+        let role = payloadReader.advertisedObjectRole(frame.payload)
         var heldIndex: Int?
         for index in 0..<capacity where objects[index].active {
             guard objects[index].sourceID == sourceID, objects[index].id == objectID else { continue }
@@ -1020,8 +977,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             )
         }
 
-        let deliveryKey = deliveryKey(for: frame)
-        guard Self.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
+        let deliveryKey = payloadReader.deliveryKey(for: frame)
+        guard ProtocolPayloadReader.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
         var activeCount = 0
         var freeIndex: Int?
         for index in 0..<capacity {
@@ -1071,8 +1028,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         nowMS: UInt32,
         sink: inout S
     ) -> ProtocolProcessOutcome {
-        let deliveryKey = deliveryKey(for: frame)
-        guard Self.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
+        let deliveryKey = payloadReader.deliveryKey(for: frame)
+        guard ProtocolPayloadReader.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
         // The old incarnation ends here. Other records with the same ID survive.
         var replaced = InlineArray<capacity, Bool>(repeating: false)
         replaced[index] = true
@@ -1198,7 +1155,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private func emitProfilePublications<S: ~Copyable & ProtocolActionSink>(
         _ operation: ProtocolLocalOperation,
         key: ProtocolRoutingKey,
-        filters: PublicationFilters,
+        filters: ProtocolPayloadReader.PublicationFilters,
         secondaryKey: ProtocolRoutingKey? = nil,
         releaseActionCount: Int = 0,
         sink: inout S
@@ -1206,11 +1163,11 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let decodesJSON = codec.profile == .coaty3JSON
             && (operation.capability == .advertise || operation.capability == .update)
         let eventType = operation.capability.wireEventType
-        if let code = validatePublicationFilter(
+        if let code = payloadReader.validatePublicationFilter(
             filters.primary?.value, kind: filters.primary?.kind ?? .direct, eventType: eventType, decodesJSON: decodesJSON
         ) { return code }
         if let secondary = filters.secondary,
-           let code = validatePublicationFilter(
+           let code = payloadReader.validatePublicationFilter(
                secondary.value, kind: secondary.kind, eventType: eventType, decodesJSON: decodesJSON
            ) { return code }
         let actionCount = (filters.secondary == nil ? 1 : 2) + releaseActionCount
@@ -1251,7 +1208,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         sink: inout S
     ) -> ProtocolProcessOutcome {
         let presence: PresenceLease?
-        switch presenceLease(from: operation.payload) {
+        switch payloadReader.presenceLease(from: operation.payload) {
         case .success(let value): presence = value
         case .rejected(let code): return .rejected(code)
         }
@@ -1261,18 +1218,18 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             correlationID: nil
         ) else { return .rejected(.invalidCorrelation) }
         let objectID: UUID16
-        switch advertisedObjectIdentity(operation.payload) {
+        switch payloadReader.advertisedObjectIdentity(operation.payload) {
         case .identified(let value): objectID = value
         case .malformed: return .rejected(.malformedPayload)
         }
-        let role = advertisedObjectRole(operation.payload)
+        let role = payloadReader.advertisedObjectRole(operation.payload)
 
         if let index = localObjectIndex(sourceID: operation.sourceID, objectID: objectID) {
             let isRenew = presence != nil
                 && objects[index].leaseMS > 0
                 && objects[index].ownerEpoch == presence?.ownerEpoch
             if let rejection = emitProfilePublications(
-                operation, key: key, filters: outboundEventTypeFilters(for: operation), sink: &sink
+                operation, key: key, filters: payloadReader.outboundEventTypeFilters(for: operation), sink: &sink
             ) {
                 return .rejected(rejection)
             }
@@ -1308,7 +1265,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return .rejected(.capacityExceeded)
         }
         if let rejection = emitProfilePublications(
-            operation, key: key, filters: outboundEventTypeFilters(for: operation), sink: &sink
+            operation, key: key, filters: payloadReader.outboundEventTypeFilters(for: operation), sink: &sink
         ) {
             return .rejected(rejection)
         }
@@ -1361,7 +1318,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        guard validatePayload(payload, for: .ioValue) else { return .rejected(.malformedPayload) }
+        guard payloadReader.validatePayload(payload, for: .ioValue) else { return .rejected(.malformedPayload) }
 
         var matching = 0
         for index in 0..<capacity {
@@ -1423,13 +1380,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               operation.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        let valid = validatePayload(operation.payload, for: operation.capability)
+        let valid = payloadReader.validatePayload(operation.payload, for: operation.capability)
         guard valid else { return .rejected(.malformedPayload) }
         if presenceState != .disabled, operation.capability == .advertise {
             return processPresenceOutboundAdvertise(operation, nowMS: nowMS, sink: &sink)
         }
         guard let key = try? ProtocolRoutingKey(capability: operation.capability, sourceID: operation.sourceID, correlationID: operation.correlationID) else { return .rejected(.invalidCorrelation) }
-        let filters = outboundEventTypeFilters(for: operation)
+        let filters = payloadReader.outboundEventTypeFilters(for: operation)
         var request: PendingRecord?
         var alternate: (key: ProtocolRoutingKey, record: PendingRecord)?
         switch operation.capability {
@@ -1479,10 +1436,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         let plan: AssociationPlan
         if operation.capability == .associate {
-            let associateReader = operation.payload.withBytes { pointer, length in
-                codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            }
-            if let associate = try? AssociateWireData(from: associateReader), associate.isExternalRoute != nil {
+            if let associate = payloadReader.associateData(from: operation.payload), associate.isExternalRoute != nil {
                 return .rejected(.externalRouteMismatch)
             }
             switch planAssociation(operation.payload, classifier: classifier) {
@@ -1569,156 +1523,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     }
     // swiftlint:enable cyclomatic_complexity
 
-    private func deliveryKey(for frame: BorrowedProtocolFrame) -> BorrowedProtocolDeliveryKey {
-        switch frame.routingKey.capability {
-        case .advertise:
-            if let objectType = advertisedObjectType(frame.payload) {
-                return .advertiseFilter(objectType)
-            }
-            if let filter = frame.eventTypeFilter { return .advertiseFilter(filter) }
-        case .channel:
-            if let channel = frame.eventTypeFilter { return .channel(channel) }
-        case .associate:
-            let reader = frame.payload.withBytes { pointer, length in
-                codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            }
-            if let associate = try? AssociateWireData(from: reader) {
-                return .ioActor(associate.ioActorId)
-            }
-        default: break
-        }
-        return .capability(frame.routingKey.capability)
-    }
-
-    private static func deliveryKeyFits(_ key: BorrowedProtocolDeliveryKey) -> Bool {
-        switch key {
-        case .advertiseFilter(let value), .channel(let value):
-            return value.length <= 128
-        default:
-            return true
-        }
-    }
-
-    private func validatePublicationFilter(
-        _ value: ByteSlice?,
-        kind: ProtocolEventTypeFilterKind,
-        eventType: WireEventType,
-        decodesJSON: Bool
-    ) -> ProtocolError.Code? {
-        if let value, decodesJSON, value.findByteIndex(0x5C) != nil {
-            var storage = InlineArray<128, UInt8>(repeating: 0)
-            do throws(WireDecodeError) {
-                let length = try codec.copyDecodedString(value, into: &storage)
-                let valid = withUnsafeBytes(of: storage) { bytes in
-                    eventType.validatesFilter(
-                        ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length),
-                        isObjectType: kind == .objectType
-                    )
-                }
-                return valid ? nil : .malformedFrame
-            } catch {
-                if case .payloadExceedsLimit = error.reason { return .capacityExceeded }
-                return .malformedFrame
-            }
-        }
-        if let value, value.length > 128 {
-            return eventType == .advertise || eventType == .update ? .capacityExceeded : .malformedFrame
-        }
-        return eventType.validatesFilter(value, isObjectType: kind == .objectType) ? nil : .malformedFrame
-    }
-
-    private func advertisedObjectType(_ payload: ByteSlice) -> ByteSlice? {
-        advertisedObjectField("objectType", payload: payload)
-    }
-
-    private func advertisedObjectRole(_ payload: ByteSlice) -> ObjectRole {
-        guard let coreType = advertisedObjectField("coreType", payload: payload) else { return .other }
-        if coreType.equals("IoSource") { return .ioSource }
-        if coreType.equals("IoActor") { return .ioActor }
-        return .other
-    }
-
-    private func advertisedObjectField(_ field: StaticString, payload: ByteSlice) -> ByteSlice? {
-        payload.withBytes { pointer, length in
-            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            guard let object = reader.readField("object") else { return nil }
-            return object.withBytes { objectPointer, objectLength in
-                let objectReader = codec.reader(
-                    bytes: objectPointer.assumingMemoryBound(to: UInt8.self),
-                    length: objectLength
-                )
-                return objectReader.readString(field)
-            }
-        }
-    }
-
-    private typealias PublicationFilters = (
-        primary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?,
-        secondary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?
-    )
-
-    private func outboundEventTypeFilters(for operation: ProtocolLocalOperation) -> PublicationFilters {
-        switch operation.capability {
-        case .advertise, .update:
-            guard let coreType = advertisedObjectField("coreType", payload: operation.payload) else {
-                return (nil, nil)
-            }
-            let decodesJSON = codec.profile == .coaty3JSON
-            guard let objectType = advertisedObjectType(operation.payload),
-                  !Self.isCanonicalObjectType(objectType, for: coreType, decodesJSON: decodesJSON) else {
-                return ((coreType, .direct), nil)
-            }
-            return ((coreType, .direct), (objectType, .objectType))
-        case .channel, .call, .associate:
-            return (operation.operationName.map { ($0, .direct) }, nil)
-        default:
-            return (nil, nil)
-        }
-    }
-
-    private static func sliceEquals(
-        _ value: ByteSlice,
-        _ literal: StaticString,
-        decodesJSON: Bool
-    ) -> Bool {
-        decodesJSON ? value.semanticEquals(literal) : value.equals(literal)
-    }
-
-    private static func canonicalObjectType(
-        for coreType: ByteSlice,
-        decodesJSON: Bool
-    ) -> StaticString? {
-        if sliceEquals(coreType, "CoatyObject", decodesJSON: decodesJSON) { return "coaty.CoatyObject" }
-        if sliceEquals(coreType, "User", decodesJSON: decodesJSON) { return "coaty.User" }
-        if sliceEquals(coreType, "Annotation", decodesJSON: decodesJSON) { return "coaty.Annotation" }
-        if sliceEquals(coreType, "Task", decodesJSON: decodesJSON) { return "coaty.Task" }
-        if sliceEquals(coreType, "IoSource", decodesJSON: decodesJSON) { return "coaty.IoSource" }
-        if sliceEquals(coreType, "IoActor", decodesJSON: decodesJSON) { return "coaty.IoActor" }
-        if sliceEquals(coreType, "IoNode", decodesJSON: decodesJSON) { return "coaty.IoNode" }
-        if sliceEquals(coreType, "IoContext", decodesJSON: decodesJSON) { return "coaty.IoContext" }
-        if sliceEquals(coreType, "Identity", decodesJSON: decodesJSON) { return "coaty.Identity" }
-        if sliceEquals(coreType, "Log", decodesJSON: decodesJSON) { return "coaty.Log" }
-        if sliceEquals(coreType, "Location", decodesJSON: decodesJSON) { return "coaty.Location" }
-        if sliceEquals(coreType, "Snapshot", decodesJSON: decodesJSON) { return "coaty.Snapshot" }
-        return nil
-    }
-
-    private static func isCanonicalObjectType(
-        _ objectType: ByteSlice,
-        for coreType: ByteSlice,
-        decodesJSON: Bool
-    ) -> Bool {
-        guard let canonical = canonicalObjectType(for: coreType, decodesJSON: decodesJSON) else {
-            return false
-        }
-        return sliceEquals(objectType, canonical, decodesJSON: decodesJSON)
-    }
-
     private func planAssociation<Classifier: ProtocolRouteClassifier>(_ payload: ByteSlice, classifier: Classifier) -> AssociationResult {
-        let reader = payload.withBytes { pointer, length in
-            codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-        }
-        guard let event = try? AssociateWireData(from: reader) else { return .rejected(.malformedPayload) }
+        guard let event = payloadReader.associateData(from: payload) else { return .rejected(.malformedPayload) }
         let updateRateMS: UInt32?
         if let rawRate = event.updateRate {
             guard rawRate >= 0, UInt64(rawRate) <= UInt64(UInt32.max) else { return .rejected(.malformedPayload) }
@@ -1792,10 +1598,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         var deadvertiseMask = InlineArray<capacity, Bool>(repeating: false)
         switch capability {
         case .advertise:
-            guard case .identified(let objectID) = advertisedObjectIdentity(payload) else {
+            guard case .identified(let objectID) = payloadReader.advertisedObjectIdentity(payload) else {
                 return .rejected(.malformedPayload)
             }
-            let role = advertisedObjectRole(payload)
+            let role = payloadReader.advertisedObjectRole(payload)
             var activeCount = 0
             var freeIndex: Int?
             var peerIndex: Int?
@@ -1874,41 +1680,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             objects[index] = ObjectRecord(id: objectID, sourceID: sourceID, active: true, local: local, announced: true, role: role)
         case .replay(let index):
             objects[index].announced = true
-        }
-    }
-
-    /// The result of identifying an Advertise's embedded object.
-    private enum AdvertiseObjectIdentity {
-        /// The embedded object map carries a UUID `objectId`.
-        case identified(UUID16)
-        /// The embedded object is not a map, or its `objectId` is missing,
-        /// of the wrong kind, or not a UUID.
-        case malformed
-    }
-
-    /// Identifies the advertised object from its embedded object map.
-    ///
-    /// CoatyJS requires a plain object with a non-empty string `objectId`.
-    /// Axoloty tracks objects by ``UUID16``, so a non-UUID string cannot be
-    /// tracked and is rejected. A non-map `object` and a missing or wrong-kind
-    /// `objectId` are malformed rather than being keyed by the source ID.
-    private func advertisedObjectIdentity(_ payload: ByteSlice) -> AdvertiseObjectIdentity {
-        payload.withBytes { pointer, length in
-            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            guard let object = reader.readField("object") else { return .malformed }
-            return object.withBytes { objectPointer, objectLength in
-                let objectReader = codec.reader(
-                    bytes: objectPointer.assumingMemoryBound(to: UInt8.self),
-                    length: objectLength
-                )
-                do throws(WireDecodeError) {
-                    try objectReader.validate()
-                } catch {
-                    return .malformed
-                }
-                guard let objectID = objectReader.readUUID("objectId") else { return .malformed }
-                return .identified(objectID)
-            }
         }
     }
 
@@ -2126,45 +1897,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return true
         default:
             return false
-        }
-    }
-
-    private func validatePayload(_ payload: ByteSlice, for capability: ProtocolCapability) -> Bool {
-        if capability == .ioValue {
-            // IoValue payloads are bare application bytes on both profiles;
-            // explicit JSON validation lives at JSON actor and encoder boundaries.
-            return codec.isValidBareValue(payload)
-        }
-        return payload.withBytes { pointer, length in
-            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            switch capability {
-            case .advertise:
-                return (try? AdvertiseWireData(from: reader)) != nil
-            case .deadvertise:
-                return (try? DeadvertiseWireData(from: reader)) != nil
-            case .associate:
-                return (try? AssociateWireData(from: reader)) != nil
-            case .ioValue:
-                return true
-            case .channel:
-                return (try? ChannelWireData(from: reader)) != nil
-            case .discover:
-                return (try? DiscoverWireData(from: reader)) != nil
-            case .query:
-                return (try? QueryWireData(from: reader)) != nil
-            case .call:
-                return (try? CallWireData(from: reader)) != nil
-            case .resolve:
-                return (try? ResolveWireData(from: reader)) != nil
-            case .retrieve:
-                return (try? RetrieveWireData(from: reader)) != nil
-            case .update:
-                return (try? UpdateWireData(from: reader)) != nil
-            case .complete:
-                return (try? CompleteWireData(from: reader)) != nil
-            case .returnEvent:
-                return (try? ReturnWireData(from: reader)) != nil
-            }
         }
     }
 

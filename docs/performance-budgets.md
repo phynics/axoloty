@@ -208,18 +208,20 @@ That function now keeps only validation, planning, and commit. Per-family
 emission lives in separate helpers. In #1061 the split reduced the frame of
 `processProfileInbound` from 9,208 to 1,672 bytes in a release build and from
 34,968 to 5,768 bytes in a debug build. The three helpers are
-`@inline(never)`; inlining them restores the merged frame.
+`@inline(never)`; inlining them restores the merged frame. The same applies to
+`ProtocolPayloadReader.advertisedObjectIdentity`, which adds about 1.5 KB when
+it is inlined.
 
 `make measure-receive-stack` prints the current frames. Add
 `STACK_CONFIGURATION=debug` for the debug build. These are the values for the
-protocol sources at `d0ec734d`:
+protocol sources after #1218:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` | 1,800 B | 5,848 B |
+| `processProfileInbound` | 1,816 B | 5,864 B |
 | `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
-| `emitAssociationChange` | 6,728 B | 21,432 B |
+| `emitAssociationChange` | 6,728 B | 19,064 B |
 
 The target builds `WireAllocation` and reads the first `sub $…,%rsp` of each
 function with `objdump`. It does not count saved registers, stack space of
