@@ -6,8 +6,9 @@ for reclosing Phase 3 / beginning Phase 4) and completion gates (Phase 4
 scope, issue #277).
 
 > **Provisional state.** The checked-in manifest is currently
-> `approvalStatus: "provisional"`. Host latency and binary-size baselines
-> are measured but their budgets still await a second clean run.
+> `approvalStatus: "provisional"`. Host binary-size baselines
+> are measured but their budgets still await a second clean run. The host
+> latencies are historical.
 > The C surrogate (`#302`) that did not exercise production AxolotyWire
 > Swift interfaces is now recorded only as historical evidence. Production
 > Embedded Swift measurements for the `esp32c6-mqtt` profile (JSON) are
@@ -45,9 +46,8 @@ values:
   status, no null measured/budget numbers, non-empty fingerprints, a
   non-empty device `sourceRun`, all mandatory device metrics present,
   and sustained-rate capacity headroom ≥ 125 msg/s. A mismatched
-  fingerprint is reported by the benchmark harness but does not fail
-  this structural validator, and must never overwrite an existing
-  matching-fingerprint baseline.
+  fingerprint does not fail this structural validator, and must never
+  overwrite an existing matching-fingerprint baseline.
 
 ### Historical evidence (C surrogate)
 
@@ -81,13 +81,16 @@ against; baseline comparisons are matching-fingerprint only.
 
 ## Noise and regression policy
 
+No script in this repository applies the first two rules to host latency. The
+person who records a host baseline must check them.
+
 - **Matching-fingerprint comparisons only.** Baselines are compared only
   when the environment fingerprint matches. Mismatched fingerprints are
   reported but do not fail or overwrite a matching baseline.
 - **Noisy runs fail collection.** Relative MAD (Median Absolute
   Deviation) must be ≤ 5% for p50/p95 across 5 runs. Allocation counts
-  must have exactly zero variance. A noisy run fails rather than
-  updating a baseline.
+  must have exactly zero variance. A noisy run must not update a
+  baseline.
 - **Budget increases require evidence and approval.** A budget increase
   must cite a measured regression and be approved in a PR that updates
   the manifest. Silent regeneration is not permitted.
@@ -106,20 +109,24 @@ against; baseline comparisons are matching-fingerprint only.
 
 ## Host wire latency budgets
 
-Measured by `make benchmark-wire` (5 runs, 30 samples per operation,
-calibrated batches ≥ 250ms). p50/p95 in nanoseconds.
+These latencies are historical. They were measured on an older corpus, and no
+check compares against them. Each value comes from 5 runs of 30 samples per
+operation, in calibrated batches of at least 250ms. p50/p95 in nanoseconds.
 
 | Operation | Measured p50 | Measured p95 | Budget p50 | Budget p95 | Status |
 |-----------|-------------|-------------|-----------|-----------|--------|
-| topicParse | 120ns | 157ns | pending | pending | measured |
-| dtoDecode | 2,040ns | 2,367ns | pending | pending | measured |
-| dtoEncode | 2,316ns | 2,866ns | pending | pending | measured |
-| borrowedValidation | 133ns | 191ns | pending | pending | measured |
-| combinedParseDecode | 2,189ns | 2,274ns | pending | pending | measured |
+| topicParse | 120ns | 157ns | pending | pending | historical |
+| dtoDecode | 2,040ns | 2,367ns | pending | pending | historical |
+| dtoEncode | 2,316ns | 2,866ns | pending | pending | historical |
+| borrowedValidation | 133ns | 191ns | pending | pending | historical |
+| combinedParseDecode | 2,189ns | 2,274ns | pending | pending | historical |
 
 **Host latency budget formula:** `ceil(max(clean run 1, clean run 2) × 1.5)`
-for both p50 and p95 (50% headroom over the worst clean run). Populate by
-running `make benchmark-wire` on the NixOS host.
+for both p50 and p95 (50% headroom over the worst clean run). Both runs must use
+the same corpus.
+
+To measure the current revision, run `swift run -c release WireBenchmark` in
+`make shell`. The command prints the raw samples of every corpus case as JSON.
 
 ## ESP32-C6 device budgets
 
@@ -743,7 +750,6 @@ Phase 4 progress until the regression is resolved.
 ```text
 make test-one FILTER='AxolotyCheckTests'
 make verify
-make benchmark-wire
 make benchmark-wire-allocation
 make benchmark-wire-bounds
 make test-tier TIER=ci && make test-tier TIER=wire

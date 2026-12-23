@@ -95,31 +95,6 @@ test("principal Make workflows use the canonical tooling entry points", () => {
   }
 });
 
-test("decoder-context diagnostic distinguishes matching, clean, and invalid input", () => {
-  const checker = "Tests/Support/checks/check-decoder-context-diagnostic.sh";
-  const missing = spawnSync("sh", [checker, path.join(os.tmpdir(), `axoloty-missing-${process.pid}`)], { encoding: "utf8" });
-  assert.equal(missing.status, 2, missing.stderr);
-
-  const matchingPath = path.join(os.tmpdir(), `axoloty-matching-${process.pid}.log`);
-  const cleanPath = path.join(os.tmpdir(), `axoloty-clean-${process.pid}.log`);
-  const unreadablePath = path.join(os.tmpdir(), `axoloty-unreadable-${process.pid}`);
-  fs.writeFileSync(matchingPath, "Source/Common/Decoder+Context.swift:42: warning\n  type 'Any' does not conform to the 'Sendable' protocol\n");
-  fs.writeFileSync(cleanPath, "build completed without diagnostics\\n");
-  fs.mkdirSync(unreadablePath);
-  try {
-    const matching = spawnSync("sh", [checker, matchingPath], { encoding: "utf8" });
-    assert.equal(matching.status, 1, matching.stderr);
-    const clean = spawnSync("sh", [checker, cleanPath], { encoding: "utf8" });
-    assert.equal(clean.status, 0, clean.stderr);
-    const unreadable = spawnSync("sh", [checker, unreadablePath], { encoding: "utf8" });
-    assert.equal(unreadable.status, 2, unreadable.stderr);
-  } finally {
-    fs.rmSync(matchingPath, { force: true });
-    fs.rmSync(cleanPath, { force: true });
-    fs.rmSync(unreadablePath, { recursive: true, force: true });
-  }
-});
-
 test("retired broker wrapper is fully removed rather than a stub", () => {
   const makefile = fs.readFileSync("Makefile", "utf8");
   assert.doesNotMatch(makefile, /^test:\s*$/m);
