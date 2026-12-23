@@ -10,6 +10,13 @@
       "ownership": "Host runtime, bounded scheduling, transport ownership, and diagnostics.",
       "symbols": [
         {
+          "identifier": "s:11AxolotyWire6UUID16V0A0EyAC20FoundationEssentials4UUIDVcfc",
+          "name": "init(_:)",
+          "kind": "swift.init",
+          "declaration": "init(_ uuid: UUID)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:20FoundationEssentials14LocalizedErrorPAAE10helpAnchorSSSgvp::SYNTHESIZED::s:7Axoloty0A5ErrorO",
           "name": "helpAnchor",
           "kind": "swift.property",
@@ -133,6 +140,13 @@
           "name": "recoverySuggestion",
           "kind": "swift.property",
           "declaration": "var recoverySuggestion: String? { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:20FoundationEssentials4UUIDV7AxolotyEyAC0D4Wire6UUID16Vcfc",
+          "name": "init(_:)",
+          "kind": "swift.init",
+          "declaration": "init(_ uuid: UUID16)",
           "classification": "intentional-stable-api"
         },
         {
@@ -1814,6 +1828,13 @@
           "name": "encoded",
           "kind": "swift.type.property",
           "declaration": "static var encoded: RuntimeValueCodec<Array<UInt8>> { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty17RuntimeValueCodecVAASeRzSERzrlE4jsonACyxGyFZ",
+          "name": "json()",
+          "kind": "swift.type.method",
+          "declaration": "static func json() -> RuntimeValueCodec<Value>",
           "classification": "intentional-stable-api"
         },
         {
@@ -5362,6 +5383,20 @@
           "name": "contains(_:)",
           "kind": "swift.method",
           "declaration": "func contains(_ search: Self.Element) async rethrows -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:e:s:11AxolotyWire6UUID16V0A0EyAC20FoundationEssentials4UUIDVcfc",
+          "name": "UUID16",
+          "kind": "swift.extension",
+          "declaration": "extension UUID16",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:e:s:20FoundationEssentials4UUIDV7AxolotyEyAC0D4Wire6UUID16Vcfc",
+          "name": "UUID",
+          "kind": "swift.extension",
+          "declaration": "extension UUID",
           "classification": "intentional-stable-api"
         },
         {
@@ -9102,6 +9137,8 @@
           "declaration": "struct UUID16",
           "classification": "intentional-stable-api",
           "conformances": [
+            "Swift.Decodable",
+            "Swift.Encodable",
             "Swift.Equatable",
             "Swift.Hashable",
             "Swift.Sendable"
@@ -9112,6 +9149,13 @@
           "name": "==(_:_:)",
           "kind": "swift.func.op",
           "declaration": "static func == (lhs: UUID16, rhs: UUID16) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire6UUID16V4fromACs7Decoder_p_tKcfc",
+          "name": "init(from:)",
+          "kind": "swift.init",
+          "declaration": "init(from decoder: any Decoder) throws",
           "classification": "intentional-stable-api"
         },
         {
@@ -9140,6 +9184,13 @@
           "name": "bytes",
           "kind": "swift.property",
           "declaration": "let bytes: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire6UUID16V6encode2toys7Encoder_p_tKF",
+          "name": "encode(to:)",
+          "kind": "swift.method",
+          "declaration": "func encode(to encoder: any Encoder) throws",
           "classification": "intentional-stable-api"
         },
         {

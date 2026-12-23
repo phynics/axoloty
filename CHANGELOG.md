@@ -21,6 +21,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
   `objectIDs` contains its source ID. This covers a graceful stop and an MQTT
   last will, and both need a peer built with `identity:`. See
   [Departures](docs/API.md#departures).
+- `RuntimeValueCodec.json()` is a codec for `Codable` types on `coaty/3`
+  (#1216). On `axoloty/1` it refuses every value with a reason that names the
+  profile, so write a codec by hand for that profile. `Codable` drops unknown
+  fields and the exact text of numbers: to change an object that another
+  application owns, use `encoded`. `Date` properties, NaN and infinity are
+  refused. See [Typed contracts](docs/API.md#typed-contracts).
+- `UUID16` is `Codable` as lowercase text in host builds (#1216).
+  `UUID16(uuid)` and `UUID(uuid16)` convert to and from Foundation's `UUID`. If
+  your application already declares `UUID16: Codable`, remove that declaration.
 
 ### Fixed
 
