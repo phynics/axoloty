@@ -199,8 +199,8 @@ test("cold semver consumer gates allow a full dual-configuration build", () => {
     candidate.command.executable === "Tests/Support/checks/check-axoloty-semver-consumer.sh");
   assert.deepEqual(nodes.map(node => node.id), ["release-semver-consumer"]);
   const [node] = nodes;
-  assert.equal(node.timeoutSeconds, 1800);
-  assert.equal(node.expectedDurationSeconds, 900);
+  assert.equal(node.timeoutSeconds, 3600);
+  assert.equal(node.expectedDurationSeconds, 2100);
   assert.equal(node.network, "external");
 });
 
