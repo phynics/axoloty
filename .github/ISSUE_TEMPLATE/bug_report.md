@@ -32,7 +32,7 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots or error stack traces to help explain your problem.
 
 **Your Environment (please complete the following information):**
- - Axoloty version: [e.g. 1.3.0]
+ - Axoloty version: [e.g. 1.4.0]
  - OS and version: [e.g. Ubuntu 24.04, macOS 26, or iOS 26]
  - Swift version: [output of `swift --version`]
  - Transport and wire profile: [e.g. MQTT with `coaty/3`, or Zenoh with `axoloty/1`]
