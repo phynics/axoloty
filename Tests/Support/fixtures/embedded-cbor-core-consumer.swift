@@ -14,9 +14,17 @@ import AxolotyProtocol
 @_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyWire
 
+#if CBOR_CORE_INTERNAL_TESTS
+@_silgen_name("axoloty_host_probe_trap")
+func hostProbeTrap() -> Int32
+#endif
+
 @main
 struct EmbeddedCBORCoreConsumerProbe {
     static func main() {
+        #if CBOR_CORE_INTERNAL_TESTS
+        precondition(hostProbeTrap() == 0)
+        #endif
         let objectBytes: [UInt8] = [
             0xA1, 0x64, 0x6E, 0x61, 0x6D, 0x65, 0x63, 0x63, 0x61, 0x74,
         ]

@@ -80,11 +80,7 @@ workdir=$(mktemp -d "$scratch_parent/run.XXXXXX")
 trap 'rm -rf -- "$workdir"' EXIT HUP INT TERM
 
 compiler_dir="$workdir/compiler"
-macro_scratch=${AXOLOTY_STATIC_RUNTIME_MACRO_SCRATCH_DIR:-$workdir/macro-tools}
-if path_is_inside_source "$macro_scratch"; then
-    echo "FAIL: AXOLOTY_STATIC_RUNTIME_MACRO_SCRATCH_DIR must be outside AXOLOTY_SOURCE_DIR: $macro_scratch" >&2
-    exit 1
-fi
+macro_scratch="$workdir/macro-tools"
 preparation_report="$workdir/preparation.json"
 mkdir -p -- "$compiler_dir" "$macro_scratch"
 
@@ -135,7 +131,7 @@ AXOLOTY_PROTOCOL_SOURCE_DIR=$(json_field portablePackages.2.sourcePath)
 AXOLOTY_COATY_MODELS_SOURCE_DIR=$(json_field portablePackages.3.sourcePath)
 AXOLOTY_STATIC_RUNTIME_SOURCE_DIR=$(json_field portablePackages.4.sourcePath)
 export AXOLOTY_WIRE_SOURCE_DIR AXOLOTY_OBJECT_MODEL_SOURCE_DIR AXOLOTY_PROTOCOL_SOURCE_DIR AXOLOTY_COATY_MODELS_SOURCE_DIR AXOLOTY_STATIC_RUNTIME_SOURCE_DIR
-fixture=${AXOLOTY_EMBEDDED_CORE_FIXTURE:-$source_root/Tests/Support/fixtures/StaticIoActorEmbeddedConsumer.swift}
+fixture="$source_root/Tests/Support/fixtures/StaticIoActorEmbeddedConsumer.swift"
 [ -f "$fixture" ] || {
     echo "FAIL: Embedded Swift consumer fixture is missing: $fixture" >&2
     exit 1
@@ -260,15 +256,6 @@ swiftc \
     -o "$workdir/StaticIoActorEmbeddedConsumer.o"
 
 find_riscv_linker() {
-    if [ -n "${AXOLOTY_RISCV_LINKER:-}" ]; then
-        if [ -x "$AXOLOTY_RISCV_LINKER" ]; then
-            printf '%s\n' "$AXOLOTY_RISCV_LINKER"
-            return 0
-        fi
-        echo "FAIL: AXOLOTY_RISCV_LINKER is not executable: $AXOLOTY_RISCV_LINKER" >&2
-        return 1
-    fi
-
     swiftc_bin=$(CDPATH= cd -- "$(dirname -- "$(command -v swiftc)")" && pwd)
     for candidate in \
         "$swiftc_bin/ld.lld" \
@@ -344,6 +331,37 @@ check_unresolved_symbols() {
 check_unresolved_symbols "$workdir/embedded-wire-linked.o"
 check_unresolved_symbols "$workdir/embedded-core-linked.o"
 
+# Prove that the symbol check can fail: an object that calls an unknown
+# function must be refused.
+cat > "$workdir/unresolved-probe.swift" <<'SWIFT'
+@_silgen_name("axoloty_unresolved_probe")
+func axolotyUnresolvedProbe()
+
+@_cdecl("axoloty_unresolved_anchor")
+func axolotyUnresolvedAnchor() {
+    axolotyUnresolvedProbe()
+}
+SWIFT
+swiftc \
+    -target riscv32-none-none-eabi \
+    -swift-version 6 \
+    -enable-experimental-feature Embedded \
+    -parse-as-library -Osize -wmo \
+    -module-name UnresolvedProbe \
+    -c "$workdir/unresolved-probe.swift" \
+    -o "$workdir/unresolved-probe.o"
+"$riscv_linker" -r -o "$workdir/unresolved-probe-linked.o" "$workdir/unresolved-probe.o"
+if (check_unresolved_symbols "$workdir/unresolved-probe-linked.o") >"$workdir/unresolved-probe.log" 2>&1; then
+    echo "FAIL: the symbol check accepts an object with an unknown symbol" >&2
+    exit 1
+fi
+grep -Fxq 'axoloty_unresolved_probe' "$workdir/unresolved-probe.log" || {
+    cat "$workdir/unresolved-probe.log" >&2
+    echo "FAIL: the symbol check does not name the unknown symbol" >&2
+    exit 1
+}
+echo "  Symbol check: an unknown symbol is refused"
+
 linked_size=$(wc -c < "$workdir/embedded-core-linked.o")
 
 # CBOR-only leg: compile the same portable AxolotyWire sources with no
@@ -351,7 +369,7 @@ linked_size=$(wc -c < "$workdir/embedded-core-linked.o")
 # that no JSON symbol survives. This proves `axoloty/1` works without the JSON
 # parser, which is the point of the default-enabled `CoatyJSON` trait.
 cbor_dir="$workdir/cbor-only"
-cbor_fixture=${AXOLOTY_EMBEDDED_CBOR_FIXTURE:-$source_root/Tests/Support/fixtures/embedded-cbor-consumer.swift}
+cbor_fixture="$source_root/Tests/Support/fixtures/embedded-cbor-consumer.swift"
 [ -f "$cbor_fixture" ] || {
     echo "FAIL: CBOR-only Embedded consumer fixture is missing: $cbor_fixture" >&2
     exit 1
@@ -442,7 +460,7 @@ compile_cbor_core_module AxolotyProtocol "$AXOLOTY_PROTOCOL_SOURCE_DIR"
 compile_cbor_core_module AxolotyCoatyModels "$AXOLOTY_COATY_MODELS_SOURCE_DIR"
 compile_cbor_core_module AxolotyStaticRuntime "$AXOLOTY_STATIC_RUNTIME_SOURCE_DIR"
 
-cbor_core_fixture=${AXOLOTY_EMBEDDED_CBOR_CORE_FIXTURE:-$source_root/Tests/Support/fixtures/embedded-cbor-core-consumer.swift}
+cbor_core_fixture="$source_root/Tests/Support/fixtures/embedded-cbor-core-consumer.swift"
 [ -f "$cbor_core_fixture" ] || {
     echo "FAIL: CBOR-only Core consumer fixture is missing: $cbor_core_fixture" >&2
     exit 1
@@ -579,6 +597,21 @@ fi
 echo "  CBOR-only Core host executable built without _JSONCore; executing..."
 "$workdir/embedded-cbor-core-consumer"
 echo "  CBOR Core behavior: bounded objects, StaticRuntime, and JSON-only typed failures passed without _JSONCore"
+# Prove that a failed precondition stops this executable. The trap is SIGILL on
+# x86-64 and SIGTRAP on arm64.
+trap_status=0
+(
+    ulimit -c 0
+    AXOLOTY_HOST_PROBE_TRAP=1 "$workdir/embedded-cbor-core-consumer" || exit "$?"
+) >"$workdir/trap-probe.log" 2>&1 || trap_status=$?
+case "$trap_status" in
+    132|133) echo "  CBOR Core trap: a failed precondition stops the executable" ;;
+    *)
+        cat "$workdir/trap-probe.log" >&2
+        echo "FAIL: expected a trap in the CBOR Core executable, got exit status $trap_status" >&2
+        exit 1
+        ;;
+esac
 
 # Probe each absent public predicate contract independently. A missing import
 # or unrelated diagnostic cannot satisfy the expected missing-type failure.
@@ -603,6 +636,29 @@ SWIFT
     fi
     echo "  CBOR-only absence: $missing_name"
 done
+# The JSON initializer of WireReader is absent, although the type is present.
+# The RISC-V link probe above calls the same initializer in the JSON build. Only
+# line 3, the call, may fail here.
+cat > "$workdir/absent-json-reader.swift" <<'SWIFT'
+import AxolotyWire
+func jsonReaderLength(_ reader: WireReader, _ bytes: UnsafePointer<UInt8>, _ length: Int) -> Int {
+    WireReader(bytes: bytes, length: length).length
+}
+SWIFT
+if swiftc -target "$host_target" -swift-version 6 \
+    -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes \
+    -parse-as-library -wmo -typecheck -I "$cbor_core_dir" \
+    "$workdir/absent-json-reader.swift" >"$workdir/absent-json-reader.log" 2>&1; then
+    echo "FAIL: CBOR-only build exposes the JSON initializer of WireReader" >&2
+    exit 1
+fi
+if ! grep -q 'absent-json-reader\.swift:3:[0-9]*: error: ' "$workdir/absent-json-reader.log" ||
+    grep -F ': error: ' "$workdir/absent-json-reader.log" | grep -Fvq 'absent-json-reader.swift:3:'; then
+    cat "$workdir/absent-json-reader.log" >&2
+    echo "FAIL: JSON initializer probe failed for an unexpected reason" >&2
+    exit 1
+fi
+echo "  CBOR-only absence: JSON initializer of WireReader"
 # The matcher is internal even in JSON builds. @testable import makes its
 # absence observable instead of mistaking access control for a missing API.
 cat > "$workdir/absent-matcher.swift" <<'SWIFT'
