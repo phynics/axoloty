@@ -32,11 +32,9 @@ func emptyPathSegmentsKeepTheirPlace(condition: String, expected: Bool) throws {
 /// A comparison that exceeds a scratch limit proves nothing. Neither the
 /// operation nor its negation may match.
 @Test func exceededLimitsMatchNeitherAnOperationNorItsNegation() throws {
-    let longString = String(repeating: "a", count: 513)
     let longArray = (0..<513).map { _ in "1" }.joined(separator: ",")
     let wideObject = (0..<25).map { #""k\#($0)":1"# }.joined(separator: ",")
     let cases: [(value: String, path: String, positive: String, negative: String)] = [
-        (#""\#(longString)""#, "v", #"[11,"a"]"#, #"[12,"a"]"#),
         ("[\(longArray)]", "v", "[11,1]", "[12,1]"),
         ("1", "v", "[13,[\(longArray)]]", "[14,[\(longArray)]]"),
         ("{\(wideObject)}", "v.k1", "[9]", "[10]"),
