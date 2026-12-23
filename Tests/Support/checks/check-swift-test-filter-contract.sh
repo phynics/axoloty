@@ -29,7 +29,9 @@ while IFS=$'\x1f' read -r node_id package_path scratch_path branch; do
     listing_key=$(printf '%s\x1f%s' "$package_path" "$scratch_path" | cksum | tr ' ' '-')
     output="$listing_dir/$listing_key.txt"
     if [ ! -f "$output" ]; then
-        args=(test --list-tests --cache-path "$cache_path" --disable-automatic-resolution)
+        # The flags must match the Swift test nodes: other flags rebuild the
+        # shared build folder here and again in the next test node.
+        args=(test --list-tests -Xswiftc -warnings-as-errors --cache-path "$cache_path" --disable-automatic-resolution)
         if [ "$package_path" != "." ]; then args+=(--package-path "$package_path"); fi
         if [ -n "$scratch_path" ]; then args+=(--scratch-path "$scratch_path"); fi
         if ! timeout "$list_timeout" swift "${args[@]}" >"$output" 2>&1; then
