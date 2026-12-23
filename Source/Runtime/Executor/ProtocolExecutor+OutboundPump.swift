@@ -86,9 +86,11 @@ extension ProtocolExecutor {
             }
             if epoch == transportEpoch, !Task.isCancelled {
                 let failure = RuntimeTransportFailure(code: .brokerUnavailable, detail: runtimeErrorDetail(error))
-                // Recovery may need to join this pump. Report the failure
-                // from a separate task so this send can return first.
-                Task { [weak self] in await self?.outboundPumpFailed(failure, epoch: epoch) }
+                // Recovery may need to join this pump. Handle the failure
+                // in a separate task so this send can return first.
+                if transportNotices.append(.sendFailed(failure, epoch: epoch)) {
+                    Task { [weak self] in await self?.handleOldestTransportNotice() }
+                }
             }
             return false
         }
@@ -144,11 +146,6 @@ extension ProtocolExecutor {
         notifyIoObservers(
             sourceIDs: [ObjectID(uuid: transition.sourceID)], actorIDs: [ObjectID(uuid: transition.actorID)]
         )
-    }
-
-    private func outboundPumpFailed(_ failure: RuntimeTransportFailure, epoch: UInt64) async {
-        guard epoch == transportEpoch else { return }
-        await transportFailed(failure)
     }
 
     func finishOutboundPump(cancel: Bool = false) {

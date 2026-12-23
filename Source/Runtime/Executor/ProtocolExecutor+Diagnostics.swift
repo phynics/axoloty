@@ -96,19 +96,14 @@ extension ProtocolExecutor {
             return
         }
         transition(to: .reconnecting)
-        softRecoveryConsumed = false
         transportEpoch &+= 1
         let epoch = transportEpoch
         suspendTransport(.transportFailure)
-        let alreadyRecovered = recoveryArrivedBeforeFailure
-        recoveryArrivedBeforeFailure = false
         await stopPresenceTimer(epoch: epoch)
         guard reconnectAttemptIsCurrent(epoch) else { return }
         await cancelAndDrainIngressPump()
         guard reconnectAttemptIsCurrent(epoch) else { return }
         await joinOutboundPump(epoch: epoch)
-        guard alreadyRecovered, reconnectAttemptIsCurrent(epoch) else { return }
-        await transportRecovered()
     }
 
     func failRuntime(

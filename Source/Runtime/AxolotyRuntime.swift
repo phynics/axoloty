@@ -66,14 +66,41 @@ struct RuntimeUnusableSession: Error {
     let detail: String
 }
 
-final class RuntimeTransportNotificationSequence: Sendable {
-    let sequence = Mutex<UInt64>(0)
+/// Losses, recoveries and send failures, in the order in which they were reported.
+///
+/// Whoever reports a notice adds it here at once and starts one task for it.
+/// Tasks can reach the executor in any order, so each one takes the oldest
+/// notice. A loss is therefore handled before the recovery that followed it.
+final class RuntimeTransportNotices: Sendable {
+    enum Notice: Equatable, Sendable {
+        case lost(RuntimeTransportFailure, callbackEpoch: UInt64)
+        case recovered(callbackEpoch: UInt64)
+        case sendFailed(RuntimeTransportFailure, epoch: UInt64)
+    }
 
-    func next() -> UInt64 {
-        sequence.withLock {
-            $0 &+= 1
-            return $0
+    /// The most notices that wait at the same time.
+    static let limit = 8
+    private let waiting = Mutex<[Notice]>([])
+
+    /// Adds a notice. A full queue drops its oldest notice first.
+    ///
+    /// A repeated recovery is not added. The remaining notices therefore still
+    /// hold the last loss and what followed it, which decides the final state.
+    /// The diagnostics do not count a dropped loss.
+    ///
+    /// - Returns: Whether one more notice waits and needs a task.
+    func append(_ notice: Notice) -> Bool {
+        waiting.withLock { notices in
+            if case .recovered = notice, notices.last == notice { return false }
+            let isFull = notices.count == Self.limit
+            if isFull { notices.removeFirst() }
+            notices.append(notice)
+            return !isFull
         }
+    }
+
+    func takeOldest() -> Notice? {
+        waiting.withLock { $0.isEmpty ? nil : $0.removeFirst() }
     }
 }
 
@@ -150,15 +177,13 @@ actor ProtocolExecutor {
     var frameCodec: WireCodec {
         WireCodec(profile: wireProfile, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
     }
-    var recoveryArrivedBeforeFailure = false
-    var softRecoveryConsumed = false
+    nonisolated let transportNotices = RuntimeTransportNotices()
     private var softRecoveryEpoch: UInt64?
     private var recoveredDuringSoftRecovery = false
     var transportEpoch: UInt64 = 0
     var transportCallbackEpoch: UInt64?
     /// Whether the transport reported this attempt's session lost.
     var sessionLost = false
-    private var recoveredThroughNotification: UInt64 = 0
     /// Admitted frames that wait for `.running`.
     var transportIngressStream: AsyncStream<RuntimeIngress>?
     var transportIngressTask: Task<Void, Never>?
@@ -341,8 +366,6 @@ actor ProtocolExecutor {
             return error
         }
         hasStarted = true
-        recoveryArrivedBeforeFailure = false
-        softRecoveryConsumed = false
         transition(to: .starting)
         transportEpoch &+= 1
         let epoch = transportEpoch
@@ -526,8 +549,6 @@ actor ProtocolExecutor {
         reconnectsInFlight += 1
         defer { reconnectsInFlight -= 1 }
         transition(to: .reconnecting)
-        recoveryArrivedBeforeFailure = false
-        softRecoveryConsumed = false
         softRecoveryEpoch = nil
         transportEpoch &+= 1
         let epoch = transportEpoch
@@ -617,35 +638,38 @@ actor ProtocolExecutor {
 
     private func installTransportCallbacks(epoch: UInt64) async {
         guard epoch == transportEpoch else { return }
-        let notifications = RuntimeTransportNotificationSequence()
-        await transport.setFailureHandler { [weak self] failure in
-            let notification = notifications.next()
-            Task { await self?.transportDidFail(failure, callbackEpoch: epoch, notification: notification) }
+        await transport.setFailureHandler { [weak self, transportNotices] failure in
+            guard transportNotices.append(.lost(failure, callbackEpoch: epoch)) else { return }
+            Task { await self?.handleOldestTransportNotice() }
         }
         guard epoch == transportEpoch else { return }
-        await transport.setRecoveryHandler { [weak self] in
-            let notification = notifications.next()
-            Task { await self?.transportDidRecover(callbackEpoch: epoch, notification: notification) }
+        await transport.setRecoveryHandler { [weak self, transportNotices] in
+            guard transportNotices.append(.recovered(callbackEpoch: epoch)) else { return }
+            Task { await self?.handleOldestTransportNotice() }
         }
         guard epoch == transportEpoch else { return }
-        recoveredThroughNotification = 0
         transportCallbackEpoch = epoch
     }
 
-    private func transportDidFail(
-        _ failure: RuntimeTransportFailure,
-        callbackEpoch: UInt64,
-        notification: UInt64
-    ) async {
-        // Callback tasks can reach the executor out of order. A loss reported
-        // before an accepted soft recovery belongs to the interrupted session.
-        guard transportCallbackEpoch == callbackEpoch, notification > recoveredThroughNotification else { return }
-        await transportFailed(failure)
-    }
-
-    private func transportDidRecover(callbackEpoch: UInt64, notification: UInt64) async {
-        guard transportCallbackEpoch == callbackEpoch, notification > recoveredThroughNotification else { return }
-        await transportRecovered(notification: notification)
+    /// Handles the notice that has waited longest, unless its epoch is over.
+    ///
+    /// Each handler changes the state before it first suspends. A later notice
+    /// can then run while an earlier handler still waits, so a second loss
+    /// reaches a running recovery.
+    func handleOldestTransportNotice() async {
+        switch transportNotices.takeOldest() {
+        case .lost(let failure, let callbackEpoch)?:
+            guard transportCallbackEpoch == callbackEpoch else { return }
+            await transportFailed(failure)
+        case .recovered(let callbackEpoch)?:
+            guard transportCallbackEpoch == callbackEpoch else { return }
+            await transportRecovered()
+        case .sendFailed(let failure, let epoch)?:
+            guard transportEpoch == epoch else { return }
+            await transportFailed(failure)
+        case nil:
+            return
+        }
     }
 
     private func finishTransportRecovery(
@@ -671,7 +695,6 @@ actor ProtocolExecutor {
         if let presenceReadyMS { resumePresence(nowMS: presenceReadyMS) }
         transition(to: .running)
         startTransportIngressPump(epoch: epoch)
-        softRecoveryConsumed = true
         emitReconnectCompletion(cause: cause)
         // Replay effects that were accepted before failure ahead of work
         // accepted while reconnecting, preserving publication order.
@@ -681,14 +704,9 @@ actor ProtocolExecutor {
         await startRuntimeModules(restarting: true)
     }
 
-    func transportRecovered(notification: UInt64? = nil) async {
-        guard state == .running || state == .reconnecting else { return }
-        guard state == .reconnecting else {
-            guard !softRecoveryConsumed, !recoveryArrivedBeforeFailure else { return }
-            recoveryArrivedBeforeFailure = true
-            return
-        }
-        if let notification { recoveredThroughNotification = notification }
+    func transportRecovered() async {
+        // Without a loss there is nothing to recover.
+        guard state == .reconnecting else { return }
         sessionLost = false
         guard softRecoveryEpoch == nil else {
             recoveredDuringSoftRecovery = true

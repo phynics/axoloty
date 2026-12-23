@@ -145,8 +145,10 @@ callbacks when idempotent `stop()` returns. No installed callback may run after
 
 The adapter must report every post-start failure through the required failure
 handler. A recoverable failure may use the optional recovery callback when the
-adapter reports `.recoveryNotifications`. Failures thrown by `start`,
-`perform`, and the profile-interest methods are `AxolotyError` values.
+adapter reports `.recoveryNotifications`. Report the failure before its
+recovery: a recovery has no effect while the runtime is running. Failures
+thrown by `start`, `perform`, and the profile-interest methods are
+`AxolotyError` values.
 
 The runtime awaits each effect before it offers the next. Adapters must preserve
 that order when applying effects to their carrier. Publication routes are
