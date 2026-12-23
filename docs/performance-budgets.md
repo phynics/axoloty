@@ -214,11 +214,11 @@ it is inlined.
 
 `make measure-receive-stack` prints the current frames. Add
 `STACK_CONFIGURATION=debug` for the debug build. These are the values for the
-protocol sources after #1219:
+protocol sources after #1220:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` | 1,816 B | 5,720 B |
+| `processProfileInbound` | 1,416 B | 5,016 B |
 | `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
 | `emitAssociationChange` | 3,112 B | 5,400 B |

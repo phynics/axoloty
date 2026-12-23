@@ -83,6 +83,18 @@ validation, values, errors, and parser workspaces; no router or endpoint state
 lives there. Host and Embedded Swift builds compile the same Foundation-free
 sources, and release validation compares compiler-input receipts from both.
 
+`ProtocolProcessor` is the only processor and has two entry points, one for
+each direction. It holds the association and object tables itself. The table
+of outstanding requests is in the internal type `ProtocolRequestLedger`, which
+the processor stores inline. On 2026-12-23 the maintainer relaxed
+[#721](https://github.com/phynics/axoloty/issues/721), which kept all
+transition state in the processor, for this table only. The rules for
+matching, deadlines, cancellation, and slot reuse depend on each other, and
+they were spread over the processor
+([#1220](https://github.com/phynics/axoloty/issues/1220)). The processor still
+decides the order: it checks a request first and changes the table only after
+the sink has accepted every action.
+
 The fixture-backed trace contract and the host/static replay adapters in
 `Packages/AxolotyProtocolTraceTestSupport` are test-only. They translate fixtures into
 real borrowed frames and typed local operations and drive the production
