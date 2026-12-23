@@ -7,7 +7,7 @@
 # size limits, router capacity, parser work bounds) in the container, verifying that
 # every malformed input is rejected with a structured error — no trap, OOB
 # access, timeout, or unbounded allocation. Release timing and size-class
-# comparisons live in `make benchmark-wire`, not in ordinary Swift tests.
+# comparisons live in the `WireBenchmark` executable, not in Swift tests.
 
 set -eu
 

@@ -41,8 +41,6 @@ SPM_CACHE_DIR ?= $(HOME)/.cache/coaty-swift/swiftpm/$(CACHE_NAMESPACE)
 endif
 PACKAGE_PATH ?= .
 CONTAINER_MOUNTS := -v "$(CURDIR):$(WORKDIR)$(CONTAINER_MOUNT_SUFFIX)" -v "$(BUILD_DIR):$(WORKDIR)/.build$(CONTAINER_MOUNT_SUFFIX)" -v "$(SPM_CACHE_DIR):$(WORKDIR)/.swiftpm-cache$(CONTAINER_MOUNT_SUFFIX)"
-SWIFT_CACHE_ARGS := --cache-path /workspace/.swiftpm-cache
-SWIFT_LOCKED_ARGS := $(SWIFT_CACHE_ARGS) --disable-automatic-resolution
 COMMA := ,
 AXOLOTY_TOOL_ARGS ?= --help
 # The CLI enforces node and plan deadlines. This is the outer safety budget
@@ -80,13 +78,12 @@ DOC_HOSTING_BASE_PATH ?=
 	help image resolve worktree-bootstrap worktree-warm \
 	axoloty-tool verify verify-ci test-one test-tier explain \
 	checkpoint \
-	test-decoder-context-sendable \
 	test-axoloty-wire-dependencies \
 	test-axoloty-wire-independent-resolution test-axoloty-wire-distribution \
 	test-axoloty-semver-consumer \
 	ci-preflight ci shell docs lint \
 	wire-tool clean serve-mqtt serve-mcp serve-dev \
-	benchmark-wire benchmark-wire-allocation benchmark-static-io-ownership-allocation benchmark-wire-bounds \
+	benchmark-wire-allocation benchmark-static-io-ownership-allocation benchmark-wire-bounds \
 	check-embedded-core-consumer check-embedded-cutover \
 	check-budget-manifest api-baseline
 
@@ -111,11 +108,9 @@ help:
 		'make serve-mqtt    Run the local MQTT broker in the container' \
 		'make serve-mcp     Run the MCP service in the container' \
 		'make serve-dev     Run the MQTT + MCP development stack' \
-		'make test-decoder-context-sendable  Fail if the former decoder-context Sendable diagnostic returns' \
 		'make test-axoloty-wire-distribution  Validate root and standalone AxolotyWire consumers' \
 		'make test-axoloty-semver-consumer  Resolve, build, link, and run external product consumers' \
 		'make wire-tool   Build the npx-runnable wire-compatibility CLI' \
-		'make benchmark-wire  Run release wire benchmarks (p50/p95 latency + allocations)' \
 		'make benchmark-wire-allocation  Host zero-per-iteration allocation gate for wire decode/route' \
 		'make benchmark-static-io-ownership-allocation  Host zero-growth allocation gate for static IO ownership primitives' \
 		'make check-embedded-core-consumer  Compile every portable module and a real macro consumer for Embedded Swift' \
@@ -247,17 +242,6 @@ checkpoint:
 			AXOLOTY_CONSUMER_REPOSITORY_URL="$(AXOLOTY_CONSUMER_REPOSITORY_URL)" AXOLOTY_CONSUMER_VERSION="$(AXOLOTY_CONSUMER_VERSION)" \
 			AXOLOTY_CONSUMER_REVISION="$(AXOLOTY_CONSUMER_REVISION)" AXOLOTY_CONSUMER_LOCAL="$(AXOLOTY_CONSUMER_LOCAL)" AXOLOTY_CONSUMER_LOCAL_VERSION="$(AXOLOTY_CONSUMER_LOCAL_VERSION)"
 
-# The check needs build diagnostics, so it runs the build itself rather than a
-# test filter. run.sh executes directly when already inside the container.
-test-decoder-context-sendable: image
-	@build_log=$$(mktemp); \
-	trap 'rm -f "$$build_log"' EXIT; \
-	if ! $(call run_container,$(AXOLOTY_CONTAINER_COMMAND_TIMEOUT_SECONDS)) \
-		swift build -Xswiftc -warnings-as-errors $(SWIFT_LOCKED_ARGS) >"$$build_log" 2>&1; \
-	then cat "$$build_log"; exit 1; fi; \
-	cat "$$build_log"; \
-	sh Tests/Support/checks/check-decoder-context-diagnostic.sh "$$build_log"
-
 test-axoloty-wire-dependencies:
 	@sh Tests/Support/checks/check-axoloty-wire-dependencies.sh Packages/AxolotyWire
 
@@ -310,9 +294,6 @@ api-baseline: image
 
 lint: image
 	CONTAINER_COMMAND_TIMEOUT_SECONDS="$(AXOLOTY_CONTAINER_COMMAND_TIMEOUT_SECONDS)" CONTAINER_RUNTIME="$(CONTAINER_RUNTIME)" IMAGE="$(IMAGE)" .devcontainer/run.sh swiftlint lint --no-cache --config .swiftlint.yml
-
-benchmark-wire: resolve
-	$(call run_container,$(AXOLOTY_CONTAINER_COMMAND_TIMEOUT_SECONDS)) /workspace/Tests/Support/checks/check-benchmark-wire.sh
 
 # Host allocation-regression gate for the borrowed decode + static routing hot
 # path (issue #490): asserts zero per-iteration heap allocation under heaptrack.

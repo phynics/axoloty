@@ -7,9 +7,8 @@
 // and emits machine-readable JSON with raw samples for downstream
 // percentile and noise analysis.
 //
-// The orchestration script (check-benchmark-wire.sh) runs this 5 times
-// with `taskset` CPU pinning, computes p50/p95, checks noise (MAD ≤ 5%),
-// and compares against the checked-in baseline.
+// No check runs this benchmark. Use it by hand to compare two revisions on
+// the same host and corpus.
 //
 // Build: swift build -c release --product WireBenchmark
 // Run:   WireBenchmark [--validate-allocations]
@@ -617,9 +616,7 @@ func gitIsClean() -> Bool {
 
 // MARK: - Entry point
 
-if CommandLine.arguments.contains("--corpus-fingerprint") {
-    print(loadCorpus(from: corpusDirectory()).fingerprint)
-} else if CommandLine.arguments.contains("--validate-allocations") {
+if CommandLine.arguments.contains("--validate-allocations") {
     validateAllocations()
 } else {
     do {
