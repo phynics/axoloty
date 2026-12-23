@@ -179,14 +179,17 @@ actor ProtocolExecutor {
     var remainingOutboundCapacity: Int {
         definition.capacities.dispatch - (pendingOutboundEffects.count - pendingReleases)
     }
-    /// Exact external routes the transport has confirmed as active.
+    /// Exact external route references that the transport holds.
     ///
     /// `processor.resetTransport()` forgets their associations on failure,
     /// but a soft recovery keeps the transport session and its subscriptions.
     /// `transportRecovered()` releases these routes before peers re-associate.
-    /// Bounded by the processor's association capacity; cleared whenever the
-    /// transport is stopped.
+    /// Bounded by the processor's association capacity and the transport's
+    /// route table; cleared whenever the transport is stopped.
     var transportExternalRoutes: [OwnedExternalRouteTransition] = []
+    /// When an external route failure was last reported, and how many followed.
+    var externalRouteFailureReportMS: UInt64?
+    var unreportedExternalRouteFailures = 0
     var diagnosticsSnapshotValue = RuntimeDiagnostics()
     let transportDiagnostics = RuntimeTransportDiagnostics()
     var diagnosticSequence: UInt64 = 0
@@ -710,7 +713,7 @@ actor ProtocolExecutor {
         installTransportIngress(epoch: epoch)
         installOutboundPump()
         do {
-            try await releaseRetainedExternalRoutes(epoch: epoch)
+            await releaseRetainedExternalRoutes(epoch: epoch)
             try await finishTransportRecovery(
                 epoch: epoch,
                 activateProfileInterest: false,
@@ -745,11 +748,9 @@ actor ProtocolExecutor {
     /// Without this, each recovery episode would leave one subscription (or
     /// reference) per active route behind, and repeated recoveries would
     /// exhaust the transport's bounded external-route table.
-    private func releaseRetainedExternalRoutes(epoch: UInt64) async throws {
-        while let transition = transportExternalRoutes.last {
-            try await performLifecycleEffect(.externalRouteDeactivated(transition), epoch: epoch)
-            guard state == .reconnecting, transportEpoch == epoch else { return }
-            transportExternalRoutes.removeLast()
+    private func releaseRetainedExternalRoutes(epoch: UInt64) async {
+        while reconnectAttemptIsCurrent(epoch), let transition = transportExternalRoutes.last {
+            await releaseExternalRoute(transition, epoch: epoch)
         }
     }
 

@@ -9,7 +9,7 @@ epics, and the 0.8 firmware split
 released. Their history is in [`docs/ROADMAP.md`](./docs/ROADMAP.md),
 [`docs/releases/`](./docs/releases/), and git.
 
-## Released baseline (1.2.0) and changes on `main`
+## Released baseline (1.3.0)
 
 The released implementation consists of the root `Axoloty` host library, the
 Foundation-free `AxolotyWire`, `AxolotyObjectModel`, `AxolotyProtocol`, and
@@ -165,7 +165,7 @@ JSON and CBOR validate borrowed input in place. JSON uses a bounded
 container stack and the pinned `_JSONCore` tokenizer for numbers and
 literals. The wire layer validates strings directly at any byte alignment.
 
-Unreleased on `main`, [ADR 0017](./docs/adr/0017-configurable-payload-limits.md)
+[ADR 0017](./docs/adr/0017-configurable-payload-limits.md)
 adds opt-in hosted admission without changing the common default. The runtime
 checks the transport declaration before startup and accounts for retained
 payloads in independent ingress and outbound pools. The

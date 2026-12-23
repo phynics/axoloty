@@ -160,7 +160,8 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
 
     private borrowing func encodePath(_ index: Int, to writer: inout WireWriter) throws(WireEncodeError) {
         let path = paths[index]
-        if path.segmentCount == 1, !segmentContainsDot(path.firstSegment) {
+        // The decoder splits the string form at dots and refuses empty segments.
+        if path.segmentCount == 1, segments[path.firstSegment].length > 0, !segmentContainsDot(path.firstSegment) {
             try writeSegment(path.firstSegment, to: &writer)
             return
         }
@@ -279,7 +280,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     private mutating func copyState(from source: borrowing Self) {
         for index in 0..<source.nodeCount { nodes[index] = source.nodes[index] }
         for index in 0..<source.pathCount { paths[index] = source.paths[index] }
-        for index in 0..<pathCapacity where source.segments[index].length > 0 { segments[index] = source.segments[index] }
+        for index in 0..<source.segmentsCount { segments[index] = source.segments[index] }
         for index in 0..<source.literalCount { literals[index] = source.literals[index] }
         for index in 0..<source.arenaLength { arena[index] = source.arena[index] }
         nodeCount = source.nodeCount; pathCount = source.pathCount; literalCount = source.literalCount; arenaLength = source.arenaLength
@@ -363,23 +364,24 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
 
     private mutating func appendPath(_ path: StaticString) throws(ObjectError) -> Int {
         guard pathCount < pathCapacity else { throw ObjectError(.capacityExceeded) }
-        let pathIndex = pathCount; pathCount += 1
+        let pathIndex = pathCount
         let first = segmentsCount; var segmentCount = 0
         var start = 0
         for index in 0...path.utf8CodeUnitCount {
             if index == path.utf8CodeUnitCount || path.utf8Start[index] == 46 {
                 guard index > start else { throw ObjectError(.invalidPredicatePath) }
-                try appendSegment(path.utf8Start.advanced(by: start), length: index - start)
+                try appendSegment(path.utf8Start.advanced(by: start), length: index - start, at: first + segmentCount)
                 segmentCount += 1; start = index + 1
             }
         }
         paths[pathIndex] = PredicatePath(firstSegment: first, segmentCount: segmentCount)
+        pathCount += 1
         return pathIndex
     }
 
     private mutating func appendPathValue(_ value: borrowing WireValueView, failure: inout ObjectError?) -> Int? {
         guard pathCount < pathCapacity else { failure = ObjectError(.capacityExceeded); return nil }
-        let pathIndex = pathCount; pathCount += 1
+        let pathIndex = pathCount
         let first = segmentsCount; var segmentCount = 0
         if value.kind == .string {
             value.withBorrowedSubView(from: 1, length: max(0, value.length - 2)) { content in
@@ -387,7 +389,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
                 for index in 0...content.length {
                     if index == content.length || content.byte(at: index) == 46 {
                         guard index > start else { failure = ObjectError(.invalidPredicatePath); return }
-                        appendDecodedSegment(content, start: start, length: index - start, failure: &failure)
+                        appendDecodedSegment(content, start: start, length: index - start, at: first + segmentCount, failure: &failure)
                         segmentCount += 1; start = index + 1
                     }
                 }
@@ -395,43 +397,37 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
         } else if value.kind == .array {
             do throws(WireDecodeError) { try value.withBorrowedArrayElements { segment in
                 guard segment.kind == .string, segment.length >= 2 else { failure = ObjectError(.invalidPredicatePath); return }
-                appendDecodedSegment(segment, start: 1, length: segment.length - 2, failure: &failure); segmentCount += 1
+                appendDecodedSegment(segment, start: 1, length: segment.length - 2, at: first + segmentCount, failure: &failure); segmentCount += 1
             }} catch { failure = ObjectError(.invalidPredicatePath) }
         } else { failure = ObjectError(.invalidPredicatePath) }
         guard failure == nil, segmentCount > 0 else { return nil }
         paths[pathIndex] = PredicatePath(firstSegment: first, segmentCount: segmentCount)
+        pathCount += 1
         return pathIndex
     }
 
+    /// The segments that complete paths use. Paths store their segments one
+    /// after another. An empty property name is a valid segment, so a segment
+    /// length says nothing about whether its slot is in use.
     private var segmentsCount: Int {
-        var count = 0
-        for index in 0..<pathCapacity where segments[index].length > 0 { count = index + 1 }
-        return count
+        guard pathCount > 0 else { return 0 }
+        return paths[pathCount - 1].firstSegment + paths[pathCount - 1].segmentCount
     }
 
-    private mutating func appendSegment(_ pointer: UnsafePointer<UInt8>, length: Int) throws(ObjectError) {
+    private mutating func appendSegment(_ pointer: UnsafePointer<UInt8>, length: Int, at segmentIndex: Int) throws(ObjectError) {
         guard length <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
-        guard segmentsCount < pathCapacity else { throw ObjectError(.capacityExceeded) }
-        let segmentIndex = segmentsCount
+        guard segmentIndex < pathCapacity else { throw ObjectError(.capacityExceeded) }
         for index in 0..<length { arena[arenaLength + index] = pointer[index] }
         segments[segmentIndex] = PredicateSegment(start: arenaLength, length: length)
         arenaLength += length
     }
 
-    private mutating func appendSegment(_ value: borrowing WireValueView, start: Int, length: Int, failure: inout ObjectError?) {
-        guard failure == nil, length <= arenaCapacity - arenaLength else { failure = ObjectError(.capacityExceeded); return }
-        guard segmentsCount < pathCapacity else { failure = ObjectError(.capacityExceeded); return }
-        let segmentIndex = segmentsCount
-        for index in 0..<length { arena[arenaLength + index] = value.byte(at: start + index)! }
-        segments[segmentIndex] = PredicateSegment(start: arenaLength, length: length)
-        arenaLength += length
-    }
-
-    private mutating func appendDecodedSegment(_ value: borrowing WireValueView, start: Int, length: Int, failure: inout ObjectError?) {
-        guard failure == nil, segmentsCount < pathCapacity else {
+    private mutating func appendDecodedSegment(
+        _ value: borrowing WireValueView, start: Int, length: Int, at segmentIndex: Int, failure: inout ObjectError?
+    ) {
+        guard failure == nil, segmentIndex < pathCapacity else {
             failure = failure ?? ObjectError(.capacityExceeded); return
         }
-        let segmentIndex = segmentsCount
         let arenaStart = arenaLength
         do throws(WireDecodeError) {
             try value.withDecodedScalars(in: start..<(start + length)) { scalar in
@@ -506,12 +502,6 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
         arenaLength += value.length
     }
 
-    private mutating func copyBorrowed(_ value: borrowing WireValueView) throws(ObjectError) {
-        guard value.length <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
-        for index in 0..<value.length { arena[arenaLength + index] = value.byte(at: index)! }
-        arenaLength += value.length
-    }
-
     private mutating func appendStatic(_ value: StaticString) throws(ObjectError) {
         guard value.utf8CodeUnitCount <= arenaCapacity - arenaLength else { throw ObjectError(.capacityExceeded) }
         for index in 0..<value.utf8CodeUnitCount { arena[arenaLength + index] = value.utf8Start[index] }
@@ -556,33 +546,48 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
     }
 
     private borrowing func evaluateCondition(_ node: PredicateNode, fields: borrowing ObjectFields) -> Bool {
-        if node.operation == .notExists { return !resolvePath(node.path, fields: fields) { _, _ in true } }
-        guard node.operation != .exists else { return resolvePath(node.path, fields: fields) { _, _ in true } }
+        var exceeded = false
+        if node.operation == .notExists {
+            let exists = resolvePath(node.path, fields: fields, exceeded: &exceeded) { _, _ in true }
+            return !exists && !exceeded
+        }
+        guard node.operation != .exists else {
+            return resolvePath(node.path, fields: fields, exceeded: &exceeded) { _, _ in true }
+        }
         var result = false
-        _ = resolvePath(node.path, fields: fields) { raw, _ in result = evaluate(raw, operation: node.operation, operand: node.operand, count: node.operandCount); return result }
+        _ = resolvePath(node.path, fields: fields, exceeded: &exceeded) { raw, _ in result = evaluate(raw, operation: node.operation, operand: node.operand, count: node.operandCount); return result }
         return result
     }
 
-    private borrowing func resolvePath(_ pathIndex: Int, fields: borrowing ObjectFields, _ body: (ByteSlice, WireValueKind) -> Bool) -> Bool {
+    /// Finds the value at a path. `exceeded` reports a nested object that has
+    /// too many members to search, so that a missing match proves nothing.
+    private borrowing func resolvePath(
+        _ pathIndex: Int, fields: borrowing ObjectFields, exceeded: inout Bool, _ body: (ByteSlice, WireValueKind) -> Bool
+    ) -> Bool {
         let path = paths[pathIndex]
-        return resolveSegment(path, segment: 0, fields: fields, body)
+        return resolveSegment(path, segment: 0, fields: fields, exceeded: &exceeded, body)
     }
 
-    private borrowing func resolveSegment(_ path: PredicatePath, segment: Int, fields: borrowing ObjectFields, _ body: (ByteSlice, WireValueKind) -> Bool) -> Bool {
+    private borrowing func resolveSegment(
+        _ path: PredicatePath, segment: Int, fields: borrowing ObjectFields, exceeded: inout Bool,
+        _ body: (ByteSlice, WireValueKind) -> Bool
+    ) -> Bool {
         return withSegment(path, segment) { key in
             var found = false
             _ = fields.withValue(for: key) { value in
                 value.withRaw { raw in
                     found = segment + 1 == path.segmentCount
                         ? body(raw, raw.wireValueKind)
-                        : resolveNested(raw, path: path, segment: segment + 1, body)
+                        : resolveNested(raw, path: path, segment: segment + 1, exceeded: &exceeded, body)
                 }
             }
             return found
         }
     }
 
-    private borrowing func resolveNested(_ raw: ByteSlice, path: PredicatePath, segment: Int, _ body: (ByteSlice, WireValueKind) -> Bool) -> Bool {
+    private borrowing func resolveNested(
+        _ raw: ByteSlice, path: PredicatePath, segment: Int, exceeded: inout Bool, _ body: (ByteSlice, WireValueKind) -> Bool
+    ) -> Bool {
         guard raw.wireValueKind == .object else { return false }
         var result = false
         do throws(WireDecodeError) {
@@ -591,13 +596,16 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
                     _ = withSegment(path, segment) { wanted in
                         guard key.semanticEquals(wanted) else { return false }
                         field.withBorrowedValue { child in
-                            result = resolveNestedView(child, path: path, segment: segment, body)
+                            result = resolveNestedView(child, path: path, segment: segment, exceeded: &exceeded, body)
                         }
                         return result
                     }
                 }
             }
-        } catch { return false }
+        } catch {
+            exceeded = true
+            return false
+        }
         return result
     }
 
@@ -605,6 +613,7 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
         _ raw: borrowing WireValueView,
         path: PredicatePath,
         segment: Int,
+        exceeded: inout Bool,
         _ body: (ByteSlice, WireValueKind) -> Bool
     ) -> Bool {
         if segment + 1 == path.segmentCount {
@@ -622,13 +631,16 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
                     _ = withSegment(path, segment + 1) { wanted in
                         guard key.semanticEquals(wanted) else { return false }
                         field.withBorrowedValue { child in
-                            result = resolveNestedView(child, path: path, segment: segment + 1, body)
+                            result = resolveNestedView(child, path: path, segment: segment + 1, exceeded: &exceeded, body)
                         }
                         return result
                     }
                 }
             }
-        } catch { return false }
+        } catch {
+            exceeded = true
+            return false
+        }
         return result
     }
 
@@ -649,48 +661,47 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
         withUnsafeBytes(of: arena) { buffer in body(ByteSlice(bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self).advanced(by: literals[index].start), length: literals[index].length)) }
     }
 
+    /// Evaluates one operation. A comparison that exceeds a scratch limit
+    /// gives no answer, so a negated operation must not match because of it.
     private borrowing func evaluate(_ raw: ByteSlice, operation: ObjectPredicateOperator, operand: Int, count: Int) -> Bool {
+        var exceeded = false
         switch operation {
-        case .equals: return literalSlice(operand) { ObjectPredicateMatcher.jsonEqual(raw, $0) }
-        case .notEquals: return literalSlice(operand) { !ObjectPredicateMatcher.jsonEqual(raw, $0) }
-        case .contains: return literalSlice(operand) { ObjectPredicateMatcher.jsonContains(raw, $0) }
-        case .notContains: return literalSlice(operand) { !ObjectPredicateMatcher.jsonContains(raw, $0) }
-        case .valuesIn: return literalSlice(operand) { ObjectPredicateMatcher.jsonIn(raw, $0) }
-        case .valuesNotIn: return literalSlice(operand) { !ObjectPredicateMatcher.jsonIn(raw, $0) }
+        case .equals: return literalSlice(operand) { ObjectPredicateMatcher.jsonEqual(raw, $0, &exceeded) }
+        case .notEquals: return !literalSlice(operand) { ObjectPredicateMatcher.jsonEqual(raw, $0, &exceeded) } && !exceeded
+        case .contains: return literalSlice(operand) { ObjectPredicateMatcher.jsonContains(raw, $0, &exceeded) }
+        case .notContains: return !literalSlice(operand) { ObjectPredicateMatcher.jsonContains(raw, $0, &exceeded) } && !exceeded
+        case .valuesIn: return literalSlice(operand) { ObjectPredicateMatcher.jsonIn(raw, $0, &exceeded) }
+        case .valuesNotIn: return !literalSlice(operand) { ObjectPredicateMatcher.jsonIn(raw, $0, &exceeded) } && !exceeded
         case .like: return literalSlice(operand) { ObjectPredicateMatcher.wildcard(raw, $0) }
-        case .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
-            return literalSlice(operand) { compare(raw, $0, operation) }
+        case .lessThan: return literalSlice(operand) { order(raw, $0).map { $0 < 0 } ?? false }
+        case .lessThanOrEqual: return literalSlice(operand) { order(raw, $0).map { $0 <= 0 } ?? false }
+        case .greaterThan: return literalSlice(operand) { order(raw, $0).map { $0 > 0 } ?? false }
+        case .greaterThanOrEqual: return literalSlice(operand) { order(raw, $0).map { $0 >= 0 } ?? false }
         case .between, .notBetween:
-            var inside = false
-            _ = literalSlice(operand) { first in
-            _ = literalSlice(operand + 1) { second in
-                guard let boundsComparison = PredicateDecimalComparison.compare(first, second) else { return false }
-                if boundsComparison <= 0 {
-                    inside = compare(raw, first, .greaterThanOrEqual) && compare(raw, second, .lessThanOrEqual)
-                } else {
-                    inside = compare(raw, second, .greaterThanOrEqual) && compare(raw, first, .lessThanOrEqual)
+            return literalSlice(operand) { first in
+                literalSlice(operand + 1) { second in
+                    // As in CoatyJS, the bounds may come in either order. A
+                    // value of another type is neither inside nor outside,
+                    // because Axoloty does not convert types as CoatyJS does.
+                    guard let bounds = order(first, second),
+                          let toFirst = order(raw, first),
+                          let toSecond = order(raw, second) else { return false }
+                    let inside = bounds <= 0 ? toFirst >= 0 && toSecond <= 0 : toSecond >= 0 && toFirst <= 0
+                    return operation == .between ? inside : !inside
                 }
-                return inside
             }
-            return inside
-        }
-            return operation == .between ? inside : !inside
         case .exists, .notExists: return count == 0
         }
     }
 
-    private func compare(_ lhs: ByteSlice, _ rhs: ByteSlice, _ operation: ObjectPredicateOperator) -> Bool {
-        let result: Int
-        if lhs.wireValueKind == .number && rhs.wireValueKind == .number {
-            guard let numberResult = PredicateDecimalComparison.compare(lhs, rhs) else { return false }
-            result = numberResult
+    /// Orders two numbers or two strings. Other pairs, and strings that exceed
+    /// the scratch limit, have no order.
+    private func order(_ lhs: ByteSlice, _ rhs: ByteSlice) -> Int? {
+        switch (lhs.wireValueKind, rhs.wireValueKind) {
+        case (.number, .number): return PredicateDecimalComparison.compare(lhs, rhs)
+        case (.string, .string): return ObjectPredicateMatcher.compareStrings(lhs, rhs)
+        default: return nil
         }
-        else if lhs.wireValueKind == .string && rhs.wireValueKind == .string {
-            guard let stringResult = ObjectPredicateMatcher.compareStrings(lhs, rhs) else { return false }
-            result = stringResult
-        }
-        else { return false }
-        switch operation { case .lessThan: return result < 0; case .lessThanOrEqual: return result <= 0; case .greaterThan: return result > 0; case .greaterThanOrEqual: return result >= 0; default: return false }
     }
 
 }

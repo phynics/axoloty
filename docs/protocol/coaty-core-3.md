@@ -171,6 +171,17 @@ reinterpret `objectTypes` or `coreTypes` as predicates, and the new portable
 path does not call the inherited host matcher. Predicate storage and failure
 are bounded and atomic.
 
+The operators differ from the CoatyJS `ObjectMatcher` in these cases:
+
+- Axoloty does not convert types. An ordering operator, `between` or
+  `notBetween` matches only if the value and the operands are all numbers or all
+  strings.
+- `contains` on a string looks for a substring. CoatyJS requires the same string.
+- `contains` on an array looks for equal elements. CoatyJS also accepts an
+  element that contains the operand's element, and only a primitive value as an
+  operand that is not an array.
+- A path in dot notation with an empty segment is refused. Use an array.
+
 ## External IO routes
 
 **Status: Complete for G2 semantics, the G4 transport/runtime boundary, and

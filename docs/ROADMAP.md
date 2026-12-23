@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.2.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.3.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -35,7 +35,7 @@ and explicit resource limits. The owner accepted this direction on
   Keep existing authority boundaries. Reconnect does not authorize replay of
   accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
   qualify Zenoh on its own evidence. Zenoh remains experimental.
-- Ship the hosted application API in 1.3.0: scoped requests, typed contracts, and
+- The hosted application API ships in 1.3.0: scoped requests, typed contracts, and
   typed observation for host runtimes
   ([#1128](https://github.com/phynics/axoloty/issues/1128)). Its effect in a real
   consumer is measured in
@@ -54,7 +54,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.2.0.md`](./releases/1.2.0.md),
+are [`docs/releases/1.3.0.md`](./releases/1.3.0.md),
+[`docs/releases/1.2.0.md`](./releases/1.2.0.md),
 [`docs/releases/1.1.0.md`](./releases/1.1.0.md),
 [`docs/releases/1.0.1.md`](./releases/1.0.1.md),
 [`docs/releases/1.0.0.md`](./releases/1.0.0.md),

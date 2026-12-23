@@ -9,150 +9,189 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
-See the [CoatyJS migration guide](docs/migration/coaty-parity.md) before
-deploying these changes together. The static external ingress API requires
-a minor release.
+## [1.3.0] - 2026-12-23
+
+Read [Before you upgrade](docs/releases/1.3.0.md#before-you-upgrade) first.
+Applications that talk to CoatyJS or to older Axoloty peers also need the
+[CoatyJS migration guide](docs/migration/coaty-parity.md).
 
 ### Added
 
-- Scoped host-runtime API (#1128): `AxolotyRuntime.withRunning`, `first`,
-  `collect` (with and without a key) and a scoped `observe`, built on
-  `RuntimeScopedRequest` factories for Discover, Query, Update and Call, plus
-  `RuntimeReceipt.requireAdmission()`. Scopes own their correlation, deadline,
-  bounded buffer and cleanup, and hosted runtimes charge queued values against
-  a shared scope budget. See
+- Scoped requests and observations for the host runtime (#1128).
+  `AxolotyRuntime.withRunning` starts a runtime and closes it on every exit.
+  `first` and `collect` send one request and return its replies by a deadline.
+  A scoped `observe` streams events while a closure runs.
+  `RuntimeReceipt.requireAdmission()` throws when the runtime refused an
+  operation. See
   [Scoped requests and observations](docs/API.md#scoped-requests-and-observations).
-
-- Typed contracts for the host runtime (#1128): `RuntimeValueCodec`,
-  `RuntimeCallContract` with typed requests and `RuntimeBuilder.respond(to:)`,
-  `RuntimeObjectContract` publication (`advertisement(_:)`) and requests
-  (`discovery()`, `discovery(objectID:)`, `query()`, `update(_:)`),
-  `RuntimeChannelContract.publication(_:privateData:)`, a typed
-  `AxolotyRuntime.publish(_:)`, and typed `observe` for both contract kinds
-  (`RuntimeTypedEventStream`, `RuntimeChannelValue`). Codecs run for the
-  transport's wire profile, on the caller's, reader's or handler's task. The
-  host examples now use contracts. See
+- `withRunning` reconnects by itself after a lost connection, with growing waits
+  from 500 ms to 30 s. Pass `reconnect: .manual` to turn this off. Applications
+  that use `start()` or `run()` must still call `reconnect()`. See
+  [Reconnecting](docs/API.md#reconnecting).
+- Typed contracts for Calls, objects and Channels: `RuntimeCallContract`,
+  `RuntimeObjectContract`, `RuntimeChannelContract` and `RuntimeValueCodec`
+  (#1128). They work with typed requests, `RuntimeBuilder.respond(to:)`, a typed
+  `publish(_:)` and a typed `observe`, on both wire profiles. See
   [Typed contracts](docs/API.md#typed-contracts).
-
-- Common and hosted namespace isolation (Topology A) is qualified across MQTT
-  (`coaty/3`) and Zenoh (`axoloty/1`) with a 2,048-byte common runtime and an
-  8 MiB hosted runtime in one process. The qualification covers discovery,
-  presence lease expiry, requests, telemetry, hosted 8 MiB exchange,
-  pre-publication and defensive receive rejection, constrained wildcard
-  receivers (including `StaticRuntime<16, 2048>` and
-  `StaticFramedRuntime<16, 8056, 512>`) before and after broker/router restart,
-  and the exact external route boundary. Profile routes remain
-  namespace-scoped; distinct exact external route names isolate, while a shared
-  route name bypasses namespace isolation by design and relies on adapter and
-  runtime receive limits. See
-  [Topology A qualification](docs/performance-budgets.md#common-and-hosted-namespace-isolation-qualification-1124)
-  (#1124).
-
-- Experimental `AxolotyZenoh` hosted bindings can opt into
-  `ZenohBindingConfiguration.maximumPayloadBytes` up to 8 MiB (`8_388_608`
-  bytes; preserving the 2,048-byte default), conform to
-  `RuntimeHostedTransport` for pre-startup `AxolotyRuntime` composition
-  checks, use actual-length C sample allocations with atomic release across
-  poll/unsubscribe/close instead of fixed 2,048-byte ring slots, and report
-  ready-sample and poll-batch retention independently via
-  `ZenohBinding.retentionSnapshot()` with round-robin receive polling (#1093).
-
-- `StaticFramedRuntime<capacity, frameCapacity, ioValueCapacity>` and
-  `StaticFramedRuntimeDefinition<frameCapacity, ioValueCapacity>` additively
-  separate static frame capacity from local IO value storage (#1094), saving
-  30,176 B at `capacity = 2` and 241,408 B at `capacity = 16` for 8,056-byte
-  frames with 512-byte local IO values while keeping frozen
-  `StaticRuntime<capacity, payloadCapacity>` unchanged.
-
-- Static bindings can pass external IO values to
-  `StaticRuntime.receive(externalRoute:payload:nowMS:)` with an optional
-  binding classifier and route byte budget (#1104).
-
-- [Hosted frame admission](docs/API.md#hosted-frame-admission) adds explicit
-  frame limits up to 8 MiB, retention limits, usage counters and a transport capacity
-  declaration (#1090). The original constructors retain their 2,048-byte
-  defaults. See the [frame capacity table](docs/API.md#frame-capacity-by-version)
-  for binding opt-in and release status.
-
-- `MQTTBinding` conforms to `RuntimeHostedTransport`, exposes
-  `maximumPayloadBytes`, and adds
-  `MQTTBindingConfiguration(maximumPayloadBytes:base:)` (defaulting to
-  2,048 bytes and supporting up to 8 MiB) while enforcing payload bounds on
-  publish, last will, and receive (#1091). Oversized inbound frames on active
-  routes increment `oversizedSamples` before `Array` conversion. See
-  [hosted MQTT qualification](docs/performance-budgets.md#hosted-mqtt-qualification-1091).
-
-- The portable codec, processor and nested validators can share an explicit
-  frame bound (#1089). Existing compositions keep their 2,048-byte default.
-  See [API migration guidance](docs/API.md#configuring-a-portable-frame-bound).
-  Selecting a codec bound leaves runtime and transport limits unchanged.
-  An `axoloty/1` map with many unsorted keys fails with `payloadExceedsLimit`
-  when its duplicate-key check exceeds a fixed work limit. Sorted maps, which
-  every Axoloty writer emits, have no such limit.
+- Opt-in payloads above 2,048 bytes for host runtimes, up to 8 MiB, with
+  `RuntimeHostedLimits(maximumPayloadBytes:)` (#1090). Give the transport the
+  same limit: `MQTTBindingConfiguration(maximumPayloadBytes:base:)` (#1091), or
+  `ZenohBindingConfiguration.maximumPayloadBytes` for experimental Zenoh
+  (#1093). A custom transport states its limit in
+  `AxolotyRuntimeTransport.maximumPayloadBytes`. All defaults stay at 2,048
+  bytes. See [Hosted frame admission](docs/API.md#hosted-frame-admission).
+- An explicit frame limit for the portable codec and processor (#1089). See
+  [Configuring a portable frame bound](docs/API.md#configuring-a-portable-frame-bound).
+- `StaticRuntime.receive(externalRoute:payload:nowMS:)` accepts external IO
+  values, with an optional route classifier and route byte limit (#1104).
+- Experimental: `StaticFramedRuntime` sets the frame size and the IO value size
+  of a static runtime independently (#1094). Import it with
+  `@_spi(AxolotyExperimental)`. It can change in any release.
+- Experimental: `ZenohBinding.retentionSnapshot()` reports the received samples
+  that the binding holds (#1093).
+- `TestMQTTBroker.Configuration.deniedFilters` makes the test broker refuse chosen
+  subscriptions.
+- Common and hosted runtimes are tested side by side in one process, over MQTT
+  and Zenoh (#1124). See
+  [Namespace isolation](docs/API.md#namespace-isolation).
 
 ### Changed
 
-- A noncanonical Update reserves two correlations. Peer copies can invoke
-  a handler twice. Complete and Return stay deliverable until cancellation
-  or expiry. Cancel after selecting a single response (#1098).
+- `AxolotyRuntime.start()` over MQTT fails when the broker refuses one of the
+  runtime's own subscriptions. The error names the refused filter. Before, the
+  runtime started and received nothing.
+- `start()` fails when the connection is lost, or when more messages arrive than
+  the ingress queue holds, before the runtime runs. A reconnect attempt fails in
+  the same way and can be repeated. Before, the runtime could report `.running`
+  without a connection or lose messages silently.
+- `stop()` sends accepted messages before it closes the transport. This can take
+  up to 5 seconds. A diagnostic reports messages that were not sent.
+- A Complete or Return no longer closes its request, so later replies also
+  arrive (#1098). Cancel the correlation after you choose a reply. When the
+  request table is full, a new request first expires requests past their
+  deadline and then frees the oldest answered Call or Update (#1180).
+- An Update whose object type is not its core type's own uses two requests, as in
+  CoatyJS. A handler can run twice for it (#1098).
+- A runtime ignores its own Discover, Query, Update and Call events when the
+  broker sends them back, so its own responders do not run for them (#1098).
+- An Advertise or Update whose object type is not its core type's own needs two
+  action slots. One-slot runtimes refuse it with `capacityExceeded`.
+- A Query stays open when it receives a Complete, as in CoatyJS (#1101).
+- Repeated Advertise events from a peer, and those of peers beyond the tracking
+  capacity, reach `coaty/3` observers (#1096).
+- IO endpoint Advertise and Deadvertise events use the runtime's identity as
+  their source. The object ID in the payload identifies the endpoint. The MQTT
+  last will names the identity and its endpoints, and `start()` fails if they do
+  not fit in one message (#1103). See the
+  [mixed-fleet guidance](docs/wire-compatibility.md#io-lifecycle-ownership-and-migration).
+- IO values on profile routes reach only profile associations. External values
+  must enter through the external API. An IO value that matches no local
+  association is ignored, and associations between other participants no longer
+  use local routing slots (#1104). See
+  [IO routing](docs/wire-compatibility.md#io-association-scope-and-routing).
+- Topics are checked against the CoatyJS grammar in both directions (#1102).
+  Advertise, Update, Channel, Call and Associate topics need an event filter.
+  Other events must not have one. A trailing separator is refused, and so is a
+  name that contains `^` or `@` or starts with `:`. The runtime refuses
+  `.associate(_:)`, which has no context name, and a raw `.call` without an
+  operation.
+- `MQTTBindingConfiguration.maximumProfileTopicBytes` defaults to 256 instead of
+  512. It still accepts `1...65536`, but a value above 256, the limit of the
+  protocol, is stored as 256 (#1109).
+- The runtime can call a transport's `stop()` while `perform(_:)` or
+  `deactivateProfileInterest(namespace:)` is still running. Closing the
+  connection must end that call.
+- The JSON reader needs a parser workspace of 32 bytes instead of 2,056.
+- A handler reply that is empty, too large, malformed or refused raises one
+  `handlerFailed` diagnostic.
+- The MQTT `connectionTimeoutMS` setting also limits the TCP connect.
+- A runtime with `AxolotyIoRouting` or `AxolotySensorThings` refuses to start on
+  `axoloty/1`, which these modules do not support.
+- The minimum versions are swift-nio 2.106.0 and swift-nio-ssl 2.37.2, the first
+  releases that fix GHSA-f9ww-2gg7-g965, GHSA-jxv2-8c92-h44j and
+  GHSA-xfxg-9975-pc2j. Any swift-syntax 604 release and any ErrorKit 1.x release
+  from 1.2.1 can be used, so an application can choose a compatible version.
+- Experimental: `ZenohFrameStorage` in `AxolotyZenohCore` is noncopyable (#1093).
 
-- Profile IO values reach only profile associations. Forward external
-  values through the external ingress API. Unmatched values are ignored.
-  Observe Associate events for foreign pairs, which no longer occupy local
-  routing slots. See [IO routing and migration](docs/wire-compatibility.md#io-association-scope-and-routing)
-  (#1104).
+### Removed
 
-- IO endpoint Advertise and Deadvertise now use the runtime source. Update
-  topic filters and use the payload's object ID to identify each endpoint.
-  `IoValue` keeps the source endpoint ID. Configure `RuntimeIdentity` for
-  MQTT will cleanup of the identity and endpoints. Reconnect peers during
-  migration to clear records from older publishers. See the
-  [mixed-fleet guidance](docs/wire-compatibility.md#io-lifecycle-ownership-and-migration)
-  (#1103).
-- `MQTTBindingConfiguration.maximumProfileTopicBytes` now defaults to
-  `WireBufferConfig.maxTopicLength` (256) instead of 512, and its accepted range
-  is narrowed from `1...65536` to `1...256`. Passing a value above 256 now
-  throws `AxolotyError.invalidArgument` (#1109).
+- The package no longer publishes the products
+  `AxolotyTransportContractTestSupport` and `AxolotyProtocolTraceTestSupport`.
+  They held test code for this repository. `AxolotyTestBroker` stays.
 
 ### Fixed
 
-- `AxolotyRuntime.receive(.externalIo(...))` rejects payloads above the
-  configured protocol maximum with `.rejected(.capacityExceeded)` and a
-  capacity diagnostic. Runtimes without hosted limits previously reported a
-  payload above 2,048 bytes as `.malformedPayload` with no diagnostic (#1124).
-- Repeated peer Advertise events and peers beyond tracking capacity now
-  reach `coaty/3` observers. Noncanonical advertisements use the CoatyJS
-  double-colon object-type filter. One core publication gives one delivery
-  (#1096, #1097).
-- Object edits reject string content that is not a complete JSON string, such
-  as content with an unescaped quote. `ObjectEditor.setEncodedString` could
-  otherwise add extra fields. Edits also find keys that the source writes with
-  escapes, and the last edit of a new key wins.
-- `BoundedDynamicObject` and `ObjectEnvelope` accept objects larger than
-  2,048 bytes when the declared capacity allows it.
-- Nonempty raw IO values can start with a JSON-looking byte. Explicit JSON
-  decoders still validate the payload (#1105).
-- Static typed IO registration on `axoloty/1` fails before changing state
-  with `unsupportedCapability` (#1107).
+- Reading an `axoloty/1` number with a magnitude below 1.0, such as `0.5`, no
+  longer stops the process. The problem affected half and single precision
+  values in every earlier release.
+- Object filters order every JSON number exactly. Zero sorted above a fraction
+  smaller than `0.1`, so `value > 0` did not match `0.05`, and some numbers with
+  an exponent of two or more digits were ordered wrongly. A peer could also stop
+  a process that evaluates a numeric filter by sending an exponent longer than
+  512 digits. The comparison now takes linear time.
+- More object filter fixes: a path in array form can contain an empty property
+  name, `between` and `notBetween` work on strings, and a `%` wildcard matches
+  text that itself contains `%`. Equality has no length limit for strings. A
+  value of another type matches neither `between` nor `notBetween`, because
+  Axoloty does not convert types as CoatyJS does. When Axoloty cannot decide an
+  operation because a value is too large, its negation does not match either.
+- An external IO route that the transport refuses no longer counts as a lost
+  connection. The session continues, and later publications still go out. The
+  runtime ends the association, so the application sees the actor as not
+  associated, and tries the route again when a peer repeats the Associate.
+  `transportFailed` diagnostics report these failures, at most one every ten
+  seconds.
+- `MQTTBinding` and `ZenohBinding` accept an external IO route only if they can
+  subscribe to it. An Associate with any other route creates no association. See the
+  [route rules](docs/wire-compatibility.md#decision-axoloty-256-byte-topic-ceiling).
+- A full outbound queue no longer drops incoming messages. A refused incoming
+  message raises a `capacityExceeded` diagnostic.
+- Messages that arrive while the runtime starts or reconnects are delivered once
+  it runs.
+- Withdrawals no longer overlap an advertisement that is still being sent.
+- A recovery that arrives while a reconnect attempt fails starts a new attempt.
+- An object type that is not its core type's own is advertised on the CoatyJS
+  double-colon topic for every core type. One publication gives one local
+  delivery (#1097).
+- An incoming Deadvertise that names a local object no longer removes the local
+  record or its IO associations (#1111).
+- Withdrawals release IO associations in host and static runtimes, and a peer
+  that leaves a shared external route no longer unsubscribes the local actor.
+  Static runtimes use more memory for this (#1095). See the
+  [measured sizes](docs/performance-budgets.md#static-association-release-storage).
+- A correlation ID cannot be used again while the runtime still holds its
+  record, and request timeouts must be in `1...Int32.max` milliseconds (#1101).
+- A message whose topic belongs to the other wire profile is refused.
+- JSON and CBOR both accept 32 nesting levels, counted from the root (#1106).
+  JSON accepted 8 before.
+- The `axoloty/1` reader compares map keys byte by byte, including backslashes,
+  and the writer refuses tags that the profile does not allow. A map with many
+  unsorted keys fails with `payloadExceedsLimit` after a fixed amount of work.
+  Axoloty writes sorted maps.
+- Raw IO values can start with a byte that looks like JSON (#1105).
+- Static typed IO registration on `axoloty/1` fails with
+  `unsupportedCapability` before it changes state (#1107).
+- External IO routes above the topic limit, external IO values above the payload
+  limit, and Associate routes that are too long are refused as
+  `capacityExceeded` with a diagnostic. Some were reported as
+  `malformedPayload`.
+- `ObjectEditor` refuses string content that is not one complete JSON string,
+  such as content with an unescaped quote, which could add fields. Edits find
+  keys that the source writes with escapes, and the last edit of a new key wins.
+- `BoundedDynamicObject` and `ObjectEnvelope` accept objects above 2,048 bytes
+  when their declared capacity allows it.
+- `AxolotyIoRouting` and `AxolotySensorThings` read payloads up to the runtime's
+  limit, also when that limit is above 2,048 bytes.
+- `AxolotyIoRouting` releases associations when a peer withdraws an endpoint,
+  reports payloads that it cannot decode, and applies
+  `IoRoutingLimits.maximumAssociations` to all value types together.
+- `ExactProtocolRouteClassifier` classifies empty routes and routes above the
+  topic limit as `unrelated` (#1109).
+- `MQTTBinding` counts topics above 256 bytes in `oversizedSamples` (#1109).
+- Experimental: a slow Zenoh connection no longer blocks other `ZenohBinding`
+  values in the process.
 
-- Local and peer withdrawals now release IO associations once the last
-  owner withdraws. A peer actor leaving a shared external route keeps the
-  local actor subscribed. Host and static runtimes reserve space for a full
-  release batch. See [static storage measurements](docs/performance-budgets.md#static-association-release-storage)
-  before sizing firmware (#1095).
-- `AxolotyIoRouting` applies `IoRoutingLimits.maximumAssociations` to the whole
-  policy. Each value type had its own share before, so a router could exceed
-  the limit and leave associations behind when it stopped.
-- `MQTTBinding` now records oversized `coaty/3` topics (such as 300-byte topics)
-  in `oversizedSamples` before runtime admission instead of admitting them up
-  to 512 bytes (#1109).
-- An Associate whose route is longer than `ProtocolBufferConfig.maxRouteBytes`
-  is rejected as `capacityExceeded`. It was reported as `malformedPayload`.
-- `ExactProtocolRouteClassifier.classify` now returns `.unrelated` for empty
-  routes and routes exceeding `ProtocolBufferConfig.maxRouteBytes`, regardless
-  of the configured `externalRoute` literal (#1109).
-
-## [1.2.0]
+## [1.2.0] - 2026-12-03
 
 ### Added
 
@@ -930,7 +969,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/phynics/axoloty/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/phynics/axoloty/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/phynics/axoloty/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/phynics/axoloty/compare/v1.0.0...v1.0.1

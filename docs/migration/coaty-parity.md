@@ -5,8 +5,8 @@ keep the sealed `coaty/3` fields and event families. A release containing
 all five needs a minor version under the [versioning policy](../versioning.md)
 because static external ingress adds public API. The wire corrections can
 ship as fixes individually. Review the changes to delivery counts and
-endpoint ownership together before a rolling upgrade. No release number
-has been assigned.
+endpoint ownership together before a rolling upgrade. They ship together in
+1.3.0.
 
 ## Before upgrading
 

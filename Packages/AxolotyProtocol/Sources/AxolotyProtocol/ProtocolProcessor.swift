@@ -285,6 +285,28 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         localObjectIndex(sourceID: sourceID, objectID: objectID) != nil
     }
 
+    /// Ends an association whose external route the transport cannot subscribe to.
+    ///
+    /// The same Associate then establishes it again, so a peer can repeat it.
+    /// An association that has moved to another route stays.
+    ///
+    /// - Parameters:
+    ///   - sourceID: Source of the association.
+    ///   - actorID: Actor of the association.
+    ///   - route: The refused external route.
+    /// - Returns: Whether the association existed with this route.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func endAssociation(sourceID: UUID16, actorID: UUID16, externalRoute route: ByteSlice) -> Bool {
+        for index in 0..<capacity where associations[index].active
+            && associations[index].sourceID == sourceID && associations[index].actorID == actorID {
+            guard Self.routeEquals(associations[index], route, kind: .external) else { return false }
+            associations[index] = Association()
+            generation &+= 1
+            return true
+        }
+        return false
+    }
+
     /// Copies identities into a caller-owned fixed-inline projection.
     ///
     /// - Parameter projection: Caller-owned storage to clear and fill.

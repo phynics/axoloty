@@ -9,7 +9,7 @@ Add the package dependency and link these products:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/phynics/axoloty", from: "1.2.0"),
+    .package(url: "https://github.com/phynics/axoloty", from: "1.3.0"),
 ]
 
 .target(
@@ -17,7 +17,7 @@ dependencies: [
     dependencies: [
         .product(name: "Axoloty", package: "axoloty"),
         // The MQTT transport. Depend on it only where you construct one:
-        // Axoloty itself resolves no MQTT or NIO dependency.
+        // Axoloty itself links no MQTT or NIO dependency.
         .product(name: "AxolotyMQTT", package: "axoloty"),
         // UUID16 and the wire readers and writers.
         .product(name: "AxolotyWire", package: "axoloty"),

@@ -60,7 +60,7 @@ final class BrokerConnectionHandler: ChannelInboundHandler, @unchecked Sendable 
             }
 
         case let .subscribe(subscribe):
-            guard let clientID else { return }
+            guard let clientID, broker.answersSubscriptions else { return }
             let granted = broker.addSubscriptions(clientID: clientID, requests: subscribe.requests)
             channel.writeAndFlush(
                 MQTTPacketEncoder.suback(packetID: subscribe.packetID, returnCodes: granted),
@@ -76,6 +76,7 @@ final class BrokerConnectionHandler: ChannelInboundHandler, @unchecked Sendable 
         case let .unsubscribe(unsubscribe):
             guard let clientID else { return }
             broker.removeSubscriptions(clientID: clientID, filters: unsubscribe.filters)
+            guard broker.answersSubscriptions else { return }
             channel.writeAndFlush(MQTTPacketEncoder.unsuback(packetID: unsubscribe.packetID), promise: nil)
 
         case let .publish(publish):
@@ -88,6 +89,7 @@ final class BrokerConnectionHandler: ChannelInboundHandler, @unchecked Sendable 
             break
 
         case .pingreq:
+            guard broker.answersPings else { return }
             channel.writeAndFlush(MQTTPacketEncoder.pingresp(), promise: nil)
 
         case .disconnect:

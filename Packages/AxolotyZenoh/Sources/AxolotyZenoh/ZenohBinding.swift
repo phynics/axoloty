@@ -325,12 +325,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     }
 
     private func activateExternalRoute(_ route: [UInt8]) throws(AxolotyError) {
-        guard !route.contains(0x2A) else {
-            throw AxolotyError.invalidArgument(
-                argument: "route",
-                reason: "must be an exact Zenoh key expression without wildcards"
-            )
-        }
+        try ZenohBindingSupport.validateExternalRoute(route)
         if let index = externalSubscriptions.firstIndex(where: { $0.route == route }) {
             externalSubscriptions[index].referenceCount += 1
             return
@@ -353,10 +348,12 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             externalSubscriptions[index].referenceCount -= 1
             return
         }
-        let result = session.unsubscribe(externalSubscriptions[index].subscription)
-        try ZenohBindingSupport.requireSuccess(result, operation: "Zenoh external-route unsubscription")
-        externalSubscriptions.remove(at: index)
+        // The façade fails only for a closed session or a handle that is no
+        // longer live, so the record is of no use after a failure either.
+        let removed = externalSubscriptions.remove(at: index)
         diagnostics?.setActiveExternalSubscriptions(UInt64(externalSubscriptions.count))
+        let result = session.unsubscribe(removed.subscription)
+        try ZenohBindingSupport.requireSuccess(result, operation: "Zenoh external-route unsubscription")
     }
 
     private func startLocked(

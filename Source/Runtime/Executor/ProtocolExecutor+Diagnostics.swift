@@ -43,14 +43,41 @@ extension ProtocolExecutor {
     }
 
     func emitTransportFailure(_ error: any Error) {
-        let detail = runtimeErrorDetail(error)
+        emitTransportFailure(code: .brokerUnavailable, detail: runtimeErrorDetail(error))
+    }
+
+    /// Reports an external IO route failure, at most one every ten seconds.
+    ///
+    /// Peers choose the routes and how often they change. The limit keeps room
+    /// for other values in the bounded diagnostic stream. Each report counts
+    /// the failures that were not reported before it.
+    func reportExternalRouteFailure(_ transition: OwnedExternalRouteTransition, _ error: any Error) {
+        let nowMS = presenceClock.nowMS()
+        if let reportedMS = externalRouteFailureReportMS, nowMS < reportedMS + 10_000 {
+            unreportedExternalRouteFailures += 1
+            return
+        }
+        externalRouteFailureReportMS = nowMS
+        let unreported = unreportedExternalRouteFailures
+        unreportedExternalRouteFailures = 0
+        var code = AxolotyError.RuntimeErrorCode.subscriptionFailed
+        if case .runtime(let runtimeCode, _)? = error as? AxolotyError { code = runtimeCode }
+        emitTransportFailure(
+            code: code,
+            detail: "external IO route \(String(decoding: transition.route, as: UTF8.self)) failed: "
+                + runtimeErrorDetail(error)
+                + (unreported > 0 ? " (\(unreported) earlier route failures were not reported)" : "")
+        )
+    }
+
+    private func emitTransportFailure(code: AxolotyError.RuntimeErrorCode, detail: String) {
         emit(RuntimeDiagnostic(
             kind: .transportFailed,
             detail: detail,
             sequence: 0,
             timestampMS: 0,
             observation: .transportFailure(RuntimeTransportObservation(
-                code: .brokerUnavailable,
+                code: code,
                 detail: detail
             ))
         ))
@@ -59,16 +86,7 @@ extension ProtocolExecutor {
     func transportFailed(_ failure: RuntimeTransportFailure) async {
         diagnosticsSnapshotValue.transportFailures += 1
         guard state == .running || state == .reconnecting || state == .starting else { return }
-        emit(RuntimeDiagnostic(
-            kind: .transportFailed,
-            detail: failure.detail,
-            sequence: 0,
-            timestampMS: 0,
-            observation: .transportFailure(RuntimeTransportObservation(
-                code: failure.code,
-                detail: failure.detail
-            ))
-        ))
+        emitTransportFailure(code: failure.code, detail: failure.detail)
         // Established-connection loss is recoverable transport state, not a
         // terminal runtime failure.  Leave the executor in an explicit
         // reconnecting state so the caller can restore the network path and

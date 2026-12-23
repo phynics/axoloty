@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
+import AxolotyObjectModel
 @_spi(AxolotyProtocol) import AxolotyWire
 
 // The outbound pump: retained transport effects and their completion.
@@ -25,7 +26,7 @@ extension ProtocolExecutor {
         case let .externalRouteActivated(transition):
             if delivered { transportExternalRoutes.append(transition) }
         case let .externalRouteDeactivated(transition, _):
-            if delivered, let index = transportExternalRoutes.firstIndex(of: transition) {
+            if let index = transportExternalRoutes.firstIndex(of: transition) {
                 transportExternalRoutes.remove(at: index)
             }
         }
@@ -60,6 +61,16 @@ extension ProtocolExecutor {
             transportEffectCompleted(effect, delivered: false)
             return true
         }
+        switch effect {
+        case .externalRouteActivated(let transition):
+            await sendExternalRouteEffect(effect, for: transition, activates: true, epoch: epoch)
+            return true
+        case .externalRouteDeactivated(let transition, _):
+            await sendExternalRouteEffect(effect, for: transition, activates: false, epoch: epoch)
+            return true
+        case .publish, .typedIoPublication, .presencePublication:
+            break
+        }
         do {
             try await transport.perform(effect.transportEffect(
                 namespace: definition.namespace, profile: wireProfile,
@@ -81,6 +92,58 @@ extension ProtocolExecutor {
             }
             return false
         }
+    }
+
+    /// Applies one external IO route change and completes it, also when it fails.
+    ///
+    /// A peer chooses the route, so a failure here says nothing about the
+    /// connection. The transport reports a lost connection through its failure
+    /// handler, and the reset that follows clears every association.
+    ///
+    /// A refused route ends its association, so the application sees that the
+    /// actor gets no values, and the same Associate can try the route again. A
+    /// failed release leaves no reference, so the next activation subscribes.
+    private func sendExternalRouteEffect(
+        _ effect: RuntimeQueuedTransportEffect,
+        for transition: OwnedExternalRouteTransition,
+        activates: Bool,
+        epoch: UInt64
+    ) async {
+        guard activates || transportExternalRoutes.contains(transition) else {
+            // The activation was refused, so there is nothing to release.
+            transportEffectCompleted(effect, delivered: false)
+            return
+        }
+        do {
+            try await transport.perform(effect.transportEffect(namespace: definition.namespace, profile: wireProfile))
+            transportEffectCompleted(effect, delivered: true)
+        } catch {
+            transportEffectCompleted(effect, delivered: false)
+            guard epoch == transportEpoch, !Task.isCancelled else { return }
+            reportExternalRouteFailure(transition, error)
+            if activates { endRefusedAssociation(transition) }
+        }
+    }
+
+    private func endRefusedAssociation(_ transition: OwnedExternalRouteTransition) {
+        // The peer may have ended the association and established it again since
+        // then. The queued activation decides about the new one.
+        let isActivatedAgain = pendingOutboundEffects.contains {
+            guard case .externalRouteActivated(let later) = $0.value else { return false }
+            return later == transition
+        }
+        guard !isActivatedAgain else { return }
+        let ended = transition.route.withUnsafeBufferPointer { route in
+            guard let base = route.baseAddress else { return false }
+            return processor.endAssociation(
+                sourceID: transition.sourceID, actorID: transition.actorID,
+                externalRoute: ByteSlice(bytes: base, length: route.count)
+            )
+        }
+        guard ended else { return }
+        notifyIoObservers(
+            sourceIDs: [ObjectID(uuid: transition.sourceID)], actorIDs: [ObjectID(uuid: transition.actorID)]
+        )
     }
 
     private func outboundPumpFailed(_ failure: RuntimeTransportFailure, epoch: UInt64) async {

@@ -470,26 +470,32 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         )
     }
 
-    /// Applies MQTT's wildcard restrictions on top of ``ExternalIoRoute``'s
-    /// portable grammar, which already rejects quotes and backslashes. The
-    /// portable value can contain `+` and `#` for carriers that allow them;
-    /// Axoloty's MQTT adapter retains its existing route policy at use time.
+    /// The one rule for an exact external route, used by
+    /// ``classifyRoute(_:)`` and before every subscription change.
+    ///
+    /// ``ExternalIoRoute`` checks the portable grammar. This adds what MQTT
+    /// needs: no `+` or `#`, no noncharacter and no `$share/` filter, because
+    /// a broker can close the connection for those, and no `coaty/3/` topic,
+    /// which belongs to the profile.
     ///
     /// - Parameter route: UTF-8 bytes for an exact external MQTT topic.
     /// - Throws: ``AxolotyError/invalidArgument(argument:reason:)`` if the
     ///   bytes are not a bounded, exact route admitted by this MQTT adapter.
     private static func validateExternalRoute(_ route: [UInt8]) throws(AxolotyError) {
-        guard let string = String(bytes: route, encoding: .utf8) else {
+        // `String(bytes:encoding:)` drops a leading byte order mark, which would
+        // make the checks below see a shorter route than the broker gets.
+        let string = String(decoding: route, as: UTF8.self)
+        guard string.utf8.elementsEqual(route) else {
             throw AxolotyError.invalidArgument(argument: "route", reason: "must be valid UTF-8")
         }
         _ = try ExternalIoRoute(string)
-        for byte in route {
-            guard byte != 0x22, byte != 0x23, byte != 0x2B, byte != 0x5C else {
-                throw AxolotyError.invalidArgument(
-                    argument: "route",
-                    reason: "is not admissible by the MQTT external-route policy"
-                )
-            }
+        guard !route.contains(0x23), !route.contains(0x2B),
+              !string.unicodeScalars.contains(where: { $0.properties.isNoncharacterCodePoint }),
+              !route.starts(with: "$share/".utf8), !route.starts(with: "coaty/3/".utf8) else {
+            throw AxolotyError.invalidArgument(
+                argument: "route",
+                reason: "is not admissible by the MQTT external-route policy"
+            )
         }
     }
 
@@ -559,23 +565,40 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
         let resolved = try action.get()
         guard resolved.shouldSubscribe else { return }
+        let failure: AxolotyError
         do {
-            _ = try await client.subscribe(topic)
-            lock.withLock {
-                guard resolved.epoch == transportEpoch,
-                      let index = externalRoutes.firstIndex(where: { $0.topic == topic && $0.epoch == resolved.epoch }) else { return }
-                externalRoutes[index].state = .subscribed
-                diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+            if try await client.subscribe(topic) {
+                lock.withLock {
+                    guard resolved.epoch == transportEpoch,
+                          let index = externalRoutes.firstIndex(where: { $0.topic == topic && $0.epoch == resolved.epoch }) else { return }
+                    externalRoutes[index].state = .subscribed
+                    diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+                }
+                return
             }
+            failure = .runtime(
+                code: .subscriptionFailed,
+                reason: "MQTT broker refused the subscription to \(topic)"
+            )
         } catch {
-            lock.withLock {
-                externalRoutes.removeAll { $0.topic == topic && $0.epoch == resolved.epoch }
-                diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+            failure = .network(error: error, reason: "MQTT external route subscription failed")
+            // The broker may have the subscription although its answer was late.
+            if await client.reportUnresponsiveBroker(), lock.withLock({ resolved.epoch == transportEpoch }) {
+                try? await client.unsubscribe(topic)
             }
-            throw AxolotyError.network(error: error, reason: "MQTT external route subscription failed")
         }
+        lock.withLock {
+            externalRoutes.removeAll { $0.topic == topic && $0.epoch == resolved.epoch }
+            diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+        }
+        throw failure
     }
 
+    /// Releases one reference, and unsubscribes with the last one.
+    ///
+    /// Without an acknowledgement the broker may still have the subscription or
+    /// not. The record is dropped in both cases, so that the next activation
+    /// subscribes again. Until then, frames for the route are not admitted.
     private func deactivateExternalRoute(_ route: [UInt8]) async throws(AxolotyError) {
         let topic = String(decoding: route, as: UTF8.self)
         let action = lock.withLock { () -> (epoch: UInt64, shouldUnsubscribe: Bool)? in
@@ -589,20 +612,16 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             return (externalRoutes[index].epoch, true)
         }
         guard let action, action.shouldUnsubscribe else { return }
-        do {
-            try await client.unsubscribe(topic)
+        defer {
             lock.withLock {
-                guard action.epoch == transportEpoch else { return }
                 externalRoutes.removeAll { $0.topic == topic && $0.epoch == action.epoch }
                 diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
             }
+        }
+        do {
+            try await client.unsubscribe(topic)
         } catch {
-            lock.withLock {
-                guard action.epoch == transportEpoch,
-                      let index = externalRoutes.firstIndex(where: { $0.topic == topic && $0.epoch == action.epoch }) else { return }
-                externalRoutes[index].state = .subscribed
-                externalRoutes[index].referenceCount = 1
-            }
+            await client.reportUnresponsiveBroker()
             throw AxolotyError.network(error: error, reason: "MQTT external route unsubscription failed")
         }
     }
@@ -695,32 +714,18 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         activeNamespace: String?,
         maximumProfileTopicLength: Int
     ) -> ProtocolRouteClassification {
-        guard route.length > 0 else { return .unrelated }
-        for index in 0..<route.length {
-            guard let byte = route.byte(at: index), byte != 0, byte != 0x23, byte != 0x2B else { return .unrelated }
-            if byte == 0x2F {
-                guard index > 0, route.byte(at: index - 1) != 0x2F,
-                      index + 1 < route.length, route.byte(at: index + 1) != 0x2F else { return .unrelated }
-            }
+        let bytes = (0..<route.length).compactMap { route.byte(at: $0) }
+        guard bytes.starts(with: "coaty/3/".utf8) else {
+            return (try? validateExternalRoute(bytes)) == nil ? .unrelated : .external
         }
-        var bytes = [UInt8](repeating: 0, count: route.length)
-        for index in 0..<route.length { bytes[index] = route.byte(at: index)! }
         return bytes.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .unrelated }
             let view = TopicView(topicBytes: base, length: buffer.count)
-            let coatyPrefix = Array("coaty/3/".utf8)
-            let startsWithCoatyProfile = bytes.starts(with: coatyPrefix)
-            if startsWithCoatyProfile {
-                guard (try? view.validate(maximumTopicLength: maximumProfileTopicLength)) != nil,
-                      let namespace = activeNamespace,
-                      view.namespaceLevel?.utf8Equals(namespace) == true else {
-                    return .unrelated
-                }
-                guard let eventType = view.eventType else { return .unrelated }
-                return Self.staticStringEquals(eventType.wireCode, "IOV") ? .coaty : .unrelated
-            }
-            guard route.length <= WireBufferConfig.maxTopicLength else { return .unrelated }
-            return .external
+            guard (try? view.validate(maximumTopicLength: maximumProfileTopicLength)) != nil,
+                  let namespace = activeNamespace,
+                  view.namespaceLevel?.utf8Equals(namespace) == true,
+                  let eventType = view.eventType else { return .unrelated }
+            return Self.staticStringEquals(eventType.wireCode, "IOV") ? .coaty : .unrelated
         }
     }
 

@@ -3,7 +3,7 @@
 This document describes the current host and portable APIs. The exact public
 declarations of the frozen Core products are recorded in the generated
 [symbol baseline](./api/core-1.0-public-symbols.json). `VERSION` remains the
-release authority. The current released API is Axoloty 1.2.0.
+release authority. The current released API is Axoloty 1.3.0.
 
 ## Core 1.0 surface
 
@@ -159,10 +159,15 @@ report `.externalRouteSubscriptions` reject external-route effects.
 | `.externalRouteSubscriptions` | Manages exact external-route subscriptions. |
 
 The default route classifier treats every nonempty route as Coaty traffic. An
-adapter that advertises `.externalRouteSubscriptions` classifies active exact
-external routes as `.external`. The runtime includes the capability set in
-`RuntimeCapabilityInformation`, alongside
-protocol capabilities, the selected wire profile, and finite capacities.
+adapter that advertises `.externalRouteSubscriptions` classifies as `.external`
+the exact external routes that it can subscribe to. If a subscription change for
+such a route fails, the session continues. A refused subscription ends the
+association, and the runtime tries the route again when a peer repeats the
+Associate. `transportFailed` diagnostics report these failures, at most one every
+ten seconds. An adapter reports a lost connection through its failure handler.
+The runtime includes the capability set in `RuntimeCapabilityInformation`,
+alongside protocol capabilities, the selected wire profile, and finite
+capacities.
 Adapters must copy and bound inbound route and payload bytes before invoking
 the receive callback. No borrowed wire view crosses the transport seam.
 
@@ -632,7 +637,7 @@ A portable codec setting alone leaves all runtime and transport limits intact.
 Limits below are for the complete encoded frame, including its protocol
 envelope but excluding the route and transport packet overhead.
 
-| Composition | Released 1.2.0 | Unreleased on `main` |
+| Composition | 1.2.0 | 1.3.0 |
 | --- | --- | --- |
 | Common runtime and default MQTT or experimental host Zenoh binding | 2,048 bytes | Unchanged |
 | Hosted runtime with explicitly configured MQTT or experimental host Zenoh | No hosted opt-in | Up to 8 MiB, with matching runtime and binding limits |

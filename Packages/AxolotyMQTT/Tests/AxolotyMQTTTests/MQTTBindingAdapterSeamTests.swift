@@ -165,7 +165,7 @@ struct MQTTBindingAdapterSeamTests {
         }
     }
 
-    @Test("external route references subscribe once and rollback failed transitions")
+    @Test("external route references subscribe once and rollback a failed activation")
     func externalRouteReferencesAndRollback() async throws {
         let delegate = RuntimeMQTTDelegate()
         let client = FakeMQTTClient(delegate: delegate, connectsImmediately: true)
@@ -188,14 +188,6 @@ struct MQTTBindingAdapterSeamTests {
         client.setSubscribeError(nil)
         try await binding.perform(.externalRouteActivated(transition("rollback")))
         #expect(client.subscribeTopics().filter { $0 == "rollback" }.count == 2)
-
-        client.setUnsubscribeError(.unsubscribe)
-        await expectNetwork {
-            try await binding.perform(.externalRouteDeactivated(transition("rollback")))
-        }
-        client.setUnsubscribeError(nil)
-        try await binding.perform(.externalRouteDeactivated(transition("rollback")))
-        #expect(client.unsubscribeTopics().filter { $0 == "rollback" }.count == 2)
     }
 
     @Test("MQTT retains its external-route exclusions before subscribing")
@@ -216,6 +208,99 @@ struct MQTTBindingAdapterSeamTests {
         }
 
         #expect(client.subscribeTopics().isEmpty)
+        await binding.stop()
+    }
+
+    @Test("classification and activation use one external-route rule", arguments: [
+        ("plant/line-7/temperature", true),
+        ("$aws/things/pump", true),
+        ("wild/+", false), ("wild/#", false),
+        ("quoted\"topic", false), (#"back\slash"#, false),
+        ("control\u{1}", false), ("delete\u{7F}", false), ("c1\u{85}", false), ("noncharacter\u{FFFF}", false),
+        ("/leading", false), ("trailing/", false), ("double//slash", false),
+        ("$share/group/topic", false),
+        ("\u{FEFF}" + String(repeating: "r", count: 253), true),
+        ("\u{FEFF}" + String(repeating: "r", count: 254), false),
+        ("coaty/3/other/IOV/00000000-0000-4000-8000-000000000001", false),
+    ])
+    func oneExternalRouteRule(route: String, isUsable: Bool) async throws {
+        let delegate = RuntimeMQTTDelegate()
+        let client = FakeMQTTClient(delegate: delegate, connectsImmediately: true)
+        let binding = try makeBinding(client: client, delegate: delegate)
+        try await binding.start(receive: { _ in }, lastWill: nil)
+
+        let classification = Array(route.utf8).withUnsafeBufferPointer {
+            binding.classifyRoute(ByteSlice(bytes: $0.baseAddress!, length: $0.count))
+        }
+        #expect(classification == (isUsable ? .external : .unrelated))
+        if isUsable {
+            try await binding.perform(.externalRouteActivated(transition(route)))
+        } else {
+            #expect(client.subscribeTopics().isEmpty)
+            // The transition itself rejects a route longer than 256 bytes.
+            guard let transition = try? transition(route) else { return await binding.stop() }
+            await expectInvalidRoute { try await binding.perform(.externalRouteActivated(transition)) }
+        }
+        #expect(client.subscribeTopics() == (isUsable ? [route] : []))
+        await binding.stop()
+    }
+
+    @Test("a refused external subscription fails the activation and frees its table slot")
+    func refusedExternalSubscription() async throws {
+        let delegate = RuntimeMQTTDelegate()
+        let client = FakeMQTTClient(delegate: delegate, connectsImmediately: true)
+        let binding = try makeBinding(client: client, delegate: delegate)
+        try await binding.start(receive: { _ in }, lastWill: nil)
+
+        client.setGrantsSubscriptions(false)
+        do {
+            try await binding.perform(.externalRouteActivated(transition("denied/route")))
+            Issue.record("expected the activation to fail")
+        } catch {
+            guard case .runtime(code: .subscriptionFailed, reason: let reason) = error as? AxolotyError else {
+                Issue.record("expected subscriptionFailed, got \(error)")
+                return
+            }
+            #expect(reason.contains("denied/route"))
+        }
+        client.setGrantsSubscriptions(true)
+        try await binding.perform(.externalRouteActivated(transition("denied/route")))
+        #expect(client.subscribeTopics() == ["denied/route", "denied/route"])
+        await binding.stop()
+    }
+
+    @Test("a route whose subscription failed is unsubscribed while the broker answers", arguments: [true, false])
+    func failedSubscriptionLeavesNoBrokerSubscription(answersPings: Bool) async throws {
+        let delegate = RuntimeMQTTDelegate()
+        let client = FakeMQTTClient(delegate: delegate, connectsImmediately: true)
+        client.setAnswersPings(answersPings)
+        let binding = try makeBinding(client: client, delegate: delegate)
+        try await binding.start(receive: { _ in }, lastWill: nil)
+
+        client.setSubscribeError(.subscribe)
+        await expectNetwork { try await binding.perform(.externalRouteActivated(transition("plant/a"))) }
+        #expect(client.unsubscribeTopics() == (answersPings ? ["plant/a"] : []))
+        await binding.stop()
+    }
+
+    @Test("a route is subscribed again after its unsubscription failed")
+    func failedUnsubscriptionDropsTheRoute() async throws {
+        let delegate = RuntimeMQTTDelegate()
+        let client = FakeMQTTClient(delegate: delegate, connectsImmediately: true)
+        let binding = try makeBinding(client: client, delegate: delegate)
+        let recorder = FrameRecorder()
+        try await binding.start(receive: { recorder.append($0) }, lastWill: nil)
+        try await binding.perform(.externalRouteActivated(transition("plant/a")))
+
+        client.setUnsubscribeError(.unsubscribe)
+        await expectNetwork { try await binding.perform(.externalRouteDeactivated(transition("plant/a"))) }
+        client.emit(topic: "plant/a", payload: [1])
+        #expect(recorder.snapshot().isEmpty)
+
+        try await binding.perform(.externalRouteActivated(transition("plant/a")))
+        #expect(client.subscribeTopics() == ["plant/a", "plant/a"])
+        client.emit(topic: "plant/a", payload: [1])
+        #expect(recorder.snapshot().count == 1)
         await binding.stop()
     }
 
@@ -366,6 +451,8 @@ final class FakeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     private var subscribeError: FakeError?
     private var unsubscribeError: FakeError?
     private var shouldBlockNextSubscribe = false
+    private var grantsSubscriptions = true
+    private var answersPings = true
     private var lastWillValue: RuntimeTransportLastWill?
     private var publishedMessagesValue: [RuntimeOutboundMessage] = []
 
@@ -383,6 +470,8 @@ final class FakeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     func setPublishError(_ error: FakeError?) { locked { publishError = error } }
     func setSubscribeError(_ error: FakeError?) { locked { subscribeError = error } }
     func setUnsubscribeError(_ error: FakeError?) { locked { unsubscribeError = error } }
+    func setAnswersPings(_ value: Bool) { locked { answersPings = value } }
+    func setGrantsSubscriptions(_ value: Bool) { locked { grantsSubscriptions = value } }
     func blockNextSubscribe() { locked { shouldBlockNextSubscribe = true } }
 
     func connect(will: RuntimeTransportLastWill?) {
@@ -417,8 +506,10 @@ final class FakeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
             }
         }
         if let error = locked({ subscribeError }) { throw error }
-        return true
+        return locked { grantsSubscriptions }
     }
+
+    func reportUnresponsiveBroker() async -> Bool { locked { answersPings } }
 
     func unsubscribe(_ topic: String) async throws {
         locked { unsubscribeTopicsValue.append(topic) }
