@@ -912,10 +912,36 @@ extension AxolotyRuntimeTests {
             try await runtime.publish(invalid.publication(sensor, privateData: 1))
             Issue.record("expected a failure")
         } catch {
-            #expect(String(describing: error).hasPrefix("notEncodable"))
+            guard case .notEncodable(let reason) = error else {
+                Issue.record("unexpected error: \(String(describing: error))")
+                return
+            }
+            // The cause follows the colon.
+            #expect(reason.hasPrefix("the value does not fit its event: "))
+            #expect(!reason.hasSuffix(": "))
         }
         #expect(await transport.sentCount() == 1)
         await runtime.close()
+    }
+
+    @Test("an error from a value codec is named in the reason", arguments: profiles)
+    func contractCodecErrorReason(profile: WireProfile) throws {
+        struct UnknownUnit: Error { let unit: String }
+        let codec = RuntimeValueCodec<Int>(
+            encode: { _, _ in throw UnknownUnit(unit: "furlong") }, decode: { _, _ in 0 }
+        )
+        do throws(RuntimeContractError) {
+            _ = try RuntimeContractWire.encodeValue(
+                1, using: codec, wire: WireCodec(profile: profile, maximumPayloadBytes: 256)
+            )
+            Issue.record("expected a failure")
+        } catch {
+            guard case .notEncodable(let reason) = error else {
+                Issue.record("unexpected error: \(String(describing: error))")
+                return
+            }
+            #expect(reason.contains("furlong"))
+        }
     }
 
     @Test("an invocation's codec is not part of its value")

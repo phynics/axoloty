@@ -46,6 +46,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   and an extra recovery notice could hide the next loss. This affected only
   transports that report recoveries, such as experimental Zenoh, and not MQTT. A
   custom transport must report a loss before its recovery.
+- The reason in `notEncodable(reason:)` now names the error that a
+  `RuntimeValueCodec` threw. Before, the reason could end after "the value codec
+  failed:".
 
 ## [1.3.0] - 2026-12-23
 
