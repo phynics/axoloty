@@ -93,6 +93,12 @@ Advertise, only a diagnostic says so. Open requests end and are never sent
 again. Values that you publish through [typed IO](#typed-io-endpoints) are not
 queued.
 
+Over MQTT the runtime pings the broker every 25 seconds. If the broker does not
+answer within `operationTimeoutMS` of `MQTTBindingConfiguration`, the runtime
+treats the connection as lost. It thus also notices a broker that vanished
+without closing the connection. Use a larger timeout for large payloads on a
+slow link, because a ping and its answer can wait behind them.
+
 `withRunning` reconnects by itself:
 
 - The default policy is `.backoff()`. The first wait is at most 500

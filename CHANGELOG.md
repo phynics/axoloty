@@ -28,6 +28,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
   `.rejected(.malformedPayload)` although the value was fine. Read
   `AxolotyRuntime.state()` to tell "not running" from "no association". A handle
   from another runtime is now `.rejected(.invalidEndpoint)` in every state.
+- MQTT: a runtime now notices a broker that vanished without closing the
+  connection, for example after a power loss (#1203). It pings the broker every
+  25 seconds, also during other traffic, and goes to `.reconnecting` if no
+  answer arrives within `operationTimeoutMS`. Before, an idle runtime could stay
+  in `.running` until TCP gave up. If you send large payloads over a slow link,
+  use a larger `operationTimeoutMS`, because a ping can wait behind them.
 
 ## [1.3.0] - 2026-12-23
 

@@ -74,19 +74,36 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
 #endif
 
     private let client: MQTTClient
+    private let pingInterval: TimeAmount
     private var intentionalDisconnect = false
     private var connectAttempt: EventLoopFuture<Bool>?
+    /// Identifies the newest `connect`, so that a late ping result cannot be
+    /// taken for a loss of a newer connection.
+    private var connectionNumber: UInt64 = 0
+    private var isLossReported = false
+    private var keepAlive: RepeatedTask?
 
-    init(configuration: MQTTBindingConfiguration, delegate: RuntimeMQTTClientDelegate) throws {
+    /// - Parameter pingIntervalMS: Time between keepalive pings. It is shorter
+    ///   than the 30 second keepalive that the broker enforces.
+    init(
+        configuration: MQTTBindingConfiguration,
+        delegate: RuntimeMQTTClientDelegate,
+        pingIntervalMS: Int64 = 25_000
+    ) throws {
         self.delegate = delegate
         self.maximumPayloadBytes = configuration.maximumPayloadBytes
+        self.pingInterval = .milliseconds(pingIntervalMS)
         // `timeout` bounds the wait for a broker acknowledgement. Leaving it
         // `nil` -- the library default -- schedules no timeout task at all, so
         // a SUBACK or UNSUBACK that never arrives suspends the caller forever.
         // A broker that vanishes without resetting the connection leaves that
         // wait unbounded, which wedges `reconnect()` at the
         // `deactivateProfileInterest(namespace:)` it starts with.
+        //
+        // MQTTNIO keeps the connection open when its own ping is not answered,
+        // and has no listener for that. `startKeepAlive()` replaces that ping.
         let mqttConfiguration = MQTTClient.Configuration(
+            disablePing: true,
             keepAliveInterval: .seconds(30),
             connectTimeout: .milliseconds(Int64(configuration.connectionTimeoutMS)),
             timeout: .milliseconds(Int64(configuration.operationTimeoutMS)),
@@ -112,7 +129,10 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     }
 
     deinit {
-        lock.withLock { intentionalDisconnect = true }
+        lock.withLock {
+            intentionalDisconnect = true
+            keepAlive?.cancel()
+        }
         client.shutdown(queue: .global()) { _ in }
         eventLoopGroup.shutdownGracefully { _ in }
     }
@@ -129,6 +149,8 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         // and let the connection settle unowned.
         let attempt: EventLoopFuture<Bool> = lock.withLock {
             intentionalDisconnect = false
+            isLossReported = false
+            connectionNumber &+= 1
             let future = client.connect(cleanSession: true, will: mqttWill)
             connectAttempt = future
             return future
@@ -136,6 +158,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         attempt.whenComplete { [weak self] result in
             switch result {
             case .success:
+                self?.startKeepAlive()
                 self?.delegate.runtimeMQTTClientDidBecomeOnline()
             case let .failure(error):
                 self?.delegate.runtimeMQTTClientDidFail(error)
@@ -146,6 +169,8 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     func disconnect() async {
         let pending = lock.withLock { () -> EventLoopFuture<Bool>? in
             intentionalDisconnect = true
+            keepAlive?.cancel()
+            keepAlive = nil
             return connectAttempt
         }
         // Intentional teardown is not a transport failure. In particular, a
@@ -200,6 +225,9 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
 
     func unsubscribe(_ topic: String) async throws {
         do {
+            // A lost broker cannot acknowledge, and a reconnect unsubscribes
+            // from each route first. It must not wait for every timeout.
+            guard !lock.withLock({ isLossReported }) else { throw MQTTError.noConnection }
             _ = try await client.unsubscribe(from: [topic]).get()
         } catch {
             throw AxolotyError.network(error: error, reason: "MQTT unsubscription failed")
@@ -207,15 +235,58 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     }
 
     func reportUnresponsiveBroker() async -> Bool {
-        do {
-            try await client.ping().get()
-            return true
-        } catch MQTTError.timeout {
-            delegate.runtimeMQTTClientDidFail(MQTTError.timeout)
-        } catch {
-            // The close listener reports a closed connection.
+        let connection = lock.withLock { connectionNumber }
+        return (try? await ping(connection: connection).get()) != nil
+    }
+
+    /// Pings the broker at a fixed interval until the connection ends.
+    ///
+    /// The pings do not depend on other traffic. A publication completes when
+    /// it is written to the socket, so it does not show that the broker is
+    /// still there. The next interval starts after the previous answer, so at
+    /// most one of these pings is open.
+    private func startKeepAlive() {
+        let eventLoop = eventLoopGroup.next()
+        lock.withLock {
+            guard !intentionalDisconnect, !isLossReported else { return }
+            let connection = connectionNumber
+            keepAlive?.cancel()
+            keepAlive = eventLoop.scheduleRepeatedAsyncTask(
+                initialDelay: pingInterval,
+                delay: pingInterval
+            ) { [weak self] _ in
+                self?.ping(connection: connection) ?? eventLoop.makeSucceededVoidFuture()
+            }
         }
-        return false
+    }
+
+    /// Sends one ping, and reports the connection as lost when its answer does
+    /// not arrive in time. The close listener reports a closed connection.
+    private func ping(connection: UInt64) -> EventLoopFuture<Void> {
+        let answer = client.ping()
+        answer.whenFailure { [weak self] error in
+            guard case MQTTError.timeout = error, let self,
+                  self.claimLossReport(of: connection) else { return }
+            self.delegate.runtimeMQTTClientDidFail(error)
+        }
+        return answer
+    }
+
+    /// Ends the keepalive of a lost connection.
+    ///
+    /// - Parameter connection: The connection that was lost, or `nil` for the
+    ///   newest one.
+    /// - Returns: Whether to report the loss. It is reported once, and not for
+    ///   an older connection or after `disconnect()`.
+    private func claimLossReport(of connection: UInt64? = nil) -> Bool {
+        lock.withLock {
+            guard !intentionalDisconnect, !isLossReported,
+                  connection == nil || connection == connectionNumber else { return false }
+            isLossReported = true
+            keepAlive?.cancel()
+            keepAlive = nil
+            return true
+        }
     }
 
     static func measureBufferCopies(payload: [UInt8]) -> (outboundByteBufferCopy: Duration, inboundArrayCopy: Duration) {
@@ -253,7 +324,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     }
 
     private func handleClose() {
-        guard !lock.withLock({ intentionalDisconnect }) else { return }
+        guard claimLossReport() else { return }
         delegate.runtimeMQTTClientDidBecomeOffline()
     }
 
