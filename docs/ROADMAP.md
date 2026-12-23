@@ -24,11 +24,12 @@ and explicit resource limits. The owner accepted this direction on
   in [#1119](https://github.com/phynics/axoloty/issues/1119) ship in 1.3.0. Use
   `axoloty/1` for native evolution with host/static parity.
 - Qualify bounded common and hosted compositions using
-  [ADR 0017](./adr/0017-configurable-payload-limits.md) and
-  [ADR 0019](./adr/0019-small-payload-limit-api.md).
-  [#1085](https://github.com/phynics/axoloty/issues/1085) tracks this work.
-  Opt-in hosted frames up to 8 MiB ship in 1.3.0. The 64 MiB hosted target and
-  the deployment and device evidence remain.
+  [ADR 0017](./adr/0017-configurable-payload-limits.md),
+  [ADR 0019](./adr/0019-small-payload-limit-api.md) and
+  [ADR 0020](./adr/0020-hosted-frames-stay-at-8-mib.md).
+  Opt-in hosted frames up to 8 MiB ship in 1.3.0, and 8 MiB stays the limit.
+  Device evidence remains
+  ([axoloty-embedded#154](https://github.com/phynics/axoloty-embedded/issues/154)).
   Keep frame admission and semantic value storage independent. Test
   transport deployment and device limits before claiming compatibility.
 - Improve soft-state presence, recovery and operation outcome reporting.
