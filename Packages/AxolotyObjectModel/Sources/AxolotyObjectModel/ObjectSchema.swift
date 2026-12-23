@@ -531,6 +531,9 @@ extension UInt64: ObjectFieldDecodable, ObjectFieldEncodable {
 extension Double: ObjectFieldDecodable {
     /// Decodes a finite JSON number as a `Double`.
     ///
+    /// ``JSONNumberView/doubleValue`` states for which numbers the result is the
+    /// nearest `Double`.
+    ///
     /// - Parameter value: The borrowed JSON value.
     /// - Returns: The decoded finite number.
     /// - Throws: ``ObjectDecodingError/invalidField`` when the value is not a

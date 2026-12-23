@@ -61,6 +61,15 @@ CBOR numbers are finite integers and IEEE 754 floats, so a generic conversion
 is not an inverse. Axoloty keeps the lexeme on the JSON side and the encoded
 item on the CBOR side. It never converts one to the other.
 
+When an application reads a JSON number as a `Double`, the result is the nearest
+`Double` (ties to even) for zero and for every number equal to `m × 10^e`, where
+`m` is an integer below 2^64 and `e` is from -31 to 27. This includes every
+number that has at most 17 significant digits and a magnitude from 1e-15 to
+1e44. Trailing zeros do not count as digits. Other numbers can differ from the
+nearest `Double` in the last digits. The host and static runtimes give the same
+result. The rule applies to `JSONNumberView.doubleValue`, `Double.decode(from:)`
+and `SensorThingsNumber.double`.
+
 ### Strings and bytes
 
 | Value | `coaty/3` JSON | `axoloty/1` CBOR |

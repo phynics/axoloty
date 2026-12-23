@@ -36,7 +36,18 @@ public struct JSONNumberView: ~Copyable {
     public var intValue: Int64? { parseInteger(negativeAllowed: true) }
     /// A checked unsigned integer conversion; negative and fractional forms are rejected.
     public var uintValue: UInt64? { parseUnsigned() }
-    /// A finite floating-point conversion retaining the original lexeme separately.
+    /// A finite floating-point conversion. The original lexeme is retained separately.
+    ///
+    /// The result is the nearest `Double`, with ties to even, for zero and for
+    /// every number equal to `m * 10^e` with an integer `m` below 2^64 and `e`
+    /// in `-31...27`. This includes every number that has at most 17 significant
+    /// digits and a magnitude from 1e-15 to 1e44. Other numbers can differ from
+    /// the nearest `Double` in the last digits.
+    ///
+    /// The value is `nil` for an invalid number, for a written exponent above
+    /// 1024 or below -1024, and for a number that is too large or too small for
+    /// a `Double`. It is also `nil` for some extreme spellings of other numbers,
+    /// such as `0e309`.
     public var doubleValue: Double? { parseDouble() }
 
     private func parseInteger(negativeAllowed: Bool) -> Int64? {
@@ -76,14 +87,17 @@ public struct JSONNumberView: ~Copyable {
         var index = 0; var negative = false
         if lexeme.byte(at: 0) == 45 { negative = true; index += 1 }
         guard index < lexeme.length else { return nil }
+        var decimal = JSONDecimal()
         var integer: Double = 0; var sawDigit = false
         while index < lexeme.length, let byte = lexeme.byte(at: index), byte >= 48, byte <= 57 {
+            decimal.appendIntegerDigit(byte - 48)
             integer = integer * 10 + Double(byte - 48); index += 1; sawDigit = true
         }
         var fraction: Double = 0; var divisor: Double = 1
         if index < lexeme.length, lexeme.byte(at: index) == 46 {
             index += 1
             while index < lexeme.length, let byte = lexeme.byte(at: index), byte >= 48, byte <= 57 {
+                decimal.appendFractionDigit(byte - 48)
                 fraction = fraction * 10 + Double(byte - 48); divisor *= 10; index += 1; sawDigit = true
             }
         }
@@ -103,10 +117,13 @@ public struct JSONNumberView: ~Copyable {
             if exponentNegative { exponent = -exponent }
         }
         guard index == lexeme.length else { return nil }
+        // This value rounds more than once. It decides which numbers have no
+        // `Double`, and it is the result when `decimal` cannot give the nearest one.
         let value = (integer + fraction / divisor) * pow10(exponent)
         guard value.isFinite else { return nil }
         guard value != 0 || integer == 0 && fraction == 0 else { return nil }
-        return negative ? -value : value
+        let magnitude = decimal.nearestDouble(writtenExponent: exponent) ?? value
+        return negative ? -magnitude : magnitude
     }
 
     private func isValidNumber() -> Bool {

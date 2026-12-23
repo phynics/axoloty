@@ -34,6 +34,7 @@ func rawJSONPreservesLexemes() throws {
     #expect(number.double == 1.23)
     #expect(number.int64 == nil)
     #expect(number.encodedEquals("1.2300"))
+    #expect(try SensorThingsNumber("1.1400").double == 1.14)
 }
 
 @Test("all four interval forms are representable")
