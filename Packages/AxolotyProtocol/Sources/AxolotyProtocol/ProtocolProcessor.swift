@@ -133,6 +133,14 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case suspended
     }
 
+    /// External-route actions of one accepted Associate.
+    private struct AssociationRouteEffects {
+        var deactivatesOld = false
+        var activatesNew = false
+
+        var count: Int { (deactivatesOld ? 1 : 0) + (activatesNew ? 1 : 0) }
+    }
+
     /// Mark each row once, even when both endpoints are withdrawn.
     private struct AssociationReleasePlan {
         var remove = InlineArray<capacity, Bool>(repeating: false)
@@ -662,15 +670,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let releases = frame.routingKey.capability == .deadvertise
             ? planAssociationReleases(removing: deadvertiseMask)
             : AssociationReleasePlan()
-        let associationLifecycleCount: Int
-        if frame.routingKey.capability == .associate {
-            associationLifecycleCount = lifecycleEffectCount(for: plan)
-        } else {
-            associationLifecycleCount = 0
-        }
-        let actionCount = frame.routingKey.capability == .associate
-            ? 1 + associationLifecycleCount
-            : max(1, ioActorActionCount) + releases.actionCount
+        let routeEffects = associationRouteEffects(for: plan)
+        let actionCount = max(1, ioActorActionCount) + routeEffects.count + releases.actionCount
         let frameDeliveryKey = responseRequestID.map {
             BorrowedProtocolDeliveryKey.correlated(frame.routingKey.capability, $0)
         } ?? payloadReader.deliveryKey(for: frame)
@@ -689,6 +690,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         } else if frame.routingKey.capability == .associate {
             if let rejection = emitAssociationChange(
                 plan: plan,
+                routeEffects: routeEffects,
                 frame: frame,
                 frameDeliveryKey: frameDeliveryKey,
                 routeClassification: routeClassification,
@@ -796,24 +798,25 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     @inline(never)
     private func emitAssociationChange<S: ~Copyable & ProtocolActionSink>(
         plan: borrowing AssociationPlan,
+        routeEffects: AssociationRouteEffects,
         frame: borrowing BorrowedProtocolFrame,
         frameDeliveryKey: BorrowedProtocolDeliveryKey,
         routeClassification: ProtocolRouteClassification,
         sink: inout S
     ) -> ProtocolProcessOutcome? {
-        guard let event = payloadReader.associateData(from: frame.payload) else { return .rejected(.malformedPayload) }
-        let oldAssociation: Association?
-        let proposedAssociation: Association?
+        let row: Int
+        // The proposed association, or the one to remove.
+        let association: Association
         let change: ProtocolIoAssociationChange
         switch plan {
         case .remove(let index):
-            oldAssociation = associations[index]
-            proposedAssociation = nil
+            row = index
+            association = associations[index]
             change = .removed
-        case .upsert(let index, let association):
-            oldAssociation = associations[index].active ? associations[index] : nil
-            proposedAssociation = association
-            change = oldAssociation == nil ? .established : .updated
+        case .upsert(let index, let proposed):
+            row = index
+            association = proposed
+            change = associations[index].active ? .updated : .established
         case .none:
             // A foreign pair is observable without a local transition or subscription.
             let delivery = BorrowedProtocolDelivery(
@@ -822,56 +825,36 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             )
             return sink.append(.deliver(delivery)) ? nil : .rejected(.capacityExceeded)
         }
-        let transitionClassification = proposedAssociation?.routeKind.classification
-            ?? oldAssociation?.routeKind.classification
-            ?? routeClassification
         let delivery = BorrowedProtocolDelivery(
             routingKey: frame.routingKey,
             deliveryKey: frameDeliveryKey,
-            routeClassification: transitionClassification,
+            routeClassification: association.routeKind.classification,
             topic: frame.topic,
             payload: frame.payload
         )
-        let transitionRoute: BorrowedProtocolRouteSnapshot?
-        if let proposedAssociation {
-            transitionRoute = associationRouteSnapshot(proposedAssociation)
-        } else if let oldAssociation {
-            transitionRoute = associationRouteSnapshot(oldAssociation)
-        } else {
-            transitionRoute = nil
-        }
-
-        let localActor = isLocalIoActor(event.ioActorId)
-        if localActor,
-           let oldAssociation,
-           oldAssociation.routeKind == .external,
-           proposedAssociation == nil || proposedAssociation!.routeKind != .external || !Self.routeEquals(oldAssociation, proposedAssociation!),
-           let route = associationRouteSnapshot(oldAssociation) {
+        let route = associationRouteSnapshot(association)
+        // The commit follows the emission, so the row still holds the old route.
+        if routeEffects.deactivatesOld, let oldRoute = associationRouteSnapshot(associations[row]) {
             guard emitExternalRouteDeactivated(
-                sourceID: oldAssociation.sourceID,
-                actorID: oldAssociation.actorID,
-                route: route,
+                sourceID: association.sourceID,
+                actorID: association.actorID,
+                route: oldRoute,
                 sink: &sink
             ) else { return .rejected(.capacityExceeded) }
         }
         guard emitAssociationTransition(
             delivery: delivery,
-            sourceID: event.ioSourceId,
-            actorID: event.ioActorId,
+            sourceID: association.sourceID,
+            actorID: association.actorID,
             change: change,
-            route: transitionRoute,
-            routeClassification: transitionClassification,
+            route: route,
+            routeClassification: association.routeKind.classification,
             sink: &sink
         ) else { return .rejected(.capacityExceeded) }
-
-        if localActor,
-           let proposedAssociation,
-           proposedAssociation.routeKind == .external,
-           oldAssociation == nil || oldAssociation!.routeKind != .external || !Self.routeEquals(oldAssociation!, proposedAssociation),
-           let route = associationRouteSnapshot(proposedAssociation) {
+        if routeEffects.activatesNew, let route {
             guard emitExternalRouteActivated(
-                sourceID: proposedAssociation.sourceID,
-                actorID: proposedAssociation.actorID,
+                sourceID: association.sourceID,
+                actorID: association.actorID,
                 route: route,
                 sink: &sink
             ) else { return .rejected(.capacityExceeded) }
@@ -1091,6 +1074,26 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             if plan.deactivate[row] { plan.actionCount += 1 }
         }
         return plan
+    }
+
+    /// Decides the external-route actions of an Associate once, for both the
+    /// preflight count and the emission.
+    private borrowing func associationRouteEffects(for plan: AssociationPlan) -> AssociationRouteEffects {
+        switch plan {
+        case .none:
+            return AssociationRouteEffects()
+        case .remove(let index):
+            return AssociationRouteEffects(deactivatesOld: deactivatesExternalRoute(at: index))
+        case .upsert(let index, let proposed):
+            // A removed row keeps its route kind, so the old route counts only
+            // while the row is active.
+            let replaces = associations[index].active
+            if replaces, Self.routeEquals(associations[index], proposed) { return AssociationRouteEffects() }
+            return AssociationRouteEffects(
+                deactivatesOld: replaces && deactivatesExternalRoute(at: index),
+                activatesNew: proposed.routeKind == .external && isLocalIoActor(proposed.actorID)
+            )
+        }
     }
 
     /// Only a local actor acquired a transport reference when the row was established.
@@ -1727,25 +1730,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return objects[index].role == .ioActor
         }
         return false
-    }
-
-    private borrowing func lifecycleEffectCount(for plan: AssociationPlan) -> Int {
-        switch plan {
-        case .none:
-            return 0
-        case .remove(let index):
-            guard associations[index].routeKind == .external,
-                  isLocalIoActor(associations[index].actorID) else { return 0 }
-            return 1
-        case .upsert(let index, let proposed):
-            guard isLocalIoActor(proposed.actorID) else { return 0 }
-            let old = associations[index].active ? associations[index] : nil
-            let oldExternal = old?.routeKind == .external
-            let newExternal = proposed.routeKind == .external
-            let routeChanged = old.map { !Self.routeEquals($0, proposed) } ?? true
-            return (oldExternal && (!newExternal || routeChanged) ? 1 : 0)
-                + (newExternal && (!oldExternal || routeChanged) ? 1 : 0)
-        }
     }
 
     private static func routeEquals(
