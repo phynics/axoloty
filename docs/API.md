@@ -559,6 +559,46 @@ func announceAndDiscover(
 The [thermometer example](../Examples/Sources/HostRuntimeExample/SensorExample.swift)
 runs contracts against a broker with two providers.
 
+#### Departures
+
+`observeDepartures` reports withdrawn objects and peers that leave. Each
+Deadvertise gives one `RuntimeDeparture` with its `objectIDs`. The sender is
+`context.sourceID`.
+
+```swift
+import Axoloty
+import Foundation
+
+try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 16)) { departures in
+    for await event in departures {
+        let peer = event.context.sourceID
+        if try event.get().objectIDs.contains(peer) {
+            print("\(UUID(uuid: peer.bytes)) left")
+        }
+    }
+}
+```
+
+- The peer itself left when `objectIDs` contains its source ID. Otherwise it
+  only withdrew objects.
+- An Axoloty peer reports that it left only if it was built with `identity:`. A
+  graceful stop then withdraws the identity, and an MQTT broker sends the last
+  will when the connection breaks. A runtime with only a `sourceID` has no last
+  will.
+- Neither one names the objects from contract advertisements. Treat all objects
+  of a peer that left as gone.
+- A peer whose connection broke can return. It then advertises its identity
+  again.
+- A Deadvertise carries no object type, so you cannot limit the observation to
+  one contract. It can also name objects that you never saw.
+- An identifier that is not a UUID is left out. `objectIDs` can therefore be
+  empty.
+- A departure that happens while the observer is disconnected is not delivered
+  later.
+- Pass `from: .all` to receive the runtime's own withdrawals too. An MQTT broker
+  echoes them, so each arrives as `.local` and again as `.transport`.
+- The end of a presence lease is not a departure. Use `presenceExpiries()`.
+
 ### Typed IO endpoints
 
 Register sources and actors with `RuntimeBuilder.ioSource` and `ioActor`. Publish

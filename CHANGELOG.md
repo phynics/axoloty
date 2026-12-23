@@ -15,6 +15,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
   object (#1213). You no longer write the Deadvertise payload for the wire
   profile yourself. `publish` throws `RuntimePublicationError.notAdmitted` for
   an object that the runtime does not advertise.
+- `AxolotyRuntime.observeDepartures` reports withdrawn objects and peers that
+  leave (#1214). Each Deadvertise gives one `RuntimeDeparture` with its
+  `objectIDs`; the sender is `context.sourceID`. The peer itself left when
+  `objectIDs` contains its source ID. This covers a graceful stop and an MQTT
+  last will, and both need a peer built with `identity:`. See
+  [Departures](docs/API.md#departures).
 
 ### Fixed
 

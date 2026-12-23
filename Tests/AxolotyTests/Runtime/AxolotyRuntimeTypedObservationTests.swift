@@ -161,10 +161,12 @@ private struct TypedNode: Sendable {
     let runtime: AxolotyRuntime
 
     init(
-        _ source: String, profile: WireProfile,
+        _ source: String, profile: WireProfile, hasIdentity: Bool = false,
         configure: (inout RuntimeBuilder) throws -> Void = { _ in }
     ) async throws {
-        var builder = try RuntimeBuilder(sourceID: try uuid(source), namespace: "test")
+        let sourceID = try uuid(source)
+        let identity = try hasIdentity ? RuntimeIdentity(id: sourceID, name: "node") : nil
+        var builder = try RuntimeBuilder(sourceID: sourceID, namespace: "test", identity: identity)
         try configure(&builder)
         transport = TestTransport(wireProfile: profile)
         runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
@@ -771,6 +773,96 @@ extension AxolotyRuntimeTests {
             let requester = try uuid(requesterID)
             #expect(await fromAll.next()?.context.provenance == .local)
             #expect(await fromAll.next()?.context.sourceID == requester)
+        }
+        await runtime.close()
+    }
+
+    // MARK: - Departures
+
+    @Test("a withdrawal and a graceful stop are departures", arguments: typedProfiles)
+    func departures(profile: WireProfile) async throws {
+        let sensors = try sensorContract()
+        let id = try uuid(sensorID)
+        let peerID = try uuid(responderID)
+        let peer = try await TypedNode(responderID, profile: profile, hasIdentity: true)
+        let observer = try await TypedNode(requesterID, profile: profile)
+        try await peer.runtime.publish(sensors.advertisement(Sensor(id: id)))
+        try await peer.runtime.publish(sensors.deadvertisement(objectID: id))
+        await peer.runtime.stop()
+        let frames = try await peer.published("DAD", count: 2)
+        try #require(frames.count == 2)
+
+        try await observer.runtime.observeDepartures(overflow: .lossSensitive(capacity: 4)) { events in
+            for frame in frames { #expect(await observer.receive(frame) == .accepted) }
+            var iterator = events.makeAsyncIterator()
+            let withdrawal = try #require(await iterator.next())
+            #expect(withdrawal.context.sourceID == peerID)
+            #expect(withdrawal.context.provenance == .transport)
+            #expect(try withdrawal.get().objectIDs == [id])
+            let stop = try #require(await iterator.next())
+            #expect(stop.context.sourceID == peerID)
+            #expect(try stop.get().objectIDs == [peerID])
+        }
+        await peer.runtime.close()
+        await observer.runtime.close()
+    }
+
+    @Test("a departure has every identifier that is a UUID", arguments: typedProfiles)
+    func departureIdentifiers(profile: WireProfile) async throws {
+        let node = try await TypedNode(requesterID, profile: profile)
+        let runtime = node.runtime
+        let first = try uuid(sensorID)
+        let second = try uuid(otherSensorID)
+        let route = "\(profile == .coaty3JSON ? "coaty/3" : "axoloty/1")/test/DAD/\(responderID)"
+        func payload(_ identifiers: [String]) -> [UInt8] {
+            wrapped("objectIds", textArray(identifiers, profile), profile)
+        }
+        let several = try RuntimeWirePayload.deadvertise(uuid: first, additionalIDs: [second], profile: profile)
+        // An identifier alone is not a list, and an empty string is not an identifier.
+        let malformed = [wrapped("objectIds", text(sensorID, profile), profile), payload([sensorID, ""])]
+        let valid: [([UInt8], [UUID16])] = [
+            (several, [first, second]),
+            (payload([sensorID, "not-a-uuid", otherSensorID]), [first, second]),
+            (payload(["not-a-uuid"]), []),
+            (payload([]), []),
+        ]
+        try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 8)) { events in
+            for bytes in malformed {
+                #expect(await runtime.receive(.profile(route: route, payload: bytes, nowMS: monotonicNowMS())) != .accepted)
+            }
+            var iterator = events.makeAsyncIterator()
+            for (bytes, expected) in valid {
+                #expect(await runtime.receive(.profile(route: route, payload: bytes, nowMS: monotonicNowMS())) == .accepted)
+                let event = try #require(await iterator.next())
+                #expect(try event.get().objectIDs == expected)
+            }
+        }
+        await runtime.close()
+    }
+
+    @Test("departures leave out the runtime's own withdrawals unless asked", arguments: typedProfiles)
+    func departureSources(profile: WireProfile) async throws {
+        let sensors = try sensorContract()
+        let own = try uuid(sensorID)
+        let peerID = try uuid(responderID)
+        let node = try await TypedNode(requesterID, profile: profile)
+        let runtime = node.runtime
+        let route = "\(profile == .coaty3JSON ? "coaty/3" : "axoloty/1")/test/DAD/\(responderID)"
+        let peerLeft = try RuntimeWirePayload.deadvertise(uuid: peerID, profile: profile)
+        try await runtime.publish(sensors.advertisement(Sensor(id: own)))
+        try await runtime.observeDepartures(from: .all, overflow: .lossy(capacity: 8)) { all in
+            // One slot: an own event that used it would end this observation.
+            try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 1)) { peers in
+                try await runtime.publish(sensors.deadvertisement(objectID: own))
+                await node.receive(route, peerLeft)
+                var fromPeers = peers.makeAsyncIterator()
+                #expect(try await fromPeers.next()?.get().objectIDs == [peerID])
+            }
+            var fromAll = all.makeAsyncIterator()
+            let local = try #require(await fromAll.next())
+            #expect(local.context.provenance == .local)
+            #expect(try local.get().objectIDs == [own])
+            #expect(try await fromAll.next()?.get().objectIDs == [peerID])
         }
         await runtime.close()
     }

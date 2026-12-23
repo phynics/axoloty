@@ -168,9 +168,15 @@ enum SensorExample {
                         }
                         print("Cancelled the unanswered Call. No requests remain pending.")
 
-                        try await insideProvider.publish(thermometers.deadvertisement(objectID: inside.id))
-                        try await outsideProvider.publish(thermometers.deadvertisement(objectID: outside.id))
-                        print("Withdrew both thermometers.")
+                        try await reader.observeDepartures(overflow: .lossSensitive(capacity: 8)) { departures in
+                            try await insideProvider.publish(thermometers.deadvertisement(objectID: inside.id))
+                            try await outsideProvider.publish(thermometers.deadvertisement(objectID: outside.id))
+                            let withdrawn = try await bySource(departures, count: 2).mapValues(\.objectIDs)
+                            guard withdrawn == [insideID: [inside.id], outsideID: [outside.id]] else {
+                                throw Failure.unexpectedValue
+                            }
+                        }
+                        print("Verified that both thermometers were withdrawn.")
                     }
                 }
             }
@@ -190,13 +196,13 @@ enum SensorExample {
         }
     }
 
-    /// Reads until `count` sources have advertised, within five seconds.
-    static func bySource(
-        _ events: RuntimeTypedEventStream<Thermometer>, count: Int
-    ) async throws -> [UUID16: Thermometer] {
-        try await withThrowingTaskGroup(of: [UUID16: Thermometer].self) { group in
+    /// Reads one value from each of `count` sources, within five seconds.
+    static func bySource<Value: Sendable>(
+        _ events: RuntimeTypedEventStream<Value>, count: Int
+    ) async throws -> [UUID16: Value] {
+        try await withThrowingTaskGroup(of: [UUID16: Value].self) { group in
             group.addTask {
-                var values: [UUID16: Thermometer] = [:]
+                var values: [UUID16: Value] = [:]
                 for await event in events {
                     values[event.context.sourceID] = try event.get()
                     if values.count == count { return values }

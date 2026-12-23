@@ -11,7 +11,19 @@ public struct RuntimeChannelValue<Object: Sendable, PrivateData: Sendable>: Send
     public let privateData: PrivateData?
 }
 
-/// A scoped stream of events decoded by a contract.
+/// The objects that one Deadvertise withdraws.
+///
+/// The event's ``RuntimeEventContext/sourceID`` names the sender. The peer
+/// itself left when ``objectIDs`` contains that source ID, because a runtime
+/// with a ``RuntimeIdentity`` advertises its identity under its source ID.
+public struct RuntimeDeparture: Sendable, Equatable {
+    /// The withdrawn object identifiers, in wire order.
+    ///
+    /// An identifier that is not a UUID is left out, so the array can be empty.
+    public let objectIDs: [UUID16]
+}
+
+/// A scoped stream of decoded events.
 ///
 /// Each event is decoded when it is read, on the reader's task. An event that
 /// cannot be decoded is delivered with a failure and the stream continues. One
@@ -163,6 +175,59 @@ extension AxolotyRuntime {
         ) { events in
             try await body(RuntimeTypedEventStream(base: events, wire: wire) { payload, wire in
                 RuntimeContractWire.channelValue(payload, using: objectCodec, privateData: privateCodec, wire: wire)
+            })
+        }
+    }
+
+    /// Observes objects and peers that leave for the duration of `body`.
+    ///
+    /// Each Deadvertise gives one ``RuntimeDeparture``. The peer itself left when
+    /// its `objectIDs` contains the context's ``RuntimeEventContext/sourceID``.
+    /// This happens in two cases. An Axoloty peer must be built with a
+    /// ``RuntimeIdentity`` for both:
+    ///
+    /// - The peer stopped. It withdraws its leased objects, its IO endpoints and
+    ///   then its identity, each in its own Deadvertise.
+    /// - The connection of an MQTT peer broke. The broker sends the last will,
+    ///   which names the identity and the IO endpoints.
+    ///
+    /// Neither one names the objects from
+    /// ``RuntimeObjectContract/advertisement(_:)``, so treat all objects of a peer
+    /// that left as gone.
+    ///
+    /// A Deadvertise carries no object type, so this observation cannot be
+    /// limited to one contract. It also delivers identifiers that this runtime
+    /// never saw advertised. The end of a presence lease is not a Deadvertise;
+    /// read ``presenceExpiries()`` for those.
+    ///
+    /// With ``RuntimeObservationSources/all``, a withdrawal that this runtime
+    /// publishes arrives with `.local` provenance, and again with `.transport`
+    /// provenance when an MQTT broker echoes it. The withdrawals of its own
+    /// graceful stop do not arrive.
+    ///
+    /// Attachment, overflow, detach and reconnect behave as for the raw `observe`.
+    ///
+    /// - Parameters:
+    ///   - sources: Whose events to observe. The runtime's own are left out by
+    ///     default.
+    ///   - overflow: What happens when `body` falls behind.
+    ///   - isolation: The caller's isolation.
+    ///   - body: Reads the stream. The stream is finished when `body` returns.
+    /// - Returns: The value `body` returns.
+    /// - Throws: ``RuntimeObservationError``, `CancellationError` when the task
+    ///   was already cancelled, or the error from `body`.
+    public func observeDepartures<Output>(
+        from sources: RuntimeObservationSources = .peers,
+        overflow: RuntimeObservationOverflow,
+        isolation: isolated (any Actor)? = #isolation,
+        _ body: (RuntimeTypedEventStream<RuntimeDeparture>) async throws -> Output
+    ) async throws -> Output {
+        let wire = executor.contractCodec
+        return try await observe(
+            .family(.deadvertise), from: sources, overflow: overflow, isolation: isolation
+        ) { events in
+            try await body(RuntimeTypedEventStream(base: events, wire: wire) { payload, wire in
+                RuntimeContractWire.departure(payload, wire: wire)
             })
         }
     }

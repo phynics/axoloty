@@ -464,6 +464,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty0A7RuntimeC17observeDepartures4from8overflow9isolation_xAA0B18ObservationSourcesO_AA0bH8OverflowVScA_pSgYixAA0B16TypedEventStreamVyAA0B9DepartureVGYaKXEtYaKlF",
+          "name": "observeDepartures(from:overflow:isolation:_:)",
+          "kind": "swift.method",
+          "declaration": "func observeDepartures<Output>(from sources: RuntimeObservationSources = .peers, overflow: RuntimeObservationOverflow, isolation: isolated (any Actor)? = #isolation, _ body: (RuntimeTypedEventStream<RuntimeDeparture>) async throws -> Output) async throws -> Output",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty0A7RuntimeC19diagnosticsSnapshotAA0B11DiagnosticsVyYaF",
           "name": "diagnosticsSnapshot()",
           "kind": "swift.method",
@@ -1057,6 +1064,24 @@
           "name": "RuntimeCallReply.response(_:)",
           "kind": "swift.enum.case",
           "declaration": "case response(Output)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty16RuntimeDepartureV",
+          "name": "RuntimeDeparture",
+          "kind": "swift.struct",
+          "declaration": "struct RuntimeDeparture",
+          "classification": "intentional-stable-api",
+          "conformances": [
+            "Swift.Equatable",
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:7Axoloty16RuntimeDepartureV9objectIDsSay0A4Wire6UUID16VGvp",
+          "name": "objectIDs",
+          "kind": "swift.property",
+          "declaration": "let objectIDs: [UUID16]",
           "classification": "intentional-stable-api"
         },
         {
@@ -4564,6 +4589,13 @@
         },
         {
           "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty15RuntimeResponseO",
+          "name": "!=(_:_:)",
+          "kind": "swift.func.op",
+          "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty16RuntimeDepartureV",
           "name": "!=(_:_:)",
           "kind": "swift.func.op",
           "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
