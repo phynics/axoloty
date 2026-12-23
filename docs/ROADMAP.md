@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.3.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.4.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -35,13 +35,19 @@ and explicit resource limits. The owner accepted this direction on
 - Improve soft-state presence, recovery and operation outcome reporting.
   Keep existing authority boundaries. Reconnect does not authorize replay of
   accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
-  qualify Zenoh on its own evidence. Zenoh remains experimental.
+  qualify Zenoh on its own evidence. After 1.4.0, test both transports with
+  the load of a real application
+  ([#1260](https://github.com/phynics/axoloty/issues/1260)). Zenoh remains
+  experimental.
 - The hosted application API ships in 1.3.0: scoped requests, typed contracts, and
   typed observation for host runtimes
-  ([#1128](https://github.com/phynics/axoloty/issues/1128)). Its effect in a real
+  ([#1128](https://github.com/phynics/axoloty/issues/1128)). 1.4.0 adds a typed
+  withdrawal, departure observation, typed Discover and Query responders, and a
+  `Codable` JSON codec for `coaty/3`. The effect of this API in a real
   consumer is measured in
   [phynics/Gnostic#784](https://github.com/phynics/Gnostic/issues/784).
-- Use [Gnostic](https://github.com/phynics/Gnostic) as one source of hosted
+- Use [Gnostic](https://github.com/phynics/Gnostic), which makes Zenoh its main
+  transport, as one source of hosted
   consumer evidence and axoloty-embedded for device evidence. Evaluate
   optional observable-object workflows through real consumers under
   [#1044](https://github.com/phynics/axoloty/issues/1044). Keep the optional
@@ -55,7 +61,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.3.0.md`](./releases/1.3.0.md),
+are [`docs/releases/1.4.0.md`](./releases/1.4.0.md),
+[`docs/releases/1.3.0.md`](./releases/1.3.0.md),
 [`docs/releases/1.2.0.md`](./releases/1.2.0.md),
 [`docs/releases/1.1.0.md`](./releases/1.1.0.md),
 [`docs/releases/1.0.1.md`](./releases/1.0.1.md),
@@ -97,7 +104,7 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
 ### Zenoh status
 
 - **Host binding:** shipped experimental in 0.9.0 as the `AxolotyZenoh`
-  package, in client and peer modes. It stays experimental in 1.0.0.
+  package, in client and peer modes. It is still experimental in 1.4.0.
 - **Embedded binding:** firmware and carrier work belong to
   `phynics/axoloty-embedded`. Device peer-mode qualification is deferred beyond
   embedded v1.
@@ -113,7 +120,9 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
   The nested package exposes the portable core for embedded builds.
   Zenoh remains outside the Core 1.0 stability contract. The graduation
   evidence issue [#1045](https://github.com/phynics/axoloty/issues/1045) is
-  closed, and Zenoh stays experimental.
+  closed, and Zenoh stays experimental. The fault tests in
+  [#1260](https://github.com/phynics/axoloty/issues/1260) add evidence for
+  stalls, restarts and bursts.
 
 ### 1.0 scope
 
