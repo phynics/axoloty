@@ -174,9 +174,19 @@ func registryReadsLargePayloads() async throws {
     #expect(await runtime.receive(.profile(
         route: "coaty/3/registry-tests/RTV/\(sender)/\(correlation)", payload: retrieve, nowMS: 2
     )) == .accepted)
-    for expected in 1...sensorIDs.count {
-        #expect(try await nextValue(&catalogue).total.count == expected)
+    // The Thing and the Sensors arrive on separate streams. If the Sensors are
+    // read first, each change already reports all of them.
+    var added: Set<ObjectID> = []
+    var total = 0
+    for _ in sensorIDs {
+        let change = try await nextValue(&catalogue)
+        #expect(change.kind == .added)
+        #expect(change.total.count >= total)
+        total = change.total.count
+        added.insert(try #require(change.sensor).envelope.objectID)
     }
+    #expect(try added == Set(sensorIDs.map(fixtureID)))
+    #expect(total == sensorIDs.count)
 
     let unknownIDs = (0..<60).map { "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee\($0 + 10)" }
     let deadvertise = #"{"objectIds":["\#((unknownIDs + [sensorIDs[0]]).joined(separator: "\",\""))"]}"#
