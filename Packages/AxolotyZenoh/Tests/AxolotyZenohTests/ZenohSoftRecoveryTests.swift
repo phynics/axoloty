@@ -113,6 +113,56 @@ struct ZenohSoftRecoveryTests {
         await runtime.stop()
     }
 
+    @Test("a reconnect replaces a receive loop that ended")
+    func reconnectReplacesEndedReceiveLoop() async throws {
+        let session = RecordingZenohSession()
+        session.connectedRouters = 1
+        let binding = ZenohBinding(
+            configuration: try ZenohBindingConfiguration(),
+            session: session,
+            clock: { 0 },
+            receivePumpIntervalNanoseconds: 1_000_000,
+            routerLossDebounceNanoseconds: 1_000
+        )
+        let runtime = AxolotyRuntime(definition: try Self.makeDefinition(), transport: binding)
+        try await runtime.start()
+        try await Self.waitUntil("the receive loop to see the router") { session.pollCount > 0 }
+        session.connectedRouters = 0
+        try await Self.waitUntil("runtime to enter reconnecting state") {
+            await runtime.state() == .reconnecting
+        }
+
+        // The router returns in the poll that ends the loop.
+        session.pollFailureOnRouterReturn = .transportError
+        session.connectedRouters = 1
+        try await Self.waitUntil("the failed poll to be reported") {
+            await runtime.diagnosticsSnapshot().transportFailures == 2
+        }
+        let pollCount = session.pollCount
+        for _ in 0..<40 {
+            #expect(await runtime.state() == .reconnecting)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(session.pollCount == pollCount)
+
+        await runtime.reconnect()
+        #expect(await runtime.state() == .running)
+        Self.associate(route: "legacy/after-reconnect", session: session)
+        try await Self.waitUntil("the new loop to deliver a frame") {
+            await runtime.diagnosticsSnapshot().activeExternalSubscriptions == 1
+        }
+        session.connectedRouters = 0
+        try await Self.waitUntil("the new loop to report a router loss") {
+            await runtime.state() == .reconnecting
+        }
+        session.connectedRouters = 1
+        try await Self.waitUntil("the new loop to report a recovery") {
+            await runtime.state() == .running
+        }
+        #expect(session.withOperations { $0.filter { $0 == .close }.count } == 1)
+        await runtime.stop()
+    }
+
     private static func associate(route: String, session: RecordingZenohSession) {
         let json = #"{"ioSourceId":"\#(remoteSourceID)","ioActorId":"\#(actorID)","associatingRoute":"\#(route)"}"#
         session.enqueuePublication(

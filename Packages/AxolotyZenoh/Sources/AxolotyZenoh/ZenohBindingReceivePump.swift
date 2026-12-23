@@ -151,7 +151,9 @@ extension ZenohBinding {
             callback: callback,
             frames: frames,
             failure: failure,
-            recovered: connectivity.recovered,
+            // A failed poll ends the loop. The session then receives nothing,
+            // so the return of the router is not a recovery.
+            recovered: isActive && connectivity.recovered,
             isActive: isActive,
             hasMoreQueuedWork: hasMoreQueuedWork
         )
