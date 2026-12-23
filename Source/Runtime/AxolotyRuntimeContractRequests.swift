@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-@_spi(AxolotyRuntimeAdapter) import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) @_spi(AxolotyProtocol) import AxolotyWire
 import Foundation
 
 extension RuntimeObjectContract {
@@ -210,6 +210,19 @@ extension RuntimeContractWire {
                 throw RuntimeContractError.undecodable(reason: "the event carries no object")
             }
             return try typedObject(object, using: codec, objectType: objectType, wire: wire)
+        }
+    }
+
+    /// Decodes a Deadvertise. Identifiers that are not UUIDs are left out.
+    static func departure(
+        _ payload: [UInt8], wire: WireCodec
+    ) -> Result<RuntimeDeparture, RuntimeTypedEventFailure> {
+        decodedEnvelope(payload, wire: wire) { reader, _ in
+            var objectIDs: [UUID16] = []
+            try reader.readIdentifierElements("objectIds") { objectID in
+                if let objectID { objectIDs.append(objectID) }
+            }
+            return RuntimeDeparture(objectIDs: objectIDs)
         }
     }
 

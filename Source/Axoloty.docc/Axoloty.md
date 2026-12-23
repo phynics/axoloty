@@ -54,6 +54,7 @@ For a compiling introduction, see <doc:GettingStarted>.
 - ``RuntimeObjectContract``
 - ``RuntimeChannelContract``
 - ``RuntimeChannelValue``
+- ``RuntimeDeparture``
 - ``RuntimeTypedPublication``
 - ``RuntimeTypedEvent``
 - ``RuntimeTypedEventStream``
