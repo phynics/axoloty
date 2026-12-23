@@ -214,14 +214,14 @@ it is inlined.
 
 `make measure-receive-stack` prints the current frames. Add
 `STACK_CONFIGURATION=debug` for the debug build. These are the values for the
-protocol sources after #1218:
+protocol sources after #1219:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` | 1,816 B | 5,864 B |
+| `processProfileInbound` | 1,816 B | 5,720 B |
 | `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
-| `emitAssociationChange` | 6,728 B | 19,064 B |
+| `emitAssociationChange` | 3,112 B | 5,400 B |
 
 The target builds `WireAllocation` and reads the first `sub $…,%rsp` of each
 function with `objdump`. It does not count saved registers, stack space of
@@ -229,7 +229,7 @@ variable size, or the functions that these call. It reports only and sets no
 limit. The values are for x86-64 Linux and are not device values. Measure with
 the embedded toolchain before you claim a device budget.
 
-`emitAssociationChange` has the largest frame. Frames above
+`emitAssociationChange` has the largest frame in the release build. Frames above
 `processProfileInbound` (`StaticRuntime.receive` and its callers) add to the
 end-to-end peak.
 
