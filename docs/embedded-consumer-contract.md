@@ -279,8 +279,10 @@ and executes `Tests/Support/fixtures/embedded-cbor-core-consumer.swift` without
 `_JSONCore`. Its preconditions check bounded object materialization, all seven families
 through `StaticRuntime`, and the JSON-only typed failures above. The host
 executable is inspected for `_JSONCore` symbols too. Negative compilation
-probes prove the predicate and filter absences. The gate self-test injects a
-host-only precondition failure to prove execution is required. The RISC-V leg
+probes prove the predicate and filter absences, and that the JSON initializer of
+`WireReader` does not compile without `_JSONCore`. Two more probes check the gate
+itself: an object with an unknown symbol must be refused, and a failed
+precondition must stop the host executable. The RISC-V leg
 is compile and partial-link evidence only: the repository has no hardware-free
 RISC-V execution runner. A CBOR-only contract therefore
 omits `_JSONCore` preparation and still compiles the complete selected
