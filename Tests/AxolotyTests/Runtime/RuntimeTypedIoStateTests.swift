@@ -169,6 +169,32 @@ struct RuntimeTypedIoStateTests {
         #expect(state.endpoint(at: 0)?.pending == [1])
     }
 
+    @Test("each publication outcome keeps its reason in the receipt", arguments: [
+        (.rejected(.notRunning(.reconnecting)), .notAssociated),
+        (.rejected(.staleTransport), .notAssociated),
+        (.ignored, .notAssociated),
+        (nil, .notAssociated),
+        (.rejected(.malformedPayload), .rejected(.malformedPayload)),
+        (.rejected(.protocol(.malformedPayload)), .rejected(.malformedPayload)),
+        (.rejected(.malformedFrame(.externalRouteMismatch)), .rejected(.externalRouteMismatch)),
+        (.rejected(.invalidOperationName), .rejected(.malformedFrame)),
+        (.rejected(.capacityExceeded), .rejected(.capacityExceeded)),
+    ] as [(RuntimeReceipt?, IoPublicationReceipt)])
+    func outcomeReceipt(outcome: RuntimeReceipt?, expected: IoPublicationReceipt) throws {
+        let fixture = try makeFixture(policy: .immediate)
+        let association = IoAssociationState(generation: 1, hasAssociations: true, associationCount: 1)
+        var state = fixture.state
+        let plan = state.preparePublication(
+            [1], representation: .json, from: fixture.source, association: association,
+            nowMS: 0, dispatchAvailable: true
+        )
+        guard case .publish = plan else { Issue.record("immediate should prepare a publication"); return }
+        let completion = state.completePublication(plan, outcome: outcome, nowMS: 0, association: association)
+        #expect(completion?.receipt == expected)
+        #expect(state.endpoint(at: 0)?.inFlight == false)
+        #expect(state.endpoint(at: 0)?.pending == nil)
+    }
+
     @Test("endpoint handles reject foreign, stale, and wrong-role provenance")
     func endpointProvenance() throws {
         let fixture = try makeFixture(policy: .immediate)
