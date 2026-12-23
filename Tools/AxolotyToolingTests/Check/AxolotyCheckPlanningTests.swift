@@ -81,7 +81,7 @@ func requestedTierNodeIncludesItsPrerequisitesAndOnlyItsClosure() throws {
         requested: ["test-unit"]
     ))
 
-    #expect(plan.nodes.map(\.name) == ["resolve", "build", "test-tooling", "test-unit"])
+    #expect(plan.nodes.map(\.name) == ["resolve", "build", "g2-trace-corpus", "test-tooling", "test-unit"])
     #expect(!plan.nodes.contains { $0.name == "lint" })
     #expect(plan.nodes.last?.parallelSafe == true)
 }
@@ -145,7 +145,7 @@ func resolvedPlanRetainsMaintainedPackageAndRouteCoverage() throws {
         platform: .linux
     ))
     let byName = Dictionary(uniqueKeysWithValues: plan.nodes.map { ($0.name, $0) })
-    for name in ["g4-host-runtime", "g4-static-runtime", "g5-optional-products-tests", "test-module"] {
+    for name in ["g4-host-runtime", "g4-static-runtime", "test-module"] {
         #expect(byName[name] != nil, "missing canonical coverage node: \(name)")
     }
     func filterArgument(for name: String) throws -> String {
@@ -184,9 +184,6 @@ func resolverKeepsPackageScopedFilterCommandsBoundToTheirOwner() throws {
     #expect(staticCommand.arguments.contains("--package-path"))
     #expect(staticCommand.arguments.contains("Packages/AxolotyStaticRuntime"))
     #expect(try filterArgument(for: staticCommand).contains("staticIoActorRejectsNonEnum"))
-    let protocolCommand = try resolver.command(.node(name: "g4-protocol-lifecycle"))
-    #expect(protocolCommand.arguments.contains("Packages/AxolotyProtocol"))
-    #expect(try filterArgument(for: protocolCommand).contains("ProtocolProcessorTests"))
 }
 
 @Test
@@ -200,7 +197,7 @@ func testOneCommandsPreferTheOwningPackageAndKeepEveryPackageReachable() throws 
     }
 
     // A manifest-declared filter is routed straight to its owning package.
-    #expect(try packages(for: "WireDTOBoundaryTests").first == ".")
+    #expect(try packages(for: "WireGoldenCorpusTests").first == ".")
     // An unlisted filter still reaches Tools, after the root package.
     let unlisted = try packages(for: "signalMultiplexerRestoresPreviousSignalDispositionsAndFansOutConcurrentLeases")
     #expect(unlisted.first == ".")
@@ -343,9 +340,7 @@ func offlinePlanIncludesEmbeddedChecksOnLinux() throws {
     let boundedSanitized = names.firstIndex(of: "g1-bounded-runtime-sanitized")
     let objectBoundary = names.firstIndex(of: "g3-object-boundary")
     let objectPackage = names.firstIndex(of: "g3-object-model-package")
-    let objectTests = names.firstIndex(of: "g3-object-model-tests")
     let objectMacros = names.firstIndex(of: "g3-object-macros-tests")
-    let coatyModels = names.firstIndex(of: "g3-coaty-models-tests")
     let objectHost = names.firstIndex(of: "g3-object-model-evidence-host")
     let objectSanitized = names.firstIndex(of: "g3-object-model-evidence-sanitized")
     let objectPortable = names.firstIndex(of: "g3-object-model-evidence-portable")
@@ -357,23 +352,19 @@ func offlinePlanIncludesEmbeddedChecksOnLinux() throws {
     #expect(boundedSanitized != nil)
     #expect(objectBoundary != nil)
     #expect(objectPackage != nil)
-    #expect(objectTests != nil)
     #expect(objectMacros != nil)
-    #expect(coatyModels != nil)
     #expect(objectHost != nil)
     #expect(objectSanitized != nil)
     #expect(objectPortable == nil)
     if let embeddedCoreConsumer, let boundedHost, let boundedSanitized,
-       let objectBoundary, let objectPackage, let objectTests, let objectMacros, let coatyModels,
+       let objectBoundary, let objectPackage, let objectMacros,
        let objectHost, let objectSanitized {
         #expect(embeddedCoreConsumer < boundedHost)
         #expect(boundedHost < boundedSanitized)
         #expect(boundedSanitized < objectBoundary)
         #expect(objectBoundary < objectPackage)
-        #expect(objectPackage < objectTests)
-        #expect(objectTests < objectMacros)
-        #expect(objectMacros < coatyModels)
-        #expect(coatyModels < objectHost)
+        #expect(objectPackage < objectMacros)
+        #expect(objectMacros < objectHost)
         #expect(objectHost < objectSanitized)
     }
 }

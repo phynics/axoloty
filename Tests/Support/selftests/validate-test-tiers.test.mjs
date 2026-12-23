@@ -65,7 +65,7 @@ test("CI preserves the firmware-independent Embedded Core contract", () => {
 test("graph concurrency is opt-in and shared resources are declared", () => {
   const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
   const lint = document.nodes.find(node => node.id === "lint");
-  const packageTests = document.nodes.find(node => node.id === "g3-object-model-tests");
+  const packageTests = document.nodes.find(node => node.id === "g3-object-macros-tests");
 
   assert.equal(lint.concurrency, "parallel");
   assert.deepEqual(lint.sharedResources, ["source-tree"]);
@@ -89,10 +89,7 @@ test("package CI checks use stable isolated scratch paths", () => {
   const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
   const expected = new Map([
     ["repository-authority", ".build/tooling"],
-    ["g3-object-model-tests", ".build/packages/axoloty-object-model"],
     ["g3-object-macros-tests", ".build/packages/axoloty-object-macros"],
-    ["g3-coaty-models-tests", ".build/packages/axoloty-coaty-models"],
-    ["g4-protocol-lifecycle", ".build/packages/axoloty-protocol"],
     ["g4-static-runtime", ".build/packages/axoloty-static-runtime"],
   ]);
 
@@ -253,7 +250,6 @@ test("G4 runtime gates select whole suites and their owning Swift packages", () 
   assert.equal(host.filter.includes("AxolotyStaticRuntimeTests"), false);
 
   const packageAssertions = [
-    ["g4-protocol-lifecycle", "Packages/AxolotyProtocol", ["ProtocolFoundationTests", "ProtocolProcessorTests"]],
     ["g4-static-runtime", "Packages/AxolotyStaticRuntime", ["StaticRuntimeTests", "StaticTypedIoTests", "StaticIoActorMacroTests", "staticIoActorRejectsNonEnum"]],
   ];
   for (const [id, packagePath, filters] of packageAssertions) {
@@ -366,6 +362,19 @@ test("the test listing and the nodes in the root build folder use the same compi
   assert.deepEqual(expected, ["-Xswiftc -warnings-as-errors"]);
   for (const node of compilingNodes) {
     assert.deepEqual(compilerFlags(node.command.arguments), expected, node.id);
+  }
+});
+
+test("nodes that skip the build depend on a node that builds the root tests", () => {
+  const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
+  const isRootTest = node => node.command.executable === "swift" && node.command.arguments[0] === "test"
+    && !node.command.arguments.includes("--package-path");
+  const skipsBuild = node => node.command.arguments.includes("--skip-build");
+  const builders = new Set(document.nodes.filter(node => isRootTest(node) && !skipsBuild(node)).map(node => node.id));
+  const consumers = document.nodes.filter(node => isRootTest(node) && skipsBuild(node));
+  assert.ok(consumers.length > 0);
+  for (const node of consumers) {
+    assert.ok(node.dependencies.some(id => builders.has(id)), `${node.id} relies on tests that no dependency builds`);
   }
 });
 
