@@ -31,11 +31,14 @@ public struct RuntimeIO: Sendable {
     ///   - value: The value to encode and publish.
     ///   - source: The registered source handle.
     ///   - nowMS: Optional wrapping monotonic time; the runtime clock is used when omitted.
-    /// - Returns: The bounded publication admission receipt. While the runtime
-    ///   is not running, for example during a reconnect, every value is
-    ///   `.rejected(.malformedPayload)`, because the receipt has no code for a
-    ///   lifecycle state. Check ``AxolotyRuntime/state()`` to tell the two apart.
-    /// - Throws: ``AxolotyError`` when encoding or handle validation fails.
+    /// - Returns: The bounded publication admission receipt.
+    ///   `.notAssociated` means that the source has no active association, or
+    ///   that the runtime is not running, for example during a reconnect. The
+    ///   value is not kept for later. Check ``AxolotyRuntime/state()`` to tell
+    ///   the two apart. `.rejected(.malformedPayload)` means that the value
+    ///   itself is wrong, and `.rejected(.invalidEndpoint)` that the handle does
+    ///   not belong to this runtime.
+    /// - Throws: ``AxolotyError`` when encoding fails.
     public func publish<Value: IoEndpointValue>(
         _ value: borrowing Value, from source: IoSource<Value>, nowMS: UInt32? = nil
     ) async throws -> IoPublicationReceipt {
@@ -172,9 +175,13 @@ extension ProtocolExecutor {
     func publishIo<Value: IoEndpointValue>(
         _ encoded: [UInt8], representation: IoValueRepresentation, from source: IoSource<Value>, nowMS: UInt32
     ) -> IoPublicationReceipt {
-        guard state == .running else { return .rejected(.malformedPayload) }
+        // A wrong handle or representation stays wrong, so it is reported in every state.
         guard let slot = typedIoState.sourceSlot(source), let endpoint = typedIoState.endpoint(at: slot) else {
             return .rejected(.invalidEndpoint)
+        }
+        guard state == .running else {
+            return endpoint.registration.representation == representation
+                ? .notAssociated : .rejected(.malformedPayload)
         }
         let association = processor.ioAssociationState(forSource: endpoint.registration.id.uuid)
         let plan = typedIoState.preparePublication(
@@ -340,13 +347,19 @@ extension ProtocolExecutor {
     }
 }
 
-private func ioPublicationReceipt(for outcome: RuntimeReceipt) -> IoPublicationReceipt {
+/// The receipt for the outcome of one submitted IO value.
+///
+/// A lifecycle rejection is `.notAssociated`: no association took the value, and
+/// a later value can be published.
+func ioPublicationReceipt(for outcome: RuntimeReceipt) -> IoPublicationReceipt {
     switch outcome {
     case .accepted: return .published
-    case .ignored: return .notAssociated
+    case .ignored, .rejected(.notRunning), .rejected(.staleTransport): return .notAssociated
     case .rejected(.capacityExceeded): return .rejected(.capacityExceeded)
-    case let .rejected(.protocol(code)): return .rejected(code)
-    case .rejected: return .rejected(.malformedPayload)
+    case let .rejected(.protocol(code)), let .rejected(.malformedFrame(code)): return .rejected(code)
+    case .rejected(.malformedPayload): return .rejected(.malformedPayload)
+    // An operation name is a route segment.
+    case .rejected(.invalidOperationName): return .rejected(.malformedFrame)
     }
 }
 
