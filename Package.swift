@@ -252,6 +252,7 @@ let package = Package(
             path: "Source",
             sources: [
                 "Common/AxolotyError.swift",
+                "Common/UUID16+Foundation.swift",
                 "Runtime/AxolotyRuntimeConfiguration.swift",
                 "Runtime/AxolotyRuntimeEvents.swift",
                 "Runtime/AxolotyRuntimeOperations.swift",

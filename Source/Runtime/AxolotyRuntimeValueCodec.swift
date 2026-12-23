@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import AxolotyWire
+import Foundation
 
 /// Encodes and decodes one complete value for a typed contract.
 ///
@@ -88,6 +89,75 @@ extension RuntimeValueCodec where Value == [UInt8] {
                 bytes.withBytes { pointer, count in
                     Array(UnsafeRawBufferPointer(start: pointer, count: count))
                 }
+            }
+        )
+    }
+}
+
+private let jsonProfileReason =
+    "RuntimeValueCodec.json() supports coaty/3 only; for axoloty/1 use RuntimeValueCodec.object or init(encode:decode:)"
+private let jsonDateReason =
+    "RuntimeValueCodec.json() has no date format; use a number or a string property"
+
+extension RuntimeValueCodec where Value: Codable {
+    /// Creates a JSON codec for a `Codable` value, for `coaty/3` only.
+    ///
+    /// On a transport that carries `axoloty/1`, no value can be encoded or
+    /// decoded, and the reason names the profile. `publish` and requests throw
+    /// `notEncodable`, and a received value is `undecodable`. A responder raises
+    /// a `handlerFailed` diagnostic, so its requester waits for the deadline. That
+    /// profile writes some values, such as UUIDs, in another form, so it needs
+    /// ``object(encode:decode:)`` or ``init(encode:decode:)``.
+    ///
+    /// - Important: Decoding drops unknown fields and the exact text of numbers.
+    ///   To change an object that another application owns, use ``encoded``.
+    ///
+    /// The value can be an object, an array, or a single number, string or
+    /// Boolean. The usual limits apply: 24 top-level fields and the payload
+    /// size. A Coaty object needs `objectId`, `coreType`, `objectType` and
+    /// `name` as properties.
+    ///
+    /// Some types have special rules:
+    ///
+    /// - `UUID16` is lowercase text, as the runtime writes it. Foundation's
+    ///   `UUID` is uppercase text, which differs from the runtime's identifiers
+    ///   when a peer compares text.
+    /// - `Double` and `Float` keep their exact value. NaN and infinity fail.
+    /// - `Date` fails in both directions, because no format is right for every
+    ///   peer. Use a number or a string property.
+    /// - `Data` is Base64 text.
+    /// - An optional property that is `nil` is left out.
+    /// - A dictionary becomes an object only with `String` or `Int` keys.
+    ///
+    /// - Returns: The codec.
+    public static func json() -> Self {
+        Self(
+            encode: { value, writer in
+                guard writer.profile == .coaty3JSON else {
+                    throw RuntimeContractError.notEncodable(reason: jsonProfileReason)
+                }
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+                encoder.dateEncodingStrategy = .custom { date, encoder in
+                    throw EncodingError.invalidValue(
+                        date, EncodingError.Context(codingPath: encoder.codingPath, debugDescription: jsonDateReason)
+                    )
+                }
+                let bytes = Array(try encoder.encode(value))
+                try RuntimeValueCodec<[UInt8]>.encoded.encodeValue(bytes, &writer)
+            },
+            decode: { bytes, wire in
+                guard wire.profile == .coaty3JSON else {
+                    throw RuntimeContractError.undecodable(reason: jsonProfileReason)
+                }
+                try RuntimeContractWire.requireFieldLimit(bytes, wire: wire)
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .custom { decoder in
+                    throw DecodingError.dataCorrupted(
+                        DecodingError.Context(codingPath: decoder.codingPath, debugDescription: jsonDateReason)
+                    )
+                }
+                return try decoder.decode(Value.self, from: bytes.withBytes { Data(bytes: $0, count: $1) })
             }
         )
     }

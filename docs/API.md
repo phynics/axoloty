@@ -373,7 +373,55 @@ oldest values only when that makes room for the new one. Replies returned by
 ### Typed contracts
 
 A contract names an operation, object type or Channel and the codecs for its
-values. A `RuntimeValueCodec` writes and reads one complete value.
+values. A `RuntimeValueCodec` writes and reads one complete value. On MQTT, which
+carries `coaty/3`, use `json()` with a `Codable` type.
+
+```swift
+import Axoloty
+import AxolotyWire
+
+// The property names are the wire names. A Coaty object needs these four.
+struct Thermometer: Codable, Sendable {
+    let objectId: UUID16
+    let name: String
+    var coreType = "CoatyObject"
+    var objectType = "com.example.Thermometer"
+}
+
+struct Offset: Codable, Sendable { let offset: Int }
+struct Reading: Codable, Sendable { let celsius: Double }
+
+let thermometers = try RuntimeObjectContract<Thermometer>(
+    objectType: "com.example.Thermometer", object: .json()
+)
+let read = try RuntimeCallContract<Offset, Reading>(
+    operation: "thermometer.read", parameters: .json(), output: .json()
+)
+try builder.respond(to: read) { call in
+    .response(Reading(celsius: 21.5 + Double(call.parameters.offset)))
+}
+
+let reading = try await runtime.first(read.request(Offset(offset: 1)), deadline: .now + .seconds(5)).value
+```
+
+- `json()` works for `coaty/3` only. On `axoloty/1`, `publish` and requests throw
+  `notEncodable`, and received values are `.undecodable`. A responder raises
+  `handlerFailed` and its requester waits for the deadline. Write a codec for
+  that profile, as shown below.
+- **`Codable` drops unknown fields and the exact text of numbers.** To change an
+  object that another application owns, use `encoded`.
+- `UUID16` is written in lowercase, as the runtime does. Foundation's `UUID` is
+  written in uppercase, so a peer that compares text sees a different
+  identifier. Convert with `UUID16(uuid)` and `UUID(uuid16)`.
+- A `Double` arrives with the same value. NaN and infinity cannot be encoded.
+- A `Date` property fails in both directions, because no date format is right for
+  every peer. Use a number or a string property.
+- `Data` is Base64 text. A `nil` property is left out.
+- A Call result can also be a single number, string or Boolean, for example
+  `RuntimeCallContract<Offset, Double>`.
+
+For `axoloty/1`, or to serve both profiles, write the codec by hand. The
+writer and the reader use the profile of the transport.
 
 ```swift
 import Axoloty
@@ -395,16 +443,11 @@ func integer(_ key: StaticString) -> RuntimeValueCodec<Int> {
     )
 }
 
-let offset = integer("offset")
-let celsius = integer("celsius")
-let read = try RuntimeCallContract(operation: "thermometer.read", parameters: offset, output: celsius)
-try builder.respond(to: read) { call in .response(21 + call.parameters) }
-
-let reading = try await runtime.first(read.request(1), deadline: .now + .seconds(5)).value
+let read = try RuntimeCallContract(
+    operation: "thermometer.read", parameters: integer("offset"), output: integer("celsius")
+)
 ```
 
-- The [thermometer example](../Examples/Sources/HostRuntimeExample/SensorExample.swift)
-  has a codec for a complete object.
 - `RuntimeValueCodec.init` takes an `encode` closure and a `decode` closure.
   `object` is a form for object-shaped values. `encoded` passes bytes through
   unchanged, so unknown fields and number lexemes survive.
@@ -573,7 +616,7 @@ try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 16)) { de
     for await event in departures {
         let peer = event.context.sourceID
         if try event.get().objectIDs.contains(peer) {
-            print("\(UUID(uuid: peer.bytes)) left")
+            print("\(UUID(peer)) left")
         }
     }
 }

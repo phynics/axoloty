@@ -12,6 +12,10 @@ struct HostRuntimeExample {
         case unexpectedEvent
     }
 
+    private struct Count: Codable, Sendable, Equatable {
+        let count: Int
+    }
+
     static func main() async throws {
         if CommandLine.arguments.contains("--help") {
             print("Usage: HostRuntimeExample [--operations] (requires a local MQTT broker on port 1883)")
@@ -23,13 +27,13 @@ struct HostRuntimeExample {
         }
 
         let namespace = "example-\(UUID().uuidString.lowercased())"
-        let senderID = UUID16(bytes: UUID().uuid)
-        let receiverID = UUID16(bytes: UUID().uuid)
+        let senderID = UUID16(UUID())
+        let receiverID = UUID16(UUID())
         let broker = try MQTTBindingConfiguration(host: "127.0.0.1")
-        let channel = try RuntimeChannelContract(
-            identifier: "example-count", object: SensorExample.thermometer, privateData: SensorExample.integer("count")
+        let channel = try RuntimeChannelContract<SensorExample.Thermometer, Count>(
+            identifier: "example-count", object: .json(), privateData: .json()
         )
-        let sensor = SensorExample.Thermometer(id: UUID16(bytes: UUID().uuid), name: "counter")
+        let sensor = SensorExample.Thermometer(objectId: UUID16(UUID()), name: "counter")
         let sender = AxolotyRuntime(
             definition: try RuntimeBuilder(
                 identity: RuntimeIdentity(id: senderID, name: "example-sender"), namespace: namespace
@@ -46,12 +50,12 @@ struct HostRuntimeExample {
         try await receiver.withRunning { receiver in
             try await receiver.observe(channel, overflow: .lossSensitive(capacity: 4)) { events in
                 try await sender.withRunning { sender in
-                    try await sender.publish(channel.publication(sensor, privateData: 42))
+                    try await sender.publish(channel.publication(sensor, privateData: Count(count: 42)))
                     let received = try await firstEvent(of: events)
                     let value = try received.get()
                     guard received.context.provenance == .transport,
                           received.context.sourceID == senderID,
-                          value.object == sensor, value.privateData == 42 else {
+                          value.object == sensor, value.privateData == Count(count: 42) else {
                         throw ExampleError.unexpectedEvent
                     }
                     print("Receiver verified the sender and Channel values over MQTT.")

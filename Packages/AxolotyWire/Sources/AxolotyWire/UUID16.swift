@@ -132,3 +132,36 @@ public struct UUID16: Equatable, Hashable, Sendable {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ))
 }
+
+#if !hasFeature(Embedded)
+extension UUID16: Codable {
+    /// Decodes a UUID from its 36-character hyphenated text, in either case.
+    ///
+    /// - Parameter decoder: The decoder to read from.
+    /// - Throws: `DecodingError` if the value is not such text.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let text = try container.decode(String.self)
+        guard let value = UUID16(parsing: text) else {
+            throw DecodingError.dataCorruptedError(
+                in: container, debugDescription: "expected a 36-character hyphenated UUID"
+            )
+        }
+        self = value
+    }
+
+    /// Encodes the UUID as lowercase hyphenated text, as `coaty/3` writes it.
+    ///
+    /// - Parameter encoder: The encoder to write to.
+    /// - Throws: The error of the encoder if it refuses the text.
+    public func encode(to encoder: any Encoder) throws {
+        let text = try String(unsafeUninitializedCapacity: 36) { buffer in
+            var writer = WireWriter(buffer: buffer.baseAddress!, capacity: buffer.count)
+            try writer.writeUUID(self)
+            return writer.position
+        }
+        var container = encoder.singleValueContainer()
+        try container.encode(text)
+    }
+}
+#endif

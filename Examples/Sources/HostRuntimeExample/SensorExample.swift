@@ -13,62 +13,25 @@ enum SensorExample {
         case underlying(any Error)
     }
 
-    struct Thermometer: Sendable, Equatable {
-        let id: UUID16
+    // MARK: - Values
+
+    // The property names are the wire names. A Coaty object needs these four.
+    struct Thermometer: Codable, Sendable, Equatable {
+        let objectId: UUID16
         let name: String
+        var coreType = "CoatyObject"
+        var objectType = SensorExample.sensorType
     }
 
-    private static let sensorType = "com.example.Thermometer"
-
-    // MARK: - Contracts
-
-    // A codec writes and reads one value. The runtime adds the event around it.
-    static let thermometer = RuntimeValueCodec<Thermometer>.object(
-        encode: encodeThermometer,
-        decode: { reader, wire in
-            guard let id = reader.readUUID("objectId"), let name = reader.readString("name") else {
-                throw Failure.unexpectedValue
-            }
-            var storage = InlineArray<128, UInt8>(repeating: 0)
-            let count = try wire.copyDecodedString(name, into: &storage)
-            return Thermometer(id: id, name: withUnsafeBytes(of: storage) {
-                String(decoding: $0.prefix(count), as: UTF8.self)
-            })
-        }
-    )
-
-    @Sendable private static func encodeThermometer(_ value: Thermometer, to writer: inout WireWriter) throws {
-        try writer.beginObject()
-        try write("coreType", "CoatyObject", to: &writer)
-        try writer.writeComma()
-        try write("objectType", sensorType, to: &writer)
-        try writer.writeComma()
-        try writer.writeUUIDField("objectId", value.id)
-        try writer.writeComma()
-        try write("name", value.name, to: &writer)
-        try writer.endObject()
+    struct Offset: Codable, Sendable {
+        let offset: Int
     }
 
-    static func integer(_ key: StaticString) -> RuntimeValueCodec<Int> {
-        .object(
-            encode: { value, writer in
-                try writer.beginObject()
-                try writer.writeIntField(key, value)
-                try writer.endObject()
-            },
-            decode: { reader, _ in
-                guard let value = reader.readInt(key) else { throw Failure.unexpectedValue }
-                return value
-            }
-        )
+    struct Reading: Codable, Sendable, Equatable {
+        let celsius: Int
     }
 
-    private static func write(_ key: StaticString, _ value: String, to writer: inout WireWriter) throws {
-        var value = value
-        try value.withUTF8 {
-            try writer.writeStringField(key, ByteSlice(bytes: $0.baseAddress!, length: $0.count))
-        }
-    }
+    static let sensorType = "com.example.Thermometer"
 
     // MARK: - Workflow
 
@@ -86,37 +49,37 @@ enum SensorExample {
     private static func exchange(
         namespace: String, transport: () throws -> any AxolotyRuntimeTransport
     ) async throws {
-        let thermometers = try RuntimeObjectContract(objectType: sensorType, object: thermometer)
-        let read = try RuntimeCallContract(
-            operation: "thermometer.read", parameters: integer("offset"), output: integer("celsius")
+        // The JSON codec works for coaty/3, which is what MQTT carries.
+        let thermometers = try RuntimeObjectContract<Thermometer>(objectType: sensorType, object: .json())
+        let read = try RuntimeCallContract<Offset, Reading>(
+            operation: "thermometer.read", parameters: .json(), output: .json()
         )
-        let readerID = UUID16(bytes: UUID().uuid)
+        let readerID = UUID16(UUID())
         let reader = AxolotyRuntime(
             definition: try RuntimeBuilder(sourceID: readerID, namespace: namespace).finish(),
             transport: try transport()
         )
 
         func provider(_ sensor: Thermometer, celsius: Int, sourceID: UUID16) throws -> AxolotyRuntime {
-            let link = try transport()
-            let wire = WireCodec(profile: link.wireProfile)
             var builder = try RuntimeBuilder(sourceID: sourceID, namespace: namespace)
             // Typed responders exist for Call only. This one answers any Discover from the
             // reader. A real provider also matches the requested types.
             try builder.respond(to: .discover) { invocation in
                 guard case let .deliver(delivery) = invocation.action,
                       delivery.routingKey.sourceID == readerID else { return .noResponse }
-                return .response(try resolve(sensor, wire: wire))
+                return .response(try resolve(sensor))
             }
             try builder.respond(to: read) { call in
-                call.sourceID == readerID ? .response(celsius + call.parameters) : .noResponse
+                call.sourceID == readerID
+                    ? .response(Reading(celsius: celsius + call.parameters.offset)) : .noResponse
             }
-            return AxolotyRuntime(definition: try builder.finish(), transport: link)
+            return AxolotyRuntime(definition: try builder.finish(), transport: try transport())
         }
 
-        let insideID = UUID16(bytes: UUID().uuid)
-        let outsideID = UUID16(bytes: UUID().uuid)
-        let inside = Thermometer(id: UUID16(bytes: UUID().uuid), name: "inside")
-        let outside = Thermometer(id: UUID16(bytes: UUID().uuid), name: "outside")
+        let insideID = UUID16(UUID())
+        let outsideID = UUID16(UUID())
+        let inside = Thermometer(objectId: UUID16(UUID()), name: "inside")
+        let outside = Thermometer(objectId: UUID16(UUID()), name: "outside")
         let insideProvider = try provider(inside, celsius: 21, sourceID: insideID)
         let outsideProvider = try provider(outside, celsius: 8, sourceID: outsideID)
         let expected = [insideID: inside, outsideID: outside]
@@ -142,19 +105,18 @@ enum SensorExample {
 
                         // Both providers answer. Accept the inside sensor's Return.
                         let reading = try await reader.first(
-                            read.request(1), accepting: { $0.context.sourceID == insideID },
+                            read.request(Offset(offset: 1)), accepting: { $0.context.sourceID == insideID },
                             deadline: .now + .seconds(5)
                         ).value
-                        guard reading == 22 else { throw Failure.unexpectedValue }
+                        guard reading == Reading(celsius: 22) else { throw Failure.unexpectedValue }
                         print("Selected the inside reading of 22 °C.")
 
                         // No provider handles this operation. Cancel it while it waits.
-                        let unhandled = try RuntimeCallContract(
-                            operation: "thermometer.unhandled",
-                            parameters: integer("offset"), output: integer("celsius")
+                        let unhandled = try RuntimeCallContract<Offset, Reading>(
+                            operation: "thermometer.unhandled", parameters: .json(), output: .json()
                         )
                         let pending = Task {
-                            try await reader.first(unhandled.request(1), deadline: .now + .seconds(5))
+                            try await reader.first(unhandled.request(Offset(offset: 1)), deadline: .now + .seconds(5))
                         }
                         try await Task.sleep(for: .milliseconds(200))
                         pending.cancel()
@@ -169,10 +131,10 @@ enum SensorExample {
                         print("Cancelled the unanswered Call. No requests remain pending.")
 
                         try await reader.observeDepartures(overflow: .lossSensitive(capacity: 8)) { departures in
-                            try await insideProvider.publish(thermometers.deadvertisement(objectID: inside.id))
-                            try await outsideProvider.publish(thermometers.deadvertisement(objectID: outside.id))
+                            try await insideProvider.publish(thermometers.deadvertisement(objectID: inside.objectId))
+                            try await outsideProvider.publish(thermometers.deadvertisement(objectID: outside.objectId))
                             let withdrawn = try await bySource(departures, count: 2).mapValues(\.objectIDs)
-                            guard withdrawn == [insideID: [inside.id], outsideID: [outside.id]] else {
+                            guard withdrawn == [insideID: [inside.objectId], outsideID: [outside.objectId]] else {
                                 throw Failure.unexpectedValue
                             }
                         }
@@ -183,17 +145,9 @@ enum SensorExample {
         }
     }
 
-    /// A Resolve carries the same object the codec writes, in the transport's profile.
-    private static func resolve(_ sensor: Thermometer, wire: WireCodec) throws -> [UInt8] {
-        var buffer = [UInt8](repeating: 0, count: 512)
-        return try buffer.withUnsafeMutableBufferPointer { storage in
-            var writer = wire.writer(buffer: storage.baseAddress!, capacity: storage.count)
-            try writer.beginObject()
-            try writer.writeKey("object")
-            try encodeThermometer(sensor, to: &writer)
-            try writer.endObject()
-            return Array(storage.prefix(writer.position))
-        }
+    /// A Resolve carries the object in its `object` member.
+    private static func resolve(_ sensor: Thermometer) throws -> [UInt8] {
+        Array(try JSONEncoder().encode(["object": sensor]))
     }
 
     /// Reads one value from each of `count` sources, within five seconds.
