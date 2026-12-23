@@ -558,12 +558,33 @@ struct StaticFramedRuntimeTests {
         #expect(MemoryLayout<StaticRuntime<2, 512>>.size == MemoryLayout<StaticFramedRuntime<2, 512, 512>>.size)
         #expect(MemoryLayout<StaticRuntime<16, 2048>>.size == MemoryLayout<StaticFramedRuntime<16, 2048, 2048>>.size)
 
-        // Protocol state and subscriptions stay independent of frame/IO capacities.
-        #expect(MemoryLayout<ProtocolProcessor<2>>.size == processor2)
-        #expect(MemoryLayout<ProtocolSubscriptionRegistry<2>>.size == subscriptions2)
         #expect(ioRegistry2x8056 - ioRegistry2x512 == 4 * (8056 - 512))
         #expect(ioRegistry16x8056 - ioRegistry16x512 == 32 * (8056 - 512))
     }
+
+    #if os(Linux) && arch(x86_64)
+    @Test("storage sizes match the values in docs/performance-budgets.md")
+    func storageSizesMatchRecordedValues() {
+        let sizes: [(type: String, size: Int, recorded: Int)] = [
+            ("ProtocolProcessor<2>", MemoryLayout<ProtocolProcessor<2>>.size, 882),
+            ("ProtocolProcessor<16>", MemoryLayout<ProtocolProcessor<16>>.size, 6_594),
+            ("ProtocolSubscriptionRegistry<2>", MemoryLayout<ProtocolSubscriptionRegistry<2>>.size, 368),
+            ("ProtocolSubscriptionRegistry<16>", MemoryLayout<ProtocolSubscriptionRegistry<16>>.size, 2_944),
+            ("StaticIoEndpointRegistry<2, 512>", MemoryLayout<StaticIoEndpointRegistry<2, 512>>.size, 2_256),
+            ("StaticIoEndpointRegistry<16, 512>", MemoryLayout<StaticIoEndpointRegistry<16, 512>>.size, 18_048),
+            ("StaticRuntime<2, 512>", MemoryLayout<StaticRuntime<2, 512>>.size, 8_337),
+            ("StaticRuntime<2, 2048>", MemoryLayout<StaticRuntime<2, 2048>>.size, 16_017),
+            ("StaticRuntime<16, 512>", MemoryLayout<StaticRuntime<16, 512>>.size, 43_841),
+            ("StaticRuntime<16, 2048>", MemoryLayout<StaticRuntime<16, 2048>>.size, 94_529)
+        ]
+        for entry in sizes {
+            #expect(
+                entry.size == entry.recorded,
+                "\(entry.type) changed size. Update docs/performance-budgets.md in the same change."
+            )
+        }
+    }
+    #endif
 
     @Test("StaticRuntime<capacity, payloadCapacity> remains backward-compatible and capped at 2,048 bytes")
     func legacyStaticRuntimeBackwardCompatibility() throws {
