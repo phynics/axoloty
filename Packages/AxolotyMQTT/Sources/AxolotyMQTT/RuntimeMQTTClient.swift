@@ -77,7 +77,13 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     private var intentionalDisconnect = false
     private var connectAttempt: EventLoopFuture<Bool>?
 
-    init(configuration: MQTTBindingConfiguration, delegate: RuntimeMQTTClientDelegate) throws {
+    /// - Parameter pingIntervalMS: Time between keepalive pings. It is shorter
+    ///   than the 30 second keepalive that the broker enforces.
+    init(
+        configuration: MQTTBindingConfiguration,
+        delegate: RuntimeMQTTClientDelegate,
+        pingIntervalMS: Int64 = 25_000
+    ) throws {
         self.delegate = delegate
         self.maximumPayloadBytes = configuration.maximumPayloadBytes
         // `timeout` bounds the wait for a broker acknowledgement. Leaving it
@@ -88,6 +94,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         // `deactivateProfileInterest(namespace:)` it starts with.
         let mqttConfiguration = MQTTClient.Configuration(
             keepAliveInterval: .seconds(30),
+            pingInterval: .milliseconds(pingIntervalMS),
             connectTimeout: .milliseconds(Int64(configuration.connectionTimeoutMS)),
             timeout: .milliseconds(Int64(configuration.operationTimeoutMS)),
             userName: configuration.username,

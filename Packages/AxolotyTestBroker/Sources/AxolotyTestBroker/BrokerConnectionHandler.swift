@@ -89,8 +89,15 @@ final class BrokerConnectionHandler: ChannelInboundHandler, @unchecked Sendable 
             break
 
         case .pingreq:
-            guard broker.answersPings else { return }
-            channel.writeAndFlush(MQTTPacketEncoder.pingresp(), promise: nil)
+            guard broker.recordPing() else { return }
+            let delay = broker.pingAnswerDelayMilliseconds
+            if delay == 0 {
+                channel.writeAndFlush(MQTTPacketEncoder.pingresp(), promise: nil)
+            } else {
+                _ = channel.eventLoop.scheduleTask(in: .milliseconds(Int64(delay))) {
+                    channel.writeAndFlush(MQTTPacketEncoder.pingresp(), promise: nil)
+                }
+            }
 
         case .disconnect:
             cleanDisconnect = true

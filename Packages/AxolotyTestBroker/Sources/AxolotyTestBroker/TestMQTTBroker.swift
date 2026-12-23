@@ -27,6 +27,8 @@ public final class TestMQTTBroker: Sendable {
         public var connackDelayMS: UInt32
         /// Exact topic filters whose subscription the broker refuses.
         public var deniedFilters: Set<String> = []
+        /// Delays the answer to each `PINGREQ`.
+        package var pingAnswerDelayMS: UInt32 = 0
 
         /// Creates in-process broker settings.
         ///
@@ -100,7 +102,15 @@ public final class TestMQTTBroker: Sendable {
     var connackDelayMilliseconds: UInt32 { configuration.connackDelayMS }
 
     var answersSubscriptions: Bool { state.withLockedValue { $0.answersSubscriptions } }
-    var answersPings: Bool { state.withLockedValue { $0.answersPings } }
+    var pingAnswerDelayMilliseconds: UInt32 { configuration.pingAnswerDelayMS }
+
+    /// Counts one `PINGREQ` and returns whether to answer it.
+    func recordPing() -> Bool {
+        state.withLockedValue { current in
+            current.receivedPings += 1
+            return current.answersPings
+        }
+    }
 
     public var host: String { configuration.host }
 
@@ -129,6 +139,9 @@ public final class TestMQTTBroker: Sendable {
     public func publishedFrames() -> [BrokerPublishedFrame] {
         state.withLockedValue { $0.published }
     }
+
+    /// Number of `PINGREQ` packets received on all connections.
+    package var receivedPings: Int { state.withLockedValue { $0.receivedPings } }
 
     public func clearInspection() {
         state.withLockedValue { current in
@@ -447,4 +460,5 @@ private struct BrokerState: Sendable {
     var deliveries: [BrokerDelivery] = []
     var answersSubscriptions = true
     var answersPings = true
+    var receivedPings = 0
 }
