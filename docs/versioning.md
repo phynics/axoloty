@@ -44,15 +44,12 @@ The [1.0 scope](./ROADMAP.md) freezes exactly the six products defined by
 The `core-api-compatibility` node of `make verify` compares the public symbols
 of these six products with the last release tag. It fails if a released symbol
 was removed, if its signature or a default value changed, or if a type lost a
-protocol conformance. New symbols pass. The inventory of v1.2.0 lists no
-conformances, so the check compares them only after v1.3.0 is tagged.
+protocol conformance. New symbols pass.
 
 The check does not detect:
 
 - a behavior change or a new requirement in a public protocol;
-- a type that becomes `~Copyable`, or a conformance that becomes conditional;
-- another type name in a default value, or a changed `@convention` in a type
-  alias.
+- a type that becomes `~Copyable`, or a conformance that becomes conditional.
 
 A reviewed exception goes into `ACCEPTED` in
 `Tests/Support/checks/compare-core-api-release.py` with its reason.

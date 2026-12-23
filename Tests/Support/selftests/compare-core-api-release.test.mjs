@@ -29,7 +29,7 @@ test("additions pass", () => {
   assert.equal(compare([released], [extended, { identifier: "s:T", declaration: "struct T" }]).status, 0);
 });
 
-test("a release without recorded conformances passes", () => {
+test("a symbol without recorded conformances passes", () => {
   const { conformances, ...legacy } = released;
   assert.equal(compare([legacy], [released]).status, 0);
 });
