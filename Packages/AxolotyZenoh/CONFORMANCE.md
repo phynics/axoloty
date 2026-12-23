@@ -22,8 +22,11 @@ Version 2.2 makes admission route-authoritative: the façade admits every
 inbound sample and treats the Zenoh `Encoding` label as an advisory diagnostic
 that never gates delivery. It adds the foreign-label, unlabeled-sample, and
 external-route vectors. The prior drop-on-non-CBOR-label test encoded a defect,
-so this is a clarification, not a weakening of a conforming assertion. A
-conformance report MUST identify both this contract version and the exact
+so this is a clarification, not a weakening of a conforming assertion.
+Version 2.3 lets each implementation choose its receive-queue capacity, with a
+minimum of four frames. The queue tests read the capacity from
+`AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY`, so an implementation with four frames
+still conforms. A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 
 `phynics/axoloty-embedded#8` consumes the artifact by pinning the Axoloty Git
@@ -57,10 +60,13 @@ Two slots accommodate the profile-interest expressions
 external routes. The host configuration therefore caps
 `maximumExternalRoutes` at six instead of the former 64.
 
-Each subscriber has its own four-frame queue. Each frame holds a fixed 256-byte key array and a
+Each subscriber has its own queue of 1,024 frames in this implementation. A
+device implementation can use fewer, but at least four. Each frame holds a fixed 256-byte key array and a
 pointer to a heap buffer. The façade allocates that buffer at the actual payload
 length, up to the session's `maximumPayloadBytes`. Queue capacity in
-the host binding is per subscription, not shared across the session.
+the host binding is per subscription, not shared across the session. The payload
+bytes in all queues of one session are limited together, to 128 MiB
+(`AXOLOTY_ZENOH_MAX_READY_SAMPLE_BYTES`).
 
 The façade supports four sessions.
 

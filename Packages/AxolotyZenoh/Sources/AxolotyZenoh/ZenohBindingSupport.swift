@@ -13,6 +13,9 @@ enum ZenohBindingSupport {
     // further bounded by the poll-batch byte limit.
     static let receivePumpIntervalNanoseconds: UInt64 = 10_000_000
     static let receivePumpDrainLimit = 4
+    /// The wait before the pump asks a runtime without free room again.
+    static let receivePumpPacingNanoseconds: UInt64 = 1_000_000
+    static let receiveOverflowDetail = "Zenoh receive queue was full and received messages were lost"
     static let defaultPollBatchByteLimit = 8 * 1024 * 1024
 
     static func monotonicNowMS() -> UInt32 {

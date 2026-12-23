@@ -88,7 +88,8 @@ public enum ZenohFacadeContract {
     public struct QueueOverflow: Decodable {
         /// The subscribed key expression.
         public let key: String
-        /// Payloads admitted before the queue reaches capacity.
+        /// The first payloads admitted. An implementation with a larger queue
+        /// admits more before it reaches capacity.
         public let acceptedPayloads: [[UInt8]]
         /// The payload expected to be rejected after capacity is reached.
         public let overflowPayload: [UInt8]

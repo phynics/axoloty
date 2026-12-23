@@ -73,6 +73,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     var failureHandler: (@Sendable (RuntimeTransportFailure) -> Void)?
     var recoveryHandler: (@Sendable () -> Void)?
     var diagnostics: RuntimeTransportDiagnostics?
+    /// Returns how many more frames the runtime takes now. Without a runtime
+    /// there is no limit.
+    var receiveRoom: (@Sendable () -> Int)?
     var hasOpenedSession = false
     var receivePump: Task<Void, Never>?
     var hasObservedRouter = false

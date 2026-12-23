@@ -128,6 +128,8 @@ _Static_assert((AXOLOTY_ZENOH_MAX_SUBSCRIBERS & (AXOLOTY_ZENOH_MAX_SUBSCRIBERS -
                "subscriber slot count must be a power of two for token encoding");
 _Static_assert(AXOLOTY_ZENOH_MAX_SESSIONS * AXOLOTY_ZENOH_MAX_SUBSCRIBERS <= 32,
                "callback tokens reserve five low bits for session and subscriber slots");
+_Static_assert((AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY & (AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY - 1)) == 0,
+               "queue positions wrap, so the queue capacity must be a power of two");
 
 static bool axoloty_zenoh_consume_pending_result(atomic_uint *pending) {
     unsigned count = atomic_load_explicit(pending, memory_order_acquire);
@@ -571,6 +573,15 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
         !z_encoding_equals(sample_encoding, z_encoding_application_cbor())) {
         atomic_fetch_add_explicit(&subscription->pending_unsupported_results, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&subscription->unsupported_encoding_frames, 1, memory_order_release);
+    }
+
+    // Concurrent callbacks can each pass this check once, so the sum can exceed
+    // the limit by one frame for each of Zenoh's receive threads.
+    if (atomic_load_explicit(&slot->ready_sample_bytes, memory_order_acquire) + payload_length >
+        AXOLOTY_ZENOH_MAX_READY_SAMPLE_BYTES) {
+        atomic_fetch_add_explicit(&subscription->pending_full_results, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&subscription->dropped_frames, 1, memory_order_release);
+        goto callback_done;
     }
 
     unsigned position = atomic_load_explicit(&subscription->receive_enqueue_position, memory_order_relaxed);

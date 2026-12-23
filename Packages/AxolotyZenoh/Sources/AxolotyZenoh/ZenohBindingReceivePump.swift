@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
-import Axoloty
+@_spi(AxolotyRuntimeAdapter) import Axoloty
 import AxolotyWire
 import AxolotyZenohCore
 
@@ -12,6 +12,8 @@ struct ZenohReceiveDrain {
     let recovered: Bool
     let isActive: Bool
     let hasMoreQueuedWork: Bool
+    /// Whether the step ended because the runtime has no more room.
+    var isWaitingForRoom = false
 }
 
 private enum ZenohSubscriptionPollStep {
@@ -19,6 +21,16 @@ private enum ZenohSubscriptionPollStep {
     case frame(RuntimeInboundFrame, payloadBytes: Int)
     case continuePolling
     case failure(RuntimeTransportFailure)
+}
+
+@_spi(AxolotyRuntimeAdapter)
+extension ZenohBinding: RuntimePacedTransport {
+    /// Stores the function that reports the free room of the runtime.
+    ///
+    /// - Parameter room: Returns how many more frames the runtime takes now.
+    public func setReceiveRoom(_ room: @escaping @Sendable () -> Int) async {
+        stateLock.withLock { receiveRoom = room }
+    }
 }
 
 extension ZenohBinding {
@@ -66,7 +78,11 @@ extension ZenohBinding {
                     let step = self.drainReceiveQueuesStep()
                     guard step.isActive else { return }
                     guard step.hasMoreQueuedWork else { break }
-                    await Task.yield()
+                    if step.isWaitingForRoom {
+                        try? await Task.sleep(nanoseconds: ZenohBindingSupport.receivePumpPacingNanoseconds)
+                    } else {
+                        await Task.yield()
+                    }
                 }
             }
         }
@@ -93,6 +109,8 @@ extension ZenohBinding {
         var batchBytes = 0
         var hasMoreQueuedWork = false
         let batchByteLimit = pollBatchByteLimit
+        let room = receiveRoom?() ?? .max
+        var isWaitingForRoom = false
 
         if !subscriptions.isEmpty {
             let startCursor = nextSubscriptionCursor % subscriptions.count
@@ -104,6 +122,12 @@ extension ZenohBinding {
                 for offset in 0..<subscriptions.count {
                     let index = (startCursor + offset) % subscriptions.count
                     guard activeFlags[index] else { continue }
+                    if frames.count >= room {
+                        hasMoreQueuedWork = true
+                        isWaitingForRoom = true
+                        nextCursor = index
+                        break drainLoop
+                    }
                     if !frames.isEmpty, batchBytes >= batchByteLimit {
                         hasMoreQueuedWork = true
                         nextCursor = index
@@ -155,7 +179,8 @@ extension ZenohBinding {
             // so the return of the router is not a recovery.
             recovered: isActive && connectivity.recovered,
             isActive: isActive,
-            hasMoreQueuedWork: hasMoreQueuedWork
+            hasMoreQueuedWork: hasMoreQueuedWork,
+            isWaitingForRoom: isWaitingForRoom
         )
     }
 
@@ -220,8 +245,12 @@ extension ZenohBinding {
         case .result(.queueEmpty):
             return .empty
         case .result(.queueFull):
+            // The application would not notice the gap. A lost connection makes
+            // it start again from a known state.
             diagnostics?.recordReceiveDrop()
-            return .continuePolling
+            return .failure(RuntimeTransportFailure(
+                code: .capacityExceeded, detail: ZenohBindingSupport.receiveOverflowDetail
+            ))
         case .result(.frameTooLarge):
             diagnostics?.recordOversizedSample()
             return .continuePolling

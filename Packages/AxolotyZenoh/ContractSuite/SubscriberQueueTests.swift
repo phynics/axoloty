@@ -183,7 +183,7 @@ extension CAxolotyZenohSessionLifecycleTests {
     @Test("a second peer publishes into the owned queue and poll returns copied bytes")
     func subscribePollRoundTripAndUnsubscribe() async throws {
         let contract = try ZenohFacadeContract.load()
-        #expect(contract.contractVersion == "2.2.0")
+        #expect(contract.contractVersion == "2.3.0")
         let receiver = try await openPeer()
         let publisher = try openPublisher()
         let route = Array(contract.vectors.roundTrip.key.utf8)
@@ -350,7 +350,8 @@ extension CAxolotyZenohSessionLifecycleTests {
         #expect(fivePayload == five.payload)
 
         let overflow = contract.vectors.queueOverflow
-        for payload in overflow.acceptedPayloads + [overflow.overflowPayload] {
+        let accepted = payloadsThatFillQueue(overflow)
+        for payload in accepted + [overflow.overflowPayload] {
             #expect(publish(publisher, key: Array(five.key.utf8), payload: payload) == 0)
         }
         var profileFiveDrops: UInt32 = 0
@@ -363,7 +364,7 @@ extension CAxolotyZenohSessionLifecycleTests {
         }
         #expect(profileFiveDrops == 1)
         #expect(profileFourDrops == 0)
-        for _ in overflow.acceptedPayloads {
+        for _ in accepted {
             #expect(poll(receiver, subscription: profileFive).0 == AXOLOTY_ZENOH_OK)
         }
         #expect(poll(receiver, subscription: profileFive).0 == AXOLOTY_ZENOH_QUEUE_FULL)
@@ -425,6 +426,13 @@ extension CAxolotyZenohSessionLifecycleTests {
         axoloty_zenoh_test_publisher_close(publisher)
     }
 
+    /// Returns the payloads of the vector, followed by numbered payloads up to
+    /// the queue capacity of the implementation under test.
+    private func payloadsThatFillQueue(_ vector: ZenohFacadeContract.QueueOverflow) -> [[UInt8]] {
+        let numbered = vector.acceptedPayloads.count..<Int(AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY)
+        return vector.acceptedPayloads + numbered.map { [UInt8($0 >> 8), UInt8($0 & 0xFF)] }
+    }
+
     @Test("a full queue drops newest exactly once per frame and remains pollable")
     func fullQueueDropsNewest() async throws {
         let contract = try ZenohFacadeContract.load()
@@ -432,14 +440,15 @@ extension CAxolotyZenohSessionLifecycleTests {
         let publisher = try openPublisher()
         let vector = contract.vectors.queueOverflow
         let route = Array(vector.key.utf8)
-        #expect(vector.acceptedPayloads.count == Int(AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY))
+        let accepted = payloadsThatFillQueue(vector)
+        #expect(accepted.count == Int(AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY))
         #expect(vector.expectedDroppedFrameCount == 1)
         let (subscribeResult, openedSubscription) = subscribe(receiver, to: route)
         #expect(subscribeResult == AXOLOTY_ZENOH_OK)
         let subscription = try #require(openedSubscription)
         try await Task.sleep(for: .milliseconds(250))
 
-        for payload in vector.acceptedPayloads + [vector.overflowPayload] {
+        for payload in accepted + [vector.overflowPayload] {
             #expect(publish(publisher, key: route, payload: payload) == 0)
         }
         #expect(try await waitForDepth(UInt32(AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY), on: receiver, subscription: subscription)
@@ -455,7 +464,7 @@ extension CAxolotyZenohSessionLifecycleTests {
         #expect(axoloty_zenoh_queue_depth(receiver, subscription, &depth) == AXOLOTY_ZENOH_OK)
         #expect(depth == UInt32(AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY))
 
-        for expected in vector.acceptedPayloads {
+        for expected in accepted {
             let (result, key, payload) = poll(receiver, subscription: subscription)
             #expect(result == AXOLOTY_ZENOH_OK)
             #expect(key == route)

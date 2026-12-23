@@ -223,6 +223,20 @@ public protocol AxolotyRuntimeTransport: AnyObject, Sendable {
     func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification
 }
 
+/// A transport that holds received frames back until the runtime has room.
+///
+/// The runtime fails when its ingress queue overflows. A transport with its own
+/// receive queue can take frames from that queue only as fast as the runtime
+/// processes them, so a burst does not end the runtime.
+@_spi(AxolotyRuntimeAdapter)
+public protocol RuntimePacedTransport: AxolotyRuntimeTransport {
+    /// Installs the function that reports the free room. Called before the start.
+    ///
+    /// - Parameter room: Returns how many more frames to pass on now. It is
+    ///   synchronous and safe to call from any thread.
+    func setReceiveRoom(_ room: @escaping @Sendable () -> Int) async
+}
+
 public extension AxolotyRuntimeTransport {
     /// Does nothing for transports that do not report asynchronous recovery.
     ///
