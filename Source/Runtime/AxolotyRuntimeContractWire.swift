@@ -57,7 +57,8 @@ enum RuntimeContractWire {
             if error as? WireEncodeError == .invalidValue, isObjectFull(writer) {
                 throw .notEncodable(reason: fieldLimitReason)
             }
-            throw .notEncodable(reason: "the value codec failed: \(error)")
+            // ErrorKit gives "\(error)" another meaning, which can be an empty text.
+            throw .notEncodable(reason: "the value codec failed: \(String(describing: error))")
         }
         let length = writer.position
         guard writer.profile == wire.profile, length > 0, length <= capacity else {
@@ -241,7 +242,7 @@ extension RuntimeContractWire {
         do {
             return try event().encodedBytes(capacity: wire.maximumPayloadBytes)
         } catch {
-            throw .notEncodable(reason: "the value does not fit its event: \(error)")
+            throw .notEncodable(reason: "the value does not fit its event: \(String(describing: error))")
         }
     }
 
