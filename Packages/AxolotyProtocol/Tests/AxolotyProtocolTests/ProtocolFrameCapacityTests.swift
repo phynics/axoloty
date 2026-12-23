@@ -4,6 +4,11 @@ import AxolotyObjectModel
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 @_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Testing
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
 
 @Suite(.serialized)
 struct ProtocolFrameCapacityTests {
@@ -103,9 +108,9 @@ struct ProtocolFrameCapacityTests {
                 #expect(output[payload.length] == 0xFF)
                 #expect(throws: WireEncodeError.bufferOverflow) { try writer.writeInt(0) }
             }
-            #expect(buffer.withUnsafeBufferPointer { output in
-                output.dropLast().elementsEqual(UnsafeBufferPointer(start: base, count: payload.length))
-            })
+            // A Swift loop over 64 MiB is slow in a debug build.
+            let unchanged = buffer.withUnsafeBytes { memcmp($0.baseAddress!, base, payload.length) == 0 }
+            #expect(unchanged)
         } catch {
             Issue.record(error)
         }
