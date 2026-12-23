@@ -317,8 +317,10 @@ frames remain part of `phynics/axoloty-embedded#154`.
 | Payload | The portable codec and processor default to 2,048 bytes. The common runtime accepts at most 2,048 bytes. Hosted admission checks the adapter and the configured frame and retention limits. | Accepted at the selected limit and rejected above it. Coaty imposes no such ceiling. |
 | Topic | Axoloty limit: 256 bytes | Accepted at 256 bytes and rejected at 257 bytes. MQTT and Coaty do not impose this ceiling, so this is an intentional compatibility divergence. |
 
-[ADR 0017](adr/0017-configurable-payload-limits.md) requires separate
-measurements at 8 MiB before qualification at the 64 MiB hosted target.
+[ADR 0017](adr/0017-configurable-payload-limits.md) asked for separate
+measurements at 8 MiB and then at a 64 MiB target.
+[ADR 0020](adr/0020-hosted-frames-stay-at-8-mib.md) keeps 8 MiB as the hosted
+limit. The 64 MiB results in this document are an internal reference.
 
 The budget manifest still carries `maxSubscribers`, `maxFamilyEntries`, and
 `maxFamilySubscribers`, but nothing in the code enforces them. Protocol state capacity is a `ProtocolBufferConfig` preset chosen per
