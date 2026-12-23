@@ -112,6 +112,9 @@ public struct SensorThingsNumber: Sendable, Equatable, ObjectFieldDecodable, Obj
     }
 
     /// Returns a finite floating-point conversion when representable.
+    ///
+    /// The conversion and its exact range are those of
+    /// `JSONNumberView.doubleValue`.
     public var double: Double? {
         var result: Double?
         value.withView { _ = $0.withNumber { result = $0.doubleValue } }

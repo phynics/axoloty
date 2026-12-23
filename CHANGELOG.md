@@ -34,6 +34,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
   answer arrives within `operationTimeoutMS`. Before, an idle runtime could stay
   in `.running` until TCP gave up. If you send large payloads over a slow link,
   use a larger `operationTimeoutMS`, because a ping can wait behind them.
+- A decimal number in a `coaty/3` object now decodes to the nearest `Double`
+  (#1205). Before, some ordinary decimals decoded to a neighbouring value, for
+  example `1.14` to `1.1400000000000001`. A decoded value can therefore change in
+  its last digits. `JSONNumberView.doubleValue` documents the exact range, which
+  covers up to 17 significant digits between 1e-15 and 1e44. `axoloty/1` is not
+  affected.
 
 ## [1.3.0] - 2026-12-23
 
