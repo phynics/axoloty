@@ -102,6 +102,41 @@ private func decodeReaderError(_ bytes: [UInt8]) -> WireDecodeError? {
     }
 }
 
+/// The error of a decode as an Advertise event, or `nil` if it succeeds.
+private func decodeEventError(_ bytes: [UInt8]) -> WireDecodeError? {
+    let storage = bytes.isEmpty ? [0] : bytes
+    return storage.withUnsafeBufferPointer { buffer in
+        do throws(WireDecodeError) {
+            let reader = WireReader(bytes: buffer.baseAddress!, length: bytes.count)
+            _ = try BorrowedWireEvent(eventType: .advertise, from: reader)
+            return nil
+        } catch {
+            return error
+        }
+    }
+}
+
+/// `Reason` is not `Equatable`. A reason that is not listed never matches.
+private func matches(_ actual: WireDecodeError.Reason?, _ expected: WireDecodeError.Reason) -> Bool {
+    switch (actual, expected) {
+    case (.invalidUTF8?, .invalidUTF8),
+         (.invalidNumber?, .invalidNumber),
+         (.invalidEscape?, .invalidEscape),
+         (.invalidLiteral?, .invalidLiteral),
+         (.invalidNesting?, .invalidNesting),
+         (.duplicateField?, .duplicateField),
+         (.missingField?, .missingField),
+         (.unexpectedEndOfInput?, .unexpectedEndOfInput):
+        return true
+    case let (.typeMismatch(actualType)?, .typeMismatch(expectedType)):
+        return actualType.description == expectedType.description
+    case let (.unexpectedToken(actualText, actualByte)?, .unexpectedToken(expectedText, expectedByte)):
+        return actualByte == expectedByte && actualText.description == expectedText.description
+    default:
+        return false
+    }
+}
+
 // MARK: - Reader implementation bounds
 
 @Suite("WireReader implementation bounds")
@@ -126,34 +161,6 @@ struct WireReaderImplementationTests {
         guard case .duplicateField? = workspaceFailure?.reason else {
             Issue.record("Workspace reader did not reject the duplicate field")
             return
-        }
-    }
-
-    @Test("One tokenizer pass preserves lexical error categories")
-    func strictLexicalErrorsAreReportedByTheReader() {
-        let vectors: [(input: String, expected: WireDecodeError.Reason)] = [
-            (#"{"payload":01}"#, .invalidNumber),
-            (#"{"payload":"\uD800"}"#, .invalidEscape),
-            (#"{"payload":"\x"}"#, .invalidEscape),
-            (#"{"payload":truth}"#, .invalidLiteral),
-            (#"{"payload":[{]}}"#, .invalidNesting),
-            (#"{"payload":1,"payload":2}"#, .duplicateField),
-        ]
-
-        for vector in vectors {
-            let actual = decodeReaderError(Array(vector.input.utf8))
-            let matches: Bool
-            switch (actual?.reason, vector.expected) {
-            case (.invalidNumber, .invalidNumber),
-                 (.invalidEscape, .invalidEscape),
-                 (.invalidLiteral, .invalidLiteral),
-                 (.invalidNesting, .invalidNesting),
-                 (.duplicateField, .duplicateField):
-                matches = true
-            default:
-                matches = false
-            }
-            #expect(matches, "Unexpected error for \(vector.input): \(String(describing: actual))")
         }
     }
 
@@ -344,16 +351,41 @@ struct CorruptionBoundsTests {
             }
         }
     }
-
-    @Test("Corrupted opening brace is rejected")
-    func corruptedOpenBrace() {
-        var bytes = Array(#"{"object":{"id":"x"}}"#.utf8)
-        bytes[0] = 0x5B // '[' instead of '{'
-        #expect(!attemptDecode(family: "ADV", bytes: bytes))
-    }
 }
 
 // MARK: - Malformed input tests
+
+private let malformedText: [(input: String, expected: WireDecodeError.Reason)] = [
+    ("", .unexpectedEndOfInput),
+    ("null", .typeMismatch(expected: "object")),
+    ("[1,2,3]", .typeMismatch(expected: "object")),
+    // A corrupted opening brace: the colon is not legal in an array.
+    (#"["object":{"id":"x"}}"#, .unexpectedToken(expected: "valid JSON", actual: 0x3A)),
+    (#"{"notObject":"x"}"#, .missingField),
+    (#"{"payload":01}"#, .invalidNumber),
+    (#"{"timeout":--}"#, .invalidNumber),
+    (#"{"payload":truth}"#, .invalidLiteral),
+    (#"{"payload":tru}"#, .invalidLiteral),
+    (#"{"payload":"\x"}"#, .invalidEscape),
+    (#"{"operationType":"\x"}"#, .invalidEscape),
+    (#"{"payload":"\uD800"}"#, .invalidEscape),
+    (#"{"payload":"\uDC00"}"#, .invalidEscape),
+    (#"{"payload":[{]}}"#, .invalidNesting),
+    (#"{"payload":1,"payload":2}"#, .duplicateField),
+    (#"{"object":{"id":"a"},"object":{"id":"b"}}"#, .duplicateField),
+    (#"{"payload":1} trailing"#, .unexpectedToken(expected: "valid JSON", actual: 0x74)),
+    (#"{"payload":1}extra"#, .unexpectedToken(expected: "valid JSON", actual: 0x65)),
+]
+
+/// Invalid UTF-8 sequences, each used as a string value.
+private let invalidUTF8Sequences: [[UInt8]] = [
+    [0xC0, 0x80],
+    [0xE0, 0x80, 0x80],
+    [0xED, 0xA0, 0x80],
+    [0xF0, 0x80, 0x80, 0x80],
+    [0xF4, 0x90, 0x80, 0x80],
+    [0xF5, 0x80, 0x80, 0x80],
+]
 
 @Suite("Malformed input bounds")
 struct MalformedInputTests {
@@ -361,70 +393,26 @@ struct MalformedInputTests {
         decodeReaderError(bytes)
     }
 
-    @Test("Empty input")
-    func emptyInput() {
-        #expect(!attemptDecode(family: "ADV", bytes: []))
+    @Test("Malformed JSON is rejected with its exact reason", arguments: malformedText)
+    func malformedJSON(_ vector: (input: String, expected: WireDecodeError.Reason)) {
+        let actual = decodeEventError(Array(vector.input.utf8))
+        #expect(
+            matches(actual?.reason, vector.expected),
+            "Unexpected error for \(vector.input): \(String(describing: actual))"
+        )
     }
 
-    @Test("Invalid UTF-8 sequence")
-    func invalidUTF8() {
-        let bytes: [UInt8] = [0x7B, 0x22, 0xFF, 0xFE, 0x22, 0x3A, 0x31, 0x7D]
-        _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
+    @Test("Invalid UTF-8 in a value is rejected", arguments: invalidUTF8Sequences)
+    func invalidUTF8Value(_ sequence: [UInt8]) {
+        let bytes = Array(#"{"payload":""#.utf8) + sequence + Array(#""}"#.utf8)
+        let actual = decodeEventError(bytes)
+        #expect(matches(actual?.reason, .invalidUTF8), "Unexpected error: \(String(describing: actual))")
     }
 
-    @Test("Invalid escape sequence")
-    func invalidEscape() {
-        let bytes = Array(#"{"operationType":"\x"}"#.utf8)
-        _ = attemptDecode(family: "CLL", bytes: bytes) // must not trap
-    }
-
-    @Test("Invalid number")
-    func invalidNumber() {
-        let bytes = Array(#"{"timeout":--}"#.utf8)
-        _ = attemptDecode(family: "CLL", bytes: bytes) // must not trap
-    }
-
-    @Test("Invalid literal")
-    func invalidLiteral() {
-        let bytes = Array(#"{"payload":tru}"#.utf8)
-        _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
-    }
-
-    @Test("Strict lexical vectors are rejected")
-    func strictLexicalVectors() {
-        let textVectors = [
-            #"{"payload":01}"#,
-            #"{"payload":"\uD800"}"#,
-            #"{"payload":"\uDC00"}"#,
-            #"{"payload":"\x"}"#,
-            #"{"payload":truth}"#,
-            #"{"payload":[{]}}"#,
-            #"{"payload":1} trailing"#,
-            #"{"payload":1,"payload":2}"#,
-        ]
-        for vector in textVectors {
-            #expect(decodeError(Array(vector.utf8)) != nil, "Accepted invalid JSON: \(vector)")
-        }
-
-        let invalidUTF8Sequences: [[UInt8]] = [
-            [0xC0, 0x80],
-            [0xE0, 0x80, 0x80],
-            [0xED, 0xA0, 0x80],
-            [0xF0, 0x80, 0x80, 0x80],
-            [0xF4, 0x90, 0x80, 0x80],
-            [0xF5, 0x80, 0x80, 0x80],
-        ]
-        for sequence in invalidUTF8Sequences {
-            let bytes = Array(#"{"payload":""#.utf8) + sequence + Array(#""}"#.utf8)
-            let error = decodeError(bytes)
-            #expect(error != nil)
-            if let error {
-                guard case .invalidUTF8 = error.reason else {
-                    Issue.record("Expected invalidUTF8, got \(error.reason)")
-                    continue
-                }
-            }
-        }
+    @Test("Invalid UTF-8 in a key is rejected")
+    func invalidUTF8Key() {
+        let actual = decodeEventError([0x7B, 0x22, 0xFF, 0xFE, 0x22, 0x3A, 0x31, 0x7D])
+        #expect(matches(actual?.reason, .invalidUTF8), "Unexpected error: \(String(describing: actual))")
     }
 
     @Test("Nesting and field index bounds are enforced")
@@ -452,12 +440,6 @@ struct MalformedInputTests {
         }
     }
 
-    @Test("Duplicate fields")
-    func duplicateFields() {
-        let bytes = Array(#"{"object":{"id":"a"},"object":{"id":"b"}}"#.utf8)
-        _ = attemptDecode(family: "ADV", bytes: bytes) // must not trap
-    }
-
     @Test("Reordered fields")
     func reorderedFields() {
         let bytes = Array(#"{"ioActorId":"00000000-0000-4000-8000-000000000002","ioSourceId":"00000000-0000-4000-8000-000000000001"}"#.utf8)
@@ -468,30 +450,6 @@ struct MalformedInputTests {
     func unknownFields() {
         let bytes = Array(#"{"object":{"id":"x"},"unknown":"y"}"#.utf8)
         #expect(attemptDecode(family: "ADV", bytes: bytes))
-    }
-
-    @Test("Missing required field")
-    func missingRequiredField() {
-        let bytes = Array(#"{"notObject":"x"}"#.utf8)
-        #expect(!attemptDecode(family: "ADV", bytes: bytes))
-    }
-
-    @Test("Trailing data after object")
-    func trailingData() {
-        let bytes = Array(#"{"payload":1}extra"#.utf8)
-        _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
-    }
-
-    @Test("Non-object input")
-    func nonObjectInput() {
-        let bytes = Array(#"[1,2,3]"#.utf8)
-        #expect(!attemptDecode(family: "ADV", bytes: bytes))
-    }
-
-    @Test("Null input")
-    func nullInput() {
-        let bytes = Array(#"null"#.utf8)
-        #expect(!attemptDecode(family: "ADV", bytes: bytes))
     }
 }
 
@@ -508,34 +466,22 @@ struct NestingDepthTests {
         return Array(s.utf8)
     }
 
-    @Test("Nesting depth 1")
-    func nestingDepth1() {
-        let bytes = nestedObject(depth: 1)
-        #expect(bytes.count <= WireBufferConfig.maxPayloadSize)
-        _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
+    // The root object is one of the 32 containers the reader allows.
+    @Test("Nesting up to the limit is accepted", arguments: [1, 8, WireBufferConfig.maxCBORNestingDepth - 1])
+    func nestingWithinLimit(depth: Int) {
+        let bytes = nestedObject(depth: depth)
+        let failure = decodeReaderError(bytes)
+        #expect(failure == nil, "Unexpected error: \(String(describing: failure))")
+        #expect(attemptDecode(family: "IOV", bytes: bytes))
     }
 
-    @Test("Nesting depth 8")
-    func nestingDepth8() {
-        let bytes = nestedObject(depth: 8)
+    @Test("Nesting above the limit is rejected", arguments: [WireBufferConfig.maxCBORNestingDepth, 128])
+    func nestingAboveLimit(depth: Int) {
+        let bytes = nestedObject(depth: depth)
+        // A size rejection must not hide the nesting rejection.
         #expect(bytes.count <= WireBufferConfig.maxPayloadSize)
-        _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
-    }
-
-    @Test("Nesting depth 32")
-    func nestingDepth32() {
-        let bytes = nestedObject(depth: 32)
-        // Each level adds about six bytes, comfortably within 2,048 bytes.
-        if bytes.count <= WireBufferConfig.maxPayloadSize {
-            _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
-        }
-    }
-
-    @Test("Nesting depth 128 remains safe below the payload cap")
-    func nestingDepth128() {
-        let bytes = nestedObject(depth: 128)
-        #expect(bytes.count <= WireBufferConfig.maxPayloadSize)
-        _ = attemptDecode(family: "IOV", bytes: bytes) // must not trap
+        let failure = decodeReaderError(bytes)
+        #expect(matches(failure?.reason, .invalidNesting), "Unexpected error: \(String(describing: failure))")
     }
 }
 
@@ -566,7 +512,7 @@ struct SizeLimitTests {
         return Array((prefix + padding + suffix).utf8)
     }
 
-    @Test("Topic at limit (128 bytes) is accepted by validated")
+    @Test("Topic at limit (256 bytes) is accepted by validated")
     func topicAtLimit() throws {
         let topic = makeTopic(length: WireBufferConfig.maxTopicLength)
         let payload: [UInt8] = Array(#"{"payload":1}"#.utf8)
@@ -581,7 +527,7 @@ struct SizeLimitTests {
         }
     }
 
-    @Test("Topic exceeding limit (129 bytes) is rejected")
+    @Test("Topic exceeding limit (257 bytes) is rejected")
     func topicExceedsLimit() {
         let topic = makeTopic(length: WireBufferConfig.maxTopicLength + 1)
         let payload: [UInt8] = Array(#"{"payload":1}"#.utf8)
