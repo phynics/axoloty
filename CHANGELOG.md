@@ -64,6 +64,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
   answer arrives within `operationTimeoutMS`. Before, an idle runtime could stay
   in `.running` until TCP gave up. If you send large payloads over a slow link,
   use a larger `operationTimeoutMS`, because a ping can wait behind them.
+- MQTT: `stop()` and `close()` now return when the broker keeps the connection
+  open but reads nothing (#1248). Before, a stuck publication could hold them up
+  without a limit, although 5 seconds are documented. After these 5 seconds the
+  DISCONNECT now gets one more second, and then the connection closes without
+  it. The broker publishes the last will in that case.
 - A decimal number in a `coaty/3` object now decodes to the nearest `Double`
   (#1205). Before, some ordinary decimals decoded to a neighbouring value, for
   example `1.14` to `1.1400000000000001`. A decoded value can therefore change in
