@@ -188,6 +188,17 @@ public final class TestMQTTBroker: Sendable {
         }
     }
 
+    /// Selects whether the broker reads from the connections that are open now.
+    ///
+    /// A client fills the socket buffers of a broker that does not read. Its
+    /// next write then stays in the client.
+    package func setReading(_ isReading: Bool) {
+        let channels = state.withLockedValue { $0.connections.values.map(\.channel) }
+        for channel in channels {
+            channel.setOption(ChannelOptions.autoRead, value: isReading).whenComplete { _ in }
+        }
+    }
+
     // MARK: - Connection lifecycle
 
     func allocateConnectionID() -> UInt64 {
