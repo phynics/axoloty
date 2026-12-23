@@ -75,14 +75,55 @@ extension AxolotyRuntimeTests {
         await runtime.stop()
     }
 
-    @Test("a recovery handled before its loss is not lost", arguments: [false, true])
-    func recoveryHandledBeforeLoss(recoveredOnce: Bool) async throws {
-        let runtime = try await startedRuntime(TestTransport(), recoveredOnce: recoveredOnce)
+    @Test("each task handles the oldest notice")
+    func noticesKeepTheirOrder() {
+        let notices = RuntimeTransportNotices()
+        let added: [RuntimeTransportNotices.Notice] = [
+            .sendFailed(lostConnection, epoch: 1),
+            .lost(lostConnection, callbackEpoch: 1),
+            .recovered(callbackEpoch: 1),
+            .lost(lostConnection, callbackEpoch: 2),
+            .recovered(callbackEpoch: 2),
+        ]
+        for notice in added { #expect(notices.append(notice)) }
+        for notice in added { #expect(notices.takeOldest() == notice) }
+        #expect(notices.takeOldest() == nil)
+    }
 
-        await runtime.executor.transportRecovered()
-        await runtime.executor.transportFailed(lostConnection)
+    @Test("a flapping transport keeps a bounded number of notices and tasks", arguments: [false, true])
+    func flappingTransportIsBounded(endsLost: Bool) {
+        let loss = RuntimeTransportNotices.Notice.lost(lostConnection, callbackEpoch: 1)
+        let recovery = RuntimeTransportNotices.Notice.recovered(callbackEpoch: 1)
+        let notices = RuntimeTransportNotices()
+        var tasks = 0
+        for _ in 0..<100 {
+            for notice in [loss, recovery, recovery] where notices.append(notice) { tasks += 1 }
+        }
+        if endsLost, notices.append(loss) { tasks += 1 }
 
+        var waiting: [RuntimeTransportNotices.Notice] = []
+        while let notice = notices.takeOldest() { waiting.append(notice) }
+        #expect(tasks == RuntimeTransportNotices.limit)
+        #expect(waiting.count == RuntimeTransportNotices.limit)
+        let newest = endsLost ? [recovery, loss] : [loss, recovery]
+        #expect(Array(waiting.suffix(2)) == newest)
+    }
+
+    @Test("notices of an earlier epoch are ignored")
+    func staleNoticesAreIgnored() async throws {
+        let runtime = try await startedRuntime(TestTransport())
+        let earlier = await runtime.executor.transportEpoch
+        await runtime.reconnect()
+        try #require(await runtime.state() == .running)
+
+        let notices = runtime.executor.transportNotices
+        #expect(notices.append(.lost(lostConnection, callbackEpoch: earlier)))
+        #expect(notices.append(.sendFailed(lostConnection, epoch: earlier)))
+        for _ in 0..<2 { await runtime.executor.handleOldestTransportNotice() }
+
+        #expect(notices.takeOldest() == nil)
         #expect(await runtime.state() == .running)
+        #expect(await runtime.diagnosticsSnapshot().transportFailures == 0)
         await runtime.stop()
     }
 

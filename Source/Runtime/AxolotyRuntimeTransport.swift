@@ -140,6 +140,10 @@ public protocol AxolotyRuntimeTransport: AnyObject, Sendable {
     /// ``RuntimeTransportCapabilities/recoveryNotifications`` must invoke this
     /// callback after recovery. Other adapters may ignore it.
     ///
+    /// The runtime handles losses and recoveries in the order in which the
+    /// adapter calls the two handlers, so report a loss before its recovery.
+    /// A recovery that arrives while the runtime is running has no effect.
+    ///
     /// - Parameter handler: Callback invoked after the failure episode recovers.
     func setRecoveryHandler(_ handler: @escaping @Sendable () -> Void) async
 

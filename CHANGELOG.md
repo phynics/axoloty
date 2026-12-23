@@ -40,6 +40,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
   its last digits. `JSONNumberView.doubleValue` documents the exact range, which
   covers up to 17 significant digits between 1e-15 and 1e44. `axoloty/1` is not
   affected.
+- The runtime handles connection losses and recoveries in the order in which the
+  transport reports them (#1206). Before, a runtime that had already recovered
+  once could stay in `.reconnecting` although its transport was healthy again,
+  and an extra recovery notice could hide the next loss. This affected only
+  transports that report recoveries, such as experimental Zenoh, and not MQTT. A
+  custom transport must report a loss before its recovery.
 
 ## [1.3.0] - 2026-12-23
 
