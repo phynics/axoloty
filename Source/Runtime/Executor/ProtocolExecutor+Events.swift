@@ -62,17 +62,7 @@ extension ProtocolExecutor {
             guard delivery.routingKey.capability == .advertise else { return false }
             guard let objectType else { return true }
             guard case let .advertiseFilter(filter) = delivery.deliveryKey else { return false }
-            if wireProfile == .coaty3JSON, filter.findByteIndex(0x5C) != nil {
-                var storage = InlineArray<128, UInt8>(repeating: 0)
-                guard let length = try? WireCodec(profile: .coaty3JSON).copyDecodedString(filter, into: &storage) else {
-                    return false
-                }
-                return withUnsafeBytes(of: storage) { bytes in
-                    ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length)
-                        .utf8Equals(objectType)
-                }
-            }
-            return filter.utf8Equals(objectType)
+            return contractCodec.isStringContent(filter, equalTo: objectType)
         case let .channel(identifier):
             guard delivery.routingKey.capability == .channel,
                   case let .channel(channel) = delivery.deliveryKey else { return false }

@@ -1,14 +1,17 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyProtocol
 @_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
 
 // MARK: - Remote errors
 
 extension RuntimeContractWire {
-    /// A Return that carries a remote error and no result.
+    /// The reply to `request` that carries a remote error and no result.
+    ///
+    /// A Resolve and a Retrieve carry it in `privateData`, as for raw handlers.
     static func remoteErrorPayload(
-        code: Int, message: String, wire: WireCodec
+        code: Int, message: String, answering request: ProtocolCapability = .call, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let capacity = min(maximumRemoteErrorBytes, wire.maximumPayloadBytes)
         do {
@@ -32,8 +35,21 @@ extension RuntimeContractWire {
                     decode: { _, _ in code }
                 ), wire: wire)
             }
-            let fields = try OwnedReturnWireData(codec: wire, result: nil, executionInfo: nil, error: error)
-            return try OwnedWireEvent.returnEvent(fields).encodedBytes(capacity: capacity)
+            let event: OwnedWireEvent = switch request {
+            case .discover:
+                .resolve(try OwnedResolveWireData(
+                    codec: wire, object: try RuntimeWirePayload.emptyObject(profile: wire.profile),
+                    relatedObjects: nil, privateData: error
+                ))
+            case .query:
+                .retrieve(try OwnedRetrieveWireData(
+                    codec: wire, objects: try RuntimeWirePayload.emptyArray(profile: wire.profile),
+                    privateData: error
+                ))
+            default:
+                .returnEvent(try OwnedReturnWireData(codec: wire, result: nil, executionInfo: nil, error: error))
+            }
+            return try event.encodedBytes(capacity: capacity)
         } catch {
             throw .notEncodable(reason: "remote error could not be encoded")
         }

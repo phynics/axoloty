@@ -259,23 +259,32 @@ public struct RuntimeBuilder: Sendable {
         maximumConcurrentInvocations: Int = 1,
         handler: @escaping @Sendable (RuntimeInvocation) async throws -> RuntimeHandlerResult
     ) throws -> Int {
-        return try commit { draft in
+        try register(RuntimeHandlerRegistration(
+            capability: capability,
+            operation: operation,
+            maximumConcurrentInvocations: maximumConcurrentInvocations,
+            handler: handler
+        ))
+    }
+
+    mutating func register(_ registration: RuntimeHandlerRegistration) throws -> Int {
+        try commit { draft in
             guard draft.handlers.count < draft.capacities.handlers else {
                 throw AxolotyError.runtime(code: .subscriptionFailed, reason: "runtime handler capacity is full")
             }
-            if let operation {
-                guard capability == .call else {
+            if let operation = registration.operation {
+                guard registration.capability == .call else {
                     throw AxolotyError.invalidArgument(argument: "operation", reason: "operation filters are only valid for Call handlers")
                 }
                 guard RuntimeOperationValidation.isValidCallOperation(operation) else {
                     throw AxolotyError.invalidArgument(argument: "operation", reason: "must contain 1 to 128 UTF-8 bytes and no route separators")
                 }
             }
-            guard maximumConcurrentInvocations > 0,
-                  maximumConcurrentInvocations <= draft.capacities.handlersInFlight else {
+            guard registration.maximumConcurrentInvocations > 0,
+                  registration.maximumConcurrentInvocations <= draft.capacities.handlersInFlight else {
                 throw AxolotyError.invalidArgument(argument: "maximumConcurrentInvocations", reason: "must fit the runtime handler limit")
             }
-            draft.handlers.append(RuntimeHandlerRegistration(capability: capability, operation: operation, maximumConcurrentInvocations: maximumConcurrentInvocations, handler: handler))
+            draft.handlers.append(registration)
             return draft.handlers.count - 1
         }
     }
