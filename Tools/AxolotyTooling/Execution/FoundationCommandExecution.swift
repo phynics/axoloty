@@ -355,15 +355,11 @@ final class FoundationCommandExecution: Sendable {
     private static func didRunZeroTests(standardOutput: Data, standardError: Data) -> Bool {
         let output = String(decoding: standardOutput, as: UTF8.self)
         let error = String(decoding: standardError, as: UTF8.self)
-        let passedIndividualTest = output.split(separator: "\n").contains { line in
-            let candidate = line.trimmingCharacters(in: .whitespaces)
-            return candidate.hasPrefix("✔ Test ") && !candidate.hasPrefix("✔ Test run")
-        }
         return error.contains("warning: No matching test cases were run")
             || output.contains("Test run with 0 tests in 0 suites")
             || (output.contains("➜ Test ")
                 && output.contains(" skipped.")
-                && !passedIndividualTest)
+                && !SwiftTestingRunEvidence.showsTestThatRan(in: output))
     }
 
     private func finishArtifact(

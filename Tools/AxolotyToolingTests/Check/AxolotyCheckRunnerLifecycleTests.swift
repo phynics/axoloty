@@ -228,6 +228,46 @@ func commandRunnerRejectsSwiftTestSuccessWhenEverySelectedTestWasSkipped() throw
     #expect(result.standardError.contains("executed zero non-skipped tests"))
 }
 
+/// `swift test` can lose console lines, so a "passed" line can be missing.
+@Test
+func commandRunnerAcceptsAStartedTestWithoutItsPassedLine() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appending(path: "axoloty-tool-lost-line-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fakeSwift = root.appending(path: "swift")
+    try """
+    #!/bin/sh
+    printf '◇ Test ran() started.\\n'
+    printf '➜ Test other() skipped.\\n'
+    printf '✔ Test run with 2 tests in 1 suite passed after 0.001 seconds.\\n'
+    exit 0
+    """.write(to: fakeSwift, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeSwift.path)
+
+    let validator = AxolotyExecutionContextValidator(
+        environment: ["AXOLOTY_DEVCONTAINER": "1"],
+        platform: .linux
+    )
+    let runner = FoundationCommandRunner(
+        contextValidator: validator,
+        environment: validator.environment,
+        configuration: AxolotyCommandRunnerConfiguration(
+            commandTimeout: 2,
+            artifactRoot: root,
+            runID: "lost-line",
+            installSignalHandler: false
+        )
+    )
+
+    let result = runner.run(AxolotyCommandPlan(
+        executable: fakeSwift.path,
+        arguments: ["test", "--filter", "LostLine"]
+    ))
+
+    #expect(result.exitCode == 0)
+}
+
 @Test
 func commandRunnerEscalatesTimeoutTracksLastTestAndPersistsSafeArtifacts() throws {
     let root = FileManager.default.temporaryDirectory
