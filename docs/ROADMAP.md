@@ -35,9 +35,11 @@ and explicit resource limits. The owner accepted this direction on
 - Improve soft-state presence, recovery and operation outcome reporting.
   Keep existing authority boundaries. Reconnect does not authorize replay of
   accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
-  qualify Zenoh on its own evidence. After 1.4.0, test both transports with
-  the load of a real application
-  ([#1260](https://github.com/phynics/axoloty/issues/1260)). Zenoh remains
+  qualify Zenoh on its own evidence. Both transports were tested with the load
+  of a real application after 1.4.0
+  ([#1260](https://github.com/phynics/axoloty/issues/1260)). Decide from the
+  results whether to report messages that Zenoh loses with a router, and whether
+  the limits of 64 received messages and 64 objects may rise. Zenoh remains
   experimental.
 - The hosted application API ships in 1.3.0: scoped requests, typed contracts, and
   typed observation for host runtimes
@@ -120,9 +122,11 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
   The nested package exposes the portable core for embedded builds.
   Zenoh remains outside the Core 1.0 stability contract. The graduation
   evidence issue [#1045](https://github.com/phynics/axoloty/issues/1045) is
-  closed, and Zenoh stays experimental. The fault tests in
-  [#1260](https://github.com/phynics/axoloty/issues/1260) add evidence for
-  stalls, restarts and bursts.
+  closed, and Zenoh stays experimental. The fault tests of
+  [#1260](https://github.com/phynics/axoloty/issues/1260) show that the runtime
+  recovers from a stalled or restarted router, and that messages from before the
+  loss can be lost
+  [without a report](./transports/zenoh.md#a-router-that-stalls-or-restarts).
 
 ### 1.0 scope
 

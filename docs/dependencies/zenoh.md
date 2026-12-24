@@ -24,6 +24,10 @@ are not qualified. They must be bumped together: Zenoh publishes `zenoh`,
 `zenoh-c`, and `zenoh-pico` as one coordinated release train, and mixing
 versions across that train is unsupported.
 
+The repository owner decides each update of this pin. Check for a new Zenoh
+release once per minor release of Axoloty. An update changes all three
+components, so it also concerns `phynics/axoloty-embedded`.
+
 The `zenoh-pico` `1.10.0` tag is an annotated tag object, so the commit SHA
 above — not the tag object's own SHA — is the revision to check out.
 

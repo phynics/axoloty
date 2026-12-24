@@ -30,7 +30,7 @@ struct ZenohLiveIntegrationTests {
     func axolotyToAxoloty() async throws {
         let namespace = "live-\(UUID().uuidString.lowercased())"
         let route = "axoloty/1/\(namespace)/IOV/11111111-1111-4111-8111-111111111111"
-        let receiver = FrameRecorder()
+        let receiver = LiveFrameRecorder()
         let first = try ZenohBinding(connectEndpoint: endpoint)
         let second = try ZenohBinding(connectEndpoint: endpoint)
         try await withStoppedBindings([first, second]) {
@@ -53,7 +53,7 @@ struct ZenohLiveIntegrationTests {
     @Test("an external IO route is delivered through the real router")
     func externalIORoute() async throws {
         let route = "external/live/\(UUID().uuidString.lowercased())"
-        let receiver = FrameRecorder()
+        let receiver = LiveFrameRecorder()
         let publisher = try ZenohBinding(connectEndpoint: endpoint)
         let subscriber = try ZenohBinding(connectEndpoint: endpoint)
         try await withStoppedBindings([publisher, subscriber]) {
@@ -148,7 +148,7 @@ struct ZenohLiveIntegrationTests {
     @Test("a burst of 200 frames arrives complete and in order")
     func burstArrivesCompleteAndInOrder() async throws {
         let route = "external/live/burst/\(UUID().uuidString.lowercased())"
-        let receiver = FrameRecorder()
+        let receiver = LiveFrameRecorder()
         let counters = RuntimeTransportDiagnostics()
         let binding = try ZenohBinding(connectEndpoint: endpoint)
         try await withStoppedBindings([binding]) {
@@ -237,7 +237,7 @@ struct ZenohLiveIntegrationTests {
     @Test("an independent C Zenoh client publishes to Axoloty")
     func cClientToAxoloty() async throws {
         let route = "external/c-peer/\(UUID().uuidString.lowercased())"
-        let receiver = FrameRecorder()
+        let receiver = LiveFrameRecorder()
         let binding = try ZenohBinding(connectEndpoint: endpoint)
         try await withStoppedBindings([binding]) {
             try await binding.start { frame in receiver.append(frame) }
@@ -253,7 +253,7 @@ struct ZenohLiveIntegrationTests {
         }
     }
 
-    private func publishFromCPeerUntilReceived(route: String, receiver: FrameRecorder) async throws {
+    private func publishFromCPeerUntilReceived(route: String, receiver: LiveFrameRecorder) async throws {
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline {
             let (peer, _) = try makeCPeer(mode: "publish", route: route)
@@ -453,7 +453,7 @@ struct ZenohLiveIntegrationTests {
     @Test("the runtime enters soft recovery and resumes after router restart")
     func routerRestartRecovery() async throws {
         let namespace = "restart-\(UUID().uuidString.lowercased())"
-        let receiver = FrameRecorder()
+        let receiver = LiveFrameRecorder()
         let binding = try ZenohBinding(connectEndpoint: endpoint)
         let subscriber = try ZenohBinding(connectEndpoint: endpoint)
         let builder = try RuntimeBuilder(sourceID: .zero, namespace: namespace)
@@ -553,7 +553,7 @@ struct ZenohLiveIntegrationTests {
         }
     }
 
-    private func eventually(
+    func eventually(
         timeout: Duration = .seconds(12),
         condition: () async -> Bool
     ) async -> Bool {
@@ -565,7 +565,7 @@ struct ZenohLiveIntegrationTests {
         return await condition()
     }
 
-    private func publishUntil(
+    func publishUntil(
         _ description: String,
         timeout: Duration = .seconds(20),
         receive: @escaping () async -> Bool,
@@ -611,7 +611,7 @@ struct ZenohLiveIntegrationTests {
         for binding in otherBindings { await binding.stop() }
     }
 
-    private func waitFor(
+    func waitFor(
         _ description: String,
         timeout: Duration = .seconds(12),
         condition: @escaping () async -> Bool
@@ -834,7 +834,7 @@ struct ZenohLiveIntegrationTests {
         #endif
     }
 
-    private func findUnusedLoopbackPort() throws -> UInt16 {
+    func findUnusedLoopbackPort() throws -> UInt16 {
         let sock = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
         guard sock >= 0 else { throw ZenohLiveTestFailure.timeout("socket allocation") }
         defer { close(sock) }
@@ -858,7 +858,7 @@ struct ZenohLiveIntegrationTests {
         return UInt16(bigEndian: addr.sin_port)
     }
 
-    private func startDedicatedRouter(at path: String, endpoint: String) throws -> Process {
+    func startDedicatedRouter(at path: String, endpoint: String) throws -> Process {
         let router = Process()
         router.executableURL = URL(fileURLWithPath: path)
         router.arguments = ["-l", endpoint]
@@ -869,7 +869,7 @@ struct ZenohLiveIntegrationTests {
     }
 }
 
-private enum ZenohLiveTestFailure: Error, LocalizedError {
+enum ZenohLiveTestFailure: Error, LocalizedError {
     case timeout(String)
     case routerKillFailed(String)
 
@@ -897,7 +897,7 @@ private final class CPeerOutput: @unchecked Sendable {
     var text: String { lock.withLock { storage } }
 }
 
-private final class FrameRecorder: @unchecked Sendable {
+final class LiveFrameRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [RuntimeInboundFrame] = []
 
@@ -999,8 +999,8 @@ struct ZenohPeerLiveIntegrationTests {
     @Test("routerless peers exchange a route and one peer leaving does not stop delivery")
     func routerlessPeerDelivery() async throws {
         let route = "external/peer/\(UUID().uuidString.lowercased())"
-        let firstReceiver = FrameRecorder()
-        let secondReceiver = FrameRecorder()
+        let firstReceiver = LiveFrameRecorder()
+        let secondReceiver = LiveFrameRecorder()
         let hub = try ZenohBinding(mode: .peer, multicastScoutingEnabled: true)
         let first = try ZenohBinding(mode: .peer, multicastScoutingEnabled: true)
         let second = try ZenohBinding(mode: .peer, multicastScoutingEnabled: true)
