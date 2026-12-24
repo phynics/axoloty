@@ -67,7 +67,7 @@ registrations used by one `AxolotyRuntime` instance. A runtime is single-use:
 accepted, closes the transport and leaves the runtime `.stopped`. A new instance
 is required after shutdown. If a send, a withdrawal or an unsubscribe holds up
 the shutdown for 5 seconds, `stop()` closes the transport without finishing
-them. If you call `stop()` while the runtime is reconnecting, the messages that
+them. Over MQTT, the close can take up to 1 more second. If you call `stop()` while the runtime is reconnecting, the messages that
 wait for the reconnect are not sent. In both cases a `transportFailed`
 diagnostic reports how many accepted messages were not sent. `stop()` still
 waits for application handlers and modules that ignore cancellation.
