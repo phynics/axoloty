@@ -11,7 +11,7 @@ import Testing
 /// arrive. These tests therefore hold the executor, or send one message at a
 /// time and wait until the runtime has processed it.
 extension AxolotyRuntimeTests {
-    @Test("the ingress queue takes 64 waiting messages, and 200 end the runtime", arguments: [64, 200])
+    @Test("the ingress queue takes 256 waiting messages, and 400 end the runtime", arguments: [256, 400])
     func burstAtIngressLimit(count: Int) async throws {
         var builder = try burstBuilder()
         // A strict stream would end the runtime too, for its own reason.
@@ -23,9 +23,13 @@ extension AxolotyRuntimeTests {
         try await waitUntil("the start") { await runtime.state() == .running }
 
         await runtime.executor.receiveWhileHeld((1...count).map { burstFrame($0) })
-        if count == 64 {
+        if count == 256 {
+            // The stream keeps the newest 64 of them.
+            try await waitUntil("the drain") {
+                await runtime.conformanceObservation().state.generation >= 256
+            }
             var iterator = events.makeAsyncIterator()
-            for number in 1...64 { #expect(await iterator.next().map(burstNumber) == number) }
+            for number in 193...256 { #expect(await iterator.next().map(burstNumber) == number) }
             #expect(await runtime.state() == .running)
             await runtime.stop()
             try await run.value
@@ -248,7 +252,7 @@ extension AxolotyRuntimeTests {
     }
 
     /// Prints the time that one received message takes. It asserts no time.
-    @Test("a full ingress queue of 64 messages drains", arguments: [200, 2_000, 64_000])
+    @Test("a full ingress queue of 256 messages drains", arguments: [200, 2_000, 64_000])
     func ingressDrainTime(payloadBytes: Int) async throws {
         let hosted = payloadBytes > 2_048
         let runtime = AxolotyRuntime(
@@ -256,13 +260,13 @@ extension AxolotyRuntimeTests {
         )
         try await runtime.start()
         let before = await runtime.conformanceObservation().state.generation
-        let frames = (1...64).map { burstFrame($0, padding: payloadBytes) }
+        let frames = (1...256).map { burstFrame($0, padding: payloadBytes) }
         let start = ContinuousClock.now
         await runtime.executor.receiveWhileHeld(frames)
         try await waitUntil("the drain", pollInterval: .milliseconds(1)) {
-            await runtime.conformanceObservation().state.generation == before + 64
+            await runtime.conformanceObservation().state.generation == before + 256
         }
-        print("ingress: payload=\(payloadBytes) time per message=\((ContinuousClock.now - start) / 64)")
+        print("ingress: payload=\(payloadBytes) time per message=\((ContinuousClock.now - start) / 256)")
         if let retention = await runtime.diagnosticsSnapshot().ingressRetention {
             print("ingress: payload=\(payloadBytes) peak=\(retention.peakBytes) bytes")
         }

@@ -94,7 +94,7 @@ extension ProtocolExecutor {
     }
 
     private func pendingCorrelationIDs() -> [UUID16] {
-        var projection = ProtocolFixedStateSnapshot<64>()
+        var projection = ProtocolFixedStateSnapshot<256>()
         processor.copyState(into: &projection)
         var identities: [UUID16] = []
         identities.reserveCapacity(projection.pendingCorrelationCount)

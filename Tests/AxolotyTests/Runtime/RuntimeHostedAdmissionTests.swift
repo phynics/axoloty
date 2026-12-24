@@ -44,7 +44,7 @@ extension AxolotyRuntimeTests {
             #expect(capacities.dispatch == 2)
             #expect(capacities.protocolMaximumTopicBytes == 100)
             #expect(capacities.protocolMaximumPayloadBytes == 2_049)
-            #expect(capacities.hosted?.maximumRetainedFrames == 64)
+            #expect(capacities.hosted?.maximumRetainedFrames == 320)
             #expect(capacities.hosted?.maximumRetainedBytes == 134_217_728)
             let builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: capacities)
             let small = TestTransport(maximumPayloadBytes: 2_048)
@@ -71,7 +71,7 @@ extension AxolotyRuntimeTests {
 
     @Test("Hosted budgets require a positive bounded count and space for one full frame")
     func hostedPolicyBounds() {
-        for count in [0, 65, Int.max] {
+        for count in [0, 321, Int.max] {
             #expect(throws: AxolotyError.self) {
                 try RuntimeHostedLimits(maximumPayloadBytes: 2_049, maximumRetainedFrames: count)
             }

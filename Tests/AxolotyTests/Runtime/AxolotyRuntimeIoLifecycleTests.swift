@@ -274,14 +274,16 @@ extension AxolotyRuntimeIoTests {
             let host = AxolotyRuntime(definition: try builder.finish(), transport: transport)
             try await host.start()
             defer { await host.stop() }
-            for index in 1...64 {
+            // The host takes 256 objects, but no more associations than one
+            // withdrawal can release.
+            for index in 1...65 {
                 let actor = index == 64 ? local : String(format: "00000000-0000-4000-8000-%012d", index)
                 let payload = """
                 {"ioSourceId":"\(source)","ioActorId":"\(actor)","associatingRoute":"external/\(index)"}
                 """
                 try #require(await host.receive(.profile(
                     route: "coaty/3/io/ASC:context/\(source)", payload: Array(payload.utf8), nowMS: 2
-                )) == .accepted)
+                )) == (index <= 64 ? .accepted : .rejected(.capacityExceeded)))
             }
             #expect(await host.conformanceObservation().state.associationSourceIDs.count == 64)
             let withdrawal = try RuntimeLifecyclePayload.deadvertise(objectID: endpoint.id)

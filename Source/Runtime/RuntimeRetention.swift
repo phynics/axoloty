@@ -6,18 +6,22 @@ import Synchronization
 
 /// The payload limit of a runtime that carries messages above 2,048 bytes.
 ///
-/// The runtime also bounds the payloads it holds at one time: 64 messages and
+/// The runtime also bounds the payloads it holds at one time: 320 messages and
 /// 128 MiB for each direction, and 128 MiB of unread events. All scoped requests
 /// and observations together can hold 32 waiting values and 64 MiB. Those bounds
 /// are fixed.
 public struct RuntimeHostedLimits: Sendable, Equatable {
     // The larger ADR 0017 reference stays internal for qualification.
     static let reference = 64 * 1024 * 1024
+    /// One full object table or receive queue, and 64 messages in progress.
+    static let retainedFrames = 256 + 64
+    /// Waiting values of all scoped registrations together.
+    static let scopeFrames = 32
     static let qualificationReference = RuntimeHostedLimits()
 
     private init() {
         maximumPayloadBytes = Self.reference
-        maximumRetainedFrames = 64
+        maximumRetainedFrames = Self.retainedFrames
         maximumRetainedBytes = 128 * 1024 * 1024
     }
 
@@ -39,14 +43,14 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
     /// - Parameter maximumPayloadBytes: Largest encoded payload, from one byte through 8 MiB.
     /// - Throws: ``AxolotyError`` if the limit is outside its range.
     public init(maximumPayloadBytes: Int) throws(AxolotyError) {
-        try self.init(maximumPayloadBytes: maximumPayloadBytes, maximumRetainedFrames: 64)
+        try self.init(maximumPayloadBytes: maximumPayloadBytes, maximumRetainedFrames: Self.retainedFrames)
     }
 
     /// Creates a policy with smaller retention bounds for tests.
     ///
     /// - Parameters:
     ///   - maximumPayloadBytes: Encoded frame limit, from one byte through 8 MiB.
-    ///   - maximumRetainedFrames: Per-direction allocation count, from 1 through 64.
+    ///   - maximumRetainedFrames: Per-direction allocation count, from 1 through 320.
     ///     Application presence requires at least two slots to leave room for withdrawal.
     ///   - maximumRetainedBytes: Per-direction byte budget, from one full frame through 128 MiB.
     /// - Throws: ``AxolotyError`` if a limit is outside its range.
@@ -54,7 +58,7 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
         maximumPayloadBytes: Int, maximumRetainedFrames: Int, maximumRetainedBytes: Int = 134_217_728
     ) throws(AxolotyError) {
         guard (1...(8 * 1024 * 1024)).contains(maximumPayloadBytes),
-              (1...64).contains(maximumRetainedFrames),
+              (1...Self.retainedFrames).contains(maximumRetainedFrames),
               (maximumPayloadBytes...134_217_728).contains(maximumRetainedBytes) else {
             throw .invalidArgument(argument: "hosted", reason: "invalid frame or retention budget")
         }
@@ -71,12 +75,12 @@ extension RuntimeHostedLimits {
         RuntimeHostedLimits(payload: maximumPayloadBytes, frames: .max, bytes: maximumRetainedBytes)
     }
 
-    /// The budget shared by all scoped registrations: half of each retention
-    /// limit, never below one maximum-size frame.
+    /// The budget shared by all scoped registrations: 32 values and half of the
+    /// bytes. A smaller count for tests is halved too, and one frame always fits.
     var scopeShare: RuntimeHostedLimits {
         RuntimeHostedLimits(
             payload: maximumPayloadBytes,
-            frames: max(1, maximumRetainedFrames / 2),
+            frames: max(1, min(Self.scopeFrames, maximumRetainedFrames / 2)),
             bytes: max(maximumPayloadBytes, maximumRetainedBytes / 2)
         )
     }

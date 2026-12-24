@@ -27,8 +27,8 @@ extension InProcessBrokerBindingTests {
         )
         let error = await #expect(throws: AxolotyError.self) {
             try await runtime.withRunning { runtime in
-                let received = await runtime.executor.holdUntilReceived(66) {
-                    for _ in 0..<200 {
+                let received = await runtime.executor.holdUntilReceived(258) {
+                    for _ in 0..<400 {
                         broker.injectPublication(
                             topic: "coaty/3/burst/CHN:burst/00000000-0000-4000-8000-000000000901",
                             payload: Array(#"{"privateData":{}}"#.utf8)

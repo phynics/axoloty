@@ -8,8 +8,9 @@ import AxolotyWire
 import Testing
 @testable import Axoloty
 
-/// One runtime tracks at most 64 objects, its own and those of its peers
-/// together. These cases state what happens above that limit.
+/// A runtime tracks a fixed number of objects, its own and those of its peers
+/// together. These cases state what happens above that limit. The pairs use 64
+/// objects on both legs; a host runtime takes 256 by default.
 extension ProtocolTraceTests {
     enum ObjectCapacityCase: CaseIterable {
         case coaty3, axoloty1, axoloty1WithPresence
@@ -20,7 +21,7 @@ extension ProtocolTraceTests {
 
     @Test("A participant cannot advertise more than 64 own objects", arguments: ObjectCapacityCase.allCases)
     func largeParticipant(_ kind: ObjectCapacityCase) async throws {
-        var pair = try await ObjectCapacityPair(kind)
+        var pair = try await ObjectCapacityPair<64>(kind)
         for index in 1...70 {
             let outcome = try await pair.advertiseOwn(index)
             #expect(outcome == (index <= 64 ? .accepted : .rejected(.capacityExceeded)))
@@ -37,7 +38,7 @@ extension ProtocolTraceTests {
 
     @Test("An observer of 120 peer objects tracks 64", arguments: ObjectCapacityCase.allCases)
     func observerOfThree(_ kind: ObjectCapacityCase) async throws {
-        var pair = try await ObjectCapacityPair(kind)
+        var pair = try await ObjectCapacityPair<64>(kind)
         let outcomes = try await pair.receiveThreePeers()
         let refused = outcomes.filter { $0 == .rejected(.capacityExceeded) }.count
         #expect(outcomes.prefix(64).allSatisfy { $0 == .accepted })
@@ -51,7 +52,7 @@ extension ProtocolTraceTests {
     @Test("A withdrawal frees slots, but a refused object returns only when it is sent again",
           arguments: ObjectCapacityCase.allCases)
     func recoveryAfterWithdrawal(_ kind: ObjectCapacityCase) async throws {
-        var pair = try await ObjectCapacityPair(kind)
+        var pair = try await ObjectCapacityPair<64>(kind)
         _ = try await pair.receiveThreePeers()
         // The first 24 objects of B are tracked. Nothing of C is.
         #expect(try await pair.withdraw(peer: 3, objects: 40...40) == .accepted)
@@ -77,7 +78,7 @@ extension ProtocolTraceTests {
     /// It holds 64 diagnostics, and each new peer object adds one too.
     @Test(.timeLimit(.minutes(1)))
     func refusedPeerObjectsAreVisibleInTheDiagnosticStream() async throws {
-        var pair = try await ObjectCapacityPair(.axoloty1)
+        var pair = try await ObjectCapacityPair<64>(.axoloty1)
         var diagnostics = await pair.host.diagnostics().makeAsyncIterator()
         var refusals = 0
         for peer in 1...3 {
@@ -93,14 +94,60 @@ extension ProtocolTraceTests {
         await pair.host.close()
 
         // Without a reader, the 64 accepted objects fill the stream first.
-        var unread = try await ObjectCapacityPair(.axoloty1)
+        var unread = try await ObjectCapacityPair<64>(.axoloty1)
         _ = try await unread.receiveThreePeers()
         #expect(await unread.host.diagnosticsSnapshot().diagnosticsDropped == 56)
         await unread.host.close()
     }
 
+    /// A host runtime takes four times the objects of the largest static preset.
+    /// The other leg is the shared processor of the same size, because a static
+    /// runtime of 256 slots needs more than a megabyte of stack.
+    @Test("A default host runtime tracks 256 objects as the shared processor does", arguments: [WireProfile.coaty3JSON, .axoloty1CBOR])
+    func defaultObjectCapacity(_ profile: WireProfile) async throws {
+        let source = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000100"))
+        let host = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: source, namespace: "capacity").finish(),
+            transport: TestTransport(wireProfile: profile)
+        )
+        try await host.start()
+        #expect(await host.diagnosticsSnapshot().capabilities.maximumObjects == 256)
+        let shared = SharedProcessorLeg(profile: profile)
+        for index in 1...260 {
+            let payload = try RuntimeWirePayload.advertiseEnvelope(
+                object: capacityObject(capacityObjectID(owner: 1, index: index), profile: profile), profile: profile
+            )
+            let route = try CoatyRoute.route(
+                for: ProtocolRoutingKey(capability: .advertise, sourceID: capacityObjectID(owner: 1, index: 0)),
+                namespace: "capacity", eventTypeFilter: Array("CoatyObject".utf8), profile: profile
+            )
+            let receipt = await host.receive(.profile(route: route, payload: payload, nowMS: 0))
+            #expect(shared.receive(route: route, payload: payload) == receipt)
+            #expect(receipt == (index <= 256 || profile == .coaty3JSON ? .accepted : .rejected(.capacityExceeded)))
+        }
+        #expect(await host.diagnosticsSnapshot().activeObjects == 256)
+        #expect(await host.conformanceObservation().state.activeObjectIDs == shared.objectIDs())
+
+        // The peer leaves with one frame for each eight objects.
+        for first in stride(from: 1, to: 256, by: 8) {
+            let ids = try (first...(first + 7)).map { try capacityObjectID(owner: 1, index: $0) }
+            let payload = try RuntimeWirePayload.deadvertise(
+                uuid: ids[0], additionalIDs: Array(ids.dropFirst()), capacity: 1_024, profile: profile
+            )
+            let route = try CoatyRoute.route(
+                for: ProtocolRoutingKey(capability: .deadvertise, sourceID: capacityObjectID(owner: 1, index: 0)),
+                namespace: "capacity", eventTypeFilter: nil, profile: profile
+            )
+            #expect(await host.receive(.profile(route: route, payload: payload, nowMS: 0)) == .accepted)
+            #expect(shared.receive(route: route, payload: payload) == .accepted)
+        }
+        #expect(await host.diagnosticsSnapshot().activeObjects == 0)
+        #expect(await host.conformanceObservation().state.generation == shared.generation)
+        await host.close()
+    }
+
     /// A hosted runtime keeps the bytes of each leased object in its send pool.
-    @Test func leasedObjectsUseTheHostedSendPool() async throws {
+    @Test func leasedObjectsLeaveRoomInTheHostedSendPool() async throws {
         let transport = TestTransport(wireProfile: .axoloty1CBOR)
         let source = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000100"))
         let host = AxolotyRuntime(
@@ -116,45 +163,88 @@ extension ProtocolTraceTests {
             presence: RuntimePresenceEnvironment(clock: ParityClock().clock)
         )
         try await host.start()
-        for index in 1...63 {
+        for index in 1...255 {
             let id = try capacityObjectID(owner: 0, index: index)
             let object = try capacityObject(id, profile: .axoloty1CBOR)
             #expect(await host.advertise(objectID: id, object: object, leaseMS: 45_000) == .accepted)
             try await waitUntil("the announcement") { await transport.deliveredMessages().count == index + 1 }
         }
-        let extra = try capacityObjectID(owner: 0, index: 64)
+        let extra = try capacityObjectID(owner: 0, index: 256)
         #expect(await host.advertise(
             objectID: extra, object: try capacityObject(extra, profile: .axoloty1CBOR), leaseMS: 45_000
         ) == .rejected(.capacityExceeded))
 
         await transport.blockNextPublication()
         let empty = try RuntimeWirePayload.emptyObject(profile: .axoloty1CBOR)
-        #expect(await host.publish(.channel(identifier: "one", payload: empty)) == .accepted)
+        for _ in 1...64 {
+            #expect(await host.publish(.channel(identifier: "one", payload: empty)) == .accepted)
+        }
         #expect(await host.publish(.channel(identifier: "two", payload: empty)) == .rejected(.capacityExceeded))
+        #expect(await host.diagnosticsSnapshot().outboundRetention?.countRejections == 0)
         try await waitUntil("the blocked publication") { await transport.waitingForPublication() }
         await transport.releasePublication()
+        try await waitUntil("the 64 messages") { await transport.deliveredMessages().count == 256 + 64 }
         await host.close()
+        // Each object and the identity are withdrawn.
+        #expect(await transport.deliveredMessages().count == 256 + 64 + 256)
+    }
+}
+
+/// One shared processor on the heap, without a runtime around it.
+private final class SharedProcessorLeg {
+    private var processor: ProtocolProcessor<256>
+    private var sink = InlineProtocolActionSink<4>()
+
+    init(profile: WireProfile) { processor = ProtocolProcessor(wireCodec: WireCodec(profile: profile)) }
+
+    var generation: UInt32 { processor.state.generation }
+
+    func receive(route: String, payload: [UInt8]) -> RuntimeReceipt {
+        let outcome = Array(route.utf8).withUnsafeBufferPointer { topic in
+            payload.withUnsafeBufferPointer { bytes in
+                guard let frame = try? BorrowedProtocolFrame(
+                    topic: TopicView(topicBytes: topic.baseAddress!, length: topic.count),
+                    payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
+                ) else { return ProtocolProcessOutcome.rejected(.malformedFrame) }
+                return processor.processInbound(.profile(frame), nowMS: 0, sink: &sink)
+            }
+        }
+        sink.removeAll()
+        return switch outcome {
+        case .accepted: .accepted
+        case .ignored: .ignored
+        case .rejected(.capacityExceeded): .rejected(.capacityExceeded)
+        case .rejected(let code): .rejected(.protocol(code))
+        }
+    }
+
+    func objectIDs() -> [UUID16] {
+        var state = ProtocolFixedStateSnapshot<256>()
+        processor.copyState(into: &state)
+        return (0..<state.activeObjectCount).compactMap { state.activeObjectIDs[$0] }
     }
 }
 
 /// A host runtime and a static runtime that get the same bytes. Each step
 /// compares their outcome, actions, object identities and generation.
-private struct ObjectCapacityPair: ~Copyable {
+private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
     let kind: ProtocolTraceTests.ObjectCapacityCase
     let host: AxolotyRuntime
     let transport: TestTransport
-    private var runtime: StaticRuntime<64, 512>
+    private var runtime: StaticRuntime<capacity, 512>
     private let source: UUID16
 
     init(_ kind: ProtocolTraceTests.ObjectCapacityCase) async throws {
         let source = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000100"))
         let transport = TestTransport(wireProfile: kind.profile)
+        let capacities = try RuntimeCapacities(protocolMaximumObjects: capacity)
         let host = AxolotyRuntime(
             definition: try (kind.hasPresence
                 ? RuntimeBuilder(
-                    sourceID: source, namespace: "capacity", presence: RuntimePresenceConfiguration()
+                    sourceID: source, namespace: "capacity", capacities: capacities,
+                    presence: RuntimePresenceConfiguration()
                 )
-                : RuntimeBuilder(sourceID: source, namespace: "capacity")).finish(),
+                : RuntimeBuilder(sourceID: source, namespace: "capacity", capacities: capacities)).finish(),
             transport: transport,
             presence: RuntimePresenceEnvironment(clock: ParityClock().clock)
         )
@@ -290,7 +380,7 @@ private struct ObjectCapacityPair: ~Copyable {
         runtime.drain { actions.append($0.owned()) }
         try #require(actions == observed.actions)
         if case .rejected = outcome { #expect(actions.isEmpty) }
-        var state = ProtocolFixedStateSnapshot<64>()
+        var state = ProtocolFixedStateSnapshot<capacity>()
         runtime.copyState(into: &state)
         let ids = (0..<state.activeObjectCount).compactMap { state.activeObjectIDs[$0] }
         try #require(observed.state.activeObjectIDs == ids)

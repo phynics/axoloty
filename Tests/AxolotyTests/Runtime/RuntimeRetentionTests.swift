@@ -357,13 +357,13 @@ extension AxolotyRuntimeTests {
             var input = controlFrame
             input.reserveCapacity(1024 * 1024)
             let operation = RuntimeOperation.channel(sourceID: .zero, identifier: "probe", payload: input)
-            var held = (0..<64).compactMap { _ in try? operation.retained(in: budget) }
-            #expect(held.count == 64)
+            var held = (0..<320).compactMap { _ in try? operation.retained(in: budget) }
+            #expect(held.count == 320)
             #expect(held.allSatisfy { $0.value.payload.capacity < 128 })
             #expect(throws: RuntimeRetentionRejection.self) { try operation.retained(in: budget) }
             #expect(budget.snapshot.countRejections == 1)
-            #expect(budget.snapshot.frames == 64)
-            #expect(budget.snapshot.bytes == 64 * controlFrame.count)
+            #expect(budget.snapshot.frames == 320)
+            #expect(budget.snapshot.bytes == 320 * controlFrame.count)
             held.removeAll()
             #expect(budget.snapshot.bytes == 0)
             #expect(throws: RuntimeRetentionRejection.self) { try budget.reserve(.max) }

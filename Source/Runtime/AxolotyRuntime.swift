@@ -166,7 +166,10 @@ actor ProtocolExecutor {
     let transport: AxolotyRuntimeTransport
     /// The binding's single wire profile, read once at composition time.
     let wireProfile: WireProfile
-    var processor: ProtocolProcessor<64>
+    /// The object and request table. Its rows bound
+    /// ``RuntimeCapacities/protocolMaximumObjects``.
+    static let objectCapacity = 256
+    var processor: ProtocolProcessor<256>
     var actionSink = RuntimeActionSink()
     /// Actions retained for ``conformanceObservation()``. Every other buffer
     /// owned by this executor is capacity-bounded; this one must be too, or a
@@ -299,29 +302,23 @@ actor ProtocolExecutor {
         self.presencePolicy = wireProfile == .axoloty1CBOR ? definition.presencePolicy : .disabled
         self.presenceClock = environment.clock
         self.presenceEpoch = environment.ownerEpoch ?? Int.random(in: 1...Int(Int32.max))
-        if self.presencePolicy == .enabled {
-            do {
-                self.processor = try ProtocolProcessor<64>(
-                    capabilities: definition.capacities.protocolCapabilities,
-                    wireCodec: WireCodec(profile: wireProfile),
-                    maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes,
-                    maximumObjects: definition.capacities.protocolMaximumObjects,
-                    maximumPendingCorrelations: definition.capacities.protocolMaximumPendingCorrelations,
-                    presencePolicy: .enabled
-                )
-            } catch {
-                preconditionFailure("unreachable: axoloty/1 presence composition")
-            }
-        } else {
-            self.processor = ProtocolProcessor<64>(
-                capabilities: definition.capacities.protocolCapabilities,
+        // One call: in a debug build, each call in this function takes stack
+        // space for a whole processor.
+        do {
+            self.processor = try ProtocolProcessor<256>(
+                capabilities: capacities.protocolCapabilities,
                 wireCodec: WireCodec(profile: wireProfile),
-                maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes,
-                maximumObjects: definition.capacities.protocolMaximumObjects,
-                maximumPendingCorrelations: definition.capacities.protocolMaximumPendingCorrelations
+                maximumPayloadBytes: capacities.protocolMaximumPayloadBytes,
+                maximumObjects: capacities.protocolMaximumObjects,
+                maximumPendingCorrelations: capacities.protocolMaximumPendingCorrelations,
+                presencePolicy: presencePolicy
             )
+        } catch {
+            preconditionFailure("unreachable: presence is enabled for axoloty/1 only")
         }
         self.processor.localSourceID = definition.sourceID
+        // One withdrawal must fit the release actions of `RuntimeActionSink`.
+        self.processor.limitAssociations(to: RuntimeActionSink.releaseCapacity)
         self.eventRegistrations = definition.registrations.eventRegistrations
         self.typedIoState = RuntimeTypedIoState(registrations: definition.registrations)
         if capacities.hosted != nil {
@@ -338,8 +335,9 @@ actor ProtocolExecutor {
         )
         self.diagnosticStream = diagnostics.stream
         self.diagnosticContinuation = diagnostics.continuation
+        // All tracked peers can expire in one presence tick.
         let presenceExpiries = AsyncStream<RuntimePresenceExpiry>.makeStream(
-            bufferingPolicy: .bufferingOldest(definition.capacities.stream)
+            bufferingPolicy: .bufferingOldest(max(capacities.stream, capacities.protocolMaximumObjects))
         )
         self.presenceExpiryStream = presenceExpiries.stream
         self.presenceExpiryContinuation = presenceExpiries.continuation

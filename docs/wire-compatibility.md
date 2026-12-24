@@ -272,7 +272,7 @@ even when it arrives first or alone. There is no time window or payload
 comparison. A core-topic echo for a local `(source, objectId)` remains
 `duplicate` and leaves the local record intact.
 
-The host tracks up to 64 objects by default. The static tiny and ESP32-C6
+The host tracks up to 256 objects by default. The static tiny and ESP32-C6
 presets track 1 and 16 respectively. Repeats refresh a tracked peer's role
 in place. When full, the table skips new peers until a later Advertise finds
 space. A local publication can reclaim the first peer slot in table order.

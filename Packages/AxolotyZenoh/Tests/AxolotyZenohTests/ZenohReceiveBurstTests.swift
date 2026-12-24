@@ -54,7 +54,7 @@ struct ZenohReceiveBurstTests {
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: binding)
         try await runtime.start()
         let room = try #require(binding.stateLock.withLock { binding.receiveRoom })
-        #expect(room() == 32)
+        #expect(room() == 128)
 
         for sequence in 0..<1_000 { Self.enqueue(sequence, in: session) }
 

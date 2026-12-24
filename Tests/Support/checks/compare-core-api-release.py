@@ -9,7 +9,12 @@ import sys
 
 
 # Reviewed changes to released declarations: (released text, new text, reason).
-ACCEPTED: tuple[tuple[str, str, str], ...] = ()
+ACCEPTED: tuple[tuple[str, str, str], ...] = (
+    # The defaults of RuntimeCapacities. The owner accepted this for #1274: the
+    # source stays compatible, and a host runtime accepts more than before.
+    ("init(ingress: Int = 64,", "init(ingress: Int = 256,", "#1274"),
+    ("protocolMaximumObjects: Int = 64,", "protocolMaximumObjects: Int = 256,", "#1274"),
+)
 
 
 def load(path: str) -> dict[tuple[str, str], dict]:

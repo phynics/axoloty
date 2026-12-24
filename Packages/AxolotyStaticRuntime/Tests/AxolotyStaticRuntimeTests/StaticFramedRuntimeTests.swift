@@ -566,16 +566,16 @@ struct StaticFramedRuntimeTests {
     @Test("storage sizes match the values in docs/performance-budgets.md")
     func storageSizesMatchRecordedValues() {
         let sizes: [(type: String, size: Int, recorded: Int)] = [
-            ("ProtocolProcessor<2>", MemoryLayout<ProtocolProcessor<2>>.size, 882),
-            ("ProtocolProcessor<16>", MemoryLayout<ProtocolProcessor<16>>.size, 6_594),
+            ("ProtocolProcessor<2>", MemoryLayout<ProtocolProcessor<2>>.size, 890),
+            ("ProtocolProcessor<16>", MemoryLayout<ProtocolProcessor<16>>.size, 6_602),
             ("ProtocolSubscriptionRegistry<2>", MemoryLayout<ProtocolSubscriptionRegistry<2>>.size, 368),
             ("ProtocolSubscriptionRegistry<16>", MemoryLayout<ProtocolSubscriptionRegistry<16>>.size, 2_944),
             ("StaticIoEndpointRegistry<2, 512>", MemoryLayout<StaticIoEndpointRegistry<2, 512>>.size, 2_256),
             ("StaticIoEndpointRegistry<16, 512>", MemoryLayout<StaticIoEndpointRegistry<16, 512>>.size, 18_048),
-            ("StaticRuntime<2, 512>", MemoryLayout<StaticRuntime<2, 512>>.size, 8_337),
-            ("StaticRuntime<2, 2048>", MemoryLayout<StaticRuntime<2, 2048>>.size, 16_017),
-            ("StaticRuntime<16, 512>", MemoryLayout<StaticRuntime<16, 512>>.size, 43_841),
-            ("StaticRuntime<16, 2048>", MemoryLayout<StaticRuntime<16, 2048>>.size, 94_529)
+            ("StaticRuntime<2, 512>", MemoryLayout<StaticRuntime<2, 512>>.size, 8_345),
+            ("StaticRuntime<2, 2048>", MemoryLayout<StaticRuntime<2, 2048>>.size, 16_025),
+            ("StaticRuntime<16, 512>", MemoryLayout<StaticRuntime<16, 512>>.size, 43_849),
+            ("StaticRuntime<16, 2048>", MemoryLayout<StaticRuntime<16, 2048>>.size, 94_537)
         ]
         for entry in sizes {
             #expect(
