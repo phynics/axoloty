@@ -46,6 +46,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   from receiving (#1290). In 1.4.0 this happened with payloads above 2,048 bytes,
   for up to 5 seconds. Such a send also no longer blocks a thread of Swift
   Concurrency.
+- A burst of received MQTT messages no longer ends a runtime that takes them
+  more slowly than they arrive (#1277). The binding stops reading for a short
+  time, and the broker keeps the messages. The limits are in
+  [Queue limits](docs/API.md#queue-limits).
 - An unread `dropOldest` stream no longer ends a hosted runtime (#1273). Unread
   events used up the 64 payloads that the runtime can hold for received
   messages. They now have a budget of their own, so a hosted runtime with unread

@@ -38,6 +38,7 @@ extension ProtocolExecutor {
     func startTransportIngressPump(epoch: UInt64) {
         guard let stream = transportIngressStream else { return }
         transportIngressStream = nil
+        transportIngressRelay.startReading(epoch: epoch)
         transportIngressTask = Task { [weak self, transportIngressRelay] in
             for await frame in stream {
                 transportIngressRelay.frameTaken(epoch: epoch)

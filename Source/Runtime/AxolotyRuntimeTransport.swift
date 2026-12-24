@@ -237,6 +237,21 @@ public protocol RuntimePacedTransport: AxolotyRuntimeTransport {
     func setReceiveRoom(_ room: @escaping @Sendable () -> Int) async
 }
 
+/// A transport that cannot stop reading, but can wait for a short time before it
+/// passes on a frame. MQTT is one.
+///
+/// Such a wait also holds up what the transport sends. ``RuntimePacedTransport``
+/// is for a transport that can wait without a limit.
+package protocol RuntimeBrieflyWaitingTransport: AxolotyRuntimeTransport {
+    /// Installs the function that reports a full queue. Called before the start.
+    ///
+    /// - Parameter isFull: Returns whether to wait before the next frame. The
+    ///   runtime always takes the waiting frames, also while handlers run, so
+    ///   this ends soon unless the runtime is blocked. It is synchronous and
+    ///   safe to call from any thread.
+    func setIngressFullCheck(_ isFull: @escaping @Sendable () -> Bool) async
+}
+
 public extension AxolotyRuntimeTransport {
     /// Does nothing for transports that do not report asynchronous recovery.
     ///
