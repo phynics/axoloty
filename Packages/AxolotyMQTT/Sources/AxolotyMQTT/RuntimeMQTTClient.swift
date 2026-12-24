@@ -76,7 +76,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
 
     private let configuration: MQTTBindingConfiguration
     private let clientIdentifier = "axoloty-runtime-\(UUID().uuidString)"
-    /// Replaced when `closeConnection(of:)` had to shut the client down.
+    /// Replaced when `shutDownClient(if:)` closed its connection.
     private var client: MQTTClient
     private let pingInterval: TimeAmount
     private let disconnectTimeout: TimeAmount
@@ -228,24 +228,47 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     private func closeConnection(of client: MQTTClient) async {
         let isFinished = NIOLockedValueBox(false)
         let forcedClose = eventLoopGroup.next().scheduleTask(in: disconnectTimeout) {
-            // A client cannot connect again after its shutdown. Replace it
-            // first, so that a later connect never uses the old one.
-            let isReplaced = self.lock.withLock { () -> Bool in
-                guard !isFinished.withLockedValue({ $0 }), self.client === client else { return false }
-                self.client = Self.makeClient(
-                    configuration: self.configuration,
-                    identifier: self.clientIdentifier,
-                    eventLoopGroup: self.eventLoopGroup
-                )
-                self.addListeners(to: self.client)
-                return true
-            }
-            if isReplaced { client.shutdown { _ in } }
+            self.shutDownClient { !isFinished.withLockedValue { $0 } && self.client === client }
         }
         // The shutdown makes this fail, because it closes the connection.
         _ = try? await client.disconnect()
         lock.withLock { isFinished.withLockedValue { $0 = true } }
         forcedClose.cancel()
+    }
+
+    /// Closes the connection of the current client without a DISCONNECT.
+    ///
+    /// A client cannot connect again after its shutdown. It is replaced first,
+    /// so that a later connect never uses the old one.
+    ///
+    /// - Parameter condition: Checked under the lock. The client stays when it
+    ///   is `false`.
+    private func shutDownClient(if condition: () -> Bool) {
+        let old = lock.withLock { () -> MQTTClient? in
+            guard condition() else { return nil }
+            defer {
+                client = Self.makeClient(
+                    configuration: configuration, identifier: clientIdentifier, eventLoopGroup: eventLoopGroup
+                )
+                addListeners(to: client)
+            }
+            return client
+        }
+        old?.shutdown { _ in }
+    }
+
+    /// Closes a lost connection that is still open after a further
+    /// `operationTimeoutMS`.
+    ///
+    /// The runtime waits for the publication in flight before it reconnects. A
+    /// broker that does not read would hold that up without a limit.
+    private func scheduleClose(ofLost connection: UInt64) {
+        let delay = TimeAmount.milliseconds(Int64(configuration.operationTimeoutMS))
+        eventLoopGroup.next().scheduleTask(in: delay) { [weak self] in
+            guard let self else { return }
+            // `disconnect()` or a newer connection has already ended this one.
+            self.shutDownClient { !self.intentionalDisconnect && self.connectionNumber == connection }
+        }
     }
 
     func publish(topic: String, payload: [UInt8]) async throws {
@@ -323,6 +346,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         answer.whenFailure { [weak self] error in
             guard case MQTTError.timeout = error, let self,
                   self.claimLossReport(of: connection) else { return }
+            self.scheduleClose(ofLost: connection)
             self.delegate.runtimeMQTTClientDidFail(error)
         }
         return answer

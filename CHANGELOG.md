@@ -9,6 +9,16 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Fixed
+
+- A broker that keeps the connection open but reads nothing no longer holds up
+  `reconnect()` and the automatic reconnect of `withRunning` over MQTT (#1249).
+  Before, both waited for the message that was being sent, without a limit. Now
+  the runtime closes the lost connection after a further `operationTimeoutMS`
+  and sends a one-way message again on the new connection. If you send large
+  payloads over a slow link, check the
+  [time that each message has](docs/API.md#reconnecting).
+
 ## [1.4.0] - 2026-12-24
 
 Read [Before you upgrade](docs/releases/1.4.0.md#before-you-upgrade) first.
