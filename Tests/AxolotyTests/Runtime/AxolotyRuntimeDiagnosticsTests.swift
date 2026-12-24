@@ -61,9 +61,11 @@ extension AxolotyRuntimeTests {
             payload: Array("{\"ioSourceId\":\"\(sourceID)\",\"ioActorId\":\"\(actorID)\",\"associatingRoute\":\"counter/external\"}".utf8),
             nowMS: 1
         ))
+        // The association is visible before the transport activates the route.
         try await waitUntil("external subscription to activate") {
-            try await runtime.io.state(of: source).hasAssociations
+            await runtime.diagnosticsSnapshot().activeExternalSubscriptions == 1
         }
+        #expect(try await runtime.io.state(of: source).hasAssociations)
         var ignoredPayload: [UInt8] = [1]
         await transport.inject(route: "unrelated/route", payload: &ignoredPayload)
         await transport.rejectOversizedSample()
