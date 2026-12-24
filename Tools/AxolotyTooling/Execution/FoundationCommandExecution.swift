@@ -30,18 +30,23 @@ final class FoundationCommandExecution: Sendable {
     private let configuration: AxolotyCommandRunnerConfiguration
     private let cancellation: AxolotyCommandCancellation
     private let artifactStore: AxolotyCommandArtifactStore
+    private let startReader: AxolotyCommandReaderStart
     private let readerShutdownGrace: TimeInterval = 2
+    /// How long an ended command waits for readers that started late.
+    private let lateReaderLimit: TimeInterval = 30
 
     init(
         environment: [String: String],
         configuration: AxolotyCommandRunnerConfiguration,
         cancellation: AxolotyCommandCancellation,
-        artifactStore: AxolotyCommandArtifactStore
+        artifactStore: AxolotyCommandArtifactStore,
+        startReader: @escaping AxolotyCommandReaderStart = startReaderThread
     ) {
         self.environment = environment
         self.configuration = configuration
         self.cancellation = cancellation
         self.artifactStore = artifactStore
+        self.startReader = startReader
     }
 
     func run(
@@ -194,10 +199,11 @@ final class FoundationCommandExecution: Sendable {
             tracker?.complete(
                 success: false,
                 elapsed: elapsed,
-                reason: interruption == .timedOut ? "timed out" : "cancelled"
+                reason: interruption.progressReason
             )
             let result = Self.interruptedResult(
                 outcome: interruption,
+                exitCode: interruption == .timedOut ? 124 : 130,
                 context: context,
                 startedAt: startedAt,
                 deadline: deadline,
@@ -224,7 +230,6 @@ final class FoundationCommandExecution: Sendable {
             processGroupID: processGroupID,
             readers: readers,
             deadline: deadline,
-            clockDeadline: clockDeadline,
             cancellation: cancellation,
             collector: collector,
             command: command,
@@ -236,11 +241,8 @@ final class FoundationCommandExecution: Sendable {
     }
 
     private func completeProcess(_ state: CommandExecutionState) -> AxolotyCheckCommandResult {
-        if let interruption = waitForReaders(
-            state.readers,
-            deadline: state.clockDeadline,
-            cancellation: state.cancellation
-        ) {
+        if let interruption = waitForReaders(state.readers, cancellation: state.cancellation) {
+            let commandExitCode = state.process.terminationStatus
             let termination = terminateAndReap(
                 process: state.process,
                 processGroupID: state.processGroupID,
@@ -250,10 +252,12 @@ final class FoundationCommandExecution: Sendable {
             state.tracker?.complete(
                 success: false,
                 elapsed: Date().timeIntervalSince(state.startedAt),
-                reason: interruption == .timedOut ? "timed out" : "cancelled"
+                reason: interruption.progressReason
             )
             let result = Self.interruptedResult(
                 outcome: interruption,
+                exitCode: interruption == .cancelled ? 130 : (commandExitCode == 0 ? 70 : commandExitCode),
+                commandExitCode: commandExitCode,
                 context: state.context,
                 startedAt: state.startedAt,
                 deadline: state.deadline,
@@ -381,19 +385,25 @@ final class FoundationCommandExecution: Sendable {
         )
     }
 
+    /// Waits until both readers have the complete output of an ended command.
+    ///
+    /// The deadline of the command no longer applies. A reader that started late
+    /// gets more time, because its pipe still holds the output. A reader that
+    /// finds an open pipe without data after the grace period shows that another
+    /// process holds the pipe.
     private func waitForReaders(
         _ readers: CommandReaders,
-        deadline: ContinuousClock.Instant?,
         cancellation: AxolotyCommandCancellation
     ) -> AxolotyCommandLifecycleOutcome? {
         let clock = ContinuousClock()
-        let readerDeadline = min(
-            deadline ?? clock.now.advanced(by: .seconds(Int64(readerShutdownGrace))),
-            clock.now.advanced(by: .seconds(Int64(readerShutdownGrace)))
-        )
+        let ended = clock.now
+        let graceEnd = ended.advanced(by: .seconds(readerShutdownGrace))
+        let limit = ended.advanced(by: .seconds(lateReaderLimit))
         while !readers.wait(timeout: .now() + .milliseconds(20)) {
             if cancellation.isCancelled { return .cancelled }
-            if clock.now >= readerDeadline { return .timedOut }
+            if readers.foundOpenPipeWithoutData(after: graceEnd) || clock.now >= limit {
+                return .outputNotClosed
+            }
         }
         return nil
     }
@@ -446,6 +456,7 @@ final class FoundationCommandExecution: Sendable {
     ) -> AxolotyCheckCommandResult {
         let result = Self.interruptedResult(
             outcome: .cancelled,
+            exitCode: 130,
             context: context,
             startedAt: startedAt,
             deadline: deadline,
@@ -468,6 +479,8 @@ final class FoundationCommandExecution: Sendable {
 
     private static func interruptedResult(
         outcome: AxolotyCommandLifecycleOutcome,
+        exitCode: Int32,
+        commandExitCode: Int32 = 0,
         context: AxolotyCommandRunContext,
         startedAt: Date,
         deadline: Date?,
@@ -491,13 +504,16 @@ final class FoundationCommandExecution: Sendable {
         let summary = switch outcome {
         case .timedOut: "command timed out"
         case .cancelled: "command cancelled"
+        case .outputNotClosed:
+            "command ended with exit code \(commandExitCode), but its output did not close; "
+                + "a child process may still hold it"
         }
         let diagnostic = "\(summary): node=\(context.node ?? "command") stage=\(context.stage) "
             + "deadline=\(lifecycle.deadline ?? "none") last-test=\(lifecycle.lastTest ?? "none") "
             + "artifacts=\(artifact.directory.path)\n"
         let standardError = String(decoding: collector.data(for: .standardError), as: UTF8.self) + diagnostic
         return AxolotyCheckCommandResult(
-            exitCode: outcome == .timedOut ? 124 : 130,
+            exitCode: exitCode,
             standardOutput: String(decoding: collector.data(for: .standardOutput), as: UTF8.self),
             standardError: standardError,
             payload: .lifecycle(lifecycle)
@@ -560,7 +576,7 @@ final class FoundationCommandExecution: Sendable {
             collector: collector
         )
         let readers = CommandReaders(stdout: stdoutReader, stderr: stderrReader)
-        readers.start()
+        readers.start(with: startReader)
         return readers
     }
 
@@ -643,6 +659,26 @@ final class FoundationCommandExecution: Sendable {
 }
 // swiftlint:enable type_body_length function_body_length function_parameter_count optional_data_string_conversion
 
+/// Starts the work of one output reader. A test can delay it.
+typealias AxolotyCommandReaderStart = @Sendable (_ read: @escaping @Sendable () -> Void) -> Void
+
+/// Starts a reader on its own thread. A reader blocks its thread until the pipe
+/// ends, so many parallel commands would delay each other on a shared queue.
+@Sendable
+func startReaderThread(_ read: @escaping @Sendable () -> Void) {
+    Thread(block: read).start()
+}
+
+private extension AxolotyCommandLifecycleOutcome {
+    var progressReason: String {
+        switch self {
+        case .timedOut: "timed out"
+        case .cancelled: "cancelled"
+        case .outputNotClosed: "output not closed"
+        }
+    }
+}
+
 private struct CommandProcessResources {
     let process: FoundationProcessHandle
     let stdout: Pipe
@@ -660,7 +696,6 @@ private struct CommandExecutionState {
     let processGroupID: Int32?
     let readers: CommandReaders
     let deadline: Date?
-    let clockDeadline: ContinuousClock.Instant?
     let cancellation: AxolotyCommandCancellation
     let collector: AxolotyCommandOutputCollector
     let command: AxolotyCommandPlan
@@ -681,9 +716,18 @@ private final class CommandReaders: Sendable {
         self.stderr = stderr
     }
 
-    func start() {
-        DispatchQueue.global(qos: .utility).async(group: group, execute: stdout.read)
-        DispatchQueue.global(qos: .utility).async(group: group, execute: stderr.read)
+    func start(with startReader: AxolotyCommandReaderStart) {
+        for reader in [stdout, stderr] {
+            group.enter()
+            startReader { [group] in
+                reader.read()
+                group.leave()
+            }
+        }
+    }
+
+    func foundOpenPipeWithoutData(after instant: ContinuousClock.Instant) -> Bool {
+        [stdout, stderr].contains { $0.lastPollWithoutData.map { $0 >= instant } ?? false }
     }
 
     func wait(timeout: DispatchTime) -> Bool {
@@ -713,8 +757,12 @@ private final class CommandPipeReader: @unchecked Sendable {
     private struct State {
         var cancelled = false
         var finished = false
+        var lastPollWithoutData: ContinuousClock.Instant?
     }
     private let state = Mutex(State())
+
+    /// When the reader last found its pipe open and empty.
+    var lastPollWithoutData: ContinuousClock.Instant? { state.withLock { $0.lastPollWithoutData } }
 
     init(handle: FileHandle, stream: AxolotyCommandOutputStream, collector: AxolotyCommandOutputCollector) {
         self.handle = handle
@@ -745,6 +793,7 @@ private final class CommandPipeReader: @unchecked Sendable {
                 pollfd(fd: cancellationReadDescriptor, events: lifecyclePollIn, revents: 0),
             ]
             let ready = poll(&pollDescriptors, 2, 50)
+            if ready == 0 { state.withLock { $0.lastPollWithoutData = .now } }
             if ready <= 0 { continue }
             if pollDescriptors[1].revents != 0 { break }
             let count = buffer.withUnsafeMutableBytes { bytes in

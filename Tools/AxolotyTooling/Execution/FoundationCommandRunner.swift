@@ -20,6 +20,7 @@ public struct FoundationCommandRunner: AxolotyLifecycleCommandRunning, AxolotyAr
     private let configuration: AxolotyCommandRunnerConfiguration
     private let cancellation: AxolotyCommandCancellation
     private let artifactStore: AxolotyCommandArtifactStore
+    private let startReader: AxolotyCommandReaderStart
 
     var artifactInvocation: AxolotyArtifactInvocation {
         AxolotyArtifactInvocation(
@@ -56,12 +57,14 @@ public struct FoundationCommandRunner: AxolotyLifecycleCommandRunning, AxolotyAr
         contextValidator: AxolotyExecutionContextValidator,
         environment: [String: String],
         configuration: AxolotyCommandRunnerConfiguration? = nil,
-        cancellation: AxolotyCommandCancellation = AxolotyCommandCancellation()
+        cancellation: AxolotyCommandCancellation = AxolotyCommandCancellation(),
+        startReader: @escaping AxolotyCommandReaderStart = startReaderThread
     ) {
         self.contextValidator = contextValidator
         self.environment = environment
         self.configuration = configuration ?? .from(environment: environment)
         self.cancellation = cancellation
+        self.startReader = startReader
         artifactStore = AxolotyCommandArtifactStore(
             root: (configuration ?? .from(environment: environment)).artifactRoot,
             runID: (configuration ?? .from(environment: environment)).runID,
@@ -120,7 +123,8 @@ public struct FoundationCommandRunner: AxolotyLifecycleCommandRunning, AxolotyAr
                 environment: environment,
                 configuration: configuration,
                 cancellation: cancellation,
-                artifactStore: artifactStore
+                artifactStore: artifactStore,
+                startReader: startReader
             ).run(command, context: context)
         } catch {
             return AxolotyCheckCommandResult(

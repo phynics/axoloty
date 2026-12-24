@@ -50,6 +50,8 @@ public enum AxolotyCommandLifecycleOutcome: String, Codable, Equatable, Sendable
     case timedOut
     /// The command was cancelled by its owner.
     case cancelled
+    /// The command ended, but another process kept its output open.
+    case outputNotClosed
 }
 
 /// Structured diagnostics attached to a command that did not complete normally.
