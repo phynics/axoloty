@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.4.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.5.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -57,23 +57,8 @@ and explicit resource limits. The owner accepted this direction on
 ## Next releases
 
 The owner accepted this plan on 2026-12-24. The versions show the order and are
-not dates. The owner approves each release.
-
-### 1.5.0: safe behavior under load
-
-- Hosts track 256 objects and queue 256 received messages. An unread event stream
-  no longer ends a hosted runtime
-  ([#1273](https://github.com/phynics/axoloty/issues/1273),
-  [#1274](https://github.com/phynics/axoloty/issues/1274),
-  [#1275](https://github.com/phynics/axoloty/issues/1275)).
-- The runtime reports messages that a lost connection may have lost
-  ([#1276](https://github.com/phynics/axoloty/issues/1276)).
-- A slow Zenoh router does not stop receiving
-  ([#1290](https://github.com/phynics/axoloty/issues/1290)), and a burst over MQTT
-  does not end the runtime
-  ([#1277](https://github.com/phynics/axoloty/issues/1277)).
-- Zenoh does not deliver damaged or misrouted messages
-  ([#1291](https://github.com/phynics/axoloty/issues/1291)).
+not dates. The owner approves each release. The first step of the plan, safe behavior
+under load, ships in [1.5.0](./releases/1.5.0.md).
 
 ### 1.6.0: Zenoh without a central router
 
@@ -116,7 +101,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.4.0.md`](./releases/1.4.0.md),
+are [`docs/releases/1.5.0.md`](./releases/1.5.0.md),
+[`docs/releases/1.4.0.md`](./releases/1.4.0.md),
 [`docs/releases/1.3.0.md`](./releases/1.3.0.md),
 [`docs/releases/1.2.0.md`](./releases/1.2.0.md),
 [`docs/releases/1.1.0.md`](./releases/1.1.0.md),
@@ -159,7 +145,7 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
 ### Zenoh status
 
 - **Host binding:** shipped experimental in 0.9.0 as the `AxolotyZenoh`
-  package, in client and peer modes. It is still experimental in 1.4.0.
+  package, in client and peer modes. It is still experimental in 1.5.0.
 - **Embedded binding:** firmware and carrier work belong to
   `phynics/axoloty-embedded`. Device peer-mode qualification is deferred beyond
   embedded v1.

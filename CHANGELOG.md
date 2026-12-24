@@ -9,6 +9,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+Read [Before you upgrade](docs/releases/1.5.0.md#before-you-upgrade) first.
+
 ### Added
 
 - A host runtime reports messages that a lost connection may have taken with it
@@ -27,7 +31,6 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - Over Zenoh, a payload up to 2,048 bytes now waits when the router is slow
   (#1276). Before, Zenoh dropped it and reported success. Larger payloads
   already waited.
-
 - A host runtime tracks 256 objects and queues 256 received messages (#1274).
   Both limits were 64. The defaults of `RuntimeCapacities` rise too, so you
   change nothing. Pass `ingress: 64` or `protocolMaximumObjects: 64` to keep the
@@ -1120,7 +1123,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/phynics/axoloty/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/phynics/axoloty/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/phynics/axoloty/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/phynics/axoloty/compare/v1.1.0...v1.2.0
