@@ -66,9 +66,11 @@ inside the façade
 ([`axoloty_zenoh_session.c`](../../Packages/AxolotyZenoh/Sources/CAxolotyZenoh/axoloty_zenoh_session.c)).
 The binding exposes no setting for it.
 
-Each `ZenohBinding` owns a per-instance lock that serializes its lifecycle
-(`start`, `stop`), subscription updates, publications, diagnostics/handlers, and
-receive-queue drains. Process-wide C session-registry slot reservation and
+Each `ZenohBinding` runs its lifecycle (`start`, `stop`), subscription updates and
+publications in order on a serial queue of its own. A per-instance lock protects
+the state that these share with the receive-queue drains. A publication does not
+hold that lock while it waits for a slow router, so the binding goes on
+receiving. Process-wide C session-registry slot reservation and
 release use C11 atomics in `axoloty_zenoh_session.c` (`reserved` claimed before
 `z_open()`, `open` cleared before `reserved` after `z_session_drop()`), and
 `zenoh-c` opens distinct sessions concurrently, so a slow or blocked session
@@ -158,7 +160,7 @@ the router returns.
   after 11 seconds. While it sent payloads of 64 KiB and 512 KiB, the report took
   9 to 24 seconds.
 - **A send can block.** Zenoh waits up to 5 seconds for the router. Later
-  messages wait behind it. Then Zenoh closes the connection and drops messages
+  messages wait behind it, but the runtime goes on receiving. Then Zenoh closes the connection and drops messages
   until it has a new one.
 - **`stop()` can take longer than over MQTT.** With a blocked send it returned
   after 14 to 19 seconds.

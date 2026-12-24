@@ -42,6 +42,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
+- Over Zenoh, a send that waits for a slow router no longer stops the runtime
+  from receiving (#1290). In 1.4.0 this happened with payloads above 2,048 bytes,
+  for up to 5 seconds. Such a send also no longer blocks a thread of Swift
+  Concurrency.
 - An unread `dropOldest` stream no longer ends a hosted runtime (#1273). Unread
   events used up the 64 payloads that the runtime can hold for received
   messages. They now have a budget of their own, so a hosted runtime with unread

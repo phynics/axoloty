@@ -53,10 +53,17 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         min(configuration.maximumPayloadBytes, configuration.receivePayloadCapacity)
     }
 
-    // Each binding serializes its own lifecycle, subscription state, callbacks,
-    // and C façade session calls. Process-wide C registry slot reservation and
-    // release are atomic inside the C façade, and `z_open()` runs concurrently
-    // across distinct sessions.
+    // Process-wide C registry slot reservation and release are atomic inside the
+    // C façade, and `z_open()` runs concurrently across distinct sessions.
+
+    /// Runs the lifecycle, the publications and the route changes in order.
+    ///
+    /// Each of them can wait for a slow router. They wait here and not on the
+    /// shared pool of Swift Concurrency. A publication also cannot meet the close
+    /// of its session.
+    private let sessionQueue = DispatchQueue(label: "axoloty.zenoh.session")
+    /// Protects the state that the receive pump shares. A publication does not
+    /// hold it while it waits, so receiving goes on.
     let stateLock = NSLock()
     let configuration: ZenohBindingConfiguration
     let session: any ZenohBindingSession
@@ -86,6 +93,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     var countedRouterLosses: UInt32 = 0
     /// No router was seen since the last loss, so Zenoh keeps no publication.
     var isRouterAway = false
+    /// How many times a loss was recorded.
+    private var recordedLosses: UInt64 = 0
     var nextSubscriptionCursor = 0
     var pollBatchFrames = 0
     var pollBatchBytes = 0
@@ -183,7 +192,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         lastWill: RuntimeTransportLastWill?
     ) async throws(AxolotyError) {
         _ = lastWill
-        try startLocked(receive: receive)
+        try await onSessionQueue { () throws(AxolotyError) in try self.startLocked(receive: receive) }
     }
 
     /// Stores the callback for failures reported by the receive pump.
@@ -215,7 +224,35 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// - Throws: ``AxolotyError`` when the binding is stopped or Zenoh rejects
     ///   the operation.
     public func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
-        try performLocked(effect)
+        try await onSessionQueue { () throws(AxolotyError) in
+            switch effect {
+            case let .publish(message): try self.publish(message)
+            case let .externalRouteActivated(transition):
+                try self.changeExternalRoute { () throws(AxolotyError) in
+                    try self.activateExternalRoute(transition.route)
+                }
+            case let .externalRouteDeactivated(transition):
+                try self.changeExternalRoute { () throws(AxolotyError) in
+                    try self.deactivateExternalRoute(transition.route)
+                }
+            }
+        }
+    }
+
+    private func onSessionQueue(
+        _ work: @escaping @Sendable () throws(AxolotyError) -> Void
+    ) async throws(AxolotyError) {
+        let result = await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                do throws(AxolotyError) {
+                    try work()
+                    continuation.resume(returning: Result<Void, AxolotyError>.success(()))
+                } catch {
+                    continuation.resume(returning: .failure(error))
+                }
+            }
+        }
+        try result.get()
     }
 
     /// Returns a snapshot of the samples held outside the host runtime.
@@ -264,6 +301,15 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         guard let pump else { return }
         pump.cancel()
         await pump.value
+        await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                self.closeSession()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func closeSession() {
         stateLock.withLock {
             if let stats = session.memoryStats() {
                 peakReadySampleFrames = max(peakReadySampleFrames, stats.peakReadySampleCount)
@@ -300,7 +346,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   namespace is active, retained state is incomplete, or Zenoh rejects a
     ///   declaration.
     public func activateProfileInterest(namespace: String) async throws(AxolotyError) {
-        try activateProfileInterestLocked(namespace: namespace)
+        try await onSessionQueue { () throws(AxolotyError) in
+            try self.activateProfileInterestLocked(namespace: namespace)
+        }
     }
 
     /// Removes exactly the two profile-interest subscriptions for `namespace`.
@@ -315,7 +363,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   A different namespace is a no-op.
     /// - Throws: ``AxolotyError`` when Zenoh rejects an undeclaration.
     public func deactivateProfileInterest(namespace: String) async throws(AxolotyError) {
-        try deactivateProfileInterestLocked(namespace: namespace)
+        try await onSessionQueue { () throws(AxolotyError) in
+            try self.deactivateProfileInterestLocked(namespace: namespace)
+        }
     }
 
     /// Forwards one owned transport failure to the runtime callback.
@@ -404,37 +454,55 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         startReceivePumpLocked()
     }
 
-    private func performLocked(_ effect: RuntimeTransportEffect) throws(AxolotyError) {
-        stateLock.lock()
-        defer { stateLock.unlock() }
+    private func requireStartedLocked() throws(AxolotyError) {
         guard started else {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is not started")
         }
-        switch effect {
-        case let .publish(message):
-            guard message.payload.count <= configuration.maximumPayloadBytes else {
-                throw AxolotyError.invalidArgument(
-                    argument: "payload",
-                    reason: "must not exceed \(configuration.maximumPayloadBytes) bytes"
-                )
-            }
-            try ZenohBindingSupport.requireSuccess(
-                session.publish(route: Array(message.route.utf8), payload: message.payload),
-                operation: "Zenoh publication"
+    }
+
+    private func changeExternalRoute(_ change: () throws(AxolotyError) -> Void) throws(AxolotyError) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        try requireStartedLocked()
+        try change()
+    }
+
+    /// Publishes without the lock, because Zenoh can wait 5 seconds for a slow router.
+    ///
+    /// The session stays open meanwhile: `sessionQueue` also runs its close.
+    private func publish(_ message: RuntimeOutboundMessage) throws(AxolotyError) {
+        let lossesBefore = try lossesBeforePublication()
+        guard message.payload.count <= configuration.maximumPayloadBytes else {
+            throw AxolotyError.invalidArgument(
+                argument: "payload",
+                reason: "must not exceed \(configuration.maximumPayloadBytes) bytes"
             )
+        }
+        try ZenohBindingSupport.requireSuccess(
+            session.publish(route: Array(message.route.utf8), payload: message.payload),
+            operation: "Zenoh publication"
+        )
+        stateLock.withLock {
             diagnostics?.recordPublishedFrame()
-            recordRecentPublicationLocked()
-        case let .externalRouteActivated(transition):
-            try activateExternalRoute(transition.route)
-        case let .externalRouteDeactivated(transition):
-            try deactivateExternalRoute(transition.route)
+            recordRecentPublicationLocked(lossesBefore: lossesBefore)
         }
     }
 
+    private func lossesBeforePublication() throws(AxolotyError) -> UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        try requireStartedLocked()
+        return recordedLosses
+    }
+
     /// Zenoh accepts publications without a router and does not keep them.
-    private func recordRecentPublicationLocked() {
+    ///
+    /// - Parameter lossesBefore: The losses recorded before the publication. A
+    ///   connection that was lost since then may have taken it, also when the
+    ///   router is back.
+    private func recordRecentPublicationLocked(lossesBefore: UInt64) {
         guard configuration.mode == .client else { return }
-        if isRouterAway {
+        if isRouterAway || recordedLosses != lossesBefore {
             diagnostics?.recordPossibleLoss(1)
         } else {
             // A stuck publication ends late, so the time after it counts.
@@ -458,6 +526,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// Records the publications that the lost router may not have received.
     func recordPossibleLossLocked() {
         isRouterAway = true
+        recordedLosses += 1
         let count = recentPublications.take(before: routerLossBeganAtNanoseconds ?? monotonicNowNanoseconds())
         if count > 0 { diagnostics?.recordPossibleLoss(count) }
     }
