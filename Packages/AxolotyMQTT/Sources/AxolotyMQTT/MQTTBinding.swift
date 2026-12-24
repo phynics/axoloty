@@ -328,6 +328,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     public func setDiagnostics(_ diagnostics: RuntimeTransportDiagnostics) async {
         lock.withLock { self.diagnostics = diagnostics }
         delegate.setFailureObserver { diagnostics.recordSessionFailure() }
+        delegate.setLossObserver { diagnostics.recordPossibleLoss($0) }
     }
 
     /// Applies one transport effect in the order produced by the protocol.
@@ -831,8 +832,17 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
         lock.withLock { failureObserver = nil }
     }
 
+    func setLossObserver(_ observer: @escaping @Sendable (UInt64) -> Void) {
+        lock.withLock { lossObserver = observer }
+    }
+
+    func runtimeMQTTClientMayHaveLost(_ count: UInt64) {
+        lock.withLock { lossObserver }?(count)
+    }
+
     private var failure: (@Sendable (RuntimeTransportFailure) -> Void)?
     private var failureObserver: (@Sendable () -> Void)?
+    private var lossObserver: (@Sendable (UInt64) -> Void)?
 
     private func emitFailure(_ error: Error) {
         let (callback, observer) = lock.withLock { (failure, failureObserver) }

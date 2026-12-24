@@ -252,6 +252,8 @@ actor ProtocolExecutor {
     /// When an external route failure was last reported, and how many followed.
     var externalRouteFailureReportMS: UInt64?
     var unreportedExternalRouteFailures = 0
+    /// The part of `possiblyLostFrames` that a diagnostic has named.
+    var reportedPossibleLoss: UInt64 = 0
     var diagnosticsSnapshotValue = RuntimeDiagnostics()
     let transportDiagnostics = RuntimeTransportDiagnostics()
     var diagnosticSequence: UInt64 = 0

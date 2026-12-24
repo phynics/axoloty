@@ -16,7 +16,7 @@ extension AxolotyRuntimeTests {
         let forbidden = ["mqtt", "zenoh", "broker", "router", "topic", "key-expression"]
 
         #expect(names.sorted() == [
-            "activeExternalSubscriptions", "oversizedSamples", "publishedFrames",
+            "activeExternalSubscriptions", "oversizedSamples", "possiblyLostFrames", "publishedFrames",
             "receiveDrops", "receivedFrames", "reconnects", "sessionFailures", "sessionOpens",
         ].sorted())
         #expect(!names.contains { name in forbidden.contains { name.localizedCaseInsensitiveContains($0) } })
@@ -88,6 +88,25 @@ extension AxolotyRuntimeTests {
         #expect(recoveredSnapshot.transportReconnects == 1)
         #expect(recoveredSnapshot.sessionOpens == 2)
         await runtime.stop()
+    }
+
+    @Test("a transport failure names the messages that may be lost, each once")
+    func transportFailureNamesPossibleLoss() async throws {
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try makeDefinition(), transport: transport)
+        try await runtime.start()
+        var diagnostics = await runtime.diagnostics().makeAsyncIterator()
+        for (loss, suffix) in [(UInt64(7), " (up to 7 sent messages may be lost)"), (0, ""), (2, " (up to 2 sent messages may be lost)")] {
+            await transport.recordPossibleLoss(loss)
+            await transport.fail(TestTransportFailure())
+            var diagnostic = try await nextValue(&diagnostics)
+            while diagnostic.kind != .transportFailed { diagnostic = try await nextValue(&diagnostics) }
+            #expect(suffix.isEmpty ? !diagnostic.detail.contains("may be lost") : diagnostic.detail.hasSuffix(suffix))
+            await runtime.reconnect()
+            #expect(await runtime.state() == .running)
+        }
+        #expect(await runtime.diagnosticsSnapshot().possiblyLostFrames == 9)
+        await runtime.close()
     }
 
     @Test("run completes when the executor is stopped")

@@ -189,8 +189,10 @@ extension ZenohBinding {
         // so peer churn never produces a synthesized transport failure. Concrete
         // operation failures still surface through their own result mapping.
         guard configuration.mode == .client else { return (nil, false) }
+        countLostRoutersLocked()
         switch session.connectedRouterCount() {
         case let .count(count) where count > 0:
+            isRouterAway = false
             let recovered = routerLossReported
             hasObservedRouter = true
             routerLossBeganAtNanoseconds = nil
@@ -213,6 +215,7 @@ extension ZenohBinding {
             return (nil, false)
         }
         routerLossReported = true
+        recordPossibleLossLocked()
         return (
             RuntimeTransportFailure(
                 code: .brokerUnavailable,

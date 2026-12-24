@@ -281,6 +281,19 @@ public struct ZenohSession: ~Copyable {
     }
 
     #if !hasFeature(Embedded)
+    /// Reads how many router connections this client session has lost.
+    ///
+    /// It also counts a connection that Zenoh replaced at once, which
+    /// ``connectedRouterCount()`` cannot show.
+    ///
+    /// - Returns: The number since the session opened, or zero when it is closed.
+    public func lostRouterCount() -> UInt32 {
+        guard let handle else { return 0 }
+        var count: UInt32 = 0
+        _ = axoloty_zenoh_lost_router_count(handle, &count)
+        return count
+    }
+
     /// Reads ready-sample queue and process-wide allocation statistics for this session.
     public func memoryStats() -> ZenohSessionMemoryStats? {
         guard let handle else { return nil }

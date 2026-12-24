@@ -45,6 +45,7 @@ extension ZenohLiveIntegrationTests {
             ZENOH_FAULT stall size=\(size) accepted=\(before.count) loss=\(loss) recovery=\(recovery) \
             slow=\(fixture.session.slowPublishes(since: stalled)) \(fixture.lossReport(before: before, after: after))
             """)
+            await fixture.expectReportedLoss(before)
         }
     }
 
@@ -76,26 +77,31 @@ extension ZenohLiveIntegrationTests {
         }
     }
 
-    /// Zenoh sends payloads below 2,048 bytes without waiting, so it can drop
-    /// them. The test records how many arrive and expects no number.
-    @Test("small payloads during a stall do not block the runtime", .timeLimit(.minutes(2)))
-    func smallPayloadDuringStall() async throws {
+    /// Zenoh waits 5 seconds for the router. A shorter stall loses nothing. In a
+    /// longer one Zenoh closes the connection, but the router can return before
+    /// the binding finds that it was away.
+    @Test("a stall loses no small payload without a report", .timeLimit(.minutes(2)), arguments: [2, 8])
+    func smallPayloadDuringStall(seconds: Int) async throws {
         try await withFaultFixture { fixture in
             fixture.router.stall()
             let start = ContinuousClock.now
-            var accepted: [Int] = []
-            while accepted.count < 8_000, ContinuousClock.now - start < .seconds(8) {
-                if try await fixture.publish(number: accepted.count, size: 1_024) { accepted.append(accepted.count) }
+            // Large messages fill most of the network buffers. So fewer small ones
+            // wait, and they fit in the queue of the recorder after the stall.
+            var accepted = try await fixture.publish(numbers: 0..<4, size: 512 * 1024)
+            while accepted.count < 8_000, ContinuousClock.now - start < .seconds(seconds) {
+                if try await fixture.publish(number: accepted.count, size: 2_000) { accepted.append(accepted.count) }
             }
             let elapsed = ContinuousClock.now - start
+            try await Task.sleep(until: start + .seconds(seconds))
             fixture.router.resume()
             #expect(await eventually(timeout: .seconds(30)) { await fixture.runtime.state() == .running })
             try await fixture.restoreRecorder()
             try await fixture.expectDelivery(number: 20_000)
             print("""
-            ZENOH_FAULT small accepted=\(accepted.count) in=\(elapsed) \
+            ZENOH_FAULT small stall=\(seconds)s accepted=\(accepted.count) in=\(elapsed) \
             longestPublish=\(fixture.session.longestPublish) \(fixture.lossReport(before: accepted, after: []))
             """)
+            await fixture.expectReportedLoss(accepted)
             #expect(fixture.duplicates.isEmpty)
         }
     }
@@ -132,6 +138,7 @@ extension ZenohLiveIntegrationTests {
             #expect(await eventually(timeout: .seconds(30)) { await runtime.state() == .running })
             try await fixture.expectSentOnceAfterRecovery(after, size: size)
             print("ZENOH_FAULT restart size=\(size) \(fixture.lossReport(before: before, after: after))")
+            await fixture.expectReportedLoss(before)
             #expect(fixture.calls.count(of: "first") == 1)
             #expect(fixture.calls.count(of: "second") == 0)
         }
@@ -211,7 +218,11 @@ private final class RouterFaultFixture: Sendable {
         runtime = AxolotyRuntime(
             definition: try builder.finish(), transport: ZenohBinding(configuration: configuration, session: session)
         )
-        recorderBinding = ZenohBinding(configuration: configuration)
+        // It empties its queue often, because a router sends everything that
+        // waited in a stall at once.
+        recorderBinding = ZenohBinding(
+            configuration: configuration, session: ZenohFacadeSession(), receivePumpIntervalNanoseconds: 1_000_000
+        )
         guard hasResponder else {
             responder = nil
             return
@@ -347,6 +358,23 @@ private final class RouterFaultFixture: Sendable {
         timeout.cancel()
     }
 
+    /// The runtime reports at least the messages that were lost with the
+    /// connection. Messages from after the recovery do not belong here: they reach
+    /// the router, but the recorder can still be without a connection.
+    func expectReportedLoss(_ numbers: [Int]) async {
+        let arrived = Set(arrived)
+        let lost = numbers.filter { !arrived.contains($0) }.count
+        guard recorderCounters.snapshot().receiveDrops == 0 else {
+            print("ZENOH_FAULT report lost=\(lost), not compared: the recorder itself dropped messages")
+            return
+        }
+        _ = await suite.eventually { await runtime.diagnosticsSnapshot().possiblyLostFrames >= UInt64(lost) }
+        let snapshot = await runtime.diagnosticsSnapshot()
+        let reported = snapshot.possiblyLostFrames
+        print("ZENOH_FAULT report lost=\(lost) possiblyLost=\(reported) failures=\(snapshot.transportFailures)")
+        #expect(reported >= UInt64(lost))
+    }
+
     var duplicates: [Int] {
         // The probes repeat on purpose.
         Dictionary(grouping: arrived.filter { $0 < 20_000 }, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
@@ -464,6 +492,7 @@ private final class ObservingZenohSession: ZenohBindingSession, @unchecked Senda
         return result
     }
 
+    func lostRouterCount() -> UInt32 { base.lostRouterCount() }
     func memoryStats() -> ZenohSessionMemoryStats? { base.memoryStats() }
 }
 

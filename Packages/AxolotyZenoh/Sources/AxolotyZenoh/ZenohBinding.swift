@@ -81,6 +81,11 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     var hasObservedRouter = false
     var routerLossBeganAtNanoseconds: UInt64?
     var routerLossReported = false
+    var recentPublications = ZenohRecentPublications()
+    /// The lost router connections that are already in the possible loss.
+    var countedRouterLosses: UInt32 = 0
+    /// No router was seen since the last loss, so Zenoh keeps no publication.
+    var isRouterAway = false
     var nextSubscriptionCursor = 0
     var pollBatchFrames = 0
     var pollBatchBytes = 0
@@ -269,6 +274,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             externalSubscriptions.removeAll(keepingCapacity: true)
             diagnostics?.setActiveExternalSubscriptions(0)
             receive = nil
+            // The router can be gone, but not long enough for a failure report.
+            countLostRoutersLocked()
+            if routerLossBeganAtNanoseconds != nil { recordPossibleLossLocked() }
             hasObservedRouter = false
             routerLossBeganAtNanoseconds = nil
             routerLossReported = false
@@ -388,6 +396,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         hasObservedRouter = false
         routerLossBeganAtNanoseconds = nil
         routerLossReported = false
+        recentPublications.removeAll()
+        countedRouterLosses = 0
+        isRouterAway = false
         self.receive = receive
         started = true
         startReceivePumpLocked()
@@ -412,11 +423,43 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 operation: "Zenoh publication"
             )
             diagnostics?.recordPublishedFrame()
+            recordRecentPublicationLocked()
         case let .externalRouteActivated(transition):
             try activateExternalRoute(transition.route)
         case let .externalRouteDeactivated(transition):
             try deactivateExternalRoute(transition.route)
         }
+    }
+
+    /// Zenoh accepts publications without a router and does not keep them.
+    private func recordRecentPublicationLocked() {
+        guard configuration.mode == .client else { return }
+        if isRouterAway {
+            diagnostics?.recordPossibleLoss(1)
+        } else {
+            // A stuck publication ends late, so the time after it counts.
+            recentPublications.record(atNanoseconds: monotonicNowNanoseconds())
+        }
+    }
+
+    /// Finds connections that ended since the last call.
+    ///
+    /// When a router does not read for 5 seconds, Zenoh closes the connection.
+    /// It then drops publications for some seconds, but still counts the router.
+    /// The router can also be back before a poll sees that it was away.
+    func countLostRoutersLocked() {
+        guard configuration.mode == .client else { return }
+        let losses = session.lostRouterCount()
+        guard losses != countedRouterLosses else { return }
+        countedRouterLosses = losses
+        recordPossibleLossLocked()
+    }
+
+    /// Records the publications that the lost router may not have received.
+    func recordPossibleLossLocked() {
+        isRouterAway = true
+        let count = recentPublications.take(before: routerLossBeganAtNanoseconds ?? monotonicNowNanoseconds())
+        if count > 0 { diagnostics?.recordPossibleLoss(count) }
     }
 
     private func activateProfileInterestLocked(namespace: String) throws(AxolotyError) {

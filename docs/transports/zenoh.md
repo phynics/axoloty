@@ -144,9 +144,9 @@ Two other limits can lose messages in a burst:
 
 - An event stream buffers at most 64 events. If the application reads it too
   slowly, its [buffering policy](../API.md#queue-limits) applies.
-- A publisher sends payloads up to 2,048 bytes with the default congestion
-  control of Zenoh. On a congested network, Zenoh can drop them before they reach
-  the receiver, and neither side is told.
+- A publisher waits up to 5 seconds when the network is congested. After that,
+  Zenoh closes the connection and messages can be lost. The runtime
+  [reports how many](#a-router-that-stalls-or-restarts).
 
 #### A router that stalls or restarts
 
@@ -157,15 +157,24 @@ the router returns.
 - **Finding the loss takes time.** An idle runtime reported a stalled router
   after 11 seconds. While it sent payloads of 64 KiB and 512 KiB, the report took
   9 to 24 seconds.
-- **A send can block.** Zenoh waits up to 5 seconds for the router before it
-  drops a payload above 2,048 bytes. Later messages wait behind it.
+- **A send can block.** Zenoh waits up to 5 seconds for the router. Later
+  messages wait behind it. Then Zenoh closes the connection and drops messages
+  until it has a new one.
 - **`stop()` can take longer than over MQTT.** With a blocked send it returned
   after 14 to 19 seconds.
-- **Messages from before the loss can be lost, and nothing reports it.** This
-  includes messages that wait in the runtime. Zenoh accepts them without a
-  router, so the runtime counts them as published.
-- **Small payloads are dropped without blocking.** In a stall of 2 seconds,
-  5,437 of 8,000 messages of 1 KiB were lost. The runtime did not report a loss.
+- **Messages from before the loss can be lost.** This includes messages that
+  wait in the runtime, because Zenoh accepts them without a router. The runtime
+  does not send them again. `possiblyLostFrames` in `diagnosticsSnapshot()` says
+  how many there can be, and the `transportFailed` diagnostic names the number.
+  See [Messages lost with the connection](../API.md#messages-lost-with-the-connection).
+- **A short stall loses nothing.** In a stall of 2 seconds, all 1,412 messages of
+  2,000 bytes arrived.
+- **A router that returns quickly gives no `transportFailed`.** In two
+  stalls of 8 seconds, 74 of 1,436 and 7,487 of 8,000 messages were lost. The
+  runtime stayed `.running`, and only the counter reported them. Its upper limits
+  were 1,407 and 8,003.
+- **`stop()` during a stall can lose messages without a report** if the binding
+  has not found the loss yet.
 - **Messages that you publish during `.reconnecting` wait** and are sent once
   after the recovery. A receiver that has not reconnected yet still misses them.
 - **An open Call ends with `.disconnected`** and is never sent again. The error
@@ -493,7 +502,7 @@ router rejected or lost a connection.
 | Oversized frames | Inspect `oversizedSamples` for keys or payloads above configured limits. `receivedFrames` counts frames admitted to the runtime callback. |
 | The runtime goes to `.reconnecting` with `capacityExceeded` and `receiveDrops` increases | A receive queue was full and messages were lost. See [Bursts and full queues](#bursts-and-full-queues). |
 | External route subscription is rejected | The host binding accepts at most six exact external routes per session. Routes containing `*` are not exact Zenoh key expressions. Exact external routes are not namespace-scoped: use distinct route names per namespace to isolate external IO. See the [documented MQTT and Zenoh route difference](../../Packages/AxolotyZenoh/CONFORMANCE.md#mqtt-and-zenoh-protocol-trace-parity-811). |
-| Router loss and recovery debounce | The binding reports loss only after all connected routers remain absent for one second. Inspect `sessionFailures`, runtime state, `transportFailures`, `reconnects`, and `transportReconnects`. A short router interruption can end before the debounce and produce no reconnect. Peer mode never reports router loss. |
+| Router loss and recovery debounce | The binding reports loss only after all connected routers remain absent for one second. Inspect `sessionFailures`, runtime state, `transportFailures`, `reconnects`, and `transportReconnects`. A short router interruption can end before the debounce and produce no reconnect. `possiblyLostFrames` also counts the messages of such an interruption. Peer mode never reports router loss. |
 | Live tier does not run | `zenoh-live` requires Linux x86_64 with host container networking, or macOS arm64 with the native toolchain. Check the tier output and `.build/zenoh-live` logs. The tier provisions pinned artifacts and verifies their checksums. |
 
 For the full transport boundary, fixed capacities, and conformance rules, see

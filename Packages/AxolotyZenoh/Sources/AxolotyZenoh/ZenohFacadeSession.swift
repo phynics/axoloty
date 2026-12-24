@@ -24,10 +24,13 @@ protocol ZenohBindingSession: AnyObject {
     func unsubscribe(_ subscription: Int) -> ZenohResult
     func poll(_ subscription: Int, into storage: inout ZenohFrameStorage) -> ZenohPollResult
     func connectedRouterCount() -> ZenohRouterCountResult
+    /// The number of router connections lost since `open`.
+    func lostRouterCount() -> UInt32
     func memoryStats() -> ZenohSessionMemoryStats?
 }
 
 extension ZenohBindingSession {
+    func lostRouterCount() -> UInt32 { 0 }
     func memoryStats() -> ZenohSessionMemoryStats? { nil }
 }
 
@@ -111,6 +114,8 @@ final class ZenohFacadeSession: ZenohBindingSession {
     func connectedRouterCount() -> ZenohRouterCountResult {
         session.connectedRouterCount()
     }
+
+    func lostRouterCount() -> UInt32 { session.lostRouterCount() }
 
     func memoryStats() -> ZenohSessionMemoryStats? {
         session.memoryStats()

@@ -262,6 +262,10 @@ actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
         transportDiagnostics?.recordOversizedSample()
     }
 
+    func recordPossibleLoss(_ count: UInt64) {
+        transportDiagnostics?.recordPossibleLoss(count)
+    }
+
     func fail(_ error: Error) {
         transportDiagnostics?.recordSessionFailure()
         let wrapped = error as? AxolotyError ?? AxolotyError.caught(error)

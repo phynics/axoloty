@@ -104,8 +104,9 @@ struct ZenohLiveIntegrationTests {
             try await waitFor("full bounded queue to be drained") {
                 counters.snapshot().receivedFrames > 1
             }
+            // The binding reports the failure last, after the frames before it.
             try await waitFor("native queue-full notification") {
-                counters.snapshot().receiveDrops > 0
+                counters.snapshot().receiveDrops > 0 && !failures.codes.isEmpty
             }
 
             let snapshot = counters.snapshot()
@@ -563,11 +564,11 @@ struct ZenohLiveIntegrationTests {
             let payload = TracePayloadCBOR.encode(#"{"privateData":{"sequence":7}}"#)
             let messageResumed: Bool
             if runtimeRecovered {
-                let receipt = await runtime.publish(.channel(identifier: "restart-proof", payload: payload))
-                if receipt == .accepted {
-                    messageResumed = await eventually { receiver.contains(payload: payload) }
-                } else {
-                    messageResumed = false
+                // Zenoh can still restore the subscription of the receiver, and
+                // a message that arrives before that is lost.
+                messageResumed = await eventually {
+                    _ = await runtime.publish(.channel(identifier: "restart-proof", payload: payload))
+                    return receiver.contains(payload: payload)
                 }
             } else {
                 messageResumed = false

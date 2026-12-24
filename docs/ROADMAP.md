@@ -37,9 +37,9 @@ and explicit resource limits. The owner accepted this direction on
   accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
   qualify Zenoh on its own evidence. Both transports were tested with the load
   of a real application after 1.4.0
-  ([#1260](https://github.com/phynics/axoloty/issues/1260)). Decide from the
-  results whether to report messages that Zenoh loses with a router. Zenoh remains
-  experimental.
+  ([#1260](https://github.com/phynics/axoloty/issues/1260)). The runtime now
+  [reports messages that a lost connection may have lost](./API.md#messages-lost-with-the-connection).
+  Zenoh remains experimental.
 - The hosted application API ships in 1.3.0: scoped requests, typed contracts, and
   typed observation for host runtimes
   ([#1128](https://github.com/phynics/axoloty/issues/1128)). 1.4.0 adds a typed
@@ -123,9 +123,9 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
   evidence issue [#1045](https://github.com/phynics/axoloty/issues/1045) is
   closed, and Zenoh stays experimental. The fault tests of
   [#1260](https://github.com/phynics/axoloty/issues/1260) show that the runtime
-  recovers from a stalled or restarted router, and that messages from before the
-  loss can be lost
-  [without a report](./transports/zenoh.md#a-router-that-stalls-or-restarts).
+  recovers from a stalled or restarted router. Messages from before the loss can
+  be lost, and the runtime
+  [reports how many](./transports/zenoh.md#a-router-that-stalls-or-restarts).
 
 ### 1.0 scope
 
