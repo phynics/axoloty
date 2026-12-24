@@ -153,6 +153,8 @@ enum ZenohBindingSupport {
                 argument: "Zenoh",
                 reason: "\(operation) received a sample whose encoding is not application/cbor"
             )
+        case .damagedFrame:
+            return .invalidArgument(argument: "Zenoh", reason: "\(operation) received a damaged sample")
         }
     }
 

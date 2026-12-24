@@ -20,6 +20,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Changed
 
+- Over Zenoh, each message carries a checksum of its route and payload as the
+  Zenoh attachment (#1291). It adds about 10 bytes. Older peers ignore it, and
+  their messages are still accepted. `ZenohResult` has the new case
+  `damagedFrame`.
 - Over Zenoh, a payload up to 2,048 bytes now waits when the router is slow
   (#1276). Before, Zenoh dropped it and reported success. Larger payloads
   already waited.
@@ -42,6 +46,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
+- Over Zenoh, a message that was damaged on the way no longer reaches the
+  application (#1291). Zenoh can damage a message when a slow router makes a send
+  wait for 5 seconds. In 1.4.0 this was possible above 2,048 bytes. The runtime
+  drops the message and counts it in `receiveDrops`. Both peers need this
+  version. See [Damaged messages](docs/transports/zenoh.md#damaged-messages).
 - Over Zenoh, a send that waits for a slow router no longer stops the runtime
   from receiving (#1290). In 1.4.0 this happened with payloads above 2,048 bytes,
   for up to 5 seconds. Such a send also no longer blocks a thread of Swift

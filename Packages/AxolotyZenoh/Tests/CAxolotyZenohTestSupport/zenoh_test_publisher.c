@@ -13,6 +13,8 @@
 
 struct axoloty_zenoh_test_publisher {
     z_owned_session_t session;
+    atomic_size_t observed_length;
+    uint8_t observed[64];
 };
 
 /// The encoding label a test publisher attaches to a sample. `DEFAULT` sends
@@ -29,10 +31,12 @@ static int32_t axoloty_zenoh_test_publisher_put_with_encoding(
     size_t key_length,
     const uint8_t *payload,
     size_t payload_length,
-    enum axoloty_zenoh_test_publisher_encoding encoding_kind);
+    enum axoloty_zenoh_test_publisher_encoding encoding_kind,
+    const uint8_t *attachment,
+    size_t attachment_length);
 
 void *axoloty_zenoh_test_publisher_open(void) {
-    struct axoloty_zenoh_test_publisher *publisher = malloc(sizeof(*publisher));
+    struct axoloty_zenoh_test_publisher *publisher = calloc(1, sizeof(*publisher));
     if (publisher == NULL) {
         return NULL;
     }
@@ -65,7 +69,7 @@ int32_t axoloty_zenoh_test_publisher_put(void *handle,
                                          size_t payload_length) {
     return axoloty_zenoh_test_publisher_put_with_encoding(
         handle, key, key_length, payload, payload_length,
-        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_CBOR
+        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_CBOR, NULL, 0
     );
 }
 
@@ -76,7 +80,7 @@ int32_t axoloty_zenoh_test_publisher_put_json(void *handle,
                                               size_t payload_length) {
     return axoloty_zenoh_test_publisher_put_with_encoding(
         handle, key, key_length, payload, payload_length,
-        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_JSON
+        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_JSON, NULL, 0
     );
 }
 
@@ -88,8 +92,59 @@ int32_t axoloty_zenoh_test_publisher_put_unlabeled(void *handle,
     // Leaving the default label is what a peer that sets no encoding sends.
     return axoloty_zenoh_test_publisher_put_with_encoding(
         handle, key, key_length, payload, payload_length,
-        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_DEFAULT
+        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_DEFAULT, NULL, 0
     );
+}
+
+int32_t axoloty_zenoh_test_publisher_put_with_attachment(void *handle,
+                                                         const uint8_t *key,
+                                                         size_t key_length,
+                                                         const uint8_t *payload,
+                                                         size_t payload_length,
+                                                         const uint8_t *attachment,
+                                                         size_t attachment_length) {
+    return axoloty_zenoh_test_publisher_put_with_encoding(
+        handle, key, key_length, payload, payload_length,
+        AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_CBOR, attachment, attachment_length
+    );
+}
+
+static void axoloty_zenoh_test_publisher_observed(z_loaned_sample_t *sample, void *context) {
+    struct axoloty_zenoh_test_publisher *publisher = context;
+    const struct z_loaned_bytes_t *attachment = z_sample_attachment(sample);
+    if (attachment == NULL || atomic_load_explicit(&publisher->observed_length, memory_order_acquire) != 0) {
+        return;
+    }
+    struct z_bytes_reader_t reader = z_bytes_get_reader(attachment);
+    size_t length = z_bytes_reader_read(&reader, publisher->observed, sizeof(publisher->observed));
+    atomic_store_explicit(&publisher->observed_length, length, memory_order_release);
+}
+
+int32_t axoloty_zenoh_test_publisher_observe(void *handle, const uint8_t *key, size_t key_length) {
+    struct axoloty_zenoh_test_publisher *publisher = handle;
+    z_owned_keyexpr_t key_expr;
+    z_result_t result = z_keyexpr_from_substr(&key_expr, (const char *)key, key_length);
+    if (result != Z_OK) {
+        return result;
+    }
+    z_owned_closure_sample_t callback;
+    z_closure_sample(&callback, axoloty_zenoh_test_publisher_observed, NULL, publisher);
+    result = z_declare_background_subscriber(z_session_loan(&publisher->session),
+                                             z_keyexpr_loan(&key_expr),
+                                             z_closure_sample_move(&callback),
+                                             NULL);
+    z_keyexpr_drop(z_keyexpr_move(&key_expr));
+    return result;
+}
+
+size_t axoloty_zenoh_test_publisher_observed_attachment(void *handle, uint8_t *output, size_t capacity) {
+    struct axoloty_zenoh_test_publisher *publisher = handle;
+    size_t length = atomic_load_explicit(&publisher->observed_length, memory_order_acquire);
+    if (length > capacity) {
+        length = capacity;
+    }
+    memcpy(output, publisher->observed, length);
+    return length;
 }
 
 static int32_t axoloty_zenoh_test_publisher_put_with_encoding(
@@ -98,7 +153,9 @@ static int32_t axoloty_zenoh_test_publisher_put_with_encoding(
     size_t key_length,
     const uint8_t *payload,
     size_t payload_length,
-    enum axoloty_zenoh_test_publisher_encoding encoding_kind) {
+    enum axoloty_zenoh_test_publisher_encoding encoding_kind,
+    const uint8_t *attachment,
+    size_t attachment_length) {
     struct axoloty_zenoh_test_publisher *publisher = handle;
     if (publisher == NULL || key == NULL || key_length == 0 ||
         (payload == NULL && payload_length != 0)) {
@@ -139,6 +196,10 @@ static int32_t axoloty_zenoh_test_publisher_put_with_encoding(
         }
         case AXOLOTY_ZENOH_TEST_PUBLISHER_ENCODING_DEFAULT:
             break;
+    }
+    z_owned_bytes_t attachment_bytes;
+    if (attachment != NULL && z_bytes_copy_from_buf(&attachment_bytes, attachment, attachment_length) == Z_OK) {
+        options.attachment = z_bytes_move(&attachment_bytes);
     }
     result = z_put(z_session_loan(&publisher->session),
                    z_keyexpr_loan(&key_expr),

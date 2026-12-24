@@ -45,6 +45,23 @@ int32_t axoloty_zenoh_test_publisher_put_unlabeled(void *publisher,
                                                    const uint8_t *payload,
                                                    size_t payload_length);
 
+/// Publishes caller bytes labelled `application/cbor` with an attachment.
+int32_t axoloty_zenoh_test_publisher_put_with_attachment(void *publisher,
+                                                         const uint8_t *key,
+                                                         size_t key_length,
+                                                         const uint8_t *payload,
+                                                         size_t payload_length,
+                                                         const uint8_t *attachment,
+                                                         size_t attachment_length);
+
+/// Subscribes to ``key`` until the publisher closes. It keeps the attachment of
+/// the first sample that has one. Call it once for each publisher.
+int32_t axoloty_zenoh_test_publisher_observe(void *publisher, const uint8_t *key, size_t key_length);
+
+/// Copies the attachment that ``axoloty_zenoh_test_publisher_observe`` kept.
+/// Returns its length, or 0 when none has arrived.
+size_t axoloty_zenoh_test_publisher_observed_attachment(void *publisher, uint8_t *output, size_t capacity);
+
 /// Closes and releases a test publisher returned by open.
 void axoloty_zenoh_test_publisher_close(void *publisher);
 

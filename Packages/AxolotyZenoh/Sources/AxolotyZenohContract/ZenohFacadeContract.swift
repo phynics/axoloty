@@ -42,6 +42,8 @@ public enum ZenohFacadeContract {
         public let keyOverflow: Overflow
         /// Bounds and fill byte for an oversized inbound payload.
         public let payloadOverflow: Overflow
+        /// A key and payload with the attachment that every publication of them carries.
+        public let checksum: Checksum
         /// An unreachable endpoint used to exercise session-open failure.
         public let sessionFailure: SessionFailure
         /// Inputs and expected results for the connected-router count query.
@@ -82,6 +84,16 @@ public enum ZenohFacadeContract {
         public let key: String
         /// The expected payload bytes, including non-UTF-8 values.
         public let payload: [UInt8]
+    }
+
+    /// A frame and the checksum attachment that belongs to it.
+    public struct Checksum: Decodable {
+        /// The key expression.
+        public let key: String
+        /// The payload bytes.
+        public let payload: [UInt8]
+        /// The expected Zenoh attachment bytes.
+        public let attachment: [UInt8]
     }
 
     /// The inputs and expected drop count for receive-queue saturation.
