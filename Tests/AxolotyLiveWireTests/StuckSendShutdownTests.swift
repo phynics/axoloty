@@ -203,12 +203,14 @@ extension InProcessBrokerBindingTests {
         try await waitUntil("the loss", timeout: .seconds(15)) { await runtime.state() == .reconnecting }
 
         broker.setReading(true)
+        // The frames that were written, and the one that was stuck. Wait for
+        // them first: a reconnect discards what the broker has not read.
+        let frames = Int(written) + 1
+        try await waitUntil("every frame") { broker.publishedFrames().count >= frames }
         try await withTimeout("the reconnect", timeout: .seconds(10)) { await runtime.reconnect() }
         #expect(await runtime.state() == .running)
-        // The frames that were written, and the one that was stuck.
-        try await waitUntil("every frame") { broker.publishedFrames().count >= Int(written) + 1 }
         try await Task.sleep(for: .milliseconds(500))
-        #expect(broker.publishedFrames().count == Int(written) + 1)
+        #expect(broker.publishedFrames().count == frames)
         await runtime.close()
     }
 
