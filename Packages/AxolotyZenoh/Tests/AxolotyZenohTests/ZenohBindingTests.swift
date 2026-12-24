@@ -947,6 +947,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private var _unsubscribeResult: ZenohResult = .success
     private var _subscribeFailureOnAttempt: Int?
     private var _connectedRouters: UInt32 = 0
+    private var _lostRouters: UInt32 = 0
     private var _connectedRouterQueryFailure: ZenohResult?
     private var _pollFailureOnRouterReturn: ZenohResult?
     private var _nextPollFailure: ZenohResult?
@@ -1096,6 +1097,13 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
             }
         }
     }
+
+    var lostRouters: UInt32 {
+        get { lock.withLock { _lostRouters } }
+        set { lock.withLock { _lostRouters = newValue } }
+    }
+
+    func lostRouterCount() -> UInt32 { lostRouters }
 
     func connectedRouterCount() -> ZenohRouterCountResult {
         lock.withLock {

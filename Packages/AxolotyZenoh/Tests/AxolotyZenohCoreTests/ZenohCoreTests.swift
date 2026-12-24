@@ -63,8 +63,10 @@ struct AxolotyZenohCoreTests {
         var session = ZenohSession()
         #expect(session.open(configuration: ZenohConfiguration(mode: .peer)) == .success)
         #expect(session.connectedRouterCount() == .count(0))
+        #expect(session.lostRouterCount() == 0)
         #expect(session.close() == .success)
         #expect(session.connectedRouterCount() == .failure(.notOpen))
+        #expect(session.lostRouterCount() == 0)
     }
 
     @Test("poll copies a peer frame into fixed storage")

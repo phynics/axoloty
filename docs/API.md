@@ -106,6 +106,29 @@ after the reconnect, from its first byte. Each message must therefore fit
 through the link in about 25 seconds plus two times `operationTimeoutMS`. With
 the default of 10 seconds, a message of 8 MiB needs about 1.5 Mbit/s.
 
+#### Messages lost with the connection
+
+The runtime sends each message once and gets no receipt. It finds a lost
+connection only some time later, and messages sent in between can be lost. The
+runtime does not send them again. It reports how many there can be:
+
+- `diagnosticsSnapshot().possiblyLostFrames` counts them.
+- The text of the `transportFailed` diagnostic ends with "up to N sent messages
+  may be lost".
+
+The number is an upper limit. Most of the messages can have arrived:
+
+- Over MQTT, it counts the messages since the last ping that the broker answered.
+- Over Zenoh in client mode, it counts the messages of the 30 seconds before the
+  router was lost, and those that Zenoh took while the router was away.
+
+A clean `stop()` or `reconnect()` adds nothing. Sometimes only the counter
+reports a loss: when the runtime had to force the MQTT connection closed, and when
+Zenoh replaced its connection within a second. If a message must arrive, use a
+Call and wait for its Return.
+
+#### Automatic reconnects
+
 `withRunning` reconnects by itself:
 
 - The default policy is `.backoff()`. The first wait is at most 500
@@ -1111,7 +1134,7 @@ deadline expired, invalid or mismatched correlation, and unsupported capability.
 
 `RuntimeDiagnostics` provides bounded counters for ingress, dispatch, and
 handler saturation, reconnects, expired requests, malformed frames, transport
-failures, and diagnostic-stream drops. It also reports current lifecycle,
+failures, messages that a lost connection may have lost, and diagnostic-stream drops. It also reports current lifecycle,
 presence, request, and capability state without exposing transport handles.
 
 The diagnostics snapshot carries the current typed `lifecycle` transition and

@@ -50,6 +50,9 @@ struct axoloty_zenoh_session {
     atomic_bool reserved;
     atomic_bool open;
     uint32_t max_payload_bytes;
+    atomic_uint lost_routers;
+    // Changes with each open, so a late event of an old session is ignored.
+    atomic_uint event_generation;
     atomic_uint ready_sample_count;
     atomic_uint peak_ready_sample_count;
     atomic_uint_fast64_t ready_sample_bytes;
@@ -319,6 +322,34 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
     return Z_OK;
 }
 
+static void axoloty_zenoh_transport_event(z_loaned_transport_event_t *event, void *context) {
+    uintptr_t token = (uintptr_t)context;
+    struct axoloty_zenoh_session *slot = &g_sessions[token & 0x3u];
+    if (z_transport_event_kind(event) == Z_SAMPLE_KIND_DELETE &&
+        z_transport_whatami(z_transport_event_transport(event)) == Z_WHATAMI_ROUTER &&
+        atomic_load_explicit(&slot->event_generation, memory_order_acquire) == (unsigned)(token >> 2)) {
+        atomic_fetch_add_explicit(&slot->lost_routers, 1, memory_order_release);
+    }
+}
+
+// The event API of zenoh-c is marked unstable. The pinned release has it.
+static z_result_t axoloty_zenoh_count_lost_routers(struct axoloty_zenoh_session *slot) {
+    unsigned generation = (atomic_load_explicit(&slot->event_generation, memory_order_relaxed) + 1) &
+                          UINT32_C(0x3FFFFFFF);
+    atomic_store_explicit(&slot->lost_routers, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->event_generation, generation, memory_order_release);
+    uintptr_t token = ((uintptr_t)generation << 2) | (uintptr_t)(slot - g_sessions);
+    z_owned_closure_transport_event_t callback;
+    z_closure_transport_event(&callback, axoloty_zenoh_transport_event, NULL, (void *)token);
+    z_transport_events_listener_options_t options;
+    z_transport_events_listener_options_default(&options);
+    return z_declare_background_transport_events_listener(
+        z_session_loan(&slot->zenoh_session),
+        z_closure_transport_event_move(&callback),
+        &options
+    );
+}
+
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
                                           axoloty_zenoh_session_t **out_session) {
     return axoloty_zenoh_open_with_payload_limit(config, AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES, out_session);
@@ -361,6 +392,12 @@ axoloty_zenoh_result_t axoloty_zenoh_open_with_payload_limit(const axoloty_zenoh
     }
 
     if (axoloty_zenoh_open_zenoh_session(slot, config) != Z_OK) {
+        atomic_store_explicit(&slot->reserved, false, memory_order_release);
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+    atomic_store_explicit(&slot->lost_routers, 0, memory_order_relaxed);
+    if (config->mode == AXOLOTY_ZENOH_MODE_CLIENT && axoloty_zenoh_count_lost_routers(slot) != Z_OK) {
+        z_session_drop(z_session_move(&slot->zenoh_session));
         atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
@@ -515,10 +552,8 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     z_put_options_t options;
     z_put_options_default(&options);
     options.encoding = z_encoding_move(&encoding);
-    if (payload_length > AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES) {
-        // Multi-fragment hosted payloads back-pressure the TX queue instead of dropping fragments mid-frame.
-        options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
-    }
+    // A full TX queue makes the caller wait. The default drops the publication and reports success.
+    options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     z_result_t result = z_put(
         z_session_loan(&slot->zenoh_session),
         z_keyexpr_loan(&key_expr),
@@ -893,6 +928,23 @@ void axoloty_zenoh_sample_release(axoloty_zenoh_sample_t *sample) {
     sample->payload = NULL;
     sample->key_length = 0;
     sample->payload_length = 0;
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_lost_router_count(const axoloty_zenoh_session_t *session,
+                                                       uint32_t *out_count) {
+    if (out_count == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    *out_count = 0;
+    struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
+    if (slot == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
+        return AXOLOTY_ZENOH_NOT_OPEN;
+    }
+    *out_count = (uint32_t)atomic_load_explicit(&slot->lost_routers, memory_order_acquire);
+    return AXOLOTY_ZENOH_OK;
 }
 
 axoloty_zenoh_result_t axoloty_zenoh_memory_stats(const axoloty_zenoh_session_t *session,

@@ -145,10 +145,12 @@ extension InProcessBrokerBindingTests {
         let runtime = try makeOrdinaryRuntime(port: try broker.start(), pingIntervalMS: 5_000)
         defer { broker.stop() }
         try await runtime.start()
-        try await fillUntilStuck(runtime, broker: broker, size: size)
+        let written = try await fillUntilStuck(runtime, broker: broker, size: size)
 
         try await withTimeout("the reconnect", timeout: .seconds(10)) { await runtime.reconnect() }
         #expect(await runtime.state() == .running)
+        // The stuck frame is sent again, so it does not count.
+        #expect(await runtime.diagnosticsSnapshot().possiblyLostFrames == written)
         await runtime.close()
     }
 

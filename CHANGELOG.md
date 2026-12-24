@@ -9,7 +9,20 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- A host runtime reports messages that a lost connection may have taken with it
+  (#1276). `possiblyLostFrames` of `diagnosticsSnapshot()` counts them, and the
+  `transportFailed` diagnostic names the number. It is an upper limit, and the
+  runtime does not send these messages again. A transport of your own reports
+  them with `RuntimeTransportDiagnostics.recordPossibleLoss(_:)`. See
+  [Messages lost with the connection](docs/API.md#messages-lost-with-the-connection).
+
 ### Changed
+
+- Over Zenoh, a payload up to 2,048 bytes now waits when the router is slow
+  (#1276). Before, Zenoh dropped it and reported success. Larger payloads
+  already waited.
 
 - A host runtime tracks 256 objects and queues 256 received messages (#1274).
   Both limits were 64. The defaults of `RuntimeCapacities` rise too, so you

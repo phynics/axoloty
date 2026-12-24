@@ -18,6 +18,9 @@ import Foundation
 /// successful opens after the first successful open. `activeExternalSubscriptions`
 /// is the current number of distinct active external routes, not a cumulative
 /// total.
+///
+/// `possiblyLostFrames` counts outbound publications that a lost connection may
+/// have taken with it. It is an upper limit, not a count of lost frames.
 public struct RuntimeTransportCounters: Sendable, Equatable {
     /// Frames admitted to the runtime receive callback.
     public var receivedFrames: UInt64 = 0
@@ -35,6 +38,8 @@ public struct RuntimeTransportCounters: Sendable, Equatable {
     public var reconnects: UInt64 = 0
     /// Current count of distinct active external subscriptions.
     public var activeExternalSubscriptions: UInt64 = 0
+    /// Published frames that may not have arrived because the connection was lost.
+    public var possiblyLostFrames: UInt64 = 0
 
     /// Creates an empty counter snapshot.
     public init() {}
@@ -91,6 +96,21 @@ public final class RuntimeTransportDiagnostics: @unchecked Sendable {
     /// Records one successful session open after the first successful open.
     public func recordReconnect() {
         update(\.reconnects)
+    }
+
+    /// Records published frames that may not have arrived.
+    ///
+    /// A binding calls this when it finds a lost connection, before it reports
+    /// the failure. The runtime adds the number to its `transportFailed`
+    /// diagnostic. The binding must not count a frame twice.
+    ///
+    /// - Parameter count: The frames sent since the connection last proved that
+    ///   it works.
+    public func recordPossibleLoss(_ count: UInt64) {
+        lock.lock()
+        let (sum, overflow) = counters.possiblyLostFrames.addingReportingOverflow(count)
+        counters.possiblyLostFrames = overflow ? .max : sum
+        lock.unlock()
     }
 
     /// Sets the current number of distinct active external subscriptions.

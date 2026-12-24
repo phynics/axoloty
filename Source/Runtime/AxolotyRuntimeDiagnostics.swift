@@ -23,6 +23,10 @@ public struct RuntimeDiagnostics: Sendable, Equatable {
     public var receivedFrames: UInt64 = 0
     /// Successful outbound transport publications.
     public var publishedFrames: UInt64 = 0
+    /// Published messages that may not have arrived, because the connection was
+    /// lost after they were sent. This is an upper limit. The runtime does not
+    /// send them again.
+    public var possiblyLostFrames: UInt64 = 0
     /// Inbound transport samples discarded before the runtime callback.
     public var receiveDrops: UInt64 = 0
     /// Inbound transport samples rejected because route or payload capacity was exceeded.

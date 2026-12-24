@@ -405,6 +405,20 @@ axoloty_zenoh_result_t axoloty_zenoh_poll_sample(const axoloty_zenoh_session_t *
 /// - Parameter sample: Sample previously populated by ``axoloty_zenoh_poll_sample``.
 void axoloty_zenoh_sample_release(axoloty_zenoh_sample_t *sample);
 
+/// Reads how many router connections a client session has lost since it opened.
+///
+/// Zenoh keeps a connection in ``axoloty_zenoh_connected_router_count`` while it
+/// closes it, and can connect again at once. This number also shows a loss that
+/// the router count does not show. It is always zero in peer mode. Host only.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - out_count: Receives the number. Must not be `NULL`.
+/// - Returns: ``AXOLOTY_ZENOH_OK``, ``AXOLOTY_ZENOH_NOT_OPEN``, or
+///   ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+axoloty_zenoh_result_t axoloty_zenoh_lost_router_count(const axoloty_zenoh_session_t *session,
+                                                       uint32_t *out_count);
+
 /// Reads ready-sample queue accounting for ``session`` and process-wide
 /// allocation totals.
 ///

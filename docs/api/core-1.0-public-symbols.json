@@ -2087,6 +2087,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty18RuntimeDiagnosticsV18possiblyLostFramess6UInt64Vvp",
+          "name": "possiblyLostFrames",
+          "kind": "swift.property",
+          "declaration": "var possiblyLostFrames: UInt64",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty18RuntimeDiagnosticsV18presenceGenerations6UInt32Vvp",
           "name": "presenceGeneration",
           "kind": "swift.property",
@@ -3775,6 +3782,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty24RuntimeTransportCountersV18possiblyLostFramess6UInt64Vvp",
+          "name": "possiblyLostFrames",
+          "kind": "swift.property",
+          "declaration": "var possiblyLostFrames: UInt64",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty24RuntimeTransportCountersV27activeExternalSubscriptionss6UInt64Vvp",
           "name": "activeExternalSubscriptions",
           "kind": "swift.property",
@@ -4288,6 +4302,13 @@
           "name": "recordSessionOpen()",
           "kind": "swift.method",
           "declaration": "func recordSessionOpen()",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty27RuntimeTransportDiagnosticsC18recordPossibleLossyys6UInt64VF",
+          "name": "recordPossibleLoss(_:)",
+          "kind": "swift.method",
+          "declaration": "func recordPossibleLoss(_ count: UInt64)",
           "classification": "intentional-stable-api"
         },
         {

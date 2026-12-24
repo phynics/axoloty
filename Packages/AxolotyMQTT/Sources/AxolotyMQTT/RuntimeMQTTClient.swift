@@ -20,6 +20,10 @@ protocol RuntimeMQTTClientDelegate: AnyObject, Sendable {
     func runtimeMQTTClientDidReceive(topic: String, payload: [UInt8])
     func runtimeMQTTClientDidReceiveOversized(topic: String, payloadByteCount: Int)
     func runtimeMQTTClientDidFail(_ error: Error)
+    /// Called before the callback that reports the lost connection.
+    ///
+    /// - Parameter count: Publications that no ping answer has confirmed.
+    func runtimeMQTTClientMayHaveLost(_ count: UInt64)
 }
 
 /// The transport operations consumed by ``MQTTBinding``.
@@ -86,6 +90,10 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     /// taken for a loss of a newer connection.
     private var connectionNumber: UInt64 = 0
     private var isLossReported = false
+    /// Publications written to the newest connection.
+    private var written: UInt64 = 0
+    /// Those that a ping answer has confirmed, or that were reported as lost.
+    private var settled: UInt64 = 0
     private var keepAlive: RepeatedTask?
 
     /// - Parameters:
@@ -178,6 +186,8 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
             intentionalDisconnect = false
             isLossReported = false
             connectionNumber &+= 1
+            written = 0
+            settled = 0
             let future = client.connect(cleanSession: true, will: mqttWill)
             connectAttempt = future
             return future
@@ -200,6 +210,9 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
             keepAlive = nil
             return (self.client, connectAttempt)
         }
+        // Publications can still be written between the report of a loss and
+        // this call. The connection does not carry them any more.
+        if lock.withLock({ isLossReported }) { reportPossibleLoss() }
         // Intentional teardown is not a transport failure. In particular, a
         // clean reconnect may begin while the old connection has already
         // disappeared; forwarding that expected no-connection result would
@@ -228,7 +241,10 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     private func closeConnection(of client: MQTTClient) async {
         let isFinished = NIOLockedValueBox(false)
         let forcedClose = eventLoopGroup.next().scheduleTask(in: disconnectTimeout) {
-            self.shutDownClient { !isFinished.withLockedValue { $0 } && self.client === client }
+            // The broker does not read, so it may not have read the last ones.
+            if self.shutDownClient(if: { !isFinished.withLockedValue { $0 } && self.client === client }) {
+                self.reportPossibleLoss()
+            }
         }
         // The shutdown makes this fail, because it closes the connection.
         _ = try? await client.disconnect()
@@ -243,7 +259,9 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     ///
     /// - Parameter condition: Checked under the lock. The client stays when it
     ///   is `false`.
-    private func shutDownClient(if condition: () -> Bool) {
+    /// - Returns: Whether the connection was closed.
+    @discardableResult
+    private func shutDownClient(if condition: () -> Bool) -> Bool {
         let old = lock.withLock { () -> MQTTClient? in
             guard condition() else { return nil }
             defer {
@@ -255,6 +273,16 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
             return client
         }
         old?.shutdown { _ in }
+        return old != nil
+    }
+
+    /// Reports the publications that no ping answer has confirmed, each once.
+    private func reportPossibleLoss() {
+        let count = lock.withLock { () -> UInt64 in
+            defer { settled = written }
+            return written - settled
+        }
+        if count > 0 { delegate.runtimeMQTTClientMayHaveLost(count) }
     }
 
     /// Closes a lost connection that is still open after a further
@@ -284,8 +312,10 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         // its drain-before-stop guarantee. Returning after merely scheduling
         // the MQTT publish lets an immediate reconnect/shutdown disconnect
         // the socket before queued lifecycle publications reach the broker.
+        let (client, connection) = lock.withLock { (self.client, connectionNumber) }
         do {
-            try await currentClient.publish(to: topic, payload: buffer, qos: qos, retain: false).get()
+            try await client.publish(to: topic, payload: buffer, qos: qos, retain: false).get()
+            lock.withLock { if connection == connectionNumber { written += 1 } }
         } catch {
             throw AxolotyError.network(error: error, reason: "MQTT publication failed")
         }
@@ -341,12 +371,23 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
 
     /// Sends one ping, and reports the connection as lost when its answer does
     /// not arrive in time. The close listener reports a closed connection.
+    ///
+    /// The broker reads in order. Its answer therefore confirms every
+    /// publication that was written before the ping.
     private func ping(connection: UInt64) -> EventLoopFuture<Void> {
-        let answer = currentClient.ping()
+        let (client, writtenBefore) = lock.withLock { (self.client, written) }
+        let answer = client.ping()
+        answer.whenSuccess { [weak self] in
+            guard let self else { return }
+            self.lock.withLock {
+                if connection == self.connectionNumber { self.settled = max(self.settled, writtenBefore) }
+            }
+        }
         answer.whenFailure { [weak self] error in
             guard case MQTTError.timeout = error, let self,
                   self.claimLossReport(of: connection) else { return }
             self.scheduleClose(ofLost: connection)
+            self.reportPossibleLoss()
             self.delegate.runtimeMQTTClientDidFail(error)
         }
         return answer
@@ -405,6 +446,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
 
     private func handleClose() {
         guard claimLossReport() else { return }
+        reportPossibleLoss()
         delegate.runtimeMQTTClientDidBecomeOffline()
     }
 

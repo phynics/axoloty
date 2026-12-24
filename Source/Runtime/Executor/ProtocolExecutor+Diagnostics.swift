@@ -15,6 +15,7 @@ extension ProtocolExecutor {
         snapshot.eventRetention = eventBudget?.snapshot
         snapshot.receivedFrames = transport.receivedFrames
         snapshot.publishedFrames = transport.publishedFrames
+        snapshot.possiblyLostFrames = transport.possiblyLostFrames
         snapshot.receiveDrops = transport.receiveDrops
         snapshot.oversizedSamples = transport.oversizedSamples
         snapshot.sessionOpens = transport.sessionOpens
@@ -84,10 +85,18 @@ extension ProtocolExecutor {
         ))
     }
 
+    /// Names the possible loss that no diagnostic has reported yet.
+    private func takePossibleLossDetail() -> String {
+        let total = transportDiagnostics.snapshot().possiblyLostFrames
+        let count = total - reportedPossibleLoss
+        reportedPossibleLoss = total
+        return count > 0 ? " (up to \(count) sent messages may be lost)" : ""
+    }
+
     func transportFailed(_ failure: RuntimeTransportFailure) async {
         diagnosticsSnapshotValue.transportFailures += 1
         guard state == .running || state == .reconnecting || state == .starting else { return }
-        emitTransportFailure(code: failure.code, detail: failure.detail)
+        emitTransportFailure(code: failure.code, detail: failure.detail + takePossibleLossDetail())
         // Established-connection loss is recoverable transport state, not a
         // terminal runtime failure.  Leave the executor in an explicit
         // reconnecting state so the caller can restore the network path and
