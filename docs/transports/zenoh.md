@@ -150,6 +150,35 @@ Two other limits can lose messages in a burst:
   control of Zenoh. On a congested network, Zenoh can drop them before they reach
   the receiver, and neither side is told.
 
+#### A router that stalls or restarts
+
+A router can stop reading while its connections stay open, or it can end and
+start again. The runtime then goes to `.reconnecting` and recovers by itself when
+the router returns.
+
+- **Finding the loss takes time.** An idle runtime reported a stalled router
+  after 11 seconds. While it sent payloads of 64 KiB and 512 KiB, the report took
+  9 to 24 seconds.
+- **A send can block.** Zenoh waits up to 5 seconds for the router before it
+  drops a payload above 2,048 bytes. Later messages wait behind it.
+- **`stop()` can take longer than over MQTT.** With a blocked send it returned
+  after 14 to 19 seconds.
+- **Messages from before the loss can be lost, and nothing reports it.** This
+  includes messages that wait in the runtime. Zenoh accepts them without a
+  router, so the runtime counts them as published.
+- **Small payloads are dropped without blocking.** In a stall of 2 seconds,
+  5,437 of 8,000 messages of 1 KiB were lost. The runtime did not report a loss.
+- **Messages that you publish during `.reconnecting` wait** and are sent once
+  after the recovery. A receiver that has not reconnected yet still misses them.
+- **An open Call ends with `.disconnected`** and is never sent again. The error
+  does not say whether the Call ran.
+
+If a message must arrive, use a Call and wait for its Return. After a reconnect,
+request the current state with a Discover or Query.
+
+The times come from the tests in `ZenohRouterFaultTests` with the pinned router
+on one Linux host. They are not guarantees.
+
 #### Namespace isolation
 
 Profile interest on Zenoh is namespace-scoped:
