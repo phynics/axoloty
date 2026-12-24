@@ -19,6 +19,8 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     private var capacity = 0
     /// Frames in the stream that the ingress pump has not taken yet.
     private var waitingFrames = 0
+    /// Whether the ingress pump of this epoch takes frames.
+    private var isRead = false
 
     init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
         self.budget = budget
@@ -34,7 +36,15 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
             self.epoch = epoch
             self.capacity = capacity
             waitingFrames = 0
+            isRead = false
             firstOverflow = nil
+        }
+    }
+
+    /// Notes that the ingress pump of `epoch` now takes frames.
+    func startReading(epoch: UInt64) {
+        lock.withLock {
+            if self.epoch == epoch { isRead = true }
         }
     }
 
@@ -52,12 +62,19 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     /// hold reservations too, so the queue length is not enough.
     /// While nothing reads the queue, received frames are discarded, so there is
     /// no reason to hold them back.
-    var room: Int {
-        lock.withLock {
-            guard continuation != nil, firstOverflow == nil else { return .max }
-            let queueRoom = max(1, capacity / 2) - waitingFrames
-            return max(0, min(queueRoom, budget?.room ?? .max))
-        }
+    var room: Int { lock.withLock { roomLocked } }
+
+    /// Whether a transport that can wait only briefly should do so now.
+    ///
+    /// Running handlers can hold all payload reservations for any time. A wait
+    /// helps only while the pump has frames to take. During a start it would
+    /// hold up the acknowledgements that the start waits for.
+    var isFull: Bool { lock.withLock { isRead && waitingFrames > 0 && roomLocked == 0 } }
+
+    private var roomLocked: Int {
+        guard continuation != nil, firstOverflow == nil else { return .max }
+        let queueRoom = max(1, capacity / 2) - waitingFrames
+        return max(0, min(queueRoom, budget?.room ?? .max))
     }
 
     func finish() {
@@ -410,6 +427,9 @@ actor ProtocolExecutor {
             await transport.setDiagnostics(transportDiagnostics)
             if let transport = transport as? any RuntimePacedTransport {
                 await transport.setReceiveRoom { [transportIngressRelay] in transportIngressRelay.room }
+            }
+            if let transport = transport as? any RuntimeBrieflyWaitingTransport {
+                await transport.setIngressFullCheck { [transportIngressRelay] in transportIngressRelay.isFull }
             }
             await installTransportCallbacks(epoch: epoch)
             // A stop may have advanced the epoch while the callbacks were

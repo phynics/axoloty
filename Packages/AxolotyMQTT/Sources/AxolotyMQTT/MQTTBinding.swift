@@ -209,7 +209,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
     /// Creates a binding backed by the repository's MQTTNIO implementation.
     public init(configuration: MQTTBindingConfiguration) throws {
-        let delegate = RuntimeMQTTDelegate()
+        let delegate = RuntimeMQTTDelegate(operationTimeoutMS: configuration.operationTimeoutMS)
         self.delegate = delegate
         self.connectionTimeoutMS = configuration.connectionTimeoutMS
         self.maximumProfileTopicBytes = configuration.maximumProfileTopicBytes
@@ -319,6 +319,13 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// - Parameter handler: The runtime's transport-failure callback.
     public func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async {
         delegate.setFailureHandler(handler)
+    }
+
+    /// Stores the function that reports a full ingress queue.
+    ///
+    /// - Parameter isFull: Returns whether to wait before the next frame.
+    package func setIngressFullCheck(_ isFull: @escaping @Sendable () -> Bool) async {
+        delegate.setIngressFullCheck(isFull)
     }
 
     /// Stores the runtime-owned transport counter sink.
@@ -758,6 +765,20 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
     private var oversizedReceive: (@Sendable (String, Int) -> Void)?
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var startTimeoutTask: Task<Void, Never>?
+    private var isIngressFull: (@Sendable () -> Bool)?
+    /// The wait of the present stall reached its limit.
+    private var hasGivenUpWaiting = false
+    private let ingressWaitLimit: DispatchTimeInterval
+
+    /// - Parameter operationTimeoutMS: Time that the answer to a ping may take.
+    ///   The wait for a full ingress queue stays below it.
+    init(operationTimeoutMS: UInt32 = 10_000) {
+        ingressWaitLimit = .milliseconds(Int(min(2_000, operationTimeoutMS / 2)))
+    }
+
+    func setIngressFullCheck(_ isFull: @escaping @Sendable () -> Bool) {
+        lock.withLock { isIngressFull = isFull }
+    }
 
     func setReceive(_ receive: @escaping @Sendable (String, [UInt8], UInt32) -> Void) {
         lock.withLock { self.receive = receive }
@@ -877,7 +898,32 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
         return true
     }
 
+    /// Waits while the ingress queue of the runtime is full, so that the broker
+    /// keeps the next messages.
+    ///
+    /// MQTTNIO cannot stop reading. This blocks its event loop, which belongs to
+    /// this binding only, so sends and pings wait too. A stall therefore waits
+    /// once, up to the limit. If the queue is still full, the frames pass, and
+    /// the runtime fails when the queue overflows.
+    private func waitForIngress() {
+        guard let isFull = lock.withLock({ isIngressFull }) else { return }
+        guard isFull() else {
+            lock.withLock { hasGivenUpWaiting = false }
+            return
+        }
+        guard !lock.withLock({ hasGivenUpWaiting }) else { return }
+        let deadline = DispatchTime.now() + ingressWaitLimit
+        while isFull() {
+            guard DispatchTime.now() < deadline else {
+                lock.withLock { hasGivenUpWaiting = true }
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.000_5)
+        }
+    }
+
     func runtimeMQTTClientDidReceive(topic: String, payload: [UInt8]) {
+        waitForIngress()
         let callback = lock.withLock { receive }
         callback?(
             topic,
@@ -891,6 +937,8 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
         callback?(topic, payloadByteCount)
     }
 }
+
+extension MQTTBinding: RuntimeBrieflyWaitingTransport {}
 
 private enum RuntimeTopicBuilder {
     static func subscribeAllOneWayTopics(namespace: String) -> String {

@@ -351,9 +351,19 @@ runtime has room, so a burst does not fill `ingress`. If its own queue is full,
 the runtime goes to `.reconnecting`. See
 [Bursts and full queues](transports/zenoh.md#bursts-and-full-queues).
 
-Over MQTT, a burst of more than 256 received messages can stop a runtime for good.
-A large fleet that answers one Discover at the same moment can cause this. Ask
-for one object, or divide the fleet into namespaces.
+Over MQTT, the binding stops reading while half of `ingress` waits, so the broker
+keeps the next messages. This has limits:
+
+- Sends and pings of this connection wait too. The binding therefore waits for 2
+  seconds at most, or for half of `operationTimeoutMS` if that is shorter. A
+  runtime that takes no message in this time still fails when `ingress` is full.
+- A broker can drop messages for a client that reads slowly. The runtime cannot
+  see that.
+- If messages arrive faster than the runtime takes them for a long time, the
+  answer to a ping is late. The runtime then goes to `.reconnecting`.
+
+A large fleet that answers one Discover at the same moment sends such a burst.
+Ask for one object, or divide the fleet into namespaces.
 
 #### Read messages in bursts
 
@@ -413,8 +423,8 @@ func moveEvents(
 - Messages that peers send while the runtime reconnects are lost too, and the
   observation does not end. Request the current state after a reconnect.
 - If `withRunning` throws, the runtime cannot be used again. Build a new one.
-- This does not protect the received messages (`ingress`) over MQTT. A burst
-  that the runtime cannot take fast enough still ends it.
+- This does not protect the received messages (`ingress`) over MQTT. See
+  [Queue limits](#queue-limits).
 
 ### Object limits
 

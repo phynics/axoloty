@@ -63,6 +63,35 @@ extension AxolotyRuntimeTests {
         #expect(relay.room == 4)
     }
 
+    @Test("the ingress relay is full only while the pump has frames to take")
+    func ingressRelayReportsAFullQueue() throws {
+        let limits = try RuntimeHostedLimits(
+            maximumPayloadBytes: 100, maximumRetainedFrames: 6, maximumRetainedBytes: 500
+        )
+        let budget = RuntimeFrameBudget(limits)
+        let relay = RuntimeTransportIngressRelay(budget: budget, maximumRouteBytes: 256)
+        #expect(!relay.isFull)
+        let pipe = AsyncStream<RuntimeIngress>.makeStream(bufferingPolicy: .bufferingOldest(4))
+        relay.install(pipe.continuation, epoch: 1, capacity: 4)
+        for _ in 0..<2 { #expect(relay.yield(peerChannel(nowMS: 1)) == nil) }
+        // A start waits for acknowledgements on the same connection.
+        #expect(relay.room == 0)
+        #expect(!relay.isFull)
+        relay.startReading(epoch: 0)
+        #expect(!relay.isFull)
+        relay.startReading(epoch: 1)
+        #expect(relay.isFull)
+
+        for _ in 0..<2 { relay.frameTaken(epoch: 1) }
+        let held = try (0..<4).map { _ in try budget.reserve(1) }
+        // Handlers can hold these for any time, and no frame waits.
+        #expect(relay.room == 0)
+        #expect(!relay.isFull)
+        #expect(held.count == 4)
+        relay.finish()
+        #expect(!relay.isFull)
+    }
+
     @Test("a full outbound queue does not refuse inbound deliveries")
     func inboundDeliverySurvivesFullOutboundQueue() async throws {
         let builder = try RuntimeBuilder(
