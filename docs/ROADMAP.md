@@ -54,6 +54,60 @@ and explicit resource limits. The owner accepted this direction on
   [#1044](https://github.com/phynics/axoloty/issues/1044). Keep the optional
   workflow and Gnostic outside the Core dependency closure.
 
+## Next releases
+
+The owner accepted this plan on 2026-12-24. The versions show the order and are
+not dates. The owner approves each release.
+
+### 1.5.0: safe behavior under load
+
+- Hosts track 256 objects and queue 256 received messages. An unread event stream
+  no longer ends a hosted runtime
+  ([#1273](https://github.com/phynics/axoloty/issues/1273),
+  [#1274](https://github.com/phynics/axoloty/issues/1274),
+  [#1275](https://github.com/phynics/axoloty/issues/1275)).
+- The runtime reports messages that a lost connection may have lost
+  ([#1276](https://github.com/phynics/axoloty/issues/1276)).
+- A slow Zenoh router does not stop receiving
+  ([#1290](https://github.com/phynics/axoloty/issues/1290)), and a burst over MQTT
+  does not end the runtime
+  ([#1277](https://github.com/phynics/axoloty/issues/1277)).
+- Zenoh does not deliver damaged or misrouted messages
+  ([#1291](https://github.com/phynics/axoloty/issues/1291)).
+
+### 1.6.0: Zenoh without a central router
+
+[Epic #1281](https://github.com/phynics/axoloty/issues/1281) removes the single
+`zenohd` that every client needs today. Hosts on one network find each other. A
+host with a fixed address can act as an entry point for the others.
+
+- An ADR sets the topology and its limits.
+- Peers on one network link within about 2 seconds
+  ([#1280](https://github.com/phynics/axoloty/issues/1280)).
+- The binding gets a router mode, listen endpoints and several connect endpoints
+  ([#1282](https://github.com/phynics/axoloty/issues/1282)). At most two entry
+  points are supported at first.
+- The runtime reports its links, and announces its objects again when a link
+  appears ([#1283](https://github.com/phynics/axoloty/issues/1283)).
+
+This release has no encryption. Use entry points only on networks that you trust.
+
+### 1.7.0: Zenoh outside one network
+
+- The runtime reports a lost host sooner than the presence lease does
+  ([#1284](https://github.com/phynics/axoloty/issues/1284)).
+- Links use QUIC with encryption and certificates
+  ([#1285](https://github.com/phynics/axoloty/issues/1285)).
+- The layouts are qualified on two real networks
+  ([#1286](https://github.com/phynics/axoloty/issues/1286)).
+
+Gnostic needs the epic before its 1.0
+([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh
+bugs that affect this plan are tracked in
+[#1292](https://github.com/phynics/axoloty/issues/1292). Zenoh stays experimental
+until the conditions in [#1278](https://github.com/phynics/axoloty/issues/1278)
+hold.
+
 ## Completed: Core 1.0 and embedded v1
 
 Axoloty 1.0.0 freezes the six Core products. It builds on 0.10.0, which shipped
