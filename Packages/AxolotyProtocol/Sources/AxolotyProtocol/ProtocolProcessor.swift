@@ -870,9 +870,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 freeIndex = index
             }
         }
-        guard activeCount < maximumObjects, let freeIndex else {
-            return .rejected(.capacityExceeded)
-        }
         guard sink.preflight(actionCount: 1) else { return .rejected(.capacityExceeded) }
         let delivery = BorrowedProtocolDelivery(
             routingKey: frame.routingKey,
@@ -882,6 +879,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             payload: frame.payload
         )
         guard sink.append(.deliver(delivery)) else { return .rejected(.capacityExceeded) }
+        generation &+= 1
+        // Peer tracking is best effort. Without a record, each refresh is a
+        // new announcement and no expiry is reported.
+        guard activeCount < maximumObjects, let freeIndex else { return .accepted }
         objects[freeIndex] = ObjectRecord(
             id: objectID,
             sourceID: sourceID,
@@ -893,7 +894,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             lastSeenMS: presence != nil ? nowMS : 0,
             ownerEpoch: presence?.ownerEpoch ?? 0
         )
-        generation &+= 1
         return .accepted
     }
 
@@ -1164,9 +1164,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let slot: Int
         if let freeIndex, activeCount < maximumObjects {
             slot = freeIndex
-        } else if presenceState == .suspended,
-                  let victim = oldestSuspendedPeer(nowMS: nowMS) {
-            slot = victim
+        } else if let peer = replaceablePeer(nowMS: nowMS) {
+            slot = peer
         } else {
             return .rejected(.capacityExceeded)
         }
@@ -1190,13 +1189,16 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return .accepted
     }
 
-    /// The oldest suspended leased peer, with the lowest slot breaking ties.
-    private borrowing func oldestSuspendedPeer(nowMS: UInt32) -> Int? {
+    /// The peer that gives its slot to a local object: the first one without a
+    /// lease, because it can never expire, or else the leased one that was heard
+    /// least recently. The lowest slot breaks ties.
+    private borrowing func replaceablePeer(nowMS: UInt32) -> Int? {
         var victim: Int?
         var oldestAge: UInt32 = 0
         for index in 0..<capacity {
             let object = objects[index]
-            guard object.active, !object.local, object.leaseMS > 0 else { continue }
+            guard object.active, !object.local else { continue }
+            guard object.leaseMS > 0 else { return index }
             let age = nowMS &- object.lastSeenMS
             if victim == nil || age > oldestAge {
                 victim = index
@@ -1512,7 +1514,6 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             if activeCount < maximumObjects, let freeIndex {
                 return .accepted(.upsert(freeIndex, sourceID, objectID, local, role), deadvertiseMask)
             }
-            guard codec.profile == .coaty3JSON else { return .rejected(.capacityExceeded) }
             // Peer tracking is best effort. Local ownership needs a slot and
             // may displace the first peer only after publication preflight.
             if !local { return .accepted(.none, deadvertiseMask) }

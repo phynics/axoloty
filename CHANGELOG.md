@@ -17,6 +17,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
   old limits. A hosted runtime holds 320 payloads in each direction instead of
   64, and still at most 128 MiB. A host runtime needs about 80 KB more memory.
   Static runtimes and firmware keep their limits.
+- On `axoloty/1`, a full object table no longer refuses objects (#1275). This
+  includes static runtimes and firmware. An Advertise of a peer that cannot be
+  tracked is delivered, and with presence it is delivered again with each
+  refresh. A new object of the runtime itself takes the slot of a peer object.
+  `coaty/3` already worked this way. There is no `capacityExceeded` diagnostic
+  for a peer object any more: compare `activeObjects` with
+  `capabilities.maximumObjects`. See
+  [Object limits](docs/API.md#object-limits) and
+  [ADR 0021](docs/adr/0021-untracked-objects-on-axoloty-1.md).
 
 ### Fixed
 

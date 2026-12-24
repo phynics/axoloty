@@ -359,6 +359,68 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeObjects == 4)
     }
 
+    /// The table has four slots.
+    @Test("a peer without a slot is delivered with each refresh, and tracked when a slot is free")
+    func presenceUntrackedPeer() throws {
+        var processor = try Self.makePresenceProcessor()
+        func object(_ index: Int) -> String { "00000000-0000-4000-8000-00000000024\(index)" }
+        func announce(_ index: Int, at nowMS: UInt32) throws -> Int {
+            let payload = try Self.advertisePayload(objectID: object(index), leaseMS: 10_000, ownerEpoch: 1)
+            let result = try Self.advertise(payload, from: object(index), into: &processor, nowMS: nowMS)
+            #expect(result.0 == .accepted)
+            return result.1
+        }
+        for index in 0..<4 { #expect(try announce(index, at: 100) == 1) }
+        #expect(try announce(4, at: 200) == 1)
+        #expect(try announce(4, at: 300) == 1)
+        #expect(processor.state.activeObjects == 4)
+        // The tracked ones renew silently and expire. The other one does not.
+        for index in 1..<4 { #expect(try announce(index, at: 5_000) == 0) }
+        #expect(processor.expirePresence(nowMS: 10_100)?.objectID == UUID16(parsing: object(0)))
+        #expect(processor.expirePresence(nowMS: 10_100) == nil)
+
+        #expect(try announce(4, at: 10_200) == 1)
+        #expect(processor.state.activeObjects == 4)
+        #expect(try announce(4, at: 10_300) == 0)
+    }
+
+    @Test("a local object replaces a peer without a lease, then the one heard least recently")
+    func presenceReplacementOrder() throws {
+        var processor = try Self.makePresenceProcessor()
+        func object(_ index: Int) -> String { "00000000-0000-4000-8000-00000000025\(index)" }
+        func announce(_ index: Int, lease: Int?, at nowMS: UInt32) throws -> Int {
+            let payload = try Self.advertisePayload(
+                objectID: object(index), leaseMS: lease, ownerEpoch: lease == nil ? nil : 1
+            )
+            let result = try Self.advertise(payload, from: object(index), into: &processor, nowMS: nowMS)
+            #expect(result.0 == .accepted)
+            return result.1
+        }
+        for (index, nowMS) in [(0, 300), (1, 100), (2, 200)] as [(Int, UInt32)] {
+            #expect(try announce(index, lease: 60_000, at: nowMS) == 1)
+        }
+        #expect(try announce(3, lease: nil, at: 50) == 1)
+
+        for index in 5...8 {
+            let payload = try Self.advertisePayload(objectID: object(index), leaseMS: 60_000, ownerEpoch: 1)
+            #expect(Self.sendAdvertise(payload, from: object(index), into: &processor, nowMS: 400).0 == .accepted)
+            var state = ProtocolFixedStateSnapshot<4>()
+            processor.copyState(into: &state)
+            let peers = (0..<4).compactMap { state.activeObjectIDs[$0] }.filter { id in
+                (0...3).contains { UUID16(parsing: object($0)) == id }
+            }
+            // Object 3 goes first, then 1, 2 and 0.
+            let left = [5: [0, 1, 2], 6: [0, 2], 7: [0], 8: []][index] ?? []
+            #expect(peers == left.compactMap { UUID16(parsing: object($0)) })
+        }
+        let payload = try Self.advertisePayload(objectID: object(9), leaseMS: 60_000, ownerEpoch: 1)
+        #expect(Self.sendAdvertise(payload, from: object(9), into: &processor, nowMS: 400).0
+            == .rejected(.capacityExceeded))
+        // The replaced peers return with their next refresh, but without a slot.
+        #expect(try announce(1, lease: 60_000, at: 500) == 1)
+        #expect(processor.state.activeObjects == 4)
+    }
+
     @Test("a rejected suspended eviction keeps the victim")
     func presenceSuspendedEvictionRejectsWithFullSink() throws {
         var processor = try Self.makePresenceProcessor()

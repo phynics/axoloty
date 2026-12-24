@@ -477,7 +477,9 @@ extension AxolotyRuntimeTests {
         let third = try presenceAdvertiseFrame(Self.thirdPresencePeer)
         #expect(await runtime.receive(peer) == .accepted)
         #expect(await runtime.receive(second) == .accepted)
-        #expect(await runtime.receive(third) == .rejected(.capacityExceeded))
+        // Delivered, but without a slot it cannot expire.
+        #expect(await runtime.receive(third) == .accepted)
+        #expect(await runtime.diagnosticsSnapshot().activeObjects == 2)
 
         try await clock.tick(at: 1_000)
         let snapshot = await runtime.diagnosticsSnapshot()

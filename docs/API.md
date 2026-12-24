@@ -399,31 +399,28 @@ A host runtime tracks at most 256 objects. Its own advertised objects, its
 identity and the objects of all its peers share this limit
 (`capacities.protocolMaximumObjects`). A static runtime tracks as many as it has
 slots. In a debug build, creating a host runtime needs about 350 KB of stack, and
-a secondary thread on macOS has 512 KB. Above the limit, the two wire profiles
-differ:
+a secondary thread on macOS has 512 KB.
 
-| The table is full and | `coaty/3` | `axoloty/1` |
-|---|---|---|
-| a peer advertises a new object | The application gets the Advertise. The object is not tracked. | The Advertise is refused. The application does not get it. |
-| the runtime advertises a new object | It replaces a tracked peer object. If all of them are its own, the receipt is `capacityExceeded`. | The receipt is `capacityExceeded`, also when peer objects fill the table. |
+| The table is full and | Result |
+|---|---|
+| a peer advertises a new object | The application gets the Advertise. The object is not tracked. |
+| the runtime advertises a new object | It replaces a tracked peer object. If all of them are its own, the receipt is `capacityExceeded`. |
 
-On `axoloty/1`, keep all objects that one participant sees at 256 or fewer, its
-own included. A participant that still runs 1.4.0 or earlier takes 64. Advertise
-only what peers must find first, and serve the rest through Query.
+What changes for an object that is not tracked:
 
-To see that the limit is reached:
+- With [presence](#soft-state-presence), the application gets the
+  Advertise again with each refresh, by default every 10 seconds.
+- `presenceExpiries()` does not report it. If its owner is lost without a
+  Deadvertise, the application is not told. A normal withdrawal still arrives.
+- When a slot is free, the next Advertise of the object is tracked again.
 
-- Compare `activeObjects` with `capabilities.maximumObjects` in
-  `diagnosticsSnapshot()`.
-- Read `diagnostics()` all the time. Each refused peer Advertise gives one
-  `capacityExceeded` diagnostic, and no counter of its own. The stream holds 64
-  diagnostics and drops newer ones. Each new peer object also adds one, so
-  without a reader the refusals are lost.
+To see that the limit is reached, compare `activeObjects` with
+`capabilities.maximumObjects` in `diagnosticsSnapshot()`. Peers cannot see it.
 
-A withdrawal frees a slot, but an Advertise that was refused before does not
-come back by itself. With presence, the peer's next refresh carries the object
-again, by default within 10 seconds. Without presence, the peer must withdraw
-the object and advertise it again.
+Release 1.4.0 and earlier track 64 objects. On `axoloty/1` they also refuse what
+does not fit, and the application does not get the Advertise. If such
+participants are in the fleet, keep all objects that they see at 64 or fewer,
+their own included.
 
 A hosted runtime keeps the payload of each object that it advertises with a
 lease. These payloads count against the 320 that it can hold for sending. With 256

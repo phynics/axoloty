@@ -120,10 +120,13 @@ level 32 can wrap its byte string. Entering level 33 fails with
 The [JSON profile](./coaty-core-3.md#compatibility-rule) shares the
 nesting and field limits.
 
-When the object table is full, a new Advertise of a peer is refused with
-`capacityExceeded` and not delivered. `coaty/3` delivers it untracked. A static
+When the object table is full, a new Advertise of a peer is delivered but not
+tracked. The receiver then cannot tell a refresh from an announcement: it
+delivers each one, and it does not report the expiry of the lease. A new local
+object replaces a tracked peer object. `coaty/3` follows the same rule. A static
 runtime has as many object slots as its `capacity`. See
-[Object limits](../API.md#object-limits).
+[Object limits](../API.md#object-limits) and
+[ADR 0021](../adr/0021-untracked-objects-on-axoloty-1.md).
 
 Frame capacity covers the encoded envelope and excludes route bytes.
 [ADR 0017](../adr/0017-configurable-payload-limits.md) defines capacity per

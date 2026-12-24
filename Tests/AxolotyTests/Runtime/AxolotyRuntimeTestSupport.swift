@@ -187,10 +187,11 @@ actor TestTransport: AxolotyRuntimeTransport, RuntimeTransportContractFixture {
     }
 
     nonisolated func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification {
-        let prefix: [UInt8] = [0x63, 0x6F, 0x61, 0x74, 0x79, 0x2F]
-        let isCoatyRoute = route.length >= prefix.count
-            && prefix.indices.allSatisfy { route.byte(at: $0) == prefix[$0] }
-        return isCoatyRoute ? .coaty : .external
+        let isProfileRoute = ["coaty/", "axoloty/"].contains { text in
+            let prefix = Array(text.utf8)
+            return route.length >= prefix.count && prefix.indices.allSatisfy { route.byte(at: $0) == prefix[$0] }
+        }
+        return isProfileRoute ? .coaty : .external
     }
 
     func profileSubscriptions() async -> [String] { contractProfileSubscriptions }
