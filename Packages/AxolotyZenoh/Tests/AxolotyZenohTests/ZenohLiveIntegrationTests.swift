@@ -211,6 +211,44 @@ struct ZenohLiveIntegrationTests {
         #expect(await reader.value, "the last frame of a publisher did not reach the application")
     }
 
+    @Test("a hosted runtime keeps the newest 32 events of a burst that nobody reads")
+    func hostedRuntimeSurvivesUnreadBurst() async throws {
+        let namespace = "burst-\(UUID().uuidString.lowercased())"
+        let route = "axoloty/1/\(namespace)/CHN:burst/00000000-0000-4000-8000-000000000001"
+        let binding = try ZenohBinding(connectEndpoint: endpoint, maximumPayloadBytes: 65_536)
+        let capacities = RuntimeCapacities(
+            hosted: try RuntimeHostedLimits(maximumPayloadBytes: 65_536), base: try RuntimeCapacities()
+        )
+        let runtime = AxolotyRuntime(
+            definition: try RuntimeBuilder(
+                sourceID: .zero, namespace: namespace, capacities: capacities
+            ).finish(),
+            transport: binding
+        )
+        try await withStoppedRuntime(runtime, otherBindings: []) {
+            try await runtime.start()
+            try await waitFor("burst runtime connection") { bindingRouterCount(binding) > 0 }
+            // All observations of a hosted runtime share 32 payloads.
+            let kept = try await runtime.observe(
+                .channel(identifier: "burst"), overflow: .lossy(capacity: 64)
+            ) { events in
+                try await flood([route], count: 200)
+                try await waitFor("the runtime to drop 168 events") {
+                    await runtime.diagnosticsSnapshot().dispatchSaturation == 168
+                }
+                var iterator = events.makeAsyncIterator()
+                var sequences: [Int] = []
+                for _ in 0..<32 { await iterator.next().map { sequences.append(burstSequence($0.value)) } }
+                return sequences
+            }
+            #expect(kept == Array(168..<200))
+            let snapshot = await runtime.diagnosticsSnapshot()
+            #expect(snapshot.receivedFrames == 200)
+            #expect(snapshot.receiveDrops == 0)
+            #expect(await runtime.state() == .running)
+        }
+    }
+
     /// Publishes `count` frames without a pause on every route at the same time.
     private func flood(_ routes: [String], count: Int) async throws {
         let publishers = try routes.map { try makeCPeer(mode: "flood", route: $0, count: count).0 }

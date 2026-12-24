@@ -286,7 +286,8 @@ not replay accepted request commands or reopen their pending correlations.
 
 Application event streams are registered before startup and use one bounded
 `RuntimeBufferingPolicy`: `failAfterDrop` (the default), `fail`, `dropOldest`,
-`dropNewest`, or `coalesceLatest`. Transport ingress never silently discards
+`dropNewest`, or `coalesceLatest`. When it is full, `failAfterDrop` keeps the
+oldest events and `fail` the newest, and both fail the runtime. Transport ingress never silently discards
 protocol input. If its bounded queue is full, the runtime fails rather than
 continuing with a gap; see [queue limits](#queue-limits).
 
@@ -316,7 +317,7 @@ only make a queue smaller.
 | Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. |
 | Open requests (`protocolMaximumPendingCorrelations`) | See [request delivery](#request-delivery-and-migration). |
 | Handlers that run (`handlersInFlight`, 16 by default) | The new message gets no handler. A `handlerSaturation` is counted. |
-| A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. |
+| A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. In a hosted runtime, unread events of any policy also [hold payloads](#memory-held-by-a-hosted-runtime): 64 of them fail the runtime at the next message. |
 | A scoped observation | Its overflow policy decides. The runtime continues. |
 
 Experimental Zenoh holds received messages back in its own queue until the
@@ -327,6 +328,67 @@ the runtime goes to `.reconnecting`. See
 Over MQTT, a burst of more than 64 received messages can stop a runtime for good.
 A large fleet that answers one Discover at the same moment can cause this. Ask
 for one object, or divide the fleet into namespaces.
+
+#### Read messages in bursts
+
+Use a scoped observation for messages that can arrive in bursts. It cannot fail
+the runtime. Let its body only move events into a buffer of your own, and do the
+work elsewhere:
+
+```swift
+enum Input: Sendable {
+    /// Events may be missing. Request the current state with a Discover or Query.
+    case refresh
+    case event(RuntimeEventValue)
+}
+
+struct InboxFull: Error {}
+
+func follow(
+    _ runtime: AxolotyRuntime,
+    _ selector: RuntimeEventSelector,
+    handle: @escaping @Sendable (Input) async throws -> Void
+) async throws {
+    try await runtime.withRunning { running in
+        let (inputs, inbox) = AsyncStream.makeStream(
+            of: Input.self, bufferingPolicy: .bufferingOldest(1_000)
+        )
+        async let moving: Void = moveEvents(from: running, selector, to: inbox)
+        for await input in inputs { try await handle(input) }
+        try await moving
+    }
+}
+
+func moveEvents(
+    from runtime: AxolotyRuntime,
+    _ selector: RuntimeEventSelector,
+    to inbox: AsyncStream<Input>.Continuation
+) async throws {
+    defer { inbox.finish() }
+    while true {
+        do {
+            return try await runtime.observe(
+                selector, from: .peers, overflow: .lossSensitive(capacity: 64)
+            ) { events in
+                inbox.yield(.refresh)
+                for await event in events {
+                    guard case .enqueued = inbox.yield(.event(event)) else { throw InboxFull() }
+                }
+            }
+        } catch RuntimeObservationError.overflowed {
+            continue
+        }
+    }
+}
+```
+
+- When the observation loses an event, it ends with `overflowed`. The example
+  then observes again and asks for a refresh.
+- Messages that peers send while the runtime reconnects are lost too, and the
+  observation does not end. Request the current state after a reconnect.
+- If `withRunning` throws, the runtime cannot be used again. Build a new one.
+- This does not protect the received messages (`ingress`) over MQTT. A burst
+  that the runtime cannot take fast enough still ends it.
 
 ### Object limits
 
