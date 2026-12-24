@@ -66,7 +66,8 @@ under load, ships in [1.5.0](./releases/1.5.0.md).
 `zenohd` that every client needs today. Hosts on one network find each other. A
 host with a fixed address can act as an entry point for the others.
 
-- An ADR sets the topology and its limits.
+- [ADR 0022](./adr/0022-zenoh-without-a-central-router.md) sets the topology and
+  its limits.
 - Peers on one network link within about 2 seconds
   ([#1280](https://github.com/phynics/axoloty/issues/1280)).
 - The binding gets a router mode, listen endpoints and several connect endpoints
