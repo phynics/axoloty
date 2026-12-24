@@ -37,6 +37,39 @@ Version 1 has no runtime negotiation, no dual mode, and no dynamic profile
 registration. `AxolotyProtocol` and the static runtime carry no encoding
 conditional.
 
+## Checksum on Zenoh
+
+Zenoh can deliver a message with damaged content, or on another route, after a
+send had to wait for a long time
+([#1291](https://github.com/phynics/axoloty/issues/1291)). Neither Zenoh nor
+TCP notices it. So a sender adds a checksum of the route and the payload as the
+Zenoh attachment of each publication. The payload and the route do not change.
+
+| Bytes | Content |
+|---|---|
+| 0 to 3 | `AXC1` in ASCII |
+| 4 to 7 | CRC-32C, most significant byte first |
+| from 8 | Reserved. A sender adds nothing here. |
+
+The CRC-32C (Castagnoli) covers the bytes of the key expression, one zero byte,
+the payload, and the attachment bytes from 8 on, in this order. It is the common
+form with the reflected polynomial `0x82F63B78`, the start value `0xFFFFFFFF`
+and a final inversion. The ASCII text `123456789` gives `0xE3069283`. The shared
+Zenoh [contract fixture](../../Packages/AxolotyZenoh/CONFORMANCE.md) has a
+complete example.
+
+A receiver does this:
+
+- It drops a message whose checksum does not match, and counts it.
+- It accepts a message without an attachment. Peers built before this rule send
+  none, and they ignore the attachment that they get.
+- On a route that starts with `axoloty/1/`, it drops a message whose attachment is
+  not such a checksum. The attachment of these routes is reserved.
+- On another route, it accepts a foreign attachment and ignores it.
+
+The checksum finds accidents. It does not protect against a peer that changes
+messages on purpose. MQTT carries no `axoloty/1` checksum.
+
 ## Deterministic encoding
 
 Writers emit RFC 8949 §4.2.1 core deterministic encoding:

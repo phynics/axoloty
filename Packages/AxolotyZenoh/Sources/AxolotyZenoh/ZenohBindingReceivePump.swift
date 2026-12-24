@@ -257,6 +257,10 @@ extension ZenohBinding {
         case .result(.frameTooLarge):
             diagnostics?.recordOversizedSample()
             return .continuePolling
+        case .result(.damagedFrame):
+            // Not a failure: a wrong checksum from one peer must not end the session.
+            diagnostics?.recordReceiveDrop()
+            return .continuePolling
         case .result(.unsupportedEncoding):
             // Advisory Zenoh `Encoding` divergence: the frame was already
             // delivered, so this is a diagnostic and not a receive drop.

@@ -24,6 +24,8 @@ public enum ZenohResult: Equatable {
     /// A diagnostic notification that an admitted sample's Zenoh `Encoding`
     /// was not `application/cbor`. The sample is still delivered.
     case unsupportedEncoding
+    /// A frame was dropped because its checksum did not match its key and payload.
+    case damagedFrame
 
     /// Converts one C façade result without collapsing distinct errors.
     ///
@@ -49,6 +51,8 @@ public enum ZenohResult: Equatable {
             self = .frameTooLarge
         case AXOLOTY_ZENOH_UNSUPPORTED_ENCODING:
             self = .unsupportedEncoding
+        case AXOLOTY_ZENOH_DAMAGED_FRAME:
+            self = .damagedFrame
         default:
             preconditionFailure("CAxolotyZenoh added a result without a Swift mapping")
         }

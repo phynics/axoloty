@@ -59,6 +59,29 @@ struct ZenohBindingReceivePumpTests {
         await binding.stop()
     }
 
+    @Test("a damaged frame counts as dropped, and the session goes on")
+    func damagedFrameIsDropped() async throws {
+        let session = RecordingZenohSession()
+        let binding = try makeBinding(session: session)
+        let counters = RuntimeTransportDiagnostics()
+        await binding.setDiagnostics(counters)
+        let failures = FailureRecorder()
+        await binding.setFailureHandler { failures.append($0) }
+        let recorder = FrameRecorder()
+        try await binding.start { recorder.append($0) }
+        try await binding.activateProfileInterest(namespace: "node")
+        let route = "axoloty/1/node/IOV/00000000-0000-4000-8000-000000000001"
+        session.enqueue(.result(.damagedFrame), for: 1)
+        session.enqueue(.frame(PollFrameSource(key: Array(route.utf8), payload: [1])), for: 1)
+
+        #expect(binding.drainReceiveQueues())
+
+        #expect(recorder.snapshot() == [.profile(route: route, payload: [1], nowMS: 0)])
+        #expect(counters.snapshot().receiveDrops == 1)
+        #expect(failures.snapshot().isEmpty)
+        await binding.stop()
+    }
+
     @Test("consumes advisory notifications without delivering frames")
     func consumesDropNotifications() async throws {
         let session = RecordingZenohSession()

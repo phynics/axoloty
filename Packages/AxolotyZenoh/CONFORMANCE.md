@@ -26,7 +26,12 @@ so this is a clarification, not a weakening of a conforming assertion.
 Version 2.3 lets each implementation choose its receive-queue capacity, with a
 minimum of four frames. The queue tests read the capacity from
 `AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY`, so an implementation with four frames
-still conforms. A conformance report MUST identify both this contract version and the exact
+still conforms.
+Version 2.4 adds the checksum attachment and its vector. A publication carries it.
+An inbound sample that does not match is dropped and reported as
+`AXOLOTY_ZENOH_DAMAGED_FRAME`. A sample without an attachment is admitted as before.
+The rule is in [`docs/protocol/axoloty-1.md`](../../docs/protocol/axoloty-1.md#checksum-on-zenoh).
+A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 
 `phynics/axoloty-embedded#8` consumes the artifact by pinning the Axoloty Git
@@ -45,8 +50,8 @@ path so the embedded conformance runner can compile the same source against its
 local harness modules. The tradeoff is that the embedded conformance runner
 must explicitly refresh its revision pin when the contract changes; it must not
 copy and maintain a second contract. **`phynics/axoloty-embedded#8` must re-pin
-the Axoloty revision that contains contract 2.2.0 and the advisory encoding
-rule; pico must implement the same rule and vectors, or record a divergence with
+the Axoloty revision that contains contract 2.4.0, with the advisory encoding
+rule and the checksum; pico must implement the same rules and vectors, or record a divergence with
 capture or test evidence.** The `axoloty-zenoh-facade-v2.json` filename remains
 because the major ABI generation is still version 2; the additive minor version
 is identified by `contractVersion`.
@@ -88,6 +93,8 @@ shared contract suite. In particular:
 - queue saturation drops newest frames and reports the bounded drop count;
 - over-limit inbound keys and payloads are discarded and reported, never
   truncated;
+- a publication carries its checksum, and a sample that does not match its
+  checksum is discarded and reported;
 - an unreachable session returns the façade transport failure and releases
   its slot.
 - a freshly opened peer session reports zero connected routers with `OK` when
@@ -108,6 +115,7 @@ shared contract suite. In particular:
 | Concurrent subscriptions and independent removal | `concurrentSubscriptionSlots` |
 | Queue overflow | `fullQueueDropsNewest` |
 | Advisory encoding admission | `profileRouteForeignEncodingIsAdmitted`, `profileRouteUnlabeledSampleIsAdmitted`, `externalRouteForeignEncodingIsAdmitted` |
+| Checksum | `publicationCarriesChecksum`, `damagedFramesAreDropped` |
 | Key overflow | `oversizedFramesAreNotTruncated` |
 | Payload overflow | `oversizedFramesAreNotTruncated` |
 | Session failure | `unreachableClientCleansUp` |

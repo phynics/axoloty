@@ -13,7 +13,7 @@ import CAxolotyZenohTestSupport
 /// for the process. Each receive test uses two local peer sessions, proving
 /// callback-to-owned-queue-to-poll delivery without a router.
 extension CAxolotyZenohSessionLifecycleTests {
-    private func openPeer() async throws -> OpaquePointer {
+    func openPeer() async throws -> OpaquePointer {
         for _ in 0..<200 {
             var config = axoloty_zenoh_config_t(
                 mode: AXOLOTY_ZENOH_MODE_PEER,
@@ -38,7 +38,7 @@ extension CAxolotyZenohSessionLifecycleTests {
 
     private struct SessionOpenTimeout: Error {}
 
-    private func subscribe(_ session: OpaquePointer, to key: [UInt8]) -> (axoloty_zenoh_result_t, OpaquePointer?) {
+    func subscribe(_ session: OpaquePointer, to key: [UInt8]) -> (axoloty_zenoh_result_t, OpaquePointer?) {
         var subscription: OpaquePointer?
         let result = key.withUnsafeBufferPointer { buffer in
             axoloty_zenoh_subscribe(session, buffer.baseAddress, UInt32(buffer.count), &subscription)
@@ -50,7 +50,7 @@ extension CAxolotyZenohSessionLifecycleTests {
         try #require(axoloty_zenoh_test_publisher_open())
     }
 
-    private func publish(
+    func publish(
         _ publisher: UnsafeMutableRawPointer,
         key: [UInt8],
         payload: [UInt8]
@@ -121,7 +121,7 @@ extension CAxolotyZenohSessionLifecycleTests {
     /// Retries a peer publication until the subscriber queue proves delivery.
     /// The deadline is the success bound; the short pause only paces retries
     /// and does not assume that peer discovery completes within a fixed delay.
-    private func publishUntilDepth(
+    func publishUntilDepth(
         _ expected: UInt32,
         publisher: UnsafeMutableRawPointer,
         key: [UInt8],
@@ -158,7 +158,7 @@ extension CAxolotyZenohSessionLifecycleTests {
         return 0
     }
 
-    private func poll(_ session: OpaquePointer, subscription: OpaquePointer) -> (axoloty_zenoh_result_t, [UInt8], [UInt8]) {
+    func poll(_ session: OpaquePointer, subscription: OpaquePointer) -> (axoloty_zenoh_result_t, [UInt8], [UInt8]) {
         var key = [UInt8](repeating: 0, count: Int(AXOLOTY_ZENOH_MAX_KEY_BYTES))
         var payload = [UInt8](repeating: 0, count: Int(AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES))
         var keyLength: UInt32 = 0
@@ -183,7 +183,7 @@ extension CAxolotyZenohSessionLifecycleTests {
     @Test("a second peer publishes into the owned queue and poll returns copied bytes")
     func subscribePollRoundTripAndUnsubscribe() async throws {
         let contract = try ZenohFacadeContract.load()
-        #expect(contract.contractVersion == "2.3.0")
+        #expect(contract.contractVersion == "2.4.0")
         let receiver = try await openPeer()
         let publisher = try openPublisher()
         let route = Array(contract.vectors.roundTrip.key.utf8)

@@ -37,6 +37,9 @@ typedef enum {
     /// was not `application/cbor`. The sample is still delivered; admission
     /// never depends on the advisory hint.
     AXOLOTY_ZENOH_UNSUPPORTED_ENCODING = 8,
+    /// An inbound sample was dropped because its checksum did not match its key
+    /// and payload.
+    AXOLOTY_ZENOH_DAMAGED_FRAME = 9,
 } axoloty_zenoh_result_t;
 
 /// The lifecycle state of a session handle.
@@ -272,6 +275,8 @@ axoloty_zenoh_result_t axoloty_zenoh_connected_router_count(const axoloty_zenoh_
 /// Zenoh-owned byte value before calling Zenoh. Zenoh consumes that owned
 /// payload before this function returns, so neither caller pointer is retained.
 /// A zero-length payload is valid and may use a `NULL` payload pointer.
+/// The publication carries a checksum of its key and payload as its Zenoh
+/// attachment, as described in `docs/protocol/axoloty-1.md`.
 ///
 /// - Parameters:
 ///   - session: An open session returned by ``axoloty_zenoh_open``.
@@ -351,7 +356,8 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
 /// drops are each reported once as ``AXOLOTY_ZENOH_QUEUE_FULL`` and
 /// ``AXOLOTY_ZENOH_FRAME_TOO_LARGE``. A sample whose advisory Zenoh `Encoding`
 /// was not `application/cbor` is still delivered and is separately reported
-/// once as ``AXOLOTY_ZENOH_UNSUPPORTED_ENCODING``. Full-queue notifications are
+/// once as ``AXOLOTY_ZENOH_UNSUPPORTED_ENCODING``. A sample whose checksum does
+/// not match is dropped and reported once as ``AXOLOTY_ZENOH_DAMAGED_FRAME``. Full-queue notifications are
 /// returned first when several kinds are pending; all counters remain
 /// cumulative for the lifetime of the subscription.
 ///
@@ -366,8 +372,8 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
 ///   - out_payload_length: Receives the copied payload length.
 /// - Returns: ``AXOLOTY_ZENOH_OK`` with one frame,
 ///   ``AXOLOTY_ZENOH_QUEUE_EMPTY`` when no frame or drop notification is
-///   pending, ``AXOLOTY_ZENOH_QUEUE_FULL`` or
-///   ``AXOLOTY_ZENOH_FRAME_TOO_LARGE`` for a reported dropped frame,
+///   pending, ``AXOLOTY_ZENOH_QUEUE_FULL``,
+///   ``AXOLOTY_ZENOH_FRAME_TOO_LARGE`` or ``AXOLOTY_ZENOH_DAMAGED_FRAME`` for a reported dropped frame,
 ///   ``AXOLOTY_ZENOH_UNSUPPORTED_ENCODING`` for a reported advisory encoding
 ///   divergence, or an argument or closed-session error.
 axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session,

@@ -23,6 +23,7 @@ struct AxolotyZenohCoreTests {
             (AXOLOTY_ZENOH_QUEUE_FULL, .queueFull),
             (AXOLOTY_ZENOH_FRAME_TOO_LARGE, .frameTooLarge),
             (AXOLOTY_ZENOH_UNSUPPORTED_ENCODING, .unsupportedEncoding),
+            (AXOLOTY_ZENOH_DAMAGED_FRAME, .damagedFrame),
         ]
 
         for (cResult, expected) in cases {

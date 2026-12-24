@@ -184,6 +184,8 @@ extension ZenohLiveIntegrationTests {
         do {
             try await fixture.start()
             try await operation(fixture)
+            // After a long wait, Zenoh can deliver a message with other bytes in it.
+            #expect(fixture.damagedArrivals == 0)
         } catch {
             await fixture.stop()
             throw error
@@ -202,6 +204,7 @@ private final class RouterFaultFixture: Sendable {
     let received: RuntimeEventStream
     private let recorder = LiveFrameRecorder()
     private let recorderCounters = RuntimeTransportDiagnostics()
+    private let recorderQueueWasFull = Mutex(false)
     private let recorderBinding: ZenohBinding
     private let responder: AxolotyRuntime?
     private let namespace = "fault-\(UUID().uuidString.lowercased())"
@@ -249,6 +252,9 @@ private final class RouterFaultFixture: Sendable {
         try router.start()
         try await Task.sleep(for: .milliseconds(300))
         await recorderBinding.setDiagnostics(recorderCounters)
+        await recorderBinding.setFailureHandler { [weak self] failure in
+            if failure.code == .capacityExceeded { self?.recorderQueueWasFull.withLock { $0 = true } }
+        }
         try await startRecorder()
         try await responder?.start()
         try await runtime.start()
@@ -271,7 +277,7 @@ private final class RouterFaultFixture: Sendable {
             count = arrived.count
             try await Task.sleep(for: .milliseconds(500))
         }
-        guard recorderCounters.snapshot().receiveDrops > 0 else { return }
+        guard recorderQueueWasFull.withLock({ $0 }) else { return }
         await recorderBinding.stop()
         try await startRecorder()
     }
@@ -367,8 +373,8 @@ private final class RouterFaultFixture: Sendable {
     func expectReportedLoss(_ numbers: [Int]) async {
         let arrived = Set(arrived)
         let lost = numbers.filter { !arrived.contains($0) }.count
-        guard recorderCounters.snapshot().receiveDrops == 0 else {
-            print("ZENOH_FAULT report lost=\(lost), not compared: the recorder itself dropped messages")
+        guard !recorderQueueWasFull.withLock({ $0 }) else {
+            print("ZENOH_FAULT report lost=\(lost), not compared: the queue of the recorder was full")
             return
         }
         _ = await suite.eventually { await runtime.diagnosticsSnapshot().possiblyLostFrames >= UInt64(lost) }
@@ -392,10 +398,20 @@ private final class RouterFaultFixture: Sendable {
             + "receiverDrops=\(recorderCounters.snapshot().receiveDrops)"
     }
 
-    private var arrived: [Int] {
+    private var arrived: [Int] { arrivedPayloads.map(faultNumber) }
+
+    /// How many messages arrived with other bytes than the runtime sent.
+    var damagedArrivals: Int {
+        arrivedPayloads.filter { arrived in
+            // `payload(_:size:)` can be two bytes shorter than its size.
+            ![0, 2].contains { payload(faultNumber(arrived), size: arrived.count + $0) == arrived }
+        }.count
+    }
+
+    private var arrivedPayloads: [[UInt8]] {
         recorder.snapshot().compactMap { frame in
             guard case .profile(let route, let payload, _) = frame, route.contains("/CHN:fault/") else { return nil }
-            return faultNumber(payload)
+            return payload
         }
     }
 

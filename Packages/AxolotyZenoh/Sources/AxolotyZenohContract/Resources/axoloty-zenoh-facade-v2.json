@@ -1,5 +1,5 @@
 {
-  "contractVersion": "2.3.0",
+  "contractVersion": "2.4.0",
   "vectors": {
     "roundTrip": {
       "key": "axoloty/contract/round-trip",
@@ -39,6 +39,11 @@
       "keyLength": 24,
       "payloadLength": 2049,
       "fillByte": 90
+    },
+    "checksum": {
+      "key": "axoloty/1/contracts/CHN:sum/source",
+      "payload": [0, 65, 128, 255, 0, 1, 2, 3, 4, 5, 6, 7],
+      "attachment": [65, 88, 67, 49, 27, 254, 129, 245]
     },
     "sessionFailure": {
       "endpoint": "tcp/127.0.0.1:1"

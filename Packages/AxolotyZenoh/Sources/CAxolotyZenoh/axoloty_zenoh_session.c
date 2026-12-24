@@ -41,6 +41,7 @@ struct axoloty_zenoh_subscription {
     atomic_uint pending_full_results;
     atomic_uint pending_oversized_results;
     atomic_uint pending_unsupported_results;
+    atomic_uint pending_damaged_results;
     atomic_uint active_callbacks;
     atomic_bool callback_enabled;
     atomic_uint generation;
@@ -118,6 +119,95 @@ static void axoloty_zenoh_uncharge_ready_sample(struct axoloty_zenoh_session *sl
     atomic_fetch_sub_explicit(&slot->ready_sample_bytes, (uint64_t)payload_length, memory_order_acq_rel);
 }
 
+// Zenoh can deliver a sample with damaged content, or on another key, after a
+// send had to wait for a long time (#1291). TCP and Zenoh do not notice it. So
+// each publication carries a checksum as its attachment. The format is in
+// docs/protocol/axoloty-1.md.
+#define AXOLOTY_ZENOH_CHECKSUM_BYTES 8
+static const uint8_t axoloty_zenoh_checksum_magic[4] = {'A', 'X', 'C', '1'};
+static const char axoloty_zenoh_profile_prefix[] = "axoloty/1/";
+
+// CRC-32C with eight tables, which reads eight bytes in one step.
+static uint32_t g_crc_tables[8][256];
+
+__attribute__((constructor)) static void axoloty_zenoh_fill_crc_tables(void) {
+    for (uint32_t value = 0; value < 256; value++) {
+        uint32_t crc = value;
+        for (unsigned bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ ((crc & 1u) != 0 ? UINT32_C(0x82F63B78) : 0);
+        }
+        g_crc_tables[0][value] = crc;
+    }
+    for (uint32_t value = 0; value < 256; value++) {
+        for (unsigned table = 1; table < 8; table++) {
+            uint32_t previous = g_crc_tables[table - 1][value];
+            g_crc_tables[table][value] = (previous >> 8) ^ g_crc_tables[0][previous & 0xFFu];
+        }
+    }
+}
+
+static uint32_t axoloty_zenoh_crc(uint32_t crc, const uint8_t *bytes, size_t length) {
+    for (; length >= 8; bytes += 8, length -= 8) {
+        crc ^= (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
+        crc = g_crc_tables[7][crc & 0xFFu] ^ g_crc_tables[6][(crc >> 8) & 0xFFu] ^
+              g_crc_tables[5][(crc >> 16) & 0xFFu] ^ g_crc_tables[4][crc >> 24] ^
+              g_crc_tables[3][bytes[4]] ^ g_crc_tables[2][bytes[5]] ^
+              g_crc_tables[1][bytes[6]] ^ g_crc_tables[0][bytes[7]];
+    }
+    for (; length > 0; bytes++, length--) {
+        crc = (crc >> 8) ^ g_crc_tables[0][(crc ^ *bytes) & 0xFFu];
+    }
+    return crc;
+}
+
+// The zero byte cannot occur in a key, so it separates the key from the payload.
+static uint32_t axoloty_zenoh_crc_of_message(const uint8_t *key,
+                                             size_t key_length,
+                                             const uint8_t *payload,
+                                             size_t payload_length) {
+    static const uint8_t separator = 0;
+    uint32_t crc = axoloty_zenoh_crc(UINT32_MAX, key, key_length);
+    crc = axoloty_zenoh_crc(crc, &separator, 1);
+    return axoloty_zenoh_crc(crc, payload, payload_length);
+}
+
+static void axoloty_zenoh_write_checksum(uint8_t output[AXOLOTY_ZENOH_CHECKSUM_BYTES], uint32_t crc) {
+    memcpy(output, axoloty_zenoh_checksum_magic, sizeof(axoloty_zenoh_checksum_magic));
+    crc = ~crc;
+    for (unsigned index = 0; index < 4; index++) {
+        output[4 + index] = (uint8_t)(crc >> (24 - 8 * index));
+    }
+}
+
+// A sample without an attachment comes from a peer that sends no checksum. On a
+// key outside the profile, an attachment can also belong to the application.
+static bool axoloty_zenoh_is_intact(const struct z_loaned_bytes_t *attachment,
+                                    const uint8_t *key,
+                                    size_t key_length,
+                                    const uint8_t *payload,
+                                    size_t payload_length) {
+    if (attachment == NULL) {
+        return true;
+    }
+    uint8_t received[AXOLOTY_ZENOH_CHECKSUM_BYTES];
+    struct z_bytes_reader_t reader = z_bytes_get_reader(attachment);
+    size_t length = z_bytes_reader_read(&reader, received, sizeof(received));
+    if (length < sizeof(received) ||
+        memcmp(received, axoloty_zenoh_checksum_magic, sizeof(axoloty_zenoh_checksum_magic)) != 0) {
+        size_t prefix_length = sizeof(axoloty_zenoh_profile_prefix) - 1;
+        return key_length < prefix_length || memcmp(key, axoloty_zenoh_profile_prefix, prefix_length) != 0;
+    }
+    uint32_t crc = axoloty_zenoh_crc_of_message(key, key_length, payload, payload_length);
+    // A later version can add bytes after the checksum. They are covered too.
+    uint8_t extension[64];
+    while ((length = z_bytes_reader_read(&reader, extension, sizeof(extension))) > 0) {
+        crc = axoloty_zenoh_crc(crc, extension, length);
+    }
+    uint8_t expected[AXOLOTY_ZENOH_CHECKSUM_BYTES];
+    axoloty_zenoh_write_checksum(expected, crc);
+    return memcmp(received, expected, sizeof(expected)) == 0;
+}
+
 // `z_open()` is synchronous and safe to run concurrently across distinct
 // `zenoh-c` sessions; each host binding holds only its per-instance lock across
 // `z_open()` after atomic slot reservation in `g_sessions`. Keep each unicast
@@ -182,6 +272,7 @@ static void axoloty_zenoh_reset_receive_queue(struct axoloty_zenoh_session *slot
     atomic_store_explicit(&subscription->pending_full_results, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->pending_oversized_results, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->pending_unsupported_results, 0, memory_order_relaxed);
+    atomic_store_explicit(&subscription->pending_damaged_results, 0, memory_order_relaxed);
 }
 
 static void axoloty_zenoh_reset_receive_counters(struct axoloty_zenoh_subscription *subscription) {
@@ -546,6 +637,16 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
 
+    uint8_t checksum[AXOLOTY_ZENOH_CHECKSUM_BYTES];
+    axoloty_zenoh_write_checksum(checksum,
+                                 axoloty_zenoh_crc_of_message(key, key_length, payload, payload_length));
+    z_owned_bytes_t attachment;
+    if (z_bytes_copy_from_buf(&attachment, checksum, sizeof(checksum)) != Z_OK) {
+        z_bytes_drop(z_bytes_move(&owned_payload));
+        z_keyexpr_drop(z_keyexpr_move(&key_expr));
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+
     // Zenoh carries only the `axoloty/1` CBOR profile, so every publication
     // is labelled `application/cbor` for peers that inspect the hint.
     z_owned_encoding_t encoding;
@@ -554,6 +655,7 @@ axoloty_zenoh_result_t axoloty_zenoh_publish(const axoloty_zenoh_session_t *sess
     z_put_options_t options;
     z_put_options_default(&options);
     options.encoding = z_encoding_move(&encoding);
+    options.attachment = z_bytes_move(&attachment);
     // A full TX queue makes the caller wait. The default drops the publication and reports success.
     options.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
     z_result_t result = z_put(
@@ -676,6 +778,15 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
         }
     }
     memcpy(frame->key, z_string_data(key_string), key_length);
+    if (!axoloty_zenoh_is_intact(z_sample_attachment(sample), frame->key, key_length, owned_payload, payload_length)) {
+        axoloty_zenoh_release_heap_allocation(owned_payload, (uint32_t)payload_length);
+        frame->valid = false;
+        frame->key_length = 0;
+        frame->payload_length = 0;
+        atomic_fetch_add_explicit(&subscription->pending_damaged_results, 1, memory_order_release);
+        atomic_store_explicit(&frame->sequence, position + 1, memory_order_release);
+        goto callback_done;
+    }
     frame->payload = owned_payload;
     frame->valid = true;
     frame->key_length = (uint32_t)key_length;
@@ -797,6 +908,9 @@ static axoloty_zenoh_result_t axoloty_zenoh_next_notification_or_empty(
     }
     if (axoloty_zenoh_consume_pending_result(&subscription->pending_oversized_results)) {
         return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
+    }
+    if (axoloty_zenoh_consume_pending_result(&subscription->pending_damaged_results)) {
+        return AXOLOTY_ZENOH_DAMAGED_FRAME;
     }
     if (axoloty_zenoh_consume_pending_result(&subscription->pending_unsupported_results)) {
         return AXOLOTY_ZENOH_UNSUPPORTED_ENCODING;
