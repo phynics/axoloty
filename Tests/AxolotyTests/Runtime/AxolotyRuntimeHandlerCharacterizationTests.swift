@@ -590,9 +590,14 @@ extension AxolotyRuntimeTests {
     func noncooperativeReturnDuringStop() async throws {
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "noncoop-return")
         let gate = HandlerGate()
+        let cancelled = Mutex(false)
         let observedCancellation = Mutex(false)
         _ = try builder.respond(to: .call(operation: "op.slow")) { _ in
-            await gate.wait()
+            await withTaskCancellationHandler {
+                await gate.wait()
+            } onCancel: {
+                cancelled.withLock { $0 = true }
+            }
             observedCancellation.withLock { $0 = Task.isCancelled }
             return .response(Array(#"{"result":"late"}"#.utf8))
         }
@@ -604,8 +609,9 @@ extension AxolotyRuntimeTests {
         try await gate.waitUntilEntered(count: 1)
 
         let stopTask = Task { await runtime.stop() }
-        try await waitUntil("runtime enters stopping state while draining handler") {
-            await runtime.state() == .stopping
+        // The runtime enters `.stopping` before it cancels its handlers.
+        try await waitUntil("shutdown cancels the handler") {
+            cancelled.withLock { $0 }
         }
         // Stop must remain suspended while the noncooperative handler has not returned.
         try await Task.sleep(for: .milliseconds(30))
@@ -625,9 +631,14 @@ extension AxolotyRuntimeTests {
     func noncooperativeThrowDuringClose() async throws {
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "noncoop-throw")
         let gate = HandlerGate()
+        let cancelled = Mutex(false)
         let observedCancellation = Mutex(false)
         _ = try builder.respond(to: .call(operation: "op.slow")) { _ in
-            await gate.wait()
+            await withTaskCancellationHandler {
+                await gate.wait()
+            } onCancel: {
+                cancelled.withLock { $0 = true }
+            }
             observedCancellation.withLock { $0 = Task.isCancelled }
             throw CharacterizationHandlerError.boom
         }
@@ -640,9 +651,11 @@ extension AxolotyRuntimeTests {
         try await gate.waitUntilEntered(count: 1)
 
         let closeTask = Task { await runtime.close() }
-        try await waitUntil("runtime enters stopping before handler exits") {
-            await runtime.state() == .stopping
+        // The runtime enters `.stopping` before it cancels its handlers.
+        try await waitUntil("shutdown cancels the handler") {
+            cancelled.withLock { $0 }
         }
+        #expect(await runtime.state() == .stopping)
         await gate.releaseAll()
         await closeTask.value
 
