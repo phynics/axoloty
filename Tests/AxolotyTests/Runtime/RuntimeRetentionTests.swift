@@ -130,15 +130,15 @@ extension AxolotyRuntimeTests {
             let frame = RuntimeInboundFrame.profile(route: retentionRoute, payload: controlFrame, nowMS: 1)
             #expect(await runtime.receive(frame) == .accepted)
             let delivered = try await nextValue(&iterator)
-            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 1)
-            #expect(await runtime.receive(frame) == .rejected(.capacityExceeded))
+            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
+            #expect(await runtime.diagnosticsSnapshot().eventRetention?.frames == 1)
             #expect(abandoned != nil)
             abandoned = nil
-            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.bytes == 0)
+            #expect(await runtime.diagnosticsSnapshot().eventRetention?.bytes == 0)
             #expect(delivered.value == controlFrame)
             #expect(await runtime.receive(frame) == .accepted)
             await runtime.stop()
-            #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
+            #expect(await runtime.diagnosticsSnapshot().eventRetention?.frames == 0)
             #expect(await iterator.next() == nil)
         } catch { Issue.record(error) }
     }
@@ -178,7 +178,11 @@ extension AxolotyRuntimeTests {
     func retentionIngressFailure() async {
         do {
             var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test", capacities: runtimeRetentionTrial(frames: 1))
-            let stream = try builder.events(matching: .family(.channel))
+            // A running handler holds the only reservation.
+            _ = try builder.respond(to: .call(operation: "device.read")) { _ in
+                try await Task.sleep(for: .seconds(30))
+                return .noResponse
+            }
             let transport = TestTransport()
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
             try await runtime.start()
@@ -191,9 +195,11 @@ extension AxolotyRuntimeTests {
             #expect(await runtime.diagnosticsSnapshot().outboundRetention?.sizeRejections == 1)
             #expect(await runtime.diagnosticsSnapshot().ingressRetention?.sizeRejections == 1)
             #expect(await runtime.state() == .running)
-            let frame = RuntimeInboundFrame.profile(route: retentionRoute, payload: controlFrame, nowMS: 1)
-            await transport.deliver(frame)
-            await transport.deliver(frame)
+            await transport.deliver(.profile(
+                route: "coaty/3/test/CLL:device.read/00000000-0000-4000-8000-000000000812/00000000-0000-4000-8000-000000000811",
+                payload: Array(#"{"parameters":{"operand":7}}"#.utf8), nowMS: 1
+            ))
+            await transport.deliver(.profile(route: retentionRoute, payload: controlFrame, nowMS: 1))
             try await waitUntil("ingress rejection") { await runtime.diagnosticsSnapshot().ingressSaturation == 1 }
             while true {
                 guard case .admission(let value)? = try await nextValue(&diagnostics).observation else { continue }
@@ -203,7 +209,6 @@ extension AxolotyRuntimeTests {
             }
             await runtime.close()
             #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
-            withExtendedLifetime(stream) {}
         } catch { Issue.record(error) }
     }
 
@@ -379,11 +384,12 @@ extension AxolotyRuntimeTests {
             #expect(await runtime.publish(.channel(identifier: "a", payload: controlFrame)) == .accepted)
             #expect(await runtime.publish(.channel(identifier: "b", payload: replacement)) == .accepted)
             try await waitUntil("one undelivered event remains") {
-                await runtime.diagnosticsSnapshot().outboundRetention?.bytes == replacement.count
+                let usage = await runtime.diagnosticsSnapshot()
+                return usage.eventRetention?.bytes == replacement.count && usage.outboundRetention?.frames == 0
             }
             var iterator = events.makeAsyncIterator()
             let delivered = try await nextValue(&iterator)
-            #expect(await runtime.diagnosticsSnapshot().outboundRetention?.frames == 0)
+            #expect(await runtime.diagnosticsSnapshot().eventRetention?.frames == 0)
             #expect(delivered.value == replacement)
             await runtime.close()
         } catch { Issue.record(error) }

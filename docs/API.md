@@ -317,7 +317,7 @@ only make a queue smaller.
 | Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. |
 | Open requests (`protocolMaximumPendingCorrelations`) | See [request delivery](#request-delivery-and-migration). |
 | Handlers that run (`handlersInFlight`, 16 by default) | The new message gets no handler. A `handlerSaturation` is counted. |
-| A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. In a hosted runtime, unread events of any policy also [hold payloads](#memory-held-by-a-hosted-runtime): 64 of them fail the runtime at the next message. |
+| A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. In a hosted runtime, unread events also share a [byte budget](#memory-held-by-a-hosted-runtime). |
 | A scoped observation | Its overflow policy decides. The runtime continues. |
 
 Experimental Zenoh holds received messages back in its own queue until the
@@ -982,9 +982,11 @@ forwarding is added. See the
 
 ### Memory held by a hosted runtime
 
-A hosted runtime holds at most 64 payloads and 128 MiB in each direction. All
-scoped requests and observations together can hold 32 waiting values and 64 MiB,
-as [Hosted scope budget](#scoped-requests-and-observations) explains. These
+A hosted runtime holds at most 64 payloads and 128 MiB in each direction. The
+unread events of all streams that you register on the builder, and of
+`runtime.events()`, can hold another 128 MiB together. All scoped requests and
+observations together can hold 32 waiting values and 64 MiB, as
+[Hosted scope budget](#scoped-requests-and-observations) explains. These
 bounds are fixed. Sixteen 8 MiB payloads fill one direction. A shared payload
 counts once, until its last owner in the runtime releases it. Data your
 application keeps, transport buffers and encoding scratch are extra. See the
@@ -997,10 +999,14 @@ application keeps, transport buffers and encoding scratch are extra. See the
   messages back until they fit.
 - A response above the payload limit is not sent and raises `handlerFailed`.
 
-A stream you do not read can hold payloads. Read every stream you register, or
-release it. `runtime.events()` discards events while it has no reader, so get
-that stream before you call `start()`. Shutdown discards unread values. Values
-your application holds stay valid.
+A stream you do not read holds payloads. When the unread events fill their
+budget, streams with `dropOldest` or `coalesceLatest` lose their oldest events
+first. If that is not enough, `dropNewest` drops the new event, and `fail` and
+`failAfterDrop` fail the runtime. Read every stream you register, or release it.
+
+`runtime.events()` discards events while it has no reader, so get that stream
+before you call `start()`. Shutdown discards unread values. Values your
+application holds stay valid.
 
 ## Static runtime
 

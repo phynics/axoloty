@@ -125,9 +125,7 @@ exact external routes. A route containing `*` is not exact and is rejected.
 All profile messages of a namespace arrive on two subscriptions. Every 10 ms the
 binding empties the receive queues into the runtime. It takes only as many
 messages as the runtime has room for, so a burst waits in the receive queue and
-does not end the runtime. In a hosted runtime, a stream that you do not read
-[holds payloads](../API.md#memory-held-by-a-hosted-runtime). If the streams hold
-all 64 payloads, the runtime receives nothing more until you read one.
+does not end the runtime.
 
 A receive queue is full when it holds 1,024 messages, or when the queues of the
 session hold 128 MiB of payload together. Zenoh then drops the newest messages.

@@ -27,15 +27,27 @@ extension AxolotyRuntimeTests {
                 identity: identity, namespace: "test", capacities: runtimeRetentionTrial(frames: 1)
             )
             let stream = try builder.events(matching: .channel(identifier: "probe"))
+            let gate = TimerGate()
+            _ = try builder.respond(to: .call(operation: "device.read")) { _ in
+                await gate.wait()
+                return .noResponse
+            }
             let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
-            defer { await runtime.close() }
+            defer {
+                await gate.release()
+                await runtime.close()
+            }
             try await runtime.start()
 
-            // An unread event holds the only ingress reservation across recovery.
+            // A running handler holds the only ingress reservation across recovery.
             let frame = RuntimeInboundFrame.profile(
                 route: retentionRoute, payload: Array(#"{"privateData":{}}"#.utf8), nowMS: 1
             )
-            try #require(await runtime.receive(frame) == .accepted)
+            try #require(await runtime.receive(.profile(
+                route: "coaty/3/test/CLL:device.read/00000000-0000-4000-8000-000000000812/00000000-0000-4000-8000-000000000811",
+                payload: Array(#"{"parameters":{}}"#.utf8), nowMS: 1
+            )) == .accepted)
+            try await waitUntil("the handler") { await gate.waiting }
             try #require(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 1)
             await transport.failNextPublication()
             if soft {
@@ -54,7 +66,10 @@ extension AxolotyRuntimeTests {
             #expect(await runtime.diagnosticsSnapshot().ingressRetention?.countRejections == 0)
 
             var iterator = stream.makeAsyncIterator()
-            _ = try await nextValue(&iterator)
+            await gate.release()
+            try await waitUntil("the released reservation") {
+                await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0
+            }
             await runtime.reconnect()
             try #require(await runtime.state() == .running)
             await transport.deliver(frame)

@@ -114,6 +114,16 @@ public struct RuntimeEventStream: AsyncSequence, Sendable {
     }
 }
 
+extension RuntimeBufferingPolicy {
+    /// Whether a full buffer discards its oldest events and the runtime goes on.
+    var dropsOldEvents: Bool {
+        switch self {
+        case .dropOldest, .coalesceLatest: true
+        case .failAfterDrop, .fail, .dropNewest: false
+        }
+    }
+}
+
 struct RuntimeEventRegistration: Sendable {
     let selectors: [RuntimeEventSelector]
     let policy: RuntimeBufferingPolicy

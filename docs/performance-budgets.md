@@ -376,8 +376,9 @@ in [ADR 0017](adr/0017-configurable-payload-limits.md) still apply.
 
 The runtime counts one frame and its encoded payload length per distinct
 retained allocation. Each direction has its own pool of 64 frames and
-128 MiB. All scoped requests and observations also share one budget of half of
-each limit; see [Scoped requests and observations](API.md#scoped-requests-and-observations).
+128 MiB. Unread events have a third pool of 128 MiB, whose count is limited by
+the capacity of each stream. All scoped requests and observations also share
+one budget of half of each limit; see [Scoped requests and observations](API.md#scoped-requests-and-observations).
 A reservation follows the array until its final runtime owner lets
 go. Duplicate references do not add charges. Route metadata, allocator
 rounding, parser state, encoding scratch and external owners contribute to
@@ -394,7 +395,7 @@ against the frame or byte limit that prevented admission.
 | Receive callback | The binding owns the incoming array. Check limits and reserve before copying its initialized bytes. Queue only a rejection marker for oversize input. A full ingress queue or pool fails a running runtime, or the current start or reconnect attempt. |
 | Local operation | The caller owns its argument through admission. Copy the initialized bytes under one outbound reservation. Protocol rejection releases it. Offline one-way records transfer it to the pending effects on recovery. |
 | Actions and transport | A batch shares one array. The pump queues counts and takes each effect from the bounded FIFO. The binding owns any storage it retains after handoff. Failed requests are never replayed. Cancellation ends local response tracking and cannot retract an accepted publication. |
-| Streams and handlers | Each matching queue slot shares the lease. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The hosted runtime omits passive conformance history. |
+| Streams and handlers | All matching queue slots share one lease from the event pool. A full pool applies the policy of each stream. Delivery by iterator, eviction, abandonment, cancellation or stop ends that hold. Handlers keep their input through task completion. Application copies can outlive delivery. Handler responses reserve separately before returning to the executor. The hosted runtime omits passive conformance history. |
 | Local presence | An application advertisement retains its encoded envelope through refresh and recovery, until withdrawal or teardown. Repeated declarations share the existing record. Declarations leave at least one frame and up to 128 bytes for a single withdrawal. Other live work can still exert backpressure. |
 | Typed IO | Each source can keep one pending latest value independently. Its encoder enforces a 2,048-byte payload ceiling. |
 | Runtime lifecycle | Identity names have a 128-byte bound and endpoint metadata uses 2,048-byte storage. At most 64 such objects feed the bounded lifecycle announcements. Their generated envelopes, last will and withdrawals have independent bounds. They can run while the data pool is full. |

@@ -10,6 +10,8 @@ public struct RuntimeDiagnostics: Sendable, Equatable {
     package internal(set) var ingressRetention: RuntimeFrameUsage?
     /// Current and peak outbound reservations, or `nil` without a hosted policy.
     package internal(set) var outboundRetention: RuntimeFrameUsage?
+    /// Hosted payload reservations for unread events.
+    package internal(set) var eventRetention: RuntimeFrameUsage?
     public var ingressSaturation = 0
     public var dispatchSaturation = 0
     public var handlerSaturation = 0

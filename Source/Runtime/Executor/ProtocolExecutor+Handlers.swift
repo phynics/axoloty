@@ -49,7 +49,12 @@ extension ProtocolExecutor {
             handlerID: handlerID,
             codec: contractCodec
         )
-        eventContinuation.yield(.invocation(invocation), lease: lease)
+        if eventContinuation.isAccepting {
+            let eventLease = reserveEvent(bytes: lease?.count ?? 0)
+            if eventBudget == nil || eventLease != nil {
+                eventContinuation.yield(.invocation(invocation), lease: eventLease)
+            }
+        }
         let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
         let task = Task { [weak self, outboundBudget] in
             defer { withExtendedLifetime(lease) {} }

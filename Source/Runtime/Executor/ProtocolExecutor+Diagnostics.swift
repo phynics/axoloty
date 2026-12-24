@@ -12,6 +12,7 @@ extension ProtocolExecutor {
         let transport = transportDiagnostics.snapshot()
         snapshot.ingressRetention = ingressBudget?.snapshot
         snapshot.outboundRetention = outboundBudget?.snapshot
+        snapshot.eventRetention = eventBudget?.snapshot
         snapshot.receivedFrames = transport.receivedFrames
         snapshot.publishedFrames = transport.publishedFrames
         snapshot.receiveDrops = transport.receiveDrops

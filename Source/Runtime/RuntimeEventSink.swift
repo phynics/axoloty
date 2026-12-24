@@ -19,6 +19,27 @@ enum RuntimeEventSink<Element: Sendable>: Sendable {
         }
     }
 
+    /// Bytes that queued values of a hosted stream hold.
+    var heldBytes: Int {
+        switch self {
+        case .legacy: 0
+        case .hosted(let events): events.heldBytes
+        }
+    }
+
+    /// Whether a hosted stream still takes values.
+    var isAccepting: Bool {
+        switch self {
+        case .legacy: true
+        case .hosted(let events): events.isAccepting
+        }
+    }
+
+    /// Discards the oldest queued value of a hosted stream.
+    func evictOldest() {
+        if case .hosted(let events) = self { events.evictOldest() }
+    }
+
     /// Yields into a scoped buffer.
     ///
     /// - Returns: How many values were lost: this one, or evicted ones.
@@ -100,6 +121,18 @@ final class RuntimeHostedEvents<Element: Sendable>: Sendable {
             $0.readers -= 1
             if $0.readers == 0 { $0.queue.removeAll() }
         }
+    }
+
+    var heldBytes: Int {
+        state.withLock { $0.queue.reduce(0) { $0 + ($1.lease?.count ?? 0) } }
+    }
+
+    var isAccepting: Bool { state.withLock { !$0.finished && $0.readers > 0 } }
+
+    /// The wakeup of the discarded value stays and finds the next one, or
+    /// nothing, in which case the reader waits again.
+    func evictOldest() {
+        state.withLock { if !$0.queue.isEmpty { $0.queue.removeFirst() } }
     }
 
     func yield(_ item: RuntimeHeld<Element>) -> Bool {
