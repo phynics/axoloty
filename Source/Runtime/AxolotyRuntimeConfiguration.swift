@@ -102,8 +102,11 @@ public struct RuntimeCapacities: Sendable, Equatable {
     }
 
     /// Creates finite runtime limits.
+    ///
+    /// `ingress` and `protocolMaximumObjects` accept 1 through 256. All other
+    /// counts accept 1 through 64.
     public init(
-        ingress: Int = 64,
+        ingress: Int = 256,
         dispatch: Int = 64,
         handlers: Int = 64,
         handlersInFlight: Int = 16,
@@ -115,7 +118,7 @@ public struct RuntimeCapacities: Sendable, Equatable {
         ioCatalogue: Int = 64,
         protocolMaximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize,
         protocolMaximumTopicBytes: Int = WireBufferConfig.maxTopicLength,
-        protocolMaximumObjects: Int = 64,
+        protocolMaximumObjects: Int = 256,
         protocolMaximumPendingCorrelations: Int = 64,
         protocolCapabilities: ProtocolCapabilities = .coatyCore3
     ) throws {
@@ -130,13 +133,13 @@ public struct RuntimeCapacities: Sendable, Equatable {
                 reason: "all runtime capacities must be greater than zero"
             )
         }
-        guard ingress <= 64, dispatch <= 64, handlers <= 64,
+        guard ingress <= 256, dispatch <= 64, handlers <= 64,
               handlersInFlight <= 64, stream <= 64, eventStreams <= 64,
               ioEndpoints <= 64, ioPendingLatest <= 64, ioObservers <= 64,
               ioCatalogue <= 64,
               protocolMaximumPayloadBytes <= WireBufferConfig.maxPayloadSize,
               protocolMaximumTopicBytes <= WireBufferConfig.maxTopicLength,
-              protocolMaximumObjects <= 64, protocolMaximumPendingCorrelations <= 64 else {
+              protocolMaximumObjects <= ProtocolExecutor.objectCapacity, protocolMaximumPendingCorrelations <= 64 else {
             throw AxolotyError.invalidArgument(
                 argument: "capacities",
                 reason: "runtime state or sealed wire capacity exceeded"

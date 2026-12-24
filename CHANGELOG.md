@@ -9,6 +9,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Changed
+
+- A host runtime tracks 256 objects and queues 256 received messages (#1274).
+  Both limits were 64. The defaults of `RuntimeCapacities` rise too, so you
+  change nothing. Pass `ingress: 64` or `protocolMaximumObjects: 64` to keep the
+  old limits. A hosted runtime holds 320 payloads in each direction instead of
+  64, and still at most 128 MiB. A host runtime needs about 80 KB more memory.
+  Static runtimes and firmware keep their limits.
+
 ### Fixed
 
 - An unread `dropOldest` stream no longer ends a hosted runtime (#1273). Unread

@@ -462,7 +462,7 @@ extension AxolotyRuntimeTests {
         #expect(await transport.sentCount() == 0)
     }
 
-    @Test("expiry stream overflow drops the newer report and frees every slot")
+    @Test("expiry stream overflow drops the newer reports and frees every slot")
     func hostPresenceOverflowStillFreesSlots() async throws {
         let capacities = try RuntimeCapacities(stream: 1, protocolMaximumObjects: 2)
         let clock = PresenceTestClock()
@@ -482,14 +482,20 @@ extension AxolotyRuntimeTests {
         try await clock.tick(at: 1_000)
         let snapshot = await runtime.diagnosticsSnapshot()
         #expect(snapshot.activeObjects == 0)
-        #expect(snapshot.presenceExpiriesDropped == 1)
+        // The stream holds one report for each object that can be tracked.
+        #expect(snapshot.presenceExpiriesDropped == 0)
         #expect(await runtime.receive(third) == .accepted)
         #expect(await runtime.receive(second) == .accepted)
+        try await clock.tick(at: 3_000)
+        let overflowed = await runtime.diagnosticsSnapshot()
+        #expect(overflowed.activeObjects == 0)
+        #expect(overflowed.presenceExpiriesDropped == 2)
         let expiries = await runtime.presenceExpiries()
         await runtime.stop()
         try await withTimeout("stopped presence stream to finish") {
             var iterator = expiries.makeAsyncIterator()
             #expect(await iterator.next()?.objectID == Self.presencePeer)
+            #expect(await iterator.next()?.objectID == Self.secondPresencePeer)
             #expect(await iterator.next() == nil)
         }
     }

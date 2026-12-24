@@ -265,7 +265,7 @@ values in bytes. The comparison uses `e93838fb` as the starting point and
 
 For 16 rows the extra 17 action slots occupy 4,760 bytes and the additional
 route storage occupies 4,096 bytes. The smaller `StaticRuntime<2, 512>`
-configuration now occupies 8,337 bytes. Reproduce the layouts with
+configuration now occupies 8,345 bytes. Reproduce the layouts with
 `make test-one FILTER=payloadLayoutMeasurements`. These figures measure
 the Linux value layout. ESP32-C6 memory use and peak stack require separate
 device measurements in `axoloty-embedded`.
@@ -283,18 +283,18 @@ multiplying across `1 + 2 * capacity` payload arrays (`5` arrays at
 
 | Configuration | `MemoryLayout.size` | vs `<capacity, 512>` | Saved vs monolithic `<capacity, 8056>` |
 | --- | ---: | ---: | ---: |
-| `StaticRuntime<2, 512>` | 8,337 | — | — |
-| `StaticRuntime<2, 2048>` | 16,017 | +7,680 | — |
-| `StaticFramedRuntime<2, 8056, 512>` | 15,881 | +7,544 | 30,176 (vs 46,057) |
-| `StaticRuntime<16, 512>` | 43,841 | — | — |
-| `StaticRuntime<16, 2048>` | 94,529 | +50,688 | — |
-| `StaticFramedRuntime<16, 8056, 512>` | 51,385 | +7,544 | 241,408 (vs 292,793) |
+| `StaticRuntime<2, 512>` | 8,345 | — | — |
+| `StaticRuntime<2, 2048>` | 16,025 | +7,680 | — |
+| `StaticFramedRuntime<2, 8056, 512>` | 15,889 | +7,544 | 30,176 (vs 46,065) |
+| `StaticRuntime<16, 512>` | 43,849 | — | — |
+| `StaticRuntime<16, 2048>` | 94,537 | +50,688 | — |
+| `StaticFramedRuntime<16, 8056, 512>` | 51,393 | +7,544 | 241,408 (vs 292,801) |
 
 Component `MemoryLayout.size` breakdown for `8,056`-byte frames and `512`-byte IO values:
 
 | Component | `capacity = 2` | `capacity = 16` |
 | --- | ---: | ---: |
-| `ProtocolProcessor<capacity>` (protocol state + routes) | 882 | 6,594 |
+| `ProtocolProcessor<capacity>` (protocol state + routes) | 890 | 6,602 |
 | `ProtocolSubscriptionRegistry<capacity>` | 368 | 2,944 |
 | `InlineOwnedActionStorage<capacity, 8056, capacity, 1>` (actions + routes + 8,056 B payload arena) | 12,072 | 23,496 |
 | `StaticIoEndpointRegistry<capacity, 512>` (endpoint snapshots + pending IO slots) | 2,256 | 18,048 |
@@ -375,10 +375,10 @@ The binding and isolation gates
 in [ADR 0017](adr/0017-configurable-payload-limits.md) still apply.
 
 The runtime counts one frame and its encoded payload length per distinct
-retained allocation. Each direction has its own pool of 64 frames and
+retained allocation. Each direction has its own pool of 320 frames and
 128 MiB. Unread events have a third pool of 128 MiB, whose count is limited by
 the capacity of each stream. All scoped requests and observations also share
-one budget of half of each limit; see [Scoped requests and observations](API.md#scoped-requests-and-observations).
+one budget of 32 values and 64 MiB; see [Scoped requests and observations](API.md#scoped-requests-and-observations).
 A reservation follows the array until its final runtime owner lets
 go. Duplicate references do not add charges. Route metadata, allocator
 rounding, parser state, encoding scratch and external owners contribute to

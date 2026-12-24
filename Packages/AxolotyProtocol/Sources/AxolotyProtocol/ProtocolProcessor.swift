@@ -111,8 +111,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         var actionCount = 0
     }
 
-    private var associations: InlineArray<capacity, Association>
-    private var objects: InlineArray<capacity, ObjectRecord>
+    // Default values: in a debug build, setting the arrays in the initializers
+    // needs one more copy of them on the stack.
+    private var associations: InlineArray<capacity, Association> = InlineArray(repeating: Association())
+    private var objects: InlineArray<capacity, ObjectRecord> = InlineArray(repeating: ObjectRecord())
     private var requests: ProtocolRequestLedger<capacity>
     private var generation: UInt32 = 0
     private let capabilities: ProtocolCapabilities
@@ -120,6 +122,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private var codec: WireCodec { payloadReader.codec }
     private var maximumPayloadBytes: Int { codec.maximumPayloadBytes }
     private let maximumObjects: Int
+    private var maximumAssociations = capacity
     private var presenceState: PresenceState
 
     /// Source owned by a binding even before it announces an identity.
@@ -145,14 +148,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         maximumObjects: Int = capacity,
         maximumPendingCorrelations: Int = capacity
     ) {
-        self.init(
-            capabilities: capabilities,
-            wireCodec: wireCodec,
-            maximumPayloadBytes: maximumPayloadBytes,
-            maximumObjects: maximumObjects,
-            maximumPendingCorrelations: maximumPendingCorrelations,
-            presenceState: .disabled
-        )
+        // Both initializers set the storage directly. In a debug build, a
+        // delegating initializer needs one more copy of it on the stack.
+        self.capabilities = capabilities
+        self.payloadReader = ProtocolPayloadReader(codec: wireCodec.constrained(to: maximumPayloadBytes))
+        self.requests = ProtocolRequestLedger(limit: maximumPendingCorrelations)
+        self.maximumObjects = min(max(0, maximumObjects), capacity)
+        self.presenceState = .disabled
     }
 
     /// Creates a processor with an explicit presence policy.
@@ -180,31 +182,22 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         if presencePolicy == .enabled, wireCodec.profile != .axoloty1CBOR {
             throw .unsupportedWireProfile
         }
-        self.init(
-            capabilities: capabilities,
-            wireCodec: wireCodec,
-            maximumPayloadBytes: maximumPayloadBytes,
-            maximumObjects: maximumObjects,
-            maximumPendingCorrelations: maximumPendingCorrelations,
-            presenceState: presencePolicy == .enabled ? .active : .disabled
-        )
-    }
-
-    private init(
-        capabilities: ProtocolCapabilities,
-        wireCodec: WireCodec,
-        maximumPayloadBytes: Int,
-        maximumObjects: Int,
-        maximumPendingCorrelations: Int,
-        presenceState: PresenceState
-    ) {
         self.capabilities = capabilities
         self.payloadReader = ProtocolPayloadReader(codec: wireCodec.constrained(to: maximumPayloadBytes))
-        self.associations = InlineArray(repeating: Association())
-        self.objects = InlineArray(repeating: ObjectRecord())
         self.requests = ProtocolRequestLedger(limit: maximumPendingCorrelations)
         self.maximumObjects = min(max(0, maximumObjects), capacity)
-        self.presenceState = presenceState
+        self.presenceState = presencePolicy == .enabled ? .active : .disabled
+    }
+
+    /// Lowers the number of associations below `capacity`.
+    ///
+    /// A binding calls it before the first operation when its object table is
+    /// larger than the release actions it can hold.
+    ///
+    /// - Parameter limit: Maximum simultaneous associations.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func limitAssociations(to limit: Int) {
+        maximumAssociations = min(max(0, limit), capacity)
     }
 
     /// Returns the current fixed-storage state.
@@ -952,6 +945,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         removing objectsToRemove: borrowing InlineArray<capacity, Bool>
     ) -> AssociationReleasePlan {
         var plan = AssociationReleasePlan()
+        var hasAssociation = false
+        for row in 0..<capacity where associations[row].active { hasAssociation = true }
+        // The search below is quadratic in the withdrawn objects.
+        guard hasAssociation else { return plan }
         for index in 0..<capacity where objectsToRemove[index] {
             let object = objects[index]
             // Rows carry endpoint IDs only. Keep them while any owner of
@@ -1463,7 +1460,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 }
                 return .accepted(.upsert(index, association), classification)
             }
-            for index in 0..<capacity where !associations[index].active {
+            for index in 0..<maximumAssociations where !associations[index].active {
                 var association = Association(
                     sourceID: event.ioSourceId,
                     actorID: event.ioActorId,

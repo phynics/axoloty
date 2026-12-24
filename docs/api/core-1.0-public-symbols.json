@@ -1443,7 +1443,7 @@
           "identifier": "s:7Axoloty17RuntimeCapacitiesV7ingress8dispatch8handlers0F8InFlight6stream12eventStreams11ioEndpoints0L13PendingLatest0L9Observers0L9Catalogue27protocolMaximumPayloadBytes0rs5TopicU00rS7Objects0rsN12Correlations0R12CapabilitiesACSi_S13i0A8Protocol0zY0VtKcfc",
           "name": "init(ingress:dispatch:handlers:handlersInFlight:stream:eventStreams:ioEndpoints:ioPendingLatest:ioObservers:ioCatalogue:protocolMaximumPayloadBytes:protocolMaximumTopicBytes:protocolMaximumObjects:protocolMaximumPendingCorrelations:protocolCapabilities:)",
           "kind": "swift.init",
-          "declaration": "init(ingress: Int = 64, dispatch: Int = 64, handlers: Int = 64, handlersInFlight: Int = 16, stream: Int = 64, eventStreams: Int = 64, ioEndpoints: Int = 64, ioPendingLatest: Int = 64, ioObservers: Int = 64, ioCatalogue: Int = 64, protocolMaximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize, protocolMaximumTopicBytes: Int = WireBufferConfig.maxTopicLength, protocolMaximumObjects: Int = 64, protocolMaximumPendingCorrelations: Int = 64, protocolCapabilities: ProtocolCapabilities = .coatyCore3) throws",
+          "declaration": "init(ingress: Int = 256, dispatch: Int = 64, handlers: Int = 64, handlersInFlight: Int = 16, stream: Int = 64, eventStreams: Int = 64, ioEndpoints: Int = 64, ioPendingLatest: Int = 64, ioObservers: Int = 64, ioCatalogue: Int = 64, protocolMaximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize, protocolMaximumTopicBytes: Int = WireBufferConfig.maxTopicLength, protocolMaximumObjects: Int = 256, protocolMaximumPendingCorrelations: Int = 64, protocolCapabilities: ProtocolCapabilities = .coatyCore3) throws",
           "classification": "intentional-stable-api"
         },
         {

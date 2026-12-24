@@ -38,8 +38,7 @@ and explicit resource limits. The owner accepted this direction on
   qualify Zenoh on its own evidence. Both transports were tested with the load
   of a real application after 1.4.0
   ([#1260](https://github.com/phynics/axoloty/issues/1260)). Decide from the
-  results whether to report messages that Zenoh loses with a router, and whether
-  the limits of 64 received messages and 64 objects may rise. Zenoh remains
+  results whether to report messages that Zenoh loses with a router. Zenoh remains
   experimental.
 - The hosted application API ships in 1.3.0: scoped requests, typed contracts, and
   typed observation for host runtimes

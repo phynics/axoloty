@@ -69,11 +69,10 @@ struct ProtocolRequestLedger<let capacity: Int>: ~Copyable {
     }
 
     /// Kept in admission order, so the first match is the oldest.
-    private var records: InlineArray<capacity, Record>
+    private var records: InlineArray<capacity, Record> = InlineArray(repeating: Record())
     private let limit: Int
 
     init(limit: Int) {
-        self.records = InlineArray(repeating: Record())
         self.limit = min(max(0, limit), capacity)
     }
 

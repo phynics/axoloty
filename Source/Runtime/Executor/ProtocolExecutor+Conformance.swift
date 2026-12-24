@@ -68,7 +68,7 @@ extension ProtocolExecutor {
     }
 
     func conformanceObservation() -> RuntimeConformanceObservation {
-        var projection = ProtocolFixedStateSnapshot<64>()
+        var projection = ProtocolFixedStateSnapshot<256>()
         processor.copyState(into: &projection)
         var objects: [UUID16] = []
         var correlations: [UUID16] = []

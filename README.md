@@ -160,8 +160,8 @@ New agent: {"object":{"coreType":"Identity","name":"my-agent","objectId":"0affa1
   restart stores the ID.
 - `withRunning` reconnects after a lost connection. If the broker is down at the
   start, it throws.
-- Each queue holds at most 64 messages. If more received messages wait, the
-  runtime stops for good. See [queue limits](./docs/API.md#queue-limits).
+- At most 256 received messages can wait. If more arrive, the runtime stops for
+  good. See [queue limits](./docs/API.md#queue-limits).
 
 The [API guide](./docs/API.md) shows how to publish, send requests and answer
 them with typed values.

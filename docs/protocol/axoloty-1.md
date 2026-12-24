@@ -111,7 +111,7 @@ reader rejects other tags as `cborUnsupportedTag`.
 | Nesting, including the root | 32 levels | ``WireBufferConfig.maxCBORNestingDepth`` |
 | Indexed root map | 24 keys | ``WireBufferConfig.maxIndexedFields`` |
 | Nested maps | No separate key count limit | Frame capacity |
-| Tracked objects of a host runtime, own and peer together | 64 | `RuntimeCapacities.protocolMaximumObjects` |
+| Tracked objects of a host runtime, own and peer together | 256 | `RuntimeCapacities.protocolMaximumObjects` |
 
 The root map is level 1. Each array, map or semantic tag (1 or 37) adds
 one level, including empty containers. Scalars add none. A UUID tag at

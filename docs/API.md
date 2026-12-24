@@ -308,8 +308,11 @@ withdrawals directly.
 
 ### Queue limits
 
-Every value in `RuntimeCapacities` that counts entries is at most 64. You can
-only make a queue smaller.
+The received messages (`ingress`) and the
+[tracked objects](#object-limits) (`protocolMaximumObjects`) are at most 256.
+Every other value in `RuntimeCapacities` that counts entries is at most 64. The
+defaults are the maximum, except where the table says otherwise. You can only
+make a queue smaller.
 
 | Queue | When it is full |
 |---|---|
@@ -325,7 +328,7 @@ runtime has room, so a burst does not fill `ingress`. If its own queue is full,
 the runtime goes to `.reconnecting`. See
 [Bursts and full queues](transports/zenoh.md#bursts-and-full-queues).
 
-Over MQTT, a burst of more than 64 received messages can stop a runtime for good.
+Over MQTT, a burst of more than 256 received messages can stop a runtime for good.
 A large fleet that answers one Discover at the same moment can cause this. Ask
 for one object, or divide the fleet into namespaces.
 
@@ -392,18 +395,21 @@ func moveEvents(
 
 ### Object limits
 
-A runtime tracks at most 64 objects. Its own advertised objects, its identity
-and the objects of all its peers share this limit
-(`capacities.protocolMaximumObjects`). Above it, the two wire profiles differ:
+A host runtime tracks at most 256 objects. Its own advertised objects, its
+identity and the objects of all its peers share this limit
+(`capacities.protocolMaximumObjects`). A static runtime tracks as many as it has
+slots. In a debug build, creating a host runtime needs about 350 KB of stack, and
+a secondary thread on macOS has 512 KB. Above the limit, the two wire profiles
+differ:
 
 | The table is full and | `coaty/3` | `axoloty/1` |
 |---|---|---|
 | a peer advertises a new object | The application gets the Advertise. The object is not tracked. | The Advertise is refused. The application does not get it. |
-| the runtime advertises a new object | It replaces a tracked peer object. If all 64 are its own, the receipt is `capacityExceeded`. | The receipt is `capacityExceeded`, also when peer objects fill the table. |
+| the runtime advertises a new object | It replaces a tracked peer object. If all of them are its own, the receipt is `capacityExceeded`. | The receipt is `capacityExceeded`, also when peer objects fill the table. |
 
-On `axoloty/1`, keep all objects that one participant sees at 64 or fewer, its
-own included. Advertise only what peers must find first, and serve the rest
-through Query.
+On `axoloty/1`, keep all objects that one participant sees at 256 or fewer, its
+own included. A participant that still runs 1.4.0 or earlier takes 64. Advertise
+only what peers must find first, and serve the rest through Query.
 
 To see that the limit is reached:
 
@@ -420,8 +426,9 @@ again, by default within 10 seconds. Without presence, the peer must withdraw
 the object and advertise it again.
 
 A hosted runtime keeps the payload of each object that it advertises with a
-lease. These payloads count against the 64 that it can hold for sending. With 63
-leased objects and an identity, only one other message can wait to be sent.
+lease. These payloads count against the 320 that it can hold for sending. With 256
+objects, 64 other messages can still wait to be sent. The 128 MiB can be used up
+earlier: 256 objects of 512 KiB fill them.
 
 ### Scoped requests and observations
 
@@ -982,7 +989,7 @@ forwarding is added. See the
 
 ### Memory held by a hosted runtime
 
-A hosted runtime holds at most 64 payloads and 128 MiB in each direction. The
+A hosted runtime holds at most 320 payloads and 128 MiB in each direction. The
 unread events of all streams that you register on the builder, and of
 `runtime.events()`, can hold another 128 MiB together. All scoped requests and
 observations together can hold 32 waiting values and 64 MiB, as
