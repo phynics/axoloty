@@ -291,7 +291,7 @@ public final class TestMQTTBroker: Sendable {
     /// Handles an inbound `PUBLISH`: records it, applies retention, and routes
     /// it to every active subscription that matches.
     func handleInboundPublish(_ packet: MQTTPublishPacket, from connectionID: UInt64? = nil) {
-        state.withLockedValue { current in
+        let writes = state.withLockedValue { current in
             let publishingClientID = connectionID.flatMap { current.connections[$0]?.clientID }
             current.published.append(BrokerPublishedFrame(
                 topic: packet.topic,
@@ -306,20 +306,32 @@ public final class TestMQTTBroker: Sendable {
                     current.retained[packet.topic] = RetainedMessage(payload: packet.payload, qos: packet.qos)
                 }
             }
-            route(
+            return route(
                 packet,
                 in: &current,
                 excludingClientID: configuration.excludesPublisherFromDelivery ? publishingClientID : nil
             )
         }
+        perform(writes)
     }
 
-    /// Routes a `PUBLISH` to each matching active session.
+    /// Writes routed frames. Call it without the state lock: a write to a
+    /// connection that the client has reset closes the channel at once, and
+    /// the close handler takes the lock.
+    private func perform(_ writes: [RoutedWrite]) {
+        for write in writes {
+            write.channel.writeAndFlush(write.frame, promise: nil)
+        }
+    }
+
+    /// Records a `PUBLISH` for each matching active session and returns the
+    /// frames to write once the state lock is released.
     private func route(
         _ packet: MQTTPublishPacket,
         in current: inout BrokerState,
         excludingClientID: String? = nil
-    ) {
+    ) -> [RoutedWrite] {
+        var writes: [RoutedWrite] = []
         for (clientID, session) in current.sessions {
             guard clientID != excludingClientID else { continue }
             let deliveryQoS = session.subscriptions.reduce(into: UInt8(0)) { best, entry in
@@ -352,15 +364,16 @@ public final class TestMQTTBroker: Sendable {
                 packetID: packetID
             )
             current.deliveries.append(BrokerDelivery(clientID: clientID, topic: packet.topic, qos: deliveryQoS))
-            channel.writeAndFlush(frame, promise: nil)
+            writes.append(RoutedWrite(channel: channel, frame: frame))
         }
+        return writes
     }
 
     /// Handles a closed connection, publishing the will when the close was not
     /// a clean `DISCONNECT`.
     func connectionClosed(id: UInt64, cleanly: Bool) {
-        state.withLockedValue { current in
-            guard let record = current.connections[id], record.active else { return }
+        let writes: [RoutedWrite] = state.withLockedValue { current in
+            guard let record = current.connections[id], record.active else { return [] }
             current.connections[id]?.active = false
             let clientID = record.clientID
             let cleanSession = current.connections[id]?.cleanSession ?? true
@@ -370,7 +383,7 @@ public final class TestMQTTBroker: Sendable {
                     current.sessions.removeValue(forKey: clientID)
                 }
             }
-            guard !cleanly, let will = record.will else { return }
+            guard !cleanly, let will = record.will else { return [] }
             let willPacket = MQTTPublishPacket(
                 topic: will.topic,
                 payload: will.message,
@@ -392,9 +405,16 @@ public final class TestMQTTBroker: Sendable {
                     current.retained[willPacket.topic] = RetainedMessage(payload: willPacket.payload, qos: willPacket.qos)
                 }
             }
-            route(willPacket, in: &current)
+            return route(willPacket, in: &current)
         }
+        perform(writes)
     }
+}
+
+/// One frame to write to a subscriber's connection.
+private struct RoutedWrite {
+    let channel: any Channel
+    let frame: ByteBuffer
 }
 
 /// A live or recently closed client connection.
