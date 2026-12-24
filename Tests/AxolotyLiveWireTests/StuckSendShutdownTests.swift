@@ -134,23 +134,21 @@ extension InProcessBrokerBindingTests {
         await runtime.close()
     }
 
+    /// The broker never reads. An unanswered ping finds the loss, and the client
+    /// closes the connection after a further `operationTimeoutMS`.
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
         .timeLimit(.minutes(1)), arguments: ordinarySizes
     )
-    func reconnectWaitsForAStuckSend(size: Int) async throws {
+    func reconnectReplacesAConnectionWithAStuckSend(size: Int) async throws {
         let broker = TestMQTTBroker()
-        let runtime = try makeOrdinaryRuntime(port: try broker.start())
+        let runtime = try makeOrdinaryRuntime(port: try broker.start(), pingIntervalMS: 5_000)
         defer { broker.stop() }
         try await runtime.start()
-        let written = try await fillUntilStuck(runtime, broker: broker, size: size)
+        try await fillUntilStuck(runtime, broker: broker, size: size)
 
-        let reconnect = Task { await runtime.reconnect() }
-        await withKnownIssue("#1249: reconnect() waits until the broker reads") {
-            try await withTimeout("the reconnect", timeout: .seconds(10)) { await reconnect.value }
-        }
-        try await expectRunningAfterReading(runtime, broker: broker, written: written)
-        await reconnect.value
+        try await withTimeout("the reconnect", timeout: .seconds(10)) { await runtime.reconnect() }
+        #expect(await runtime.state() == .running)
         await runtime.close()
     }
 
@@ -158,21 +156,62 @@ extension InProcessBrokerBindingTests {
         .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
         .timeLimit(.minutes(1)), arguments: ordinarySizes
     )
-    func withRunningWaitsForAStuckSend(size: Int) async throws {
+    func withRunningReplacesAConnectionWithAStuckSend(size: Int) async throws {
         let broker = TestMQTTBroker()
         // The first ping must come after the buffers are full.
         let runtime = try makeOrdinaryRuntime(port: try broker.start(), pingIntervalMS: 5_000)
         defer { broker.stop() }
         let policy = RuntimeReconnectPolicy.backoff(initial: .milliseconds(20), maximum: .milliseconds(100))
         try await runtime.withRunning(reconnect: policy) { runtime in
-            let written = try await fillUntilStuck(runtime, broker: broker, size: size)
-            try await waitUntil("the loss", timeout: .seconds(10)) { await runtime.state() == .reconnecting }
-
-            await withKnownIssue("#1249: the automatic reconnect waits until the broker reads") {
-                try await waitUntil("the reconnect", timeout: .seconds(10)) { await runtime.state() == .running }
+            try await fillUntilStuck(runtime, broker: broker, size: size)
+            let request = Task {
+                try await runtime.first(
+                    RuntimeScopedRequest<[UInt8]>.call(operation: "waiting", payload: Array(#"{"parameters":{}}"#.utf8)),
+                    deadline: .now + .seconds(50)
+                )
             }
-            try await expectRunningAfterReading(runtime, broker: broker, written: written)
+            try await waitUntil("the loss", timeout: .seconds(10)) { await runtime.state() == .reconnecting }
+            let loss = ContinuousClock.now
+            await #expect(throws: RuntimeRequestError.disconnected) { try await request.value }
+            try await waitUntil("the reconnect", timeout: .seconds(10)) { await runtime.state() == .running }
+            print("stuck send: size=\(size) reconnect after the loss=\(ContinuousClock.now - loss)")
+
+            let sent = payload(of: 100)
+            #expect(await runtime.publish(.channel(identifier: "later", payload: sent)) == .accepted)
+            try await waitUntil("a publication on the new connection") {
+                broker.publishedFrames().contains { $0.topic.contains("/CHN:later/") }
+            }
+            // The stuck one-way frame goes out again. The request does not.
+            #expect(broker.publishedFrames().contains { $0.topic.contains("/CHN:ordinary/") })
+            #expect(!broker.publishedFrames().contains { $0.topic.contains("/CLL:waiting/") })
         }
+    }
+
+    /// A send that is only slow ends before the client closes the connection.
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
+        .timeLimit(.minutes(1))
+    )
+    func aSlowSendIsNotRepeated() async throws {
+        let broker = TestMQTTBroker()
+        let runtime = try makeOrdinaryRuntime(
+            port: try broker.start(), pingIntervalMS: 5_000, operationTimeoutMS: 5_000
+        )
+        defer { broker.stop() }
+        try await runtime.start()
+        let written = try await fillUntilStuck(runtime, broker: broker, size: 512 * 1024)
+        try await waitUntil("the loss", timeout: .seconds(15)) { await runtime.state() == .reconnecting }
+
+        broker.setReading(true)
+        // The frames that were written, and the one that was stuck. Wait for
+        // them first: a reconnect discards what the broker has not read.
+        let frames = Int(written) + 1
+        try await waitUntil("every frame") { broker.publishedFrames().count >= frames }
+        try await withTimeout("the reconnect", timeout: .seconds(10)) { await runtime.reconnect() }
+        #expect(await runtime.state() == .running)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(broker.publishedFrames().count == frames)
+        await runtime.close()
     }
 
     /// Stops the reads of the broker and publishes until a frame is stuck.
@@ -201,21 +240,14 @@ extension InProcessBrokerBindingTests {
         throw AxolotyError.invalidArgument(argument: "size", reason: "the socket buffers took 64 MiB")
     }
 
-    /// Shows that the stuck frame alone held up the reconnect.
-    private func expectRunningAfterReading(
-        _ runtime: AxolotyRuntime, broker: TestMQTTBroker, written: UInt64
-    ) async throws {
-        try #require(await runtime.diagnosticsSnapshot().publishedFrames == written, "the frame was only slow")
-        broker.setReading(true)
-        try await waitUntil("the reconnect after the read", timeout: .seconds(15)) {
-            await runtime.state() == .running
-        }
-    }
-
-    private func makeOrdinaryRuntime(port: Int, pingIntervalMS: Int64 = 25_000) throws -> AxolotyRuntime {
+    private func makeOrdinaryRuntime(
+        port: Int, pingIntervalMS: Int64 = 25_000, operationTimeoutMS: UInt32 = 500
+    ) throws -> AxolotyRuntime {
         let configuration = try MQTTBindingConfiguration(
             maximumPayloadBytes: payloadLimit,
-            base: try MQTTBindingConfiguration(host: "127.0.0.1", port: UInt16(port), operationTimeoutMS: 500)
+            base: try MQTTBindingConfiguration(
+                host: "127.0.0.1", port: UInt16(port), operationTimeoutMS: operationTimeoutMS
+            )
         )
         let delegate = RuntimeMQTTDelegate()
         let limits = try RuntimeHostedLimits(maximumPayloadBytes: payloadLimit)

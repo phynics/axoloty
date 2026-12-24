@@ -99,6 +99,13 @@ treats the connection as lost. It thus also notices a broker that vanished
 without closing the connection. Use a larger timeout for large payloads on a
 slow link, because a ping and its answer can wait behind them.
 
+If the lost connection is still open after a further `operationTimeoutMS`, the
+runtime closes it, so a broker that does not read cannot hold up a reconnect.
+The message that was being sent fails. The runtime sends a one-way message again
+after the reconnect, from its first byte. Each message must therefore fit
+through the link in about 25 seconds plus two times `operationTimeoutMS`. With
+the default of 10 seconds, a message of 8 MiB needs about 1.5 Mbit/s.
+
 `withRunning` reconnects by itself:
 
 - The default policy is `.backoff()`. The first wait is at most 500
