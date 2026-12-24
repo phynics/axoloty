@@ -48,8 +48,8 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     /// How many more frames a transport that can hold frames back should pass on.
     ///
     /// Half of the queue stays free. A hosted runtime also needs a free payload
-    /// reservation for each frame. Unread events, running handlers and the frame
-    /// in processing hold reservations too, so the queue length is not enough.
+    /// reservation for each frame. Running handlers and the frame in processing
+    /// hold reservations too, so the queue length is not enough.
     /// While nothing reads the queue, received frames are discarded, so there is
     /// no reason to hold them back.
     var room: Int {
@@ -205,6 +205,8 @@ actor ProtocolExecutor {
     var failureTeardownScheduled = false
     let transportIngressRelay: RuntimeTransportIngressRelay
     let ingressBudget: RuntimeFrameBudget?
+    /// Holds unread events, so that they cannot use up `ingressBudget`.
+    let eventBudget: RuntimeFrameBudget?
     let outboundBudget: RuntimeFrameBudget?
     var frameCodec: WireCodec {
         WireCodec(profile: wireProfile, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
@@ -284,6 +286,7 @@ actor ProtocolExecutor {
         let capacities = definition.capacities
         let ingress = capacities.hosted.map(RuntimeFrameBudget.init)
         self.ingressBudget = ingress
+        self.eventBudget = capacities.hosted.map { RuntimeFrameBudget($0.eventShare) }
         self.scopeBudget = capacities.hosted.map { RuntimeFrameBudget($0.scopeShare) }
         self.outboundBudget = capacities.hosted.map(RuntimeFrameBudget.init)
         self.transportIngressRelay = RuntimeTransportIngressRelay(

@@ -48,18 +48,93 @@ extension AxolotyRuntimeTests {
     ] as [(RuntimeBufferingPolicy, Int?, ClosedRange<Int>)])
     func unreadBuilderStream(policy: RuntimeBufferingPolicy, endsAt: Int?, kept: ClosedRange<Int>) async throws {
         try await checkUnreadBuilderStream(policy: policy, hosted: false, endsAt: endsAt, kept: kept)
+        // A hosted runtime discards the unread events when it ends.
+        try await checkUnreadBuilderStream(
+            policy: policy, hosted: true, endsAt: endsAt, kept: endsAt == nil ? kept : nil
+        )
     }
 
-    /// The unread events of a hosted runtime count against the 64 received
-    /// payloads that it can hold. A buffer of 64 events leaves none. A hosted
-    /// runtime discards the unread events when it ends.
-    @Test("a hosted runtime ends when unread events hold every received payload", arguments: [
-        (64, 65, nil), (16, nil, 185...200),
-    ] as [(Int, Int?, ClosedRange<Int>?)])
-    func unreadHostedBuilderStream(capacity: Int, endsAt: Int?, kept: ClosedRange<Int>?) async throws {
-        try await checkUnreadBuilderStream(
-            policy: .dropOldest(capacity: capacity), hosted: true, endsAt: endsAt, kept: kept
+    @Test("unread events of several streams never use up the received payloads of a hosted runtime")
+    func severalUnreadHostedStreams() async throws {
+        let transport = TestTransport()
+        var builder = try burstBuilder(hosted: true)
+        let large = try builder.events(matching: .family(.channel), buffering: .dropOldest(capacity: 64))
+        let small = try builder.events(
+            matching: .channel(identifier: "burst"), buffering: .dropOldest(capacity: 16)
         )
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+        let general = await runtime.events()
+        try await receiveAll(1...200, runtime: runtime, transport: transport)
+
+        // 64 distinct payloads. The small stream shares its 16 with the large one.
+        #expect(await runtime.diagnosticsSnapshot().eventRetention?.frames == 64)
+        #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
+        for (stream, first) in [(large, 137), (small, 185)] {
+            var iterator = stream.makeAsyncIterator()
+            for number in first...200 { #expect(await iterator.next().map(burstNumber) == number) }
+        }
+        #expect(await runtime.diagnosticsSnapshot().eventRetention?.bytes == 0)
+        #expect(await runtime.state() == .running)
+        withExtendedLifetime(general) {}
+        await runtime.close()
+    }
+
+    /// The byte budget holds four of these messages.
+    @Test("a full byte budget applies the policy of the stream", arguments: [
+        (RuntimeBufferingPolicy.failAfterDrop(capacity: 64), 5, nil),
+        (.fail(capacity: 64), 5, nil),
+        (.dropOldest(capacity: 64), nil, 7...10),
+        (.dropNewest(capacity: 64), nil, 1...4),
+        (.coalesceLatest, nil, 10...10),
+    ] as [(RuntimeBufferingPolicy, Int?, ClosedRange<Int>?)])
+    func unreadHostedStreamAtByteLimit(
+        policy: RuntimeBufferingPolicy, endsAt: Int?, kept: ClosedRange<Int>?
+    ) async throws {
+        let transport = TestTransport()
+        // Three digits each, so that all ten messages have the same size.
+        let frames = (1...10).map { burstFrame(100 + $0) }
+        guard case .profile(_, let payload, _) = frames[0] else { return }
+        var builder = try RuntimeBuilder(
+            sourceID: .zero, namespace: "burst",
+            capacities: runtimeRetentionTrial(limit: payload.count, bytes: 4 * payload.count)
+        )
+        let events = try builder.events(matching: .channel(identifier: "burst"), buffering: policy)
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+        #expect(try await receivePaced(
+            1...10, runtime: runtime, transport: transport, frame: { frames[$0 - 1] }
+        ) == endsAt)
+        #expect(await runtime.state() == .running || endsAt != nil)
+        if let kept {
+            var iterator = events.makeAsyncIterator()
+            for number in kept { #expect(await iterator.next().map(burstNumber) == 100 + number) }
+        }
+        await runtime.close()
+        withExtendedLifetime(events) {}
+    }
+
+    @Test("a stream that may drop makes room for a strict stream of a hosted runtime")
+    func lossyStreamYieldsToStrictStream() async throws {
+        let transport = TestTransport()
+        guard case .profile(_, let payload, _) = burstFrame(101) else { return }
+        var builder = try RuntimeBuilder(
+            sourceID: .zero, namespace: "burst",
+            capacities: runtimeRetentionTrial(limit: payload.count, bytes: 4 * payload.count)
+        )
+        let lossy = try builder.events(matching: .family(.channel), buffering: .dropOldest(capacity: 64))
+        let strict = try builder.events(matching: .channel(identifier: "burst"))
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+        var iterator = strict.makeAsyncIterator()
+        for number in 101...110 {
+            try await receiveAll(number...number, runtime: runtime, transport: transport)
+            #expect(await iterator.next().map(burstNumber) == number)
+        }
+        var rest = lossy.makeAsyncIterator()
+        for number in 107...110 { #expect(await rest.next().map(burstNumber) == number) }
+        #expect(await runtime.state() == .running)
+        await runtime.close()
     }
 
     @Test("a scoped observation without a reader never ends the runtime", arguments: [false, true])

@@ -7,8 +7,9 @@ import Synchronization
 /// The payload limit of a runtime that carries messages above 2,048 bytes.
 ///
 /// The runtime also bounds the payloads it holds at one time: 64 messages and
-/// 128 MiB for each direction. All scoped requests and observations together can
-/// hold 32 waiting values and 64 MiB. Those bounds are fixed.
+/// 128 MiB for each direction, and 128 MiB of unread events. All scoped requests
+/// and observations together can hold 32 waiting values and 64 MiB. Those bounds
+/// are fixed.
 public struct RuntimeHostedLimits: Sendable, Equatable {
     // The larger ADR 0017 reference stays internal for qualification.
     static let reference = 64 * 1024 * 1024
@@ -64,6 +65,12 @@ public struct RuntimeHostedLimits: Sendable, Equatable {
 }
 
 extension RuntimeHostedLimits {
+    /// The budget shared by the unread events of all builder streams and of the
+    /// general event stream. The capacity of each stream bounds the count.
+    var eventShare: RuntimeHostedLimits {
+        RuntimeHostedLimits(payload: maximumPayloadBytes, frames: .max, bytes: maximumRetainedBytes)
+    }
+
     /// The budget shared by all scoped registrations: half of each retention
     /// limit, never below one maximum-size frame.
     var scopeShare: RuntimeHostedLimits {

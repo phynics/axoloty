@@ -28,30 +28,64 @@ extension ProtocolExecutor {
                 value: payload
             )
         }
-        for registration in eventRegistrations {
-            guard registration.selectors.contains(where: { matches($0, delivery: delivery) }) else { continue }
-            let value = makeValue()
-            if !registration.continuation.yield(value, lease: lease) {
-                diagnosticsSnapshotValue.dispatchSaturation += 1
-                emitAdmission(
-                    .applicationEvents,
-                    outcome: .dropped,
-                    capacity: definition.capacities.stream,
-                    detail: "application event stream is full"
+        let matching = eventRegistrations.filter { registration in
+            registration.continuation.isAccepting
+                && registration.selectors.contains { matches($0, delivery: delivery) }
+        }
+        // All builder streams share one reservation for this payload.
+        let eventLease = matching.isEmpty ? nil : reserveEvent(bytes: payload.count)
+        let fits = eventBudget == nil || eventLease != nil
+        for registration in matching {
+            guard !fits || !registration.continuation.yield(makeValue(), lease: eventLease) else { continue }
+            recordDroppedEvent()
+            switch registration.policy {
+            case .failAfterDrop, .fail:
+                failRuntime(
+                    code: .capacityExceeded,
+                    detail: "strict application event stream is full",
+                    diagnostic: .capacityExceeded
                 )
-                switch registration.policy {
-                case .failAfterDrop, .fail:
-                    failRuntime(
-                        code: .capacityExceeded,
-                        detail: "strict application event stream is full",
-                        diagnostic: .capacityExceeded
-                    )
-                case .dropOldest, .dropNewest, .coalesceLatest:
-                    break
-                }
+            case .dropOldest, .dropNewest, .coalesceLatest:
+                break
             }
         }
         deliverToScopes(delivery, lease: lease, value: makeValue)
+    }
+
+    /// Reserves room for one unread event of a hosted runtime.
+    ///
+    /// If the budget is full, the streams that may lose old events make room,
+    /// the one that holds the most bytes first.
+    ///
+    /// - Returns: `nil` without hosted limits, or if the event does not fit.
+    func reserveEvent(bytes: Int) -> RuntimeFrameLease? {
+        guard let eventBudget else { return nil }
+        while !eventBudget.admits(bytes, afterReleasing: 0, bytes: 0) {
+            let fullest = eventRegistrations
+                .filter { $0.policy.dropsOldEvents }
+                .map { (stream: $0.continuation, bytes: $0.continuation.heldBytes) }
+                .max { $0.bytes < $1.bytes }
+            let generalBytes = eventContinuation.heldBytes
+            if let fullest, fullest.bytes > 0, fullest.bytes >= generalBytes {
+                fullest.stream.evictOldest()
+                recordDroppedEvent()
+            } else if generalBytes > 0 {
+                eventContinuation.evictOldest()
+            } else {
+                break
+            }
+        }
+        return try? eventBudget.reserve(bytes)
+    }
+
+    private func recordDroppedEvent() {
+        diagnosticsSnapshotValue.dispatchSaturation += 1
+        emitAdmission(
+            .applicationEvents,
+            outcome: .dropped,
+            capacity: definition.capacities.stream,
+            detail: "application event stream is full"
+        )
     }
 
     func matches(_ selector: RuntimeEventSelector, delivery: BorrowedProtocolDelivery) -> Bool {

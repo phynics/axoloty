@@ -11,6 +11,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
+- An unread `dropOldest` stream no longer ends a hosted runtime (#1273). Unread
+  events used up the 64 payloads that the runtime can hold for received
+  messages. They now have a budget of their own, so a hosted runtime with unread
+  streams can hold up to 128 MiB more.
 - A broker that keeps the connection open but reads nothing no longer holds up
   `reconnect()` and the automatic reconnect of `withRunning` over MQTT (#1249).
   Before, both waited for the message that was being sent, without a limit. Now

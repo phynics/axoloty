@@ -86,25 +86,26 @@ struct ZenohReceiveBurstTests {
             hosted: try RuntimeHostedLimits(maximumPayloadBytes: payloadLimit), base: try RuntimeCapacities()
         )
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "burst", capacities: capacities)
-        // Nobody reads this stream during the burst. Its events hold 60 of the
-        // 64 payloads that a hosted runtime can hold.
+        // Nobody reads this stream during the burst. Its events do not use the
+        // payloads that the runtime can hold for received messages.
         let unread = try builder.events(
             matching: .channel(identifier: "burst"), buffering: .dropOldest(capacity: 60)
         )
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: binding)
         try await runtime.start()
         let room = try #require(binding.stateLock.withLock { binding.receiveRoom })
+        let idleRoom = room()
 
         for sequence in 0..<200 { Self.enqueue(sequence, in: session) }
-        // The unread events leave four free payloads when all frames are processed.
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline, await runtime.state() == .running {
-            if await runtime.diagnosticsSnapshot().receivedFrames == 200, room() == 4 { break }
+            if await runtime.diagnosticsSnapshot().receivedFrames == 200, room() == idleRoom { break }
             try await Task.sleep(for: .milliseconds(5))
         }
 
         #expect(await runtime.state() == .running)
         #expect(await runtime.diagnosticsSnapshot().receivedFrames == 200)
+        #expect(room() == idleRoom)
         var iterator = unread.makeAsyncIterator()
         #expect(await iterator.next().map(Self.sequence) == 140)
         await runtime.stop()
