@@ -46,7 +46,9 @@ extension ZenohBindingMode {
 
 /// Couples the move-only Swift session with its opaque façade handles.
 ///
-/// Each binding's per-instance lock serializes every call to this owner.
+/// Each binding serializes the calls to this owner, but polls and counts routers
+/// while `publish` runs. `publish` must therefore not change this owner or read
+/// `subscriptions`.
 final class ZenohFacadeSession: ZenohBindingSession {
     private var session = ZenohSession()
     private var subscriptions: [(id: Int, handle: ZenohSubscription)] = []

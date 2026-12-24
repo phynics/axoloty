@@ -56,6 +56,22 @@ struct ZenohPossibleLossTests {
         #expect(counters.snapshot().possiblyLostFrames == 5)
     }
 
+    @Test("a publication that waited while the router was replaced may be lost")
+    func routerReplacedDuringAPublication() async throws {
+        let binding = try await startBinding()
+        let gate = session.holdNextPublication()
+        async let waiting: Void = publish(1, on: binding)
+        #expect(gate.waitUntilEntered())
+        session.lostRouters += 1
+        _ = binding.drainReceiveQueues()
+        #expect(counters.snapshot().possiblyLostFrames == 0)
+        gate.release()
+        try await waiting
+        #expect(counters.snapshot().possiblyLostFrames == 1)
+        await binding.stop()
+        #expect(counters.snapshot().possiblyLostFrames == 1)
+    }
+
     @Test("a clean stop reports no loss, and a new session starts at zero")
     func cleanStop() async throws {
         let binding = try await startBinding()

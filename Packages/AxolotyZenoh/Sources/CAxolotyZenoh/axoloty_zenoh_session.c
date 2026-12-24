@@ -14,8 +14,10 @@
 // release use C11 atomics on `g_sessions` (`reserved` claimed before `z_open`,
 // `open` cleared before `reserved` after `z_session_drop`), so concurrent opens
 // and closes across distinct sessions cannot race while avoiding OS mutexes to
-// stay aligned with the lock-free single-owner embedded façade. Per-session
-// operations are serialized by each host binding's per-instance lock.
+// stay aligned with the lock-free single-owner embedded façade. Each host binding
+// serializes the operations of its session, with one exception: it polls and
+// counts routers while `axoloty_zenoh_publish` runs. Publishing therefore reads
+// only the fields that `open` sets.
 struct axoloty_zenoh_receive_frame {
     atomic_uint sequence;
     bool valid;

@@ -951,6 +951,22 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private var _connectedRouterQueryFailure: ZenohResult?
     private var _pollFailureOnRouterReturn: ZenohResult?
     private var _nextPollFailure: ZenohResult?
+    private var publicationGate: PublicationGate?
+
+    /// Holds the next publication, like a router that does not read.
+    final class PublicationGate: @unchecked Sendable {
+        fileprivate let entered = DispatchSemaphore(value: 0)
+        fileprivate let released = DispatchSemaphore(value: 0)
+
+        func waitUntilEntered() -> Bool { entered.wait(timeout: .now() + .seconds(10)) == .success }
+        func release() { released.signal() }
+    }
+
+    func holdNextPublication() -> PublicationGate {
+        let gate = PublicationGate()
+        lock.withLock { publicationGate = gate }
+        return gate
+    }
 
     var operations: [Operation] { lock.withLock { _operations } }
     var pollCount: Int { lock.withLock { _pollCount } }
@@ -1016,7 +1032,15 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     }
 
     func publish(route: [UInt8], payload: [UInt8]) -> ZenohResult {
-        lock.withLock {
+        let gate = lock.withLock { () -> PublicationGate? in
+            defer { publicationGate = nil }
+            return publicationGate
+        }
+        if let gate {
+            gate.entered.signal()
+            _ = gate.released.wait(timeout: .now() + .seconds(10))
+        }
+        return lock.withLock {
             _operations.append(.publish(route, payload))
             return _publishResult
         }

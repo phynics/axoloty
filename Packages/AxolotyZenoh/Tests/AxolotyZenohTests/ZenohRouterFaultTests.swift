@@ -99,10 +99,13 @@ extension ZenohLiveIntegrationTests {
             try await fixture.expectDelivery(number: 20_000)
             print("""
             ZENOH_FAULT small stall=\(seconds)s accepted=\(accepted.count) in=\(elapsed) \
-            longestPublish=\(fixture.session.longestPublish) \(fixture.lossReport(before: accepted, after: []))
+            longestPublish=\(fixture.session.longestPublish) \
+            longestPumpGap=\(fixture.session.longestPumpGap) \(fixture.lossReport(before: accepted, after: []))
             """)
             await fixture.expectReportedLoss(accepted)
             #expect(fixture.duplicates.isEmpty)
+            // The binding receives while a send waits.
+            #expect(fixture.session.longestPumpGap < .seconds(2))
         }
     }
 
@@ -411,9 +414,9 @@ private final class RouterFaultFixture: Sendable {
 
 private func faultNumber(_ payload: [UInt8]) -> Int { payload.suffix(4).reduce(0) { $0 << 8 | Int($1) } }
 
-/// Calls the façade and records each publish. The binding calls it under its
-/// lock, which a stuck publish holds. So tests read the record from here.
-// @unchecked: the binding serializes the façade, and a mutex guards the record.
+/// Calls the façade and records each publish. Tests read the record from here
+/// while a publish is stuck.
+// @unchecked: the binding keeps the rules of the façade, and a mutex guards the record.
 private final class ObservingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private struct Record {
         var numbers: [Int] = []
@@ -421,6 +424,8 @@ private final class ObservingZenohSession: ZenohBindingSession, @unchecked Senda
         var open: ContinuousClock.Instant?
         var longest = Duration.zero
         var slow: [(start: ContinuousClock.Instant, duration: Duration)] = []
+        var lastPump: ContinuousClock.Instant?
+        var longestPumpGap = Duration.zero
         var failsAfterReturn = false
         var failsNextPoll = false
     }
@@ -433,6 +438,9 @@ private final class ObservingZenohSession: ZenohBindingSession, @unchecked Senda
     /// When the publish that runs now began.
     var openPublish: ContinuousClock.Instant? { record.withLock { $0.open } }
     var longestPublish: Duration { record.withLock { $0.longest } }
+
+    /// The longest time between two runs of the receive pump.
+    var longestPumpGap: Duration { record.withLock { $0.longestPumpGap } }
 
     /// The start and duration of each publish that took over 100 ms.
     func slowPublishes(since origin: ContinuousClock.Instant) -> String {
@@ -481,6 +489,11 @@ private final class ObservingZenohSession: ZenohBindingSession, @unchecked Senda
     }
 
     func connectedRouterCount() -> ZenohRouterCountResult {
+        record.withLock {
+            let now = ContinuousClock.now
+            if let last = $0.lastPump { $0.longestPumpGap = max($0.longestPumpGap, now - last) }
+            $0.lastPump = now
+        }
         let result = base.connectedRouterCount()
         if case .count(let count) = result, count > 0 {
             record.withLock { record in
