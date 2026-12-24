@@ -321,6 +321,39 @@ Over MQTT, a burst of more than 64 received messages can stop a runtime for good
 A large fleet that answers one Discover at the same moment can cause this. Ask
 for one object, or divide the fleet into namespaces.
 
+### Object limits
+
+A runtime tracks at most 64 objects. Its own advertised objects, its identity
+and the objects of all its peers share this limit
+(`capacities.protocolMaximumObjects`). Above it, the two wire profiles differ:
+
+| The table is full and | `coaty/3` | `axoloty/1` |
+|---|---|---|
+| a peer advertises a new object | The application gets the Advertise. The object is not tracked. | The Advertise is refused. The application does not get it. |
+| the runtime advertises a new object | It replaces a tracked peer object. If all 64 are its own, the receipt is `capacityExceeded`. | The receipt is `capacityExceeded`, also when peer objects fill the table. |
+
+On `axoloty/1`, keep all objects that one participant sees at 64 or fewer, its
+own included. Advertise only what peers must find first, and serve the rest
+through Query.
+
+To see that the limit is reached:
+
+- Compare `activeObjects` with `capabilities.maximumObjects` in
+  `diagnosticsSnapshot()`.
+- Read `diagnostics()` all the time. Each refused peer Advertise gives one
+  `capacityExceeded` diagnostic, and no counter of its own. The stream holds 64
+  diagnostics and drops newer ones. Each new peer object also adds one, so
+  without a reader the refusals are lost.
+
+A withdrawal frees a slot, but an Advertise that was refused before does not
+come back by itself. With presence, the peer's next refresh carries the object
+again, by default within 10 seconds. Without presence, the peer must withdraw
+the object and advertise it again.
+
+A hosted runtime keeps the payload of each object that it advertises with a
+lease. These payloads count against the 64 that it can hold for sending. With 63
+leased objects and an identity, only one other message can wait to be sent.
+
 ### Scoped requests and observations
 
 The scoped calls own the correlation, the buffer and the cleanup for one unit
