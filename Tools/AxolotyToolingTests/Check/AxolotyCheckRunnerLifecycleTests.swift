@@ -639,4 +639,72 @@ func commandRunnerCancelsAndReapsAnActiveProcessGroup() throws {
     #expect(result.lifecycle?.node == "active-cancel")
 }
 
+@Test(.timeLimit(.minutes(1)), arguments: [(Int32(0), nil), (7, nil), (0, 1)] as [(Int32, TimeInterval?)])
+func commandRunnerWaitsForReadersThatStartLate(exitCode: Int32, commandTimeout: TimeInterval?) throws {
+    let result = runWithLateReaders(
+        delay: 3, script: "printf hello; exit \(exitCode)", commandTimeout: commandTimeout
+    )
+
+    #expect(result.exitCode == exitCode)
+    #expect(result.standardOutput == "hello")
+    #expect(result.lifecycle == nil)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [(Int32(0), Int32(70)), (7, 7)])
+func commandRunnerNamesAChildThatHoldsTheOutput(exitCode: Int32, reported: Int32) throws {
+    let result = runWithLateReaders(delay: 0, script: "sleep 60 & printf $!; exit \(exitCode)", commandTimeout: 30)
+
+    #expect(result.exitCode == reported)
+    #expect(result.lifecycle?.outcome == .outputNotClosed)
+    #expect(result.standardError.contains("command ended with exit code \(exitCode), but its output did not close"))
+    let child = try #require(Int32(result.standardOutput))
+    #expect(!processIsAlive(child))
+}
+
+@Test(.timeLimit(.minutes(1)))
+func commandRunnerCanBeCancelledWhileItWaitsForReaders() throws {
+    let cancellation = AxolotyCommandCancellation()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { cancellation.cancel() }
+    let result = runWithLateReaders(
+        delay: 10, script: "sleep 60 & exit 0", commandTimeout: 30, cancellation: cancellation
+    )
+
+    #expect(result.exitCode == 130)
+    #expect(result.lifecycle?.outcome == .cancelled)
+}
+
+private func runWithLateReaders(
+    delay: TimeInterval,
+    script: String,
+    commandTimeout: TimeInterval?,
+    cancellation: AxolotyCommandCancellation = AxolotyCommandCancellation()
+) -> AxolotyCheckCommandResult {
+    let root = FileManager.default.temporaryDirectory
+        .appending(path: "axoloty-tool-late-readers-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let validator = AxolotyExecutionContextValidator(
+        environment: ["AXOLOTY_DEVCONTAINER": "1"],
+        platform: .linux
+    )
+    let runner = FoundationCommandRunner(
+        contextValidator: validator,
+        environment: validator.environment,
+        configuration: AxolotyCommandRunnerConfiguration(
+            commandTimeout: commandTimeout,
+            terminationGracePeriod: 0.5,
+            artifactRoot: root,
+            runID: "late-readers",
+            installSignalHandler: false
+        ),
+        cancellation: cancellation,
+        startReader: { read in
+            startReaderThread {
+                Thread.sleep(forTimeInterval: delay)
+                read()
+            }
+        }
+    )
+    return runner.run(AxolotyCommandPlan(executable: "/bin/sh", arguments: ["-c", script]))
+}
+
 }
