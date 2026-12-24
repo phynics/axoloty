@@ -111,6 +111,7 @@ reader rejects other tags as `cborUnsupportedTag`.
 | Nesting, including the root | 32 levels | ``WireBufferConfig.maxCBORNestingDepth`` |
 | Indexed root map | 24 keys | ``WireBufferConfig.maxIndexedFields`` |
 | Nested maps | No separate key count limit | Frame capacity |
+| Tracked objects of a host runtime, own and peer together | 64 | `RuntimeCapacities.protocolMaximumObjects` |
 
 The root map is level 1. Each array, map or semantic tag (1 or 37) adds
 one level, including empty containers. Scalars add none. A UUID tag at
@@ -118,6 +119,11 @@ level 32 can wrap its byte string. Entering level 33 fails with
 `cborNestingTooDeep`. Duplicate key checks apply at every map level.
 The [JSON profile](./coaty-core-3.md#compatibility-rule) shares the
 nesting and field limits.
+
+When the object table is full, a new Advertise of a peer is refused with
+`capacityExceeded` and not delivered. `coaty/3` delivers it untracked. A static
+runtime has as many object slots as its `capacity`. See
+[Object limits](../API.md#object-limits).
 
 Frame capacity covers the encoded envelope and excludes route bytes.
 [ADR 0017](../adr/0017-configurable-payload-limits.md) defines capacity per
