@@ -292,6 +292,7 @@ let package = Package(
                 "Runtime/Executor/ProtocolExecutor+Events.swift",
                 "Runtime/Executor/ProtocolExecutor+Requests.swift",
                 "Runtime/Executor/ProtocolExecutor+OutboundPump.swift",
+                "Runtime/Executor/ProtocolExecutor+WaitingPublish.swift",
                 "Runtime/Executor/ProtocolExecutor+Diagnostics.swift",
                 "Runtime/Executor/ProtocolExecutor+Scopes.swift",
                 "Runtime/RuntimeModules.swift",

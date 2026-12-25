@@ -200,6 +200,11 @@ actor ProtocolExecutor {
     /// publication order after a successful reconnect.
     var offlineOperations: [RuntimeHeld<RuntimeOperation>] = []
     var flushingOfflineOperations = false
+    /// Publications that wait for room, oldest first, at most `dispatch`.
+    var publicationWaiters: [RuntimePublicationWaiter] = []
+    var lastPublicationWaiterID: UInt64 = 0
+    var retriesPublicationWaiters = false
+    var servesPublicationWaiters = false
     var state: RuntimeLifecycleState = .stopped
     private var stopTask: Task<Void, Never>?
     /// Bounds the whole of ``stop()``. Tests shorten it before stopping.
@@ -797,6 +802,7 @@ actor ProtocolExecutor {
         // accepted while reconnecting, preserving publication order.
         replayQueuedOutboundEffects()
         flushOfflineOperations(nowMS: monotonicNowMS())
+        servePublicationWaiters()
         if let presenceReadyMS { startPresenceTimer(nowMS: presenceReadyMS) }
         await startRuntimeModules(restarting: true)
     }
@@ -882,6 +888,9 @@ actor ProtocolExecutor {
         diagnosticsSnapshotValue.lifecycle = observation
         updateAutomaticReconnect()
         scheduleLinkRepetition()
+        // A reconnect opens the offline queue, and a stop refuses all of them. A
+        // running runtime first sends what it accepted before.
+        if next != .running { servePublicationWaiters() }
     }
 
     private func recordReconnectStart(_ cause: RuntimeReconnectCause) {

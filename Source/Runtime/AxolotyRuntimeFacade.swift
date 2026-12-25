@@ -237,6 +237,29 @@ public final class AxolotyRuntime: Sendable {
         await publish(RuntimeOperation(oneWay: operation, sourceID: await executor.sourceID()), nowMS: nowMS)
     }
 
+    /// Publishes a one-way operation, and waits for room when the queue is full.
+    ///
+    /// `publish(_:nowMS:)` refuses the operation at once in that case. The
+    /// publications that wait keep their order. Another publication that does not
+    /// wait can go before them. While the runtime is reconnecting, the operation
+    /// waits for room in the queue for that time.
+    ///
+    /// An accepted operation is not sent or delivered yet.
+    ///
+    /// - Parameters:
+    ///   - operation: The one-way operation.
+    ///   - limit: The longest time to wait. Zero does not wait.
+    /// - Returns: The admission receipt. It is `.rejected(.capacityExceeded)`
+    ///   when there was no room in time, when the task was cancelled, or when
+    ///   ``RuntimeCapacities/dispatch`` publications wait already. When the
+    ///   runtime stops, it is `.rejected(.notRunning(_:))`.
+    public func publish(_ operation: RuntimeOneWayOperation, waitingAtMost limit: Duration) async -> RuntimeReceipt {
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        return await executor.publish(
+            RuntimeOperation(oneWay: operation, sourceID: executor.definition.sourceID), waitingUntil: deadline
+        )
+    }
+
     /// Starts a request that can receive multiple matching responses.
     ///
     /// A noncanonical Update reserves two wire correlations. Use the supplied

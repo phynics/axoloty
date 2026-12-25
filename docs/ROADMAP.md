@@ -72,6 +72,8 @@ under load in [1.5.0](./releases/1.5.0.md), and Zenoh without a central router i
   [ADR 0023](./adr/0023-field-limits-by-role.md)).
 - A full outbound queue no longer drops the replies of running handlers
   ([#1351](https://github.com/phynics/axoloty/issues/1351)).
+- A publication can wait for room in that queue
+  ([#1352](https://github.com/phynics/axoloty/issues/1352)).
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh

@@ -17,6 +17,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   application sees it in `presenceExpiries()`, as before. All hosts need this
   release. For others the lease still decides. See
   [When a host is lost](docs/transports/zenoh.md#when-a-host-is-lost).
+- A publication can wait for room when the queue for outgoing messages is full
+  (#1352): `await runtime.publish(message, waitingAtMost: .seconds(5))`. This works
+  for one-way operations and typed publications. Until now an application had to try
+  again in a loop. See [Wait for room to publish](docs/API.md#wait-for-room-to-publish).
 
 ### Changed
 
