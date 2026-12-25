@@ -2,6 +2,7 @@
 
 @testable import AxolotyTooling
 import Foundation
+import Synchronization
 import Testing
 
 #if canImport(Glibc)
@@ -659,6 +660,26 @@ func commandRunnerNamesAChildThatHoldsTheOutput(exitCode: Int32, reported: Int32
     #expect(result.standardError.contains("command ended with exit code \(exitCode), but its output did not close"))
     let child = try #require(Int32(result.standardOutput))
     #expect(!processIsAlive(child))
+}
+
+/// A short command must not wait for a long one that starts at the same time.
+@Test(.timeLimit(.minutes(1)))
+func commandsThatStartTogetherDoNotShareTheirOutput() {
+    let failures = Mutex<[String]>([])
+    let group = DispatchGroup()
+    for index in 0..<40 {
+        group.enter()
+        Thread.detachNewThread {
+            let result = runWithLateReaders(
+                delay: 0, script: index.isMultiple(of: 2) ? "sleep 4" : "exit 0", commandTimeout: 40
+            )
+            if result.exitCode != 0 { failures.withLock { $0.append(result.standardError) } }
+            group.leave()
+        }
+    }
+
+    #expect(group.wait(timeout: .now() + .seconds(50)) == .success)
+    #expect(failures.withLock { $0 } == [])
 }
 
 @Test(.timeLimit(.minutes(1)))

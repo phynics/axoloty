@@ -32,6 +32,10 @@ final class FoundationCommandExecution: Sendable {
     private let artifactStore: AxolotyCommandArtifactStore
     private let startReader: AxolotyCommandReaderStart
     private let readerShutdownGrace: TimeInterval = 2
+    /// Held from the creation of the output pipes until this process has closed
+    /// its write ends. Without it, a command that starts at the same time
+    /// inherits a write end, and the output stays open until that command ends.
+    private static let launchLock = NSLock()
     /// How long an ended command waits for readers that started late.
     private let lateReaderLimit: TimeInterval = 30
 
@@ -522,8 +526,6 @@ final class FoundationCommandExecution: Sendable {
 
     private func launchProcess(_ command: AxolotyCommandPlan) throws -> CommandProcessResources {
         _ = axoloty_enable_child_subreaper()
-        let stdout = Pipe()
-        let stderr = Pipe()
         var mergedEnvironment = environment.merging(command.environment) { _, value in value }
         mergedEnvironment["AXOLOTY_PARENT_INVOCATION_ID"] = artifactStore.invocationID
         let (executable, arguments) = lineBufferedInvocation(command, environment: mergedEnvironment)
@@ -535,6 +537,14 @@ final class FoundationCommandExecution: Sendable {
         defer {
             argv.compactMap { $0 }.forEach { free($0) }
             envp.compactMap { $0 }.forEach { free($0) }
+        }
+        Self.launchLock.lock()
+        defer { Self.launchLock.unlock() }
+        let stdout = Pipe()
+        let stderr = Pipe()
+        defer {
+            stdout.fileHandleForWriting.closeFile()
+            stderr.fileHandleForWriting.closeFile()
         }
         var pid: pid_t = 0
         let status = axoloty_spawn_process(
@@ -550,8 +560,6 @@ final class FoundationCommandExecution: Sendable {
         guard status == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(status))
         }
-        stdout.fileHandleForWriting.closeFile()
-        stderr.fileHandleForWriting.closeFile()
         return CommandProcessResources(
             process: FoundationProcessHandle(processIdentifier: pid),
             stdout: stdout,
