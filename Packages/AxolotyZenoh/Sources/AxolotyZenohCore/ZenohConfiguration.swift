@@ -9,6 +9,8 @@ public enum ZenohMode: Equatable {
     case client
     /// Connect directly to other peers.
     case peer
+    /// Forward between the hosts that connect to this one.
+    case router
 }
 
 /// Bounded, borrowed settings used to open a Zenoh session.
@@ -20,6 +22,13 @@ public struct ZenohConfiguration {
     public var mode: ZenohMode
     /// Optional borrowed printable-ASCII endpoint bytes.
     public var connectEndpoint: ByteSlice?
+    #if !hasFeature(Embedded)
+    /// Connect endpoints after ``connectEndpoint``, at most three.
+    public var furtherConnectEndpoints: [String] = []
+    /// Endpoints that accept connections, at most four. Router mode needs one,
+    /// and client mode refuses them.
+    public var listenEndpoints: [String] = []
+    #endif
     /// Whether Zenoh multicast scouting is enabled.
     public var multicastScoutingEnabled: Bool
     /// Whether peers tell each other about further peers.

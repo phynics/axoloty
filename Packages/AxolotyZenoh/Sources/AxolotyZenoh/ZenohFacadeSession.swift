@@ -35,6 +35,7 @@ extension ZenohBindingMode {
         switch self {
         case .client: return .client
         case .peer: return .peer
+        case .router: return .router
         }
     }
 }
@@ -50,14 +51,17 @@ final class ZenohFacadeSession: ZenohBindingSession {
     private var nextSubscriptionID = 0
 
     func open(configuration: ZenohBindingConfiguration) -> ZenohResult {
-        withSlice(Array(configuration.connectEndpoint.utf8)) { endpointSlice in
-            session.open(configuration: ZenohConfiguration(
+        withSlice(Array((configuration.connectEndpoints.first ?? "").utf8)) { endpointSlice in
+            var settings = ZenohConfiguration(
                 mode: configuration.mode.coreMode,
                 connectEndpoint: endpointSlice.length == 0 ? nil : endpointSlice,
                 multicastScoutingEnabled: configuration.multicastScoutingEnabled,
                 gossipScoutingEnabled: configuration.gossipScoutingEnabled,
                 maximumPayloadBytes: configuration.maximumPayloadBytes
-            ))
+            )
+            settings.furtherConnectEndpoints = Array(configuration.connectEndpoints.dropFirst())
+            settings.listenEndpoints = configuration.listenEndpoints
+            return session.open(configuration: settings)
         }
     }
 

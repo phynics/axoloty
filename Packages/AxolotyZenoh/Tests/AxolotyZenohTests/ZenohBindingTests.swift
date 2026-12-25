@@ -708,7 +708,7 @@ struct ZenohBindingTests {
     @Test("maps typed binding configuration failures to AxolotyError")
     func mapsConfigurationFailures() {
         #expect(throws: AxolotyError.self) {
-            _ = try ZenohBinding(connectEndpoint: "invalid endpoint")
+            _ = try ZenohBinding(connectEndpoints: ["invalid endpoint"])
         }
     }
 
@@ -1027,7 +1027,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         lock.withLock {
             _lastConfiguration = configuration
             _operations.append(.open(
-                Array(configuration.connectEndpoint.utf8), mode: configuration.mode,
+                Array((configuration.connectEndpoints.first ?? "").utf8), mode: configuration.mode,
                 multicastScoutingEnabled: configuration.multicastScoutingEnabled
             ))
             return .success

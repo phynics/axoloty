@@ -15,13 +15,9 @@ import CAxolotyZenohTestSupport
 extension CAxolotyZenohSessionLifecycleTests {
     func openPeer() async throws -> OpaquePointer {
         for _ in 0..<200 {
-            var config = axoloty_zenoh_config_t(
-                mode: AXOLOTY_ZENOH_MODE_PEER,
-                connect_endpoint: nil,
-                connect_endpoint_length: 0,
-                multicast_scouting_enabled: true,
-                gossip_scouting_enabled: false
-            )
+            var config = axoloty_zenoh_config_t()
+            config.mode = AXOLOTY_ZENOH_MODE_PEER
+            config.multicast_scouting_enabled = true
             var session: OpaquePointer?
             let result = axoloty_zenoh_open(&config, &session)
             if result == AXOLOTY_ZENOH_OK, let session {

@@ -5,16 +5,36 @@ import AxolotyZenohCore
 
 /// The connectivity mode supported by the host Zenoh binding.
 public enum ZenohBindingMode: Sendable, Equatable {
-    /// Connect to a Zenoh router.
+    /// Connect to one entry point at a time, and to another one when it is lost.
+    ///
+    /// Use it for a host that other hosts cannot connect to.
     case client
-    /// Connect directly to other Zenoh peers without a router.
+    /// Connect directly to other hosts on the same network.
+    ///
+    /// A peer does not forward messages between two other peers.
     case peer
+    /// Be an entry point: accept connections on a fixed address and forward
+    /// messages between the connected hosts.
+    ///
+    /// The application needs no separate `zenohd`.
+    case router
 }
 
 /// A specific validation failure in ``ZenohBindingConfiguration``.
 public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
-    /// The connect endpoint is empty, too long, or contains unsupported bytes.
+    /// A connect endpoint is empty, too long, or contains unsupported bytes, or
+    /// client mode has none.
     case invalidConnectEndpoint
+    /// A listen endpoint is empty, too long, or contains unsupported bytes, or
+    /// router mode has none.
+    case invalidListenEndpoint
+    /// Client mode has listen endpoints, but a client accepts no connections.
+    case listenEndpointsInClientMode
+    /// There are more connect or listen endpoints than
+    /// ``ZenohBindingConfiguration/maximumEndpointCount``.
+    case tooManyEndpoints
+    /// A connect endpoint leads to a listen endpoint of the same configuration.
+    case connectsToItself
     /// The profile-key limit is outside the supported range.
     case maximumProfileKeyBytesOutOfRange
     /// The external-route limit is outside the supported range.
@@ -52,11 +72,16 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
 
     /// The supported Zenoh connectivity mode.
     public let mode: ZenohBindingMode
-    /// The router or peer endpoint, expressed as a Zenoh endpoint string.
+    /// The endpoints of other hosts, as Zenoh endpoint strings.
     ///
-    /// Client mode requires a non-empty endpoint. Peer mode accepts an empty
-    /// endpoint and discovers peers through multicast scouting.
-    public let connectEndpoint: String
+    /// A client uses one of them, and moves to another when it is lost. A peer or
+    /// router connects to all of them and tries again when one is lost. Only one
+    /// side of each pair of hosts may connect to the other.
+    public let connectEndpoints: [String]
+    /// The endpoints on which this host accepts connections.
+    ///
+    /// A peer without one listens on a port that the system chooses.
+    public let listenEndpoints: [String]
     /// Whether Zenoh multicast scouting is enabled for peer discovery.
     public let multicastScoutingEnabled: Bool
     /// Whether peers tell each other about further peers (gossip).
@@ -77,22 +102,27 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     /// outbound publications and inbound façade admission, in bytes.
     public let maximumPayloadBytes: Int
 
+    /// The most connect endpoints, and the most listen endpoints.
+    public static let maximumEndpointCount = 4
+
     /// The client-mode endpoint used when the caller omits one.
     public static let defaultClientConnectEndpoint = "tcp/127.0.0.1:7447"
 
     /// Creates validated host Zenoh binding settings.
     ///
-    /// When `connectEndpoint` is `nil`, client mode uses
-    /// ``defaultClientConnectEndpoint`` and peer mode uses an empty endpoint
-    /// for scouting discovery. When `multicastScoutingEnabled` is `nil`, client
-    /// mode disables scouting and peer mode enables it.
+    /// When `connectEndpoints` is `nil`, client mode uses
+    /// ``defaultClientConnectEndpoint`` and the other modes use none. When
+    /// `multicastScoutingEnabled` is `nil`, client mode disables scouting and the
+    /// other modes enable it.
     ///
     /// - Parameters:
     ///   - mode: Connectivity mode. Defaults to client mode.
-    ///   - connectEndpoint: Router or peer endpoint. When supplied, it must
-    ///     contain 0...512 non-space printable ASCII bytes (`0x21...0x7E`) and
-    ///     must not contain `"` or `\\`. Client mode additionally requires at
-    ///     least one byte.
+    ///   - connectEndpoints: Endpoints of other hosts, at most four. Each must
+    ///     contain 1...512 non-space printable ASCII bytes (`0x21...0x7E`) and
+    ///     must not contain `"` or `\\`. Client mode requires at least one.
+    ///   - listenEndpoints: Endpoints that accept connections, at most four, with
+    ///     the same rules. Router mode requires at least one. Client mode
+    ///     refuses them.
     ///   - multicastScoutingEnabled: Whether Zenoh multicast scouting is
     ///     enabled. Defaults to the mode's discovery default.
     ///   - gossipScoutingEnabled: Whether peers tell each other about further
@@ -114,7 +144,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ///   setting.
     public init(
         mode: ZenohBindingMode = .client,
-        connectEndpoint: String? = nil,
+        connectEndpoints: [String]? = nil,
+        listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
         maximumProfileKeyBytes: Int = 256,
@@ -125,7 +156,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ) throws(ZenohBindingConfigurationError) {
         try self.init(
             mode: mode,
-            connectEndpoint: connectEndpoint,
+            connectEndpoints: connectEndpoints,
+            listenEndpoints: listenEndpoints,
             multicastScoutingEnabled: multicastScoutingEnabled,
             gossipScoutingEnabled: gossipScoutingEnabled,
             maximumProfileKeyBytes: maximumProfileKeyBytes,
@@ -139,7 +171,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
 
     static func qualificationReference(
         mode: ZenohBindingMode = .client,
-        connectEndpoint: String? = nil,
+        connectEndpoints: [String]? = nil,
+        listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
         maximumProfileKeyBytes: Int = 256,
@@ -150,7 +183,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ) throws(ZenohBindingConfigurationError) -> Self {
         try Self(
             mode: mode,
-            connectEndpoint: connectEndpoint,
+            connectEndpoints: connectEndpoints,
+            listenEndpoints: listenEndpoints,
             multicastScoutingEnabled: multicastScoutingEnabled,
             gossipScoutingEnabled: gossipScoutingEnabled,
             maximumProfileKeyBytes: maximumProfileKeyBytes,
@@ -164,7 +198,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
 
     private init(
         mode: ZenohBindingMode,
-        connectEndpoint: String?,
+        connectEndpoints: [String]?,
+        listenEndpoints: [String],
         multicastScoutingEnabled: Bool?,
         gossipScoutingEnabled: Bool,
         maximumProfileKeyBytes: Int,
@@ -174,14 +209,9 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         maximumPayloadBytes: Int,
         payloadUpperBound: Int
     ) throws(ZenohBindingConfigurationError) {
-        let resolvedEndpoint = connectEndpoint ?? Self.defaultConnectEndpoint(for: mode)
-        let resolvedScouting = multicastScoutingEnabled ?? Self.defaultMulticastScouting(for: mode)
-        let endpointBytes = Array(resolvedEndpoint.utf8)
-        let endpointBounds = mode == .client ? 1...512 : 0...512
-        guard endpointBounds.contains(endpointBytes.count),
-              endpointBytes.allSatisfy({ (0x21...0x7E).contains($0) && $0 != 0x22 && $0 != 0x5C }) else {
-            throw .invalidConnectEndpoint
-        }
+        let resolvedEndpoints = connectEndpoints ?? (mode == .client ? [Self.defaultClientConnectEndpoint] : [])
+        let resolvedScouting = multicastScoutingEnabled ?? (mode != .client)
+        try Self.validateEndpoints(mode: mode, connect: resolvedEndpoints, listen: listenEndpoints)
         guard (1...ZenohFrameStorage.keyCapacity).contains(maximumProfileKeyBytes) else {
             throw .maximumProfileKeyBytesOutOfRange
         }
@@ -199,7 +229,8 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             throw .receivePayloadCapacityOutOfRange
         }
         self.mode = mode
-        self.connectEndpoint = resolvedEndpoint
+        self.connectEndpoints = resolvedEndpoints
+        self.listenEndpoints = listenEndpoints
         self.multicastScoutingEnabled = resolvedScouting
         self.gossipScoutingEnabled = gossipScoutingEnabled
         self.maximumProfileKeyBytes = maximumProfileKeyBytes
@@ -209,17 +240,24 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         self.maximumPayloadBytes = maximumPayloadBytes
     }
 
-    private static func defaultConnectEndpoint(for mode: ZenohBindingMode) -> String {
-        switch mode {
-        case .client: defaultClientConnectEndpoint
-        case .peer: ""
+    private static func validateEndpoints(
+        mode: ZenohBindingMode, connect: [String], listen: [String]
+    ) throws(ZenohBindingConfigurationError) {
+        guard connect.count <= maximumEndpointCount, listen.count <= maximumEndpointCount else {
+            throw .tooManyEndpoints
         }
-    }
-
-    private static func defaultMulticastScouting(for mode: ZenohBindingMode) -> Bool {
-        switch mode {
-        case .client: false
-        case .peer: true
+        guard connect.allSatisfy(ZenohEndpoint.isWellFormed), mode != .client || !connect.isEmpty else {
+            throw .invalidConnectEndpoint
+        }
+        guard mode != .client || listen.isEmpty else { throw .listenEndpointsInClientMode }
+        guard listen.allSatisfy(ZenohEndpoint.isWellFormed), mode != .router || !listen.isEmpty else {
+            throw .invalidListenEndpoint
+        }
+        let listeners = listen.map(ZenohEndpoint.init)
+        guard !connect.map(ZenohEndpoint.init).contains(where: { target in
+            listeners.contains { $0.accepts(target) }
+        }) else {
+            throw .connectsToItself
         }
     }
 }

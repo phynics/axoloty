@@ -215,7 +215,7 @@ private final class RouterFaultFixture: Sendable {
         self.router = router
         let limit = 1024 * 1024
         session = ObservingZenohSession()
-        let configuration = try ZenohBindingConfiguration(connectEndpoint: endpoint, maximumPayloadBytes: limit)
+        let configuration = try ZenohBindingConfiguration(connectEndpoints: [endpoint], maximumPayloadBytes: limit)
         let capacities = RuntimeCapacities(
             hosted: try RuntimeHostedLimits(maximumPayloadBytes: limit), base: try RuntimeCapacities()
         )

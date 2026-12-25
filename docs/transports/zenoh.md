@@ -59,7 +59,9 @@ The host binding supports client mode with a router connect endpoint and peer
 mode without a router. In client mode the binding connects to `zenohd` and
 tracks router presence. In peer mode the binding connects directly to other
 peers, discovers them through multicast scouting by default, and does not treat
-router presence as a connectivity signal.
+router presence as a connectivity signal. In router mode the application is
+itself an entry point that forwards between hosts, see
+[Join networks without a central router](#join-networks-without-a-central-router).
 
 Each session open is bounded by a fixed 5-second unicast link-open timeout set
 inside the façade
@@ -287,11 +289,11 @@ Use peer mode when a router is not available:
 let binding = try ZenohBinding(mode: .peer)
 ```
 
-`ZenohBinding(mode: .peer)` resolves to an empty connect endpoint and enables
-multicast scouting. To connect to a known peer instead, pass an explicit
-endpoint, for example `ZenohBinding(mode: .peer, connectEndpoint:
-"tcp/192.168.1.10:7447")`, and set `multicastScoutingEnabled` to `false` when
-scouting is not wanted.
+`ZenohBinding(mode: .peer)` has no connect endpoint and enables multicast
+scouting. To connect to known hosts, also pass `connectEndpoints`, for example
+`["tcp/192.168.1.10:7447"]`. Set `multicastScoutingEnabled` to `false` when
+scouting is not wanted. With `listenEndpoints`, a peer accepts connections on a
+fixed address.
 
 A started peer can have no links yet. `start()` returns when the local session
 is open, and the links to other peers follow. A message that a peer sends before
@@ -318,6 +320,69 @@ not itself a transport failure. Concrete operation failures, such as a closed
 session or an invalid argument, still surface as transport failures. Client
 mode keeps the one-second debounced router-loss and recovery behavior.
 
+### Join networks without a central router
+
+One network works with peers only. To join hosts that multicast does not
+connect, give one or two hosts a fixed address and run them in router mode. Such
+a host is an entry point. It is a normal Axoloty runtime, and it also forwards
+messages between the hosts that connect to it. You need no `zenohd`.
+
+```mermaid
+flowchart LR
+    subgraph lanA["Network A"]
+        peerA["Peer"] <--> entryA["Entry point\nrouter mode"]
+    end
+    subgraph lanB["Network B"]
+        entryB["Entry point\nrouter mode"] <--> peerB["Peer"]
+    end
+    entryB -->|connects| entryA
+    client["Client\nnobody can connect to it"] --> entryA
+    client -.->|if A is lost| entryB
+```
+
+| The host | Mode | Settings |
+|---|---|---|
+| shares a network with multicast | `.peer` | none |
+| has a fixed address that others can connect to | `.router` | `listenEndpoints`, and `connectEndpoints` with the other entry point |
+| cannot be reached, such as behind NAT | `.client` | `connectEndpoints` with all entry points |
+
+```swift
+let entryPoint = try ZenohBinding(
+    mode: .router,
+    connectEndpoints: ["tcp/entry-a.example:7447"],
+    listenEndpoints: ["tcp/0.0.0.0:7447"]
+)
+let client = try ZenohBinding(
+    connectEndpoints: ["tcp/entry-a.example:7447", "tcp/entry-b.example:7447"]
+)
+```
+
+Follow these rules:
+
+- **Use only networks that you trust.** There is no encryption and no check of who
+  connects.
+- **Let one side of each pair connect.** If entry point B connects to A, then A
+  must not have B in `connectEndpoints`. If both connect, a Zenoh bug can leave one
+  direction silent (zenoh 2806). The binding refuses a configuration that connects
+  to its own listen endpoint, but it cannot see the settings of the other host.
+- **Do not use peer mode for a host that others cannot reach.** A peer does not
+  forward between two other peers, so such a host reaches only the hosts that it
+  connects to itself. A client reaches everyone behind its entry point.
+- **Use at most two entry points.** We tested no more.
+
+A client uses one entry point. When it is lost, the client moves to another one
+from its list. It does this at once if the connection closes, and after about 10
+seconds if the entry point vanishes silently. The runtime reports a lost
+connection in the same way as with `zenohd`, see
+[A router that stalls or restarts](#a-router-that-stalls-or-restarts).
+
+An entry point starts even if it cannot reach the other entry point, and it tries
+again in the background. If a listen address is not available, `start()` fails.
+
+Each list holds up to four endpoints.
+[ADR 0022](../adr/0022-zenoh-without-a-central-router.md) has the measurements and
+the reasons.
+
 ### Host qualification levels
 
 The experimental host adapter's qualified topology is client mode connected
@@ -337,7 +402,9 @@ run evidence are recorded in
 Peer mode is a separate optional level. The Linux `zenoh-live` tier starts
 three host bindings with local multicast scouting and no router, exchanges an
 external route, then verifies delivery after one peer stops. It also starts four peers
-and checks that one message from each reaches the other three. This only
+and checks that one message from each reaches the other three. It also runs entry
+points in router mode: clients that move to a second one, two joined groups of
+peers, and five restarts. This only
 qualifies that local host scenario. It does not qualify peer-mode router-loss
 recovery, networks outside the test host, embedded peer mode, or device
 behavior. Client-mode router detection and recovery claims do not apply to
@@ -538,7 +605,8 @@ router rejected or lost a connection.
 | Symptom | Inspect |
 |---|---|
 | Router is not reachable | Check that `zenohd` is running and that its listener matches the binding endpoint. Inspect `sessionOpens` and `sessionFailures`, but do not treat a successful session open as proof of a router connection. Check router logs and network reachability. After an established connection drops, inspect `transportFailures` and `reconnects`. |
-| Connect endpoint is invalid | Check the exact `connectEndpoint` string. Configuration rejects whitespace, quotes, backslashes, non-ASCII bytes, and strings longer than 512 bytes. Client mode additionally rejects an empty string. `ZenohBindingConfiguration(connectEndpoint:)` throws `ZenohBindingConfigurationError.invalidConnectEndpoint`. `ZenohBinding(connectEndpoint:)` maps that failure to `AxolotyError.invalidConfiguration`. |
+| An endpoint is refused | `ZenohBindingConfiguration` throws a `ZenohBindingConfigurationError`, and `ZenohBinding` maps it to `AxolotyError.invalidConfiguration`. An endpoint must not be empty or longer than 512 bytes, and must not contain whitespace, quotes, backslashes or non-ASCII bytes. Client mode needs a connect endpoint and refuses listen endpoints. Router mode needs a listen endpoint. |
+| An entry point does not start | Another process may use the port of `listenEndpoints`. |
 | Peers do not discover each other | Peer mode listens on an ephemeral port, so a fixed connect endpoint is not a discovery address. Confirm that multicast scouting is enabled, or pass the peer's actual reachable endpoint. Check that the network forwards multicast traffic. |
 | Peers need about 10 seconds until messages arrive | `gossipScoutingEnabled` is on together with multicast scouting. Leave it off, or wait before the first message. |
 | Oversized frames | Inspect `oversizedSamples` for keys or payloads above configured limits. `receivedFrames` counts frames admitted to the runtime callback. |

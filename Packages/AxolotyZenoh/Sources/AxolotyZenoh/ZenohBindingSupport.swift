@@ -173,8 +173,22 @@ enum ZenohBindingSupport {
         let reason: String
         switch error {
         case .invalidConnectEndpoint:
-            option = "connectEndpoint"
-            reason = "must contain 1...512 printable ASCII bytes excluding quote and backslash"
+            option = "connectEndpoints"
+            reason = "each must contain 1...512 printable ASCII bytes excluding quote and backslash, "
+                + "and client mode needs one"
+        case .invalidListenEndpoint:
+            option = "listenEndpoints"
+            reason = "each must contain 1...512 printable ASCII bytes excluding quote and backslash, "
+                + "and router mode needs one"
+        case .listenEndpointsInClientMode:
+            option = "listenEndpoints"
+            reason = "client mode accepts no connections; use peer or router mode"
+        case .tooManyEndpoints:
+            option = "connectEndpoints and listenEndpoints"
+            reason = "each list can have at most \(ZenohBindingConfiguration.maximumEndpointCount) endpoints"
+        case .connectsToItself:
+            option = "connectEndpoints"
+            reason = "an endpoint leads to a listen endpoint of the same configuration"
         case .maximumProfileKeyBytesOutOfRange:
             option = "maximumProfileKeyBytes"
             reason = "must be in 1...256"

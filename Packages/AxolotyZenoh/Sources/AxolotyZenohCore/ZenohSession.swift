@@ -106,13 +106,10 @@ public struct ZenohSession: ~Copyable {
         #endif
 
         var cSession: OpaquePointer?
-        var cConfiguration = axoloty_zenoh_config_t(
-            mode: configuration.mode == .client ? AXOLOTY_ZENOH_MODE_CLIENT : AXOLOTY_ZENOH_MODE_PEER,
-            connect_endpoint: nil,
-            connect_endpoint_length: 0,
-            multicast_scouting_enabled: configuration.multicastScoutingEnabled,
-            gossip_scouting_enabled: configuration.gossipScoutingEnabled
-        )
+        var cConfiguration = axoloty_zenoh_config_t()
+        cConfiguration.mode = configuration.mode.cMode
+        cConfiguration.multicast_scouting_enabled = configuration.multicastScoutingEnabled
+        cConfiguration.gossip_scouting_enabled = configuration.gossipScoutingEnabled
 
         let result: axoloty_zenoh_result_t
         if let endpoint = configuration.connectEndpoint {
@@ -127,14 +124,14 @@ public struct ZenohSession: ~Copyable {
                 #if hasFeature(Embedded)
                 return axoloty_zenoh_open(&cConfiguration, &cSession)
                 #else
-                return axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+                return Self.openHosted(configuration, &cConfiguration, payloadLimit, &cSession)
                 #endif
             }
         } else {
             #if hasFeature(Embedded)
             result = axoloty_zenoh_open(&cConfiguration, &cSession)
             #else
-            result = axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+            result = Self.openHosted(configuration, &cConfiguration, payloadLimit, &cSession)
             #endif
         }
 
@@ -145,6 +142,44 @@ public struct ZenohSession: ~Copyable {
         }
         return translated
     }
+
+    #if !hasFeature(Embedded)
+    /// Opens with the endpoint lists, which are borrowed for this call only.
+    private static func openHosted(
+        _ configuration: ZenohConfiguration,
+        _ cConfiguration: inout axoloty_zenoh_config_t,
+        _ payloadLimit: UInt32,
+        _ cSession: inout OpaquePointer?
+    ) -> axoloty_zenoh_result_t {
+        withCEndpoints(configuration.furtherConnectEndpoints) { further in
+            withCEndpoints(configuration.listenEndpoints) { listen in
+                cConfiguration.further_connect_endpoints = further.baseAddress
+                cConfiguration.further_connect_endpoint_count = UInt32(further.count)
+                cConfiguration.listen_endpoints = listen.baseAddress
+                cConfiguration.listen_endpoint_count = UInt32(listen.count)
+                return axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+            }
+        }
+    }
+
+    private static func withCEndpoints<Result>(
+        _ endpoints: [String],
+        _ body: (UnsafeBufferPointer<axoloty_zenoh_endpoint_t>) -> Result
+    ) -> Result {
+        let bytes = endpoints.flatMap(\.utf8)
+        return bytes.withUnsafeBufferPointer { buffer in
+            var offset = 0
+            let slices = endpoints.map { endpoint in
+                defer { offset += endpoint.utf8.count }
+                return axoloty_zenoh_endpoint_t(
+                    bytes: buffer.baseAddress.map { $0 + offset },
+                    length: UInt32(clamping: endpoint.utf8.count)
+                )
+            }
+            return slices.withUnsafeBufferPointer(body)
+        }
+    }
+    #endif
 
     /// Closes this session and reports the façade result.
     ///
@@ -334,5 +369,15 @@ public struct ZenohSession: ~Copyable {
         )
     }
     #endif
+}
+
+private extension ZenohMode {
+    var cMode: axoloty_zenoh_mode_t {
+        switch self {
+        case .client: AXOLOTY_ZENOH_MODE_CLIENT
+        case .peer: AXOLOTY_ZENOH_MODE_PEER
+        case .router: AXOLOTY_ZENOH_MODE_ROUTER
+        }
+    }
 }
 #endif
