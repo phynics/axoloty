@@ -9,7 +9,7 @@ epics, and the 0.8 firmware split
 released. Their history is in [`docs/ROADMAP.md`](./docs/ROADMAP.md),
 [`docs/releases/`](./docs/releases/), and git.
 
-## Released baseline (1.5.0)
+## Released baseline (1.6.0)
 
 The released implementation consists of the root `Axoloty` host library, the
 Foundation-free `AxolotyWire`, `AxolotyObjectModel`, `AxolotyProtocol`, and

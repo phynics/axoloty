@@ -9,6 +9,21 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
+Read [Before you upgrade](docs/releases/1.6.0.md#before-you-upgrade) first.
+
+### Security
+
+- One crafted message could use up the stack or the processor time of a receiver
+  ([GHSA-h552-mqrx-hqr2](https://github.com/phynics/axoloty/security/advisories/GHSA-h552-mqrx-hqr2)).
+  - Comparing deeply nested arrays or objects in an object filter needs up to 10 KB
+    of stack instead of up to 519 KB.
+  - The work limit for unsorted CBOR keys applies to the whole message, and no longer
+    to each field.
+  - Comparing the root keys of a message has a work limit. 24 keys of up to 3,700
+    bytes always fit. A message above the limit is refused.
+
 ### Added
 
 - Experimental Zenoh: `gossipScoutingEnabled` sets whether peers tell each other
@@ -1211,7 +1226,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/phynics/axoloty/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/phynics/axoloty/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/phynics/axoloty/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/phynics/axoloty/compare/v1.2.0...v1.3.0

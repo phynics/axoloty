@@ -412,7 +412,8 @@ extension CBORReader {
     /// - Throws: ``WireDecodeError`` when the item is malformed, exceeds the
     ///   nesting bound, or exceeds the work limit for unsorted keys.
     public mutating func skipItem() throws(WireDecodeError) {
-        try skipItem(depth: 0)
+        var rescanWork = 0
+        try skipItem(depth: 0, rescanWork: &rescanWork)
     }
 
     /// Skips one item with the rules of ``skipItem()``, except that a root map
@@ -450,8 +451,9 @@ extension CBORReader {
         var expectsKey: Bool { mapStart != 0 && remaining.isMultiple(of: 2) }
     }
 
-    private mutating func skipItem(depth: Int) throws(WireDecodeError) {
-        var keys = MapKeyStarts(base: offset)
+    private mutating func skipItem(depth: Int, rescanWork: inout Int) throws(WireDecodeError) {
+        var keys = MapKeyStarts(base: offset, rescanWork: rescanWork)
+        defer { rescanWork = keys.rescanWork }
         try walkItem(depth: depth, limitsRootKeys: depth == 0, keys: &keys)
     }
 
@@ -611,7 +613,12 @@ extension CBORReader {
 
         let base: Int
         var words = InlineArray<64, UInt32>(repeating: 0)
-        var rescanWork = 0
+        var rescanWork: Int
+
+        init(base: Int, rescanWork: Int = 0) {
+            self.base = base
+            self.rescanWork = rescanWork
+        }
 
         var capacity: Int { words.count * 32 }
 
@@ -850,12 +857,16 @@ extension CBORReader {
     /// including its head; the content range excludes the head for byte and
     /// text strings.
     ///
+    /// - Parameter rescanWork: The work already spent on unsorted keys. All
+    ///   items of one map share the limit, so more fields never allow more work.
     /// - Returns: The item's ``WireTokenKind``, its complete value range, and
     ///   its content range.
     /// - Throws: ``WireDecodeError`` when the item is malformed, is not
     ///   minimally encoded, exceeds a bound, or the input ends early.
     @usableFromInline
-    mutating func readIndexedItem() throws(WireDecodeError) -> (kind: WireTokenKind, value: Range<Int>, content: Range<Int>) {
+    mutating func readIndexedItem(
+        rescanWork: inout Int
+    ) throws(WireDecodeError) -> (kind: WireTokenKind, value: Range<Int>, content: Range<Int>) {
         let start = offset
         let (major, additional, argumentStart) = try readInitial()
         switch major {
@@ -875,7 +886,7 @@ extension CBORReader {
         case 4, 5, 6:
             // The indexed envelope map is already open.
             offset = start
-            try skipItem(depth: 1)
+            try skipItem(depth: 1, rescanWork: &rescanWork)
             let kind: WireTokenKind = major == 4 ? .array : (major == 5 ? .object : .tag)
             return (kind, start..<offset, start..<offset)
         case 7:

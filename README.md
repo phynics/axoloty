@@ -9,15 +9,15 @@ version](https://img.shields.io/badge/swift-6.4-%23F05138?logo=swift)](https://d
 [![License:
 MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-> **Core 1.5.** [`VERSION`](./VERSION) identifies the current release
-> (`1.5.0`). The six Core products `Axoloty`, `AxolotyWire`, `AxolotyProtocol`,
+> **Core 1.6.** [`VERSION`](./VERSION) identifies the current release
+> (`1.6.0`). The six Core products `Axoloty`, `AxolotyWire`, `AxolotyProtocol`,
 > `AxolotyObjectModel`, `AxolotyStaticRuntime`, and `AxolotyMQTT` follow the
 > [versioning and deprecation policy](./docs/versioning.md). Everything else,
 > including Zenoh, is experimental. Linux is the validated host. The
 > embedded device profiles are qualified per Core release in
 > `phynics/axoloty-embedded`. Their current certificates are in
 > [`v1.0.1-embedded.1`](https://github.com/phynics/axoloty-embedded/releases/tag/v1.0.1-embedded.1)
-> on Core v1.0.1. See the Core [1.5.0](./docs/releases/1.5.0.md) release notes.
+> on Core v1.0.1. See the Core [1.6.0](./docs/releases/1.6.0.md) release notes.
 
 ## About Axoloty
 
@@ -30,7 +30,7 @@ ships and validates against live CoatyJS; it reaches the runtime through a
 replaceable adapter (`AxolotyMQTT`) rather than defining what Axoloty
 networking is.
 An experimental [Zenoh](https://zenoh.io) adapter (`AxolotyZenoh`) carries the
-`axoloty/1` CBOR routes and payloads over `zenohd` or peer-to-peer; see
+`axoloty/1` CBOR routes and payloads over `zenohd` or without a central router; see
 [docs/transports/zenoh.md](./docs/transports/zenoh.md). Add the `AxolotyZenoh`
 product with the `Zenoh` package trait and install the pinned `zenoh-c` SDK. The
 adapter is outside the Core 1.0 stability contract.
@@ -106,7 +106,7 @@ let package = Package(
     name: "MyAgent",
     platforms: [.macOS("26.0")],
     dependencies: [
-        .package(url: "https://github.com/phynics/axoloty", from: "1.5.0"),
+        .package(url: "https://github.com/phynics/axoloty", from: "1.6.0"),
     ],
     targets: [
         .executableTarget(
@@ -291,11 +291,12 @@ swift run --package-path ../axoloty-debug axoloty-inspect discover --core-type I
 See the [axoloty-debug inspector reference](https://github.com/phynics/axoloty-debug/blob/main/docs/inspector.md)
 for the full reference.
 
-Before you upgrade from 1.4, read
-[what changes in 1.5.0](./docs/releases/1.5.0.md#before-you-upgrade). If you
+Before you upgrade from 1.5, read
+[what changes in 1.6.0](./docs/releases/1.6.0.md#before-you-upgrade). If you
 come from an earlier version, first read what changes in
-[1.3.0](./docs/releases/1.3.0.md#before-you-upgrade) and
-[1.4.0](./docs/releases/1.4.0.md#before-you-upgrade). If your peers use `coaty/3`, also read the
+[1.3.0](./docs/releases/1.3.0.md#before-you-upgrade),
+[1.4.0](./docs/releases/1.4.0.md#before-you-upgrade) and
+[1.5.0](./docs/releases/1.5.0.md#before-you-upgrade). If your peers use `coaty/3`, also read the
 [CoatyJS parity migration guide](./docs/migration/coaty-parity.md): delivery
 counts and IO endpoint ownership changed in 1.3.0. The `axoloty/1` CBOR profile is recorded in [protocol/axoloty-1.md](./docs/protocol/axoloty-1.md). For
 migrating from 0.x to the frozen 1.0 API, see

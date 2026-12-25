@@ -1,7 +1,7 @@
-# Axoloty 1.5.0 support matrix
+# Axoloty 1.6.0 support matrix
 
 This matrix records the support level for the current implementation, backed
-by behavioral test evidence. [`VERSION`](../VERSION) is `1.5.0`. Typed IO
+by behavioral test evidence. [`VERSION`](../VERSION) is `1.6.0`. Typed IO
 endpoint ergonomics and the optional SensorThings products are part of the
 product surface. Support levels use a consistent vocabulary:
 
@@ -33,7 +33,7 @@ The route prefix selects exactly one profile. MQTT carries the sealed
 | Transport | Encoding | Support level | Evidence |
 |---|---|---|---|
 | MQTT | `coaty/3` JSON | Validated | Sealed profile. Offline fixtures, live CoatyJS directions, and the `wire` tier. The `axoloty/1` work does not change `coaty/3` field presence or bytes. |
-| Zenoh (host, client and peer) | `axoloty/1` CBOR | Experimental | `wire-cbor` golden corpus and host/static trace parity, plus the `zenoh-offline` and `zenoh-live` tiers. Zenoh carries only `axoloty/1` CBOR ([ADR 0009](./adr/0009-zenoh-carries-only-axoloty-1.md)); 0.9.x Zenoh peers do not interoperate with 0.10.0 or 1.0 Zenoh peers. |
+| Zenoh (host: client, peer and router mode) | `axoloty/1` CBOR | Experimental | `wire-cbor` golden corpus and host/static trace parity, plus the `zenoh-offline` and `zenoh-live` tiers. Zenoh carries only `axoloty/1` CBOR ([ADR 0009](./adr/0009-zenoh-carries-only-axoloty-1.md)); 0.9.x Zenoh peers do not interoperate with 0.10.0 or 1.0 Zenoh peers. |
 | ESP32-C6 (Embedded Swift) | `coaty/3` JSON | Validated at 0.8 scope | Advertise/Deadvertise and Discover/Resolve only. Device qualification lives in `phynics/axoloty-embedded`. |
 | ESP32-C6 (Embedded Swift) | `axoloty/1` CBOR | Experimental | Advertise, Discover, Resolve, and Channel: sensor-node evidence in [embedded #127](https://github.com/phynics/axoloty-embedded/issues/127). Deadvertise: earlier CBOR agent exchange. Update and Complete have host evidence only. See the [family evidence](./embedded-consumer-contract.md#family-evidence). |
 
@@ -92,9 +92,10 @@ API absences and typed failures; see
 | MQTT QoS configuration | Supported | The G4 MQTT binding uses QoS 0, which matches CoatyJS 2.4.0. Higher QoS is not supported by the current binding. |
 | Payloads above 2,048 bytes, host MQTT | Supported | Opt-in, up to 8 MiB, with matching runtime and binding limits. In-process broker tests and the [hosted MQTT qualification](./performance-budgets.md#hosted-mqtt-qualification-1091). The broker must accept the packet size. |
 | Zenoh transport, host client mode | Experimental | Root `AxolotyZenoh` product with the opt-in `Zenoh` trait over pinned `zenoh-c` 1.10.0. Evidence: the offline façade-contract and conformance tier (`zenoh-offline`) and the live pinned-`zenohd` tier (`zenoh-live`, including lease expiry after an abrupt owner close), both on Linux x86_64 in the pinned container and natively on macOS arm64, plus MQTT↔Zenoh protocol-trace parity tests. The cases with a router that stalls or restarts during a send ran on Linux x86_64 only. The product sits outside the Core 1.0 stability contract. Its wire encoding is `axoloty/1` CBOR, the only Zenoh encoding ([ADR 0009](./adr/0009-zenoh-carries-only-axoloty-1.md)), so 0.9 Zenoh peers do not interoperate with 0.10.0 or 1.0 Zenoh peers. The runtime reports how many messages can be lost with a router, and drops damaged messages if the sender is 1.5.0 or later; see [router faults](./transports/zenoh.md#a-router-that-stalls-or-restarts). |
-| Zenoh transport, host peer mode | Experimental | Routerless scenario in the `zenoh-live` tier. Same limits as client mode. Router loss is not reported in peer mode. |
+| Zenoh transport, host peer mode | Experimental | Routerless scenario in the `zenoh-live` tier. Same limits as client mode. The tests run on one machine, not on real networks. The runtime reports its number of links. When a link is lost it stays `.running` and counts the messages that can be lost. |
+| Zenoh transport, host router mode (entry point) | Experimental | Live tests on one machine in the `zenoh-live` tier: clients that move to a second entry point, two joined groups of peers, and five restarts. Not tested on real networks, or with more than two entry points. No encryption and no check of who connects, so use it only on trusted networks. See [Join networks without a central router](./transports/zenoh.md#join-networks-without-a-central-router). |
 | Zenoh Embedded-Swift core (`AxolotyZenohCore`) | Experimental | Compiled and partially linked for RISC-V by the hardware-free `zenoh-core-embedded` pull-request node, which needs no zenoh-c archive, router, or device. No firmware session or device evidence exists in this repository. |
-| Zenoh transport, ESP32-C6 | Experimental | Firmware lives in `phynics/axoloty-embedded`. Profile `esp32c6-zenoh` is certified there at [`1.0.1-embedded.1`](https://github.com/phynics/axoloty-embedded/releases/tag/v1.0.1-embedded.1) on Core v1.0.1; that release states its limits. This repository did not re-verify the certificate. Core 1.5.0 is not device-certified; presence qualification is [embedded #156](https://github.com/phynics/axoloty-embedded/issues/156). |
+| Zenoh transport, ESP32-C6 | Experimental | Firmware lives in `phynics/axoloty-embedded`. Profile `esp32c6-zenoh` is certified there at [`1.0.1-embedded.1`](https://github.com/phynics/axoloty-embedded/releases/tag/v1.0.1-embedded.1) on Core v1.0.1; that release states its limits. This repository did not re-verify the certificate. Core 1.6.0 is not device-certified; presence qualification is [embedded #156](https://github.com/phynics/axoloty-embedded/issues/156). |
 | `StaticFramedRuntime` (separate frame and IO value limits) | Experimental | Available only through `@_spi(AxolotyExperimental)`. Host trace parity, layout measurements and the Embedded Swift gate. No device evidence. |
 
 ## Platforms

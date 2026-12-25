@@ -49,42 +49,39 @@ enum ObjectPredicateMatcher {
     }
 
     private static func objectEqual(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        var leftCount = 0; var result = true
-        do throws(WireDecodeError) { try reader(lhs).withObjectFields { left in
-            leftCount += 1; var found = false
-            left.withBorrowedKey { key in
-                do throws(WireDecodeError) { try reader(rhs).withObjectFields { right in right.withBorrowedKey { rightKey in
-                    if key.semanticEquals(rightKey) {
-                        right.withBorrowedValue { rv in left.withBorrowedValue { lv in
-                            rv.withBorrowedByteSlice { rightBytes in
-                                lv.withBorrowedByteSlice { leftBytes in found = jsonEqual(leftBytes, rightBytes, &exceeded) }
-                            }
-                        } }
-                    }
-                } } } catch { exceeded = true; result = false }
-            }
-            if !found { result = false }
-        }; if result { var rightCount = 0; try reader(rhs).withObjectFields { _ in rightCount += 1 }; if rightCount != leftCount { result = false } } } catch { exceeded = true; return false }
-        return result
-    }
-
-    private static func arrayEqual(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        // Check both arrays even if the first is empty. An element-index
-        // overflow on the second must never look like an empty array.
-        var count = 0
-        var index = 0
-        var equal = true
-        do throws(WireDecodeError) {
-            try reader(rhs).withArrayElements { _ in count += 1 }
-            try reader(lhs).withArrayElements { element in
-                if equal { equal = index < count && arrayElementEquals(rhs, at: index, to: element, &exceeded) }
-                index += 1
-            }
-        } catch {
+        guard var left = PredicateValueCursor(fieldsOf: lhs), let right = PredicateValueCursor(fieldsOf: rhs) else {
             exceeded = true
             return false
         }
-        return equal && index == count
+        var result = true
+        var unmatchedCount = 0
+        var counter = right
+        while counter.nextField() != nil { unmatchedCount += 1 }
+        while let (key, leftValue) = left.nextField() {
+            var candidates = right
+            var isFound = false
+            while !isFound, let (candidateKey, rightValue) = candidates.nextField() {
+                guard key.semanticEquals(candidateKey) else { continue }
+                isFound = true
+                if !jsonEqual(leftValue, rightValue, &exceeded) { result = false }
+            }
+            if !isFound { result = false }
+            unmatchedCount -= 1
+        }
+        return result && unmatchedCount == 0
+    }
+
+    private static func arrayEqual(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
+        // Check both arrays even if the first is empty. An array that is too
+        // long must never look like an empty one.
+        guard var left = PredicateValueCursor(elementsOf: lhs), var right = PredicateValueCursor(elementsOf: rhs) else {
+            exceeded = true
+            return false
+        }
+        while let leftElement = left.next() {
+            guard let rightElement = right.next(), jsonEqual(rightElement, leftElement, &exceeded) else { return false }
+        }
+        return right.next() == nil
     }
 
     static func jsonContains(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
@@ -97,31 +94,18 @@ enum ObjectPredicateMatcher {
     }
 
     private static func hasEqualElement(_ lhs: ByteSlice, _ wanted: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        var found = false
-        do throws(WireDecodeError) {
-            try reader(lhs).withArrayElements { candidate in
-                if jsonEqual(candidate, wanted, &exceeded) { found = true }
-            }
-        } catch { exceeded = true }
-        return found
+        guard var candidates = PredicateValueCursor(elementsOf: lhs) else {
+            exceeded = true
+            return false
+        }
+        while let candidate = candidates.next() {
+            if jsonEqual(candidate, wanted, &exceeded) { return true }
+        }
+        return false
     }
 
     static func jsonIn(_ value: ByteSlice, _ values: ByteSlice, _ exceeded: inout Bool) -> Bool {
         hasEqualElement(values, value, &exceeded)
-    }
-
-    private static func arrayElementEquals(
-        _ value: ByteSlice, at target: Int, to wanted: ByteSlice, _ exceeded: inout Bool
-    ) -> Bool {
-        var index = 0
-        var result = false
-        do throws(WireDecodeError) {
-            try reader(value).withArrayElements { element in
-                if index == target { result = jsonEqual(element, wanted, &exceeded) }
-                index += 1
-            }
-        } catch { exceeded = true }
-        return result
     }
 
     /// Matches a Coaty LIKE pattern. A string that exceeds the scalar limit

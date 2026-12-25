@@ -264,7 +264,6 @@ struct WireJSONKeyCheck {
     // Most keys differ in the hash, so few comparisons read the keys.
     private var hashes = InlineArray<48, UInt32>(repeating: 0)
     private var held = 0
-    private var isFirstPass = true
     // The quote of the first key that did not fit.
     private var next: Int?
     private var work = 0
@@ -282,11 +281,8 @@ struct WireJSONKeyCheck {
         guard let base = bytes.baseAddress else { return }
         let hash = Self.hash(of: key, in: base)
         for index in 0..<held where hashes[index] == hash {
-            // A peer can make long keys with one hash. The first 24 keys are
-            // free, because an index of the fields compares them as well.
-            if !isFirstPass || held >= WireBufferConfig.maxIndexedFields {
-                try charge(key.count + 1, at: key.lowerBound)
-            }
+            // A peer can make long keys with one hash.
+            try charge(key.count + 1, at: key.lowerBound)
             if wireFieldKeysEqual(bytes: bytes, lhs: starts[index]..<ends[index], rhs: key, decodesEscapes: true) {
                 throw WireDecodeError(.duplicateField, byteOffset: key.lowerBound)
             }
@@ -314,7 +310,6 @@ struct WireJSONKeyCheck {
             try charge(bytes.count - start, at: start)
             next = nil
             held = 0
-            isFirstPass = false
             try pass(from: start)
         }
     }
