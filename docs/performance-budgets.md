@@ -221,7 +221,7 @@ protocol sources after #1315:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` | 1,464 B | 5,880 B |
+| `processProfileInbound` | 1,416 B | 5,544 B |
 | `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
 | `emitAssociationChange` | 3,032 B | 5,320 B |
