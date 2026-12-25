@@ -508,12 +508,11 @@ struct InProcessBrokerBindingTests {
         #expect(await start.value)
     }
 
+    /// A stop during a connect does not wait for a broker that does not answer.
+    ///
     /// The stop comes at any step of the connect, also before MQTTNIO has a
     /// connection to close. The broker answers only after the test.
-    @Test(
-        "a stop during a connect does not wait for a broker that does not answer",
-        .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1")
-    )
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
     func stopDoesNotWaitForConnack() async throws {
         let broker = TestMQTTBroker(configuration: TestMQTTBroker.Configuration(connackDelayMS: 60_000))
         let port = try broker.start()
