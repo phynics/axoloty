@@ -82,10 +82,14 @@ public struct ZenohCertificateRefusalStatus: Sendable, Equatable {
 
     /// Reads the current numbers.
     ///
+    /// - Parameter onlyConnecting: Whether to count only links that this process
+    ///   tried to open.
     /// - Returns: The refused certificates of all sessions of this process.
-    public static func current() -> ZenohCertificateRefusalStatus {
-        var refusals = axoloty_zenoh_certificate_refusals_t()
-        _ = axoloty_zenoh_certificate_refusals(&refusals)
+    public static func current(onlyConnecting: Bool = false) -> ZenohCertificateRefusalStatus {
+        var all = axoloty_zenoh_certificate_refusals_t()
+        var connecting = axoloty_zenoh_certificate_refusals_t()
+        _ = axoloty_zenoh_certificate_refusals(&all, &connecting)
+        let refusals = onlyConnecting ? connecting : all
         let problem: ZenohCertificateProblem?
         switch refusals.problem {
         case AXOLOTY_ZENOH_CERTIFICATE_ACCEPTED: problem = nil

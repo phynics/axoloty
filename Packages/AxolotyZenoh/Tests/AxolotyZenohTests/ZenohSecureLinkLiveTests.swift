@@ -75,13 +75,15 @@ extension ZenohPeerLiveIntegrationTests {
     }
 
     enum RefusedHost: CaseIterable {
-        case otherAuthority, expired, entryPointWithWrongName
+        case otherAuthority, authorityWithSameName, expired, entryPointWithWrongName
     }
 
     @Test("a refused certificate gives an error on the connecting host and a count", arguments: RefusedHost.allCases)
     func refusedCertificate(_ kind: RefusedHost) async throws {
         let certificates = try ZenohTestCertificates()
-        let others = try ZenohTestCertificates()
+        let others = try ZenohTestCertificates(
+            authority: kind == .authorityWithSameName ? "test authority" : "other authority"
+        )
         defer {
             certificates.remove()
             others.remove()
@@ -92,7 +94,7 @@ extension ZenohPeerLiveIntegrationTests {
         let security: ZenohLinkSecurity
         let reason: ZenohCertificateRefusals.Reason
         switch kind {
-        case .otherAuthority:
+        case .otherAuthority, .authorityWithSameName:
             let foreign = try others.issue("host-a")
             security = ZenohLinkSecurity(
                 authorityFile: try certificates.issue("host-a").authorityFile,
@@ -116,7 +118,9 @@ extension ZenohPeerLiveIntegrationTests {
                 return
             }
             print("refused \(kind): \(text)")
-            #expect(text.contains("certificate"))
+            // A host whose certificate is refused does not always learn the reason.
+            let expected = kind == .entryPointWithWrongName ? "certificate of the other host" : "of this"
+            #expect(text.contains(expected))
             try await eventually("the refusal to be counted", within: .seconds(5)) {
                 ZenohBinding.certificateRefusals().count > before.count
             }

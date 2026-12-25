@@ -96,7 +96,8 @@ public struct ZenohLinkSecurity: Sendable, Equatable {
 public struct ZenohCertificateRefusals: Sendable, Equatable {
     /// Why a certificate was refused.
     public enum Reason: Sendable, Equatable {
-        /// It does not come from the private authority.
+        /// It does not come from the private authority. The other authority can have
+        /// the same name.
         case unknownAuthority
         /// It has expired.
         case expired

@@ -482,10 +482,12 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
     func openSessionLocked() throws(AxolotyError) {
         try configuration.security?.requireReadableFiles()
-        let refusals = Self.certificateRefusals()
+        let refusals = ZenohCertificateRefusals(.current(onlyConnecting: true))
         let result = session.open(configuration: configuration)
         if result == .transportError, configuration.security != nil {
-            throw ZenohCertificateRefusals.openFailure(before: refusals, after: Self.certificateRefusals())
+            throw ZenohCertificateRefusals.openFailure(
+                before: refusals, after: ZenohCertificateRefusals(.current(onlyConnecting: true))
+            )
         }
         try ZenohBindingSupport.requireSuccess(result, operation: "Zenoh session open")
         hasDeclaredLiveliness = false

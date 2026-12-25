@@ -17,7 +17,7 @@ struct ZenohTestCertificates {
     let directory: URL
     private var authorityFile: String { directory.appendingPathComponent("ca.pem").path }
 
-    init() throws {
+    init(authority: String = "test authority") throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("axoloty certificates \(UUID().uuidString.lowercased())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -45,7 +45,7 @@ struct ZenohTestCertificates {
         """, to: "openssl.cnf")
         try makeKey("ca")
         try openssl(
-            "req", "-x509", "-new", "-config", "openssl.cnf", "-key", "ca.key", "-subj", "/CN=test authority",
+            "req", "-x509", "-new", "-config", "openssl.cnf", "-key", "ca.key", "-subj", "/CN=\(authority)",
             "-days", "2", "-out", "ca.pem"
         )
     }

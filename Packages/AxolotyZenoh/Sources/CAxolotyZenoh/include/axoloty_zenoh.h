@@ -170,7 +170,8 @@ typedef struct axoloty_zenoh_security_t {
 typedef enum {
     /// No certificate was refused.
     AXOLOTY_ZENOH_CERTIFICATE_ACCEPTED = 0,
-    /// It does not come from the private authority.
+    /// It does not come from the private authority. The other authority can have the
+    /// same name.
     AXOLOTY_ZENOH_CERTIFICATE_UNKNOWN_AUTHORITY = 1,
     /// It has expired.
     AXOLOTY_ZENOH_CERTIFICATE_EXPIRED = 2,
@@ -578,9 +579,13 @@ axoloty_zenoh_result_t axoloty_zenoh_link_status(const axoloty_zenoh_session_t *
 /// application set up the log before, only refusals of names that are not allowed
 /// are counted.
 ///
-/// - Parameter out_refusals: Receives the refusals. Must not be `NULL`.
+/// - Parameters:
+///   - out_refusals: Receives all refusals. Must not be `NULL`.
+///   - out_connecting: Receives only the refusals on links that this process tried to
+///     open, or `NULL`.
 /// - Returns: ``AXOLOTY_ZENOH_OK``, or ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
-axoloty_zenoh_result_t axoloty_zenoh_certificate_refusals(axoloty_zenoh_certificate_refusals_t *out_refusals);
+axoloty_zenoh_result_t axoloty_zenoh_certificate_refusals(axoloty_zenoh_certificate_refusals_t *out_refusals,
+                                                          axoloty_zenoh_certificate_refusals_t *out_connecting);
 
 /// Declares that this host is alive (since 2.6.0). Host only.
 ///

@@ -100,6 +100,8 @@ static atomic_uint_fast64_t g_total_releases = 0;
 /// The refused certificates: the count, the problem in bits 32 to 39, and in bit 40
 /// whether it was the certificate of this host. One value, so a reader never mixes two.
 static atomic_uint_fast64_t g_certificate_refusals = 0;
+/// The same for the links that this process tried to open.
+static atomic_uint_fast64_t g_connecting_refusals = 0;
 static atomic_bool g_reads_zenoh_log = false;
 
 static void axoloty_zenoh_record_peak_u32(atomic_uint *peak, uint32_t candidate) {
@@ -651,12 +653,14 @@ static z_result_t axoloty_zenoh_insert_security(z_owned_config_t *zenoh_config,
     return result;
 }
 
-static void axoloty_zenoh_record_refusal(axoloty_zenoh_certificate_problem_t problem, bool is_own_certificate) {
-    uint_fast64_t current = atomic_load_explicit(&g_certificate_refusals, memory_order_relaxed);
+static void axoloty_zenoh_record_refusal(atomic_uint_fast64_t *refusals,
+                                         axoloty_zenoh_certificate_problem_t problem,
+                                         bool is_own_certificate) {
+    uint_fast64_t current = atomic_load_explicit(refusals, memory_order_relaxed);
     uint_fast64_t next;
     do {
         next = (uint32_t)(current + 1) | (uint_fast64_t)problem << 32 | (uint_fast64_t)is_own_certificate << 40;
-    } while (!atomic_compare_exchange_weak_explicit(&g_certificate_refusals, &current, next,
+    } while (!atomic_compare_exchange_weak_explicit(refusals, &current, next,
                                                     memory_order_release, memory_order_relaxed));
 }
 
@@ -678,14 +682,16 @@ static void axoloty_zenoh_read_log(zc_log_severity_t severity, const z_loaned_st
     const char *bytes = z_string_data(message);
     size_t length = z_string_len(message);
     if (axoloty_zenoh_contains(bytes, length, "remote certificate chain expired")) {
-        axoloty_zenoh_record_refusal(AXOLOTY_ZENOH_CERTIFICATE_EXPIRED, false);
+        axoloty_zenoh_record_refusal(&g_certificate_refusals, AXOLOTY_ZENOH_CERTIFICATE_EXPIRED, false);
         return;
     }
     if (!axoloty_zenoh_contains(bytes, length, "invalid peer certificate")) {
         return;
     }
     axoloty_zenoh_certificate_problem_t problem = AXOLOTY_ZENOH_CERTIFICATE_INVALID;
-    if (axoloty_zenoh_contains(bytes, length, "UnknownIssuer")) {
+    // The signature is wrong if another authority has the same name.
+    if (axoloty_zenoh_contains(bytes, length, "UnknownIssuer") ||
+        axoloty_zenoh_contains(bytes, length, "BadSignature")) {
         problem = AXOLOTY_ZENOH_CERTIFICATE_UNKNOWN_AUTHORITY;
     } else if (axoloty_zenoh_contains(bytes, length, "certificate expired")) {
         problem = AXOLOTY_ZENOH_CERTIFICATE_EXPIRED;
@@ -694,7 +700,10 @@ static void axoloty_zenoh_read_log(zc_log_severity_t severity, const z_loaned_st
     }
     bool is_own_certificate = axoloty_zenoh_contains(bytes, length, "aborted by peer") ||
                               axoloty_zenoh_contains(bytes, length, "ConnectionClosed(");
-    axoloty_zenoh_record_refusal(problem, is_own_certificate);
+    axoloty_zenoh_record_refusal(&g_certificate_refusals, problem, is_own_certificate);
+    if (axoloty_zenoh_contains(bytes, length, "Unable to connect to")) {
+        axoloty_zenoh_record_refusal(&g_connecting_refusals, problem, is_own_certificate);
+    }
 }
 
 static void axoloty_zenoh_start_reading_log(void) {
@@ -856,7 +865,7 @@ static void axoloty_zenoh_check_name(z_loaned_link_event_t *event, void *context
     z_string_drop(z_string_move(&name));
     z_string_drop(z_string_move(&address));
     if (!is_allowed) {
-        axoloty_zenoh_record_refusal(AXOLOTY_ZENOH_CERTIFICATE_NOT_ALLOWED, false);
+        axoloty_zenoh_record_refusal(&g_certificate_refusals, AXOLOTY_ZENOH_CERTIFICATE_NOT_ALLOWED, false);
     }
 }
 
@@ -1076,14 +1085,24 @@ axoloty_zenoh_result_t axoloty_zenoh_poll_liveliness(axoloty_zenoh_session_t *se
     return AXOLOTY_ZENOH_OK;
 }
 
-axoloty_zenoh_result_t axoloty_zenoh_certificate_refusals(axoloty_zenoh_certificate_refusals_t *out_refusals) {
+static axoloty_zenoh_certificate_refusals_t axoloty_zenoh_load_refusals(atomic_uint_fast64_t *refusals) {
+    uint_fast64_t value = atomic_load_explicit(refusals, memory_order_acquire);
+    return (axoloty_zenoh_certificate_refusals_t){
+        .count = (uint32_t)value,
+        .problem = (axoloty_zenoh_certificate_problem_t)((value >> 32) & 0xFF),
+        .is_own_certificate = ((value >> 40) & 1) != 0,
+    };
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_certificate_refusals(axoloty_zenoh_certificate_refusals_t *out_refusals,
+                                                          axoloty_zenoh_certificate_refusals_t *out_connecting) {
     if (out_refusals == NULL) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    uint_fast64_t refusals = atomic_load_explicit(&g_certificate_refusals, memory_order_acquire);
-    out_refusals->count = (uint32_t)refusals;
-    out_refusals->problem = (axoloty_zenoh_certificate_problem_t)((refusals >> 32) & 0xFF);
-    out_refusals->is_own_certificate = ((refusals >> 40) & 1) != 0;
+    *out_refusals = axoloty_zenoh_load_refusals(&g_certificate_refusals);
+    if (out_connecting != NULL) {
+        *out_connecting = axoloty_zenoh_load_refusals(&g_connecting_refusals);
+    }
     return AXOLOTY_ZENOH_OK;
 }
 
