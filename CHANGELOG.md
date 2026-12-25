@@ -51,6 +51,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   (#1300). An array on this profile could not hold more than 24 items.
 - `BoundedCBORObject` holds objects up to its `byteCapacity` (#1308). It refused
   objects above 2,048 bytes as invalid, also with a larger capacity.
+- A SensorThings `Sensor` can hold an `ObservedProperty` and a
+  `UnitOfMeasurement` with texts of full length (#1304). Encoding failed with
+  `capacityExceeded` above about 212 bytes for the three texts together. Encoding
+  one needs 768 bytes more stack.
 
 ## [1.5.0] - 2026-12-24
 

@@ -603,7 +603,9 @@ private func encodeNested<Schema: ObjectSchema, let capacity: Int>(
     to editor: inout ObjectFieldEncoder<capacity>,
     forKey key: StaticString
 ) throws(ObjectEncodingError) {
-    var nested = ObjectEditor<256>(empty: ())
+    // Three texts of 128 bytes with their keys and quotes need up to 428 bytes.
+    // The editor keeps three buffers of this size on the stack.
+    var nested = ObjectEditor<512>(empty: ())
     do throws(ObjectEncodingError) {
         try value.encodeFields(to: &nested)
     } catch {

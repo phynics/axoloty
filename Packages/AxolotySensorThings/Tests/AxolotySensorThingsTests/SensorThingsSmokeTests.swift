@@ -87,3 +87,32 @@ func decodedUnitMutationUsesTypedFields() throws {
         })
     }
 }
+
+@Test("a Sensor holds nested texts of full length")
+func nestedTextsOfFullLength() throws {
+    let long = try fixtureText(String(repeating: "x", count: 128))
+    let id = "00000000-0000-4000-8000-0000000000e1"
+    let sensor = try Object<Sensor>(
+        envelope: ObjectEnvelope<128, 128>(
+            objectID: fixtureID(id),
+            objectType: Sensor.schema.objectType,
+            name: long,
+            coreType: .coatyObject,
+            parentObjectID: fixtureID(id)
+        ),
+        fields: Sensor(
+            description: long,
+            encodingType: long,
+            metadata: try fixtureJSON("{}"),
+            unitOfMeasurement: UnitOfMeasurement(name: .value(long), symbol: .value(long), definition: .value(long)),
+            observationType: .measurement,
+            observedProperty: ObservedProperty(name: long, definition: long, description: long)
+        )
+    )
+    let fields = try fixtureBytes(sensor).withUnsafeBufferPointer { buffer in
+        try Object<Sensor>(decoding: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)).value
+    }
+    #expect(fields.observedProperty == ObservedProperty(name: long, definition: long, description: long))
+    #expect(fields.unitOfMeasurement
+        == UnitOfMeasurement(name: .value(long), symbol: .value(long), definition: .value(long)))
+}
