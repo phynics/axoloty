@@ -61,14 +61,15 @@ not dates. The owner approves each release. Two steps are done: safe behavior
 under load in [1.5.0](./releases/1.5.0.md), and Zenoh without a central router in
 [1.6.0](./releases/1.6.0.md) ([ADR 0022](./adr/0022-zenoh-without-a-central-router.md)).
 
-### 1.7.0: Zenoh outside one network
+### 1.7.0: faster detection of lost hosts, and larger typed values
 
 - The runtime reports a lost host sooner than the presence lease does
   ([#1284](https://github.com/phynics/axoloty/issues/1284)).
-- Links use QUIC with encryption and certificates
-  ([#1285](https://github.com/phynics/axoloty/issues/1285)).
-- The layouts are qualified on two real networks
-  ([#1286](https://github.com/phynics/axoloty/issues/1286)).
+- Stopping during an MQTT connect no longer waits for a broker that does not answer
+  ([#1345](https://github.com/phynics/axoloty/issues/1345)).
+- Typed values on `coaty/3` hosts can have 256 fields instead of 24
+  ([#1340](https://github.com/phynics/axoloty/issues/1340),
+  [ADR 0023](./adr/0023-field-limits-by-role.md)).
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh
@@ -79,9 +80,13 @@ hold.
 
 ### Later
 
-- Typed values on `coaty/3` hosts can have 256 fields instead of 24
-  ([#1340](https://github.com/phynics/axoloty/issues/1340),
-  [ADR 0023](./adr/0023-field-limits-by-role.md)).
+- Zenoh links are encrypted, and hosts show who they are
+  ([#1285](https://github.com/phynics/axoloty/issues/1285)). This waits for a
+  solution that includes devices
+  ([ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md)).
+- The Zenoh layouts are qualified on two real networks
+  ([#1286](https://github.com/phynics/axoloty/issues/1286)). This can be done at any
+  time and holds up no release.
 
 ## Completed: Core 1.0 and embedded v1
 
