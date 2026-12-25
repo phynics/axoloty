@@ -9,6 +9,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-25
+
 ### Fixed
 
 - A running host runtime no longer copies its table of 256 objects to the stack
@@ -1234,7 +1236,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/phynics/axoloty/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/phynics/axoloty/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/phynics/axoloty/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/phynics/axoloty/compare/v1.3.0...v1.4.0

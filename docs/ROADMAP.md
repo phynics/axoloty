@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.6.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.6.1`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -91,7 +91,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.6.0.md`](./releases/1.6.0.md),
+are [`docs/releases/1.6.1.md`](./releases/1.6.1.md),
+[`docs/releases/1.6.0.md`](./releases/1.6.0.md),
 [`docs/releases/1.5.0.md`](./releases/1.5.0.md),
 [`docs/releases/1.4.0.md`](./releases/1.4.0.md),
 [`docs/releases/1.3.0.md`](./releases/1.3.0.md),
