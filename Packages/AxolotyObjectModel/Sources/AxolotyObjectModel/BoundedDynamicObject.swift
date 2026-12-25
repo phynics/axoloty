@@ -448,7 +448,30 @@ public struct ObjectEditor<let byteCapacity: Int> {
 
     /// Removes a field if present. Removing an absent field is idempotent.
     public mutating func remove(_ key: StaticString) throws(ObjectError) {
+        // A new object without this field needs none of the 24 operations.
+        if sourceLength == 2, !hasOperation(for: key) {
+            try validateKey(key)
+            return
+        }
         try addOperation(key: key, valueStart: 0, valueLength: 0, kind: 1)
+    }
+
+    private func hasOperation(for key: StaticString) -> Bool {
+        for index in 0..<operationCount where operations[index].keyLength == key.utf8CodeUnitCount {
+            // Operation keys hold no escapes, so equal keys have equal bytes.
+            var matches = true
+            for byte in 0..<key.utf8CodeUnitCount where operations[index].key[byte] != key.utf8Start[byte] { matches = false }
+            if matches { return true }
+        }
+        return false
+    }
+
+    private func validateKey(_ key: StaticString) throws(ObjectError) {
+        guard key.utf8CodeUnitCount <= ObjectFieldKey.maxLength else { throw ObjectError(.capacityExceeded) }
+        for index in 0..<key.utf8CodeUnitCount {
+            let byte = key.utf8Start[index]
+            guard byte >= 0x20, byte != 0x22, byte != 0x5C else { throw ObjectError(.invalidEditValue) }
+        }
     }
 
     fileprivate mutating func commit<let fieldCapacity: Int>(into object: inout BoundedDynamicObject<byteCapacity, fieldCapacity>) throws(ObjectError) {
@@ -457,11 +480,8 @@ public struct ObjectEditor<let byteCapacity: Int> {
     }
 
     private mutating func addOperation(key: StaticString, valueStart: Int, valueLength: Int, kind: UInt8) throws(ObjectError) {
-        guard operationCount < 24, key.utf8CodeUnitCount <= ObjectFieldKey.maxLength else { throw ObjectError(.capacityExceeded) }
-        for index in 0..<key.utf8CodeUnitCount {
-            let byte = key.utf8Start[index]
-            guard byte >= 0x20, byte != 0x22, byte != 0x5C else { throw ObjectError(.invalidEditValue) }
-        }
+        guard operationCount < 24 else { throw ObjectError(.capacityExceeded) }
+        try validateKey(key)
         var operation = EditOperation(); operation.keyLength = key.utf8CodeUnitCount; operation.valueStart = valueStart; operation.valueLength = valueLength; operation.kind = kind
         for index in 0..<operation.keyLength { operation.key[index] = key.utf8Start[index] }
         operations[operationCount] = operation; operationCount += 1
