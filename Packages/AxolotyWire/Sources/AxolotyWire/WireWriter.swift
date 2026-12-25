@@ -638,27 +638,27 @@ extension WireWriter {
     /// Closes the open CBOR container and patches its head.
     ///
     /// Maps are first ordered by the deterministic key order and checked for
-    /// duplicate keys. A chunk count above 23 needs the two-byte head, which
-    /// shifts the container's chunks one byte to the right.
+    /// duplicate keys. A count above 23 needs a longer head, which shifts the
+    /// content of the container to the right.
     private mutating func cborEndContainer(_ kind: CBORContainer) throws(WireEncodeError) {
         guard cborContainer == kind else { throw .invalidValue }
         if kind == .map {
             try cborOrderMapChunks()
         }
         let count = cborChunkCount
-        if count < 24 {
-            buffer[cborReservedHead] = (kind == .map ? 0xA0 : 0x80) | UInt8(count)
-        } else {
-            guard position < capacity else { throw .bufferOverflow }
+        let extraHeadBytes = count < 24 ? 0 : count <= 0xFF ? 1 : count <= 0xFFFF ? 2 : 4
+        if extraHeadBytes > 0 {
+            guard capacity - position >= extraHeadBytes else { throw .bufferOverflow }
             var index = position - 1
             while index > cborReservedHead {
-                buffer[index + 1] = buffer[index]
+                buffer[index + extraHeadBytes] = buffer[index]
                 index -= 1
             }
-            buffer[cborReservedHead] = kind == .map ? 0xB8 : 0x98
-            buffer[cborReservedHead + 1] = UInt8(count)
-            position += 1
         }
+        let end = position + extraHeadBytes
+        position = cborReservedHead
+        try cborWriteHead(major: kind == .map ? 5 : 4, argument: UInt64(count))
+        position = end
         cborResetContainer()
     }
 
@@ -704,8 +704,7 @@ extension WireWriter {
             guard cborExpectingValue else { throw .invalidValue }
             cborExpectingValue = false
         } else {
-            guard cborChunkCount < WireBufferConfig.maxIndexedFields else { throw .invalidValue }
-            cborChunkStarts[cborChunkCount] = position
+            // Only maps are sorted, so the positions of array items are not needed.
             cborChunkCount += 1
         }
     }

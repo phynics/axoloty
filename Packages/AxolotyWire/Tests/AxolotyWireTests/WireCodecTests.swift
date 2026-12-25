@@ -868,6 +868,47 @@ struct WireCodecTests {
         }
     }
 
+    @Test("a CBOR array holds any number of items with the shortest head", arguments: [
+        (0, [0x80]), (23, [0x97]), (24, [0x98, 24]), (25, [0x98, 25]), (255, [0x98, 255]), (256, [0x99, 1, 0]),
+        (1_000, [0x99, 3, 0xE8]),
+    ] as [(Int, [UInt8])])
+    func cborArrayItemCounts(count: Int, head: [UInt8]) throws {
+        let encoded = try encodeWireValue(profile: .axoloty1CBOR) { (writer: inout WireWriter) throws(WireEncodeError) in
+            try writer.beginArray()
+            for item in 0..<count { try writer.writeInt(item % 24) }
+            try writer.endArray()
+        }
+        #expect(encoded == head + (0..<count).map { UInt8($0 % 24) })
+        encoded.withUnsafeBufferPointer { bytes in
+            var reader = CBORReader(bytes: bytes.baseAddress!, length: bytes.count)
+            #expect((try? reader.readArrayHeader()) == count)
+        }
+    }
+
+    @Test("a longer array head needs room in the buffer")
+    func cborArrayHeadOverflow() {
+        var output = [UInt8](repeating: 0, count: 257)
+        output.withUnsafeMutableBufferPointer { buffer in
+            var writer = WireCodec(profile: .axoloty1CBOR).writer(buffer: buffer.baseAddress!, capacity: buffer.count)
+            #expect(throws: WireEncodeError.bufferOverflow) {
+                try writer.beginArray()
+                for _ in 0..<256 { try writer.writeInt(0) }
+                try writer.endArray()
+            }
+        }
+    }
+
+    @Test("a CBOR map still holds at most 24 entries")
+    func cborMapEntryLimit() throws {
+        #expect(throws: WireEncodeError.invalidValue) {
+            try encodeWireValue(profile: .axoloty1CBOR) { (writer: inout WireWriter) throws(WireEncodeError) in
+                try writer.beginObject()
+                for _ in 0..<25 { try writer.writeIntField("a", 0) }
+                try writer.endObject()
+            }
+        }
+    }
+
     @Test
     func wireFacadeStandaloneLexicalWritersRejectJSON() throws {
         // JSON has no byte-string, float, or tag token, so every standalone
