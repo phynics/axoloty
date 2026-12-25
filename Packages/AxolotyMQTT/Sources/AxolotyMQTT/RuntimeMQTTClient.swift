@@ -37,9 +37,8 @@ protocol RuntimeMQTTClientAdapter: AnyObject, Sendable {
     ///
     /// When this returns, a connect issued before the call must have settled
     /// and any connection it created must be closed. The wait is bounded by
-    /// the carrier's TCP connect timeout plus its acknowledgement timeout. A
-    /// broker that does not read cannot hold it up. A later `connect` remains
-    /// valid.
+    /// the carrier's TCP connect timeout. A broker that does not answer or does
+    /// not read cannot hold it up. A later `connect` remains valid.
     func disconnect() async
     func publish(topic: String, payload: [UInt8]) async throws
 
@@ -217,18 +216,25 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         // clean reconnect may begin while the old connection has already
         // disappeared; forwarding that expected no-connection result would
         // race and fail the fresh start continuation.
-        await closeConnection(of: client)
+        var isClosed = await closeConnection(of: client)
         guard let pending else { return }
-        // A connect that has not assigned a connection yet ignores the first
-        // disconnect. Wait for the attempt to settle, then close a connection
-        // it created so no socket can outlive this call with no owner. Keep the
-        // future visible until it settles so a concurrent caller, such as the
-        // start failure path and stop, waits for the same attempt instead of
-        // treating it as already handled.
+        // A connect that has not assigned a connection yet ignores the
+        // disconnect. Repeat it, because the attempt would otherwise wait for a
+        // CONNACK until its timeout. Keep the future visible until it settles so
+        // a concurrent caller, such as the start failure path and stop, waits
+        // for the same attempt instead of treating it as already handled.
+        let isSettled = NIOLockedValueBox(false)
+        pending.whenComplete { _ in isSettled.withLockedValue { $0 = true } }
+        while !isClosed, !isSettled.withLockedValue({ $0 }) {
+            // Unlike `Task.sleep`, this also waits in a cancelled task.
+            try? await eventLoopGroup.next().scheduleTask(in: .milliseconds(10)) {}.futureResult.get()
+            isClosed = await closeConnection(of: client)
+        }
         _ = try? await pending.get()
         lock.withLock {
             if connectAttempt === pending { connectAttempt = nil }
         }
+        // No socket may outlive this call without an owner.
         await closeConnection(of: client)
     }
 
@@ -238,7 +244,10 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     /// broker does not read, a publication that is not written holds that back
     /// without a limit. The connection then closes without a DISCONNECT, which
     /// also fails the publication.
-    private func closeConnection(of client: MQTTClient) async {
+    ///
+    /// - Returns: Whether there was a connection and the DISCONNECT was written.
+    @discardableResult
+    private func closeConnection(of client: MQTTClient) async -> Bool {
         let isFinished = NIOLockedValueBox(false)
         let forcedClose = eventLoopGroup.next().scheduleTask(in: disconnectTimeout) {
             // The broker does not read, so it may not have read the last ones.
@@ -247,9 +256,10 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
             }
         }
         // The shutdown makes this fail, because it closes the connection.
-        _ = try? await client.disconnect()
+        let isClosed = (try? await client.disconnect()) != nil
         lock.withLock { isFinished.withLockedValue { $0 = true } }
         forcedClose.cancel()
+        return isClosed
     }
 
     /// Closes the connection of the current client without a DISCONNECT.

@@ -12,6 +12,11 @@ import Glibc
 #endif
 import Testing
 
+private actor StartAttempt {
+    private(set) var hasEnded = false
+    func end() { hasEnded = true }
+}
+
 /// Broker-backed coverage for the host MQTT transport boundary that needs no
 /// container runtime, no Mosquitto, and no fixed port.
 ///
@@ -501,6 +506,34 @@ struct InProcessBrokerBindingTests {
             broker.connections().contains { $0.id == connectionID && $0.active } == false
         }
         #expect(await start.value)
+    }
+
+    /// A stop during a connect does not wait for a broker that does not answer.
+    ///
+    /// The stop comes at any step of the connect, also before MQTTNIO has a
+    /// connection to close. The broker answers only after the test.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    func stopDoesNotWaitForConnack() async throws {
+        let broker = TestMQTTBroker(configuration: TestMQTTBroker.Configuration(connackDelayMS: 60_000))
+        let port = try broker.start()
+        defer { broker.stop() }
+        for step in 0..<20 {
+            let binding = try makeBinding(port: port, timeoutMS: 20_000)
+            let attempt = StartAttempt()
+            let start = Task {
+                try? await binding.start(receive: { _ in }, lastWill: nil)
+                await attempt.end()
+            }
+            try await withTimeout("stop \(step) during connect", timeout: .seconds(5)) {
+                try await Task.sleep(for: .microseconds(100 * step))
+                // A stop that comes before the start has no effect on it.
+                repeat { await binding.stop() } while await !attempt.hasEnded
+            }
+            await start.value
+        }
+        try await waitUntil("every connection closed", timeout: .seconds(5)) {
+            !broker.connections().contains { $0.active }
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))

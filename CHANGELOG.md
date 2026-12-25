@@ -29,6 +29,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
   Install the new archive on your build machines. The names and checksums are in
   [Host artifacts](docs/dependencies/zenoh.md#host-artifacts).
 
+### Fixed
+
+- Stopping a runtime while it connects over MQTT no longer waits up to 10 seconds
+  (`operationTimeoutMS`) for a broker that accepts the TCP connection and does not
+  answer (#1345).
+
 ## [1.6.1] - 2026-12-25
 
 ### Fixed
