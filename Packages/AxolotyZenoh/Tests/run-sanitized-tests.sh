@@ -7,7 +7,7 @@
 # and rewrites zenohc.pc's hardcoded prefix, then this script points
 # pkg-config and the runtime loader at the unpacked tree.
 #
-#   AXOLOTY_ZENOH_C_DIR=/path/to/zenoh-c-1.10.0-x86_64-unknown-linux-gnu-standalone \
+#   AXOLOTY_ZENOH_C_DIR=/path/to/zenoh-c-1.10.2-x86_64-unknown-linux-gnu-standalone \
 #     Packages/AxolotyZenoh/Tests/run-sanitized-tests.sh
 #
 # UBSan needs an explicit runtime archive on Linux: SwiftPM compiles the C

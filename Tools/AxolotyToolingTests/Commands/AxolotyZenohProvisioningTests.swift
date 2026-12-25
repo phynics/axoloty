@@ -7,8 +7,8 @@ import Testing
 @Test("every Zenoh host pins its own release archives by target triple")
 func zenohHostsPinDistinctArchives() {
     for host in AxolotyZenohHost.allCases {
-        #expect(host.routerArchive == "zenoh-1.10.0-\(host.rawValue)-standalone.zip")
-        #expect(host.cArchive == "zenoh-c-1.10.0-\(host.rawValue)-standalone.zip")
+        #expect(host.routerArchive == "zenoh-1.10.2-\(host.rawValue)-standalone.zip")
+        #expect(host.cArchive == "zenoh-c-1.10.2-\(host.rawValue)-standalone.zip")
         for checksum in [host.routerChecksum, host.cChecksum] {
             #expect(checksum.count == 64)
             #expect(checksum.allSatisfy { $0.isHexDigit && !$0.isUppercase })
