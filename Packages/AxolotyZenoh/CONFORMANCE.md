@@ -39,6 +39,10 @@ no listen endpoint, returns `AXOLOTY_ZENOH_INVALID_ARGUMENT` for the others.
 `axoloty_zenoh_link_status()` is for hosts, and a firmware implementation can
 leave it out. Version 2.5 also sets when a full queue is reported, so an
 implementation that reports it only when the queue is empty must change.
+Version 2.6 adds `axoloty_zenoh_declare_liveliness()`,
+`axoloty_zenoh_watch_liveliness()` and `axoloty_zenoh_poll_liveliness()`. They are for
+hosts, and a firmware implementation can leave them out. The other hosts then use the
+presence lease of the device.
 A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 
@@ -58,7 +62,7 @@ path so the embedded conformance runner can compile the same source against its
 local harness modules. The tradeoff is that the embedded conformance runner
 must explicitly refresh its revision pin when the contract changes; it must not
 copy and maintain a second contract. **`phynics/axoloty-embedded#8` must re-pin
-the Axoloty revision that contains contract 2.5.0, with the advisory encoding
+the Axoloty revision that contains contract 2.6.0, with the advisory encoding
 rule and the checksum; pico must implement the same rules and vectors, or record a divergence with
 capture or test evidence.** The `axoloty-zenoh-facade-v2.json` filename remains
 because the major ABI generation is still version 2; the additive minor version
@@ -208,10 +212,10 @@ carrier to one profile.
 |---|---|---|---|
 | Unclean-disconnect Deadvertise (runtime `RuntimeTransportLastWill`) | Installed as the broker will | Accepted and discarded (`_ = lastWill`) | Deliberate divergence |
 
-`ZenohBinding.start(receive:lastWill:)` ignores the will because the v1 client
-profile is put/subscriber only, and Zenoh has no broker-published will. Epic
-[#796](https://github.com/phynics/axoloty/issues/796) keeps Zenoh liveliness
-out of v1 scope. Graceful shutdown still publishes Deadvertise on both
+`ZenohBinding.start(receive:lastWill:)` ignores the will because Zenoh has no
+broker that could publish it. With presence, a Zenoh liveliness token shows instead
+that a host is gone
+([ADR 0024](../../docs/adr/0024-zenoh-liveliness.md)). Graceful shutdown still publishes Deadvertise on both
 carriers. Only unclean-disconnect notification differs. The divergence is
 outside protocol trace parity, because traces do not model broker-published
 wills. See `docs/transports/zenoh.md`.

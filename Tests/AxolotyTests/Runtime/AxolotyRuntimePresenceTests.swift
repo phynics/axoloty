@@ -8,7 +8,7 @@ import AxolotyProtocol
 import AxolotyTestSupport
 import AxolotyWire
 
-private func waitForPresence(
+func waitForPresence(
     _ phase: String,
     until condition: @escaping @Sendable () async -> Bool
 ) async throws {
@@ -20,7 +20,7 @@ private func waitForPresence(
     }
 }
 
-private final class PresenceTestClock: Sendable {
+final class PresenceTestClock: Sendable {
     private struct Sleeper {
         let deadline: UInt64
         let continuation: CheckedContinuation<Void, Never>
@@ -89,11 +89,11 @@ private final class PresenceTestClock: Sendable {
     }
 }
 
-private func presenceBuilder(capacities: RuntimeCapacities? = nil) throws(AxolotyError) -> RuntimeBuilder {
+func presenceBuilder(capacities: RuntimeCapacities? = nil) throws(AxolotyError) -> RuntimeBuilder {
     try RuntimeBuilder(sourceID: .zero, namespace: "presence", capacities: capacities, presence: try RuntimePresenceConfiguration())
 }
 
-private func presenceObject(_ objectID: UUID16, name: String = "host-presence") throws(WireEncodeError) -> [UInt8] {
+func presenceObject(_ objectID: UUID16, name: String = "host-presence") throws(WireEncodeError) -> [UInt8] {
     var output = [UInt8](repeating: 0, count: 256)
     let length = try output.withUnsafeMutableBufferPointer { buffer throws(WireEncodeError) -> Int in
         var writer = WireCodec(profile: .axoloty1CBOR).writer(buffer: buffer.baseAddress!, capacity: buffer.count)
@@ -117,10 +117,12 @@ private func presenceText(_ writer: inout WireWriter, _ key: StaticString, _ val
     }
 }
 
-private func presenceAdvertiseFrame(_ peer: UUID16, nowMS: UInt32 = 7) throws -> RuntimeInboundFrame {
+func presenceAdvertiseFrame(
+    _ peer: UUID16, nowMS: UInt32 = 7, leaseMS: Int = 1_000, ownerEpoch: Int = 1
+) throws -> RuntimeInboundFrame {
     let object = try presenceObject(peer)
     let payload = try RuntimeWirePayload.advertiseEnvelope(
-        object: object, leaseMS: 1_000, ownerEpoch: 1, profile: .axoloty1CBOR
+        object: object, leaseMS: leaseMS, ownerEpoch: ownerEpoch, profile: .axoloty1CBOR
     )
     return .profile(route: try presenceRoute(.advertise, sourceID: peer), payload: payload, nowMS: nowMS)
 }

@@ -234,6 +234,9 @@ actor ProtocolExecutor {
     nonisolated let transportNotices = RuntimeTransportNotices()
     nonisolated let linkReports = RuntimeLinkReports()
     var links = RuntimeLinkState()
+    nonisolated let livelinessChanges = RuntimeLivelinessChanges()
+    /// Hosts whose liveliness token went away, and when.
+    var absentHosts: [RuntimeHostStart: UInt64] = [:]
     private var softRecoveryEpoch: UInt64?
     private var recoveredDuringSoftRecovery = false
     var transportEpoch: UInt64 = 0
@@ -437,6 +440,7 @@ actor ProtocolExecutor {
                 await transport.setIngressFullCheck { [transportIngressRelay] in transportIngressRelay.isFull }
             }
             await installLinkHandler()
+            await installLiveliness()
             await installTransportCallbacks(epoch: epoch)
             // A stop may have advanced the epoch while the callbacks were
             // installed. Starting now would open a connection after the host
@@ -691,6 +695,7 @@ actor ProtocolExecutor {
 
     func suspendTransport(_ cause: RuntimeReconnectCause) {
         presenceTask?.cancel()
+        absentHosts.removeAll()
         if presencePolicy == .enabled {
             processor.suspendPresence()
         } else {

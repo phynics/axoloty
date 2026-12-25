@@ -274,6 +274,72 @@ struct AxolotyZenohCoreTests {
         #expect(second.close() == .success)
     }
 
+    @Test("a session sees the token of another one, also an earlier one, until that session closes")
+    func liveliness() async throws {
+        var first = ZenohSession()
+        var second = ZenohSession()
+        #expect(first.declareLiveliness(key: literal("axoloty/core/alive/1")) == .notOpen)
+        #expect(first.pollLiveliness() == .result(.notOpen))
+        let configuration = ZenohConfiguration(mode: .peer, multicastScoutingEnabled: true)
+        #expect(first.open(configuration: configuration) == .success)
+        #expect(first.pollLiveliness() == .result(.queueEmpty))
+        #expect(first.declareLiveliness(key: literal("axoloty//alive")) == .invalidArgument)
+        #expect(first.declareLiveliness(key: literal("axoloty/core/alive/1")) == .success)
+        #expect(first.declareLiveliness(key: literal("axoloty/core/alive/2")) == .capacityExceeded)
+
+        #expect(second.open(configuration: configuration) == .success)
+        #expect(second.watchLiveliness(key: literal("axoloty/core/alive/*")) == .success)
+        #expect(second.watchLiveliness(key: literal("axoloty/core/alive/*")) == .capacityExceeded)
+        let key = Array("axoloty/core/alive/1".utf8)
+        #expect(await nextLivelinessChange(second) == .change(key: key, isAlive: true))
+        #expect(first.close() == .success)
+        #expect(await nextLivelinessChange(second) == .change(key: key, isAlive: false))
+
+        // The slot of a closed session starts again without a token.
+        #expect(first.open(configuration: configuration) == .success)
+        #expect(first.declareLiveliness(key: literal("axoloty/core/alive/2")) == .success)
+        let laterKey = Array("axoloty/core/alive/2".utf8)
+        #expect(await nextLivelinessChange(second) == .change(key: laterKey, isAlive: true))
+        #expect(first.close() == .success)
+        #expect(second.close() == .success)
+        #expect(second.open(configuration: configuration) == .success)
+        #expect(second.pollLiveliness() == .result(.queueEmpty))
+        #expect(second.close() == .success)
+    }
+
+    @Test("too many waiting liveliness changes are reported as lost, and later ones arrive")
+    func livelinessOverflow() async throws {
+        var session = ZenohSession()
+        #expect(session.open(configuration: ZenohConfiguration(mode: .peer, multicastScoutingEnabled: true)) == .success)
+        #expect(session.watchLiveliness(key: literal("axoloty/core/overflow")) == .success)
+        guard let publisher = axoloty_zenoh_test_publisher_open() else {
+            Issue.record("Could not open the local Zenoh test publisher")
+            return
+        }
+        defer { axoloty_zenoh_test_publisher_close(publisher) }
+        let key = Array("axoloty/core/overflow".utf8)
+        try await Task.sleep(for: .milliseconds(250))
+        // Each time gives two changes, and 512 fit.
+        #expect(axoloty_zenoh_test_publisher_toggle_liveliness(publisher, key, key.count, 400) == 0)
+        try await Task.sleep(for: .seconds(1))
+        #expect(session.pollLiveliness() == .result(.queueFull))
+        #expect(session.pollLiveliness() == .result(.queueEmpty))
+        #expect(axoloty_zenoh_test_publisher_toggle_liveliness(publisher, key, key.count, 1) == 0)
+        #expect(await nextLivelinessChange(session) == .change(key: key, isAlive: true))
+        #expect(await nextLivelinessChange(session) == .change(key: key, isAlive: false))
+        #expect(session.close() == .success)
+    }
+
+    /// Waits up to five seconds for a change.
+    private func nextLivelinessChange(_ session: borrowing ZenohSession) async -> ZenohLivelinessPollResult {
+        for _ in 0..<500 {
+            let result = session.pollLiveliness()
+            if result != .result(.queueEmpty) { return result }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return .result(.queueEmpty)
+    }
+
     @Test("a session refuses endpoint lists outside its bounds")
     func endpointListBounds() {
         func result(mode: ZenohMode, further: [String] = [], listen: [String] = []) -> ZenohResult {
@@ -333,6 +399,10 @@ struct AxolotyZenohCoreTests {
         #expect(s1.close() == .success)
         #expect(s2.close() == .success)
         #expect(s3.close() == .success)
+    }
+
+    private func literal(_ value: StaticString) -> ByteSlice {
+        ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount)
     }
 
     private func withSlice<R>(_ value: StaticString, _ body: (ByteSlice) -> R) -> R {

@@ -254,15 +254,35 @@ for measured memory and latency behavior.
 
 The binding has no lifecycle last will. The runtime passes an MQTT-compatible
 last will: the identity's Deadvertise on its `DAD` route. `ZenohBinding`
-accepts this value and discards it, because the v1 client profile uses only put
-and subscriber and has no broker-published will. Epic
-[#796](https://github.com/phynics/axoloty/issues/796) keeps Zenoh liveliness
-out of v1 scope. A graceful runtime stop still publishes Deadvertise before
+accepts this value and discards it, because Zenoh has no broker that could publish
+it. A graceful runtime stop still publishes Deadvertise before
 it stops the binding; `ZenohBinding.stop()` publishes nothing. After an
-unclean disconnect, peers receive no Deadvertise for the lost node. Soft-state
-presence closes that gap on `axoloty/1`; the host leg is covered by
-`ZenohLiveIntegrationTests/presenceExpiryAfterAbruptOwnerClose` through a real
-router.
+unclean disconnect, peers receive no Deadvertise for the lost node.
+[Soft-state presence](../API.md#soft-state-presence) closes that gap.
+
+#### When a host is lost
+
+Turn on presence in all hosts. The runtime then uses two signals:
+
+- **Zenoh liveliness.** Each host declares that it is alive. Zenoh tells the others
+  when it is gone. If it does not come back within 2.5 seconds, the runtime ends its
+  presence, and `presenceExpiries()` returns one entry for each object.
+- **The lease.** It ends the presence of a host that declares nothing, for example
+  firmware or a release before 1.7.0. With the default lease this takes 35 to 45
+  seconds.
+
+| Situation | Others see it after about |
+|---|---|
+| The process ends or crashes | 3 seconds |
+| The computer loses its power or its network | 13 seconds, because Zenoh waits 10 of them |
+| A connection is replaced, or a client moves to another entry point | Not at all |
+
+A client that lost its own router does not judge other hosts. After it is connected
+again, the leases decide. A peer without any link does judge, so it reports all other
+hosts as lost. When a link comes back, their objects appear again. There is
+nothing to configure. The reasons are in
+[ADR 0024](../adr/0024-zenoh-liveliness.md), and the keys are in the
+[protocol](../protocol/axoloty-1.md#liveliness-on-zenoh).
 
 ### Peer mode
 

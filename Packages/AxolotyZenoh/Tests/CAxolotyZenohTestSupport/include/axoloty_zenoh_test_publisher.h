@@ -62,6 +62,12 @@ int32_t axoloty_zenoh_test_publisher_observe(void *publisher, const uint8_t *key
 /// Returns its length, or 0 when none has arrived.
 size_t axoloty_zenoh_test_publisher_observed_attachment(void *publisher, uint8_t *output, size_t capacity);
 
+/// Declares a liveliness token and withdraws it, ``count`` times.
+int32_t axoloty_zenoh_test_publisher_toggle_liveliness(void *publisher,
+                                                       const uint8_t *key,
+                                                       size_t key_length,
+                                                       size_t count);
+
 /// Closes and releases a test publisher returned by open.
 void axoloty_zenoh_test_publisher_close(void *publisher);
 

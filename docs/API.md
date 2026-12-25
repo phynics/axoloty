@@ -877,7 +877,8 @@ try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 16)) { de
   later.
 - Pass `from: .all` to receive the runtime's own withdrawals too. An MQTT broker
   echoes them, so each arrives as `.local` and again as `.transport`.
-- The end of a presence lease is not a departure. Use `presenceExpiries()`.
+- The end of a presence lease and a lost host are not departures. Use
+  `presenceExpiries()`.
 
 ### Typed IO endpoints
 
@@ -946,7 +947,10 @@ bounded timer. Refresh phases are deterministic per object, so objects spread
 across the interval and a reconnect does not resynchronize them.
 
 `AxolotyRuntime.presenceExpiries()` returns a bounded stream of
-`RuntimePresenceExpiry` values for peer objects removed by lease expiry. The
+`RuntimePresenceExpiry` values for peer objects removed by lease expiry. On
+Zenoh, it also returns the objects of a host that is gone, after about 3 seconds
+instead of the rest of the lease; see
+[When a host is lost](transports/zenoh.md#when-a-host-is-lost). The
 stream is advisory: expiry and Advertise delivery travel on separate streams,
 so a consumer can observe a healing Advertise before the expiry report that
 preceded it. Expiry does not release Associate routing rows; a re-announce, the

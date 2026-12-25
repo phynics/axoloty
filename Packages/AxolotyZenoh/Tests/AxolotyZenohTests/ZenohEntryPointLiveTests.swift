@@ -88,11 +88,11 @@ extension ZenohPeerLiveIntegrationTests {
         let recorder: LiveFrameRecorder
     }
 
-    private func freeEndpoint() throws -> String {
+    func freeEndpoint() throws -> String {
         "tcp/127.0.0.1:\(try ZenohLiveIntegrationTests().findUnusedLoopbackPort())"
     }
 
-    private func entryPoint(listen: String, connect: [String] = []) throws -> ZenohBinding {
+    func entryPoint(listen: String, connect: [String] = []) throws -> ZenohBinding {
         try ZenohBinding(
             mode: .router, connectEndpoints: connect, listenEndpoints: [listen], multicastScoutingEnabled: false
         )

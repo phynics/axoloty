@@ -109,6 +109,7 @@ extension ZenohBinding {
         var storage = ZenohFrameStorage()
         let connectivity = pollRouterConnectivityLocked()
         pollLinksLocked()
+        pollLivelinessLocked()
         var failure = connectivity.failure
         var isActive = true
         var batchBytes = 0
