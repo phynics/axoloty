@@ -383,6 +383,16 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
         return result;
     }
 
+    result = zc_config_insert_json5(
+        z_config_loan_mut(&zenoh_config),
+        "scouting/gossip/enabled",
+        config->gossip_scouting_enabled ? "true" : "false"
+    );
+    if (result != Z_OK) {
+        z_config_drop(z_config_move(&zenoh_config));
+        return result;
+    }
+
     if (config->connect_endpoint_length > 0) {
         // `["<endpoint>"]` is at most the endpoint plus four delimiters and a
         // terminator. The endpoint contains no quote or backslash, so the

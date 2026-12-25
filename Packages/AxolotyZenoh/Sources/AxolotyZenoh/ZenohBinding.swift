@@ -125,6 +125,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///     mode's discovery default.
     ///   - multicastScoutingEnabled: Whether Zenoh multicast scouting is
     ///     enabled. Defaults to the mode's discovery default.
+    ///   - gossipScoutingEnabled: Whether peers tell each other about further
+    ///     peers. Off by default.
     ///   - maximumProfileKeyBytes: Maximum profile key length.
     ///   - maximumExternalRoutes: Maximum exact external routes.
     ///   - receiveKeyCapacity: Maximum received key length.
@@ -138,6 +140,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         mode: ZenohBindingMode = .client,
         connectEndpoint: String? = nil,
         multicastScoutingEnabled: Bool? = nil,
+        gossipScoutingEnabled: Bool = false,
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
@@ -150,6 +153,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 mode: mode,
                 connectEndpoint: connectEndpoint,
                 multicastScoutingEnabled: multicastScoutingEnabled,
+                gossipScoutingEnabled: gossipScoutingEnabled,
                 maximumProfileKeyBytes: maximumProfileKeyBytes,
                 maximumExternalRoutes: maximumExternalRoutes,
                 receiveKeyCapacity: receiveKeyCapacity,
@@ -425,16 +429,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         guard !started, !stopping else {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is already started")
         }
-        let endpoint = Array(configuration.connectEndpoint.utf8)
         do {
             try ZenohBindingSupport.requireSuccess(
-                session.open(
-                    endpoint: endpoint,
-                    mode: configuration.mode,
-                    multicastScoutingEnabled: configuration.multicastScoutingEnabled,
-                    maximumPayloadBytes: configuration.maximumPayloadBytes
-                ),
-                operation: "Zenoh session open"
+                session.open(configuration: configuration), operation: "Zenoh session open"
             )
         } catch {
             diagnostics?.recordSessionFailure()

@@ -1066,6 +1066,34 @@ struct ZenohPeerLiveIntegrationTests {
         }
     }
 
+    /// Peers that share gossip and multicast needed about 10 seconds for all links
+    /// on macOS (#1280). Each peer sends one message only, so a missing link fails.
+    @Test("four peers have all links soon after the start")
+    func fourPeersLinkSoon() async throws {
+        let route = "external/peer/\(UUID().uuidString.lowercased())"
+        let recorders = (0..<4).map { _ in LiveFrameRecorder() }
+        let bindings = try (0..<4).map { _ in try ZenohBinding(mode: .peer) }
+        try await withStoppedBindings(bindings) {
+            for (binding, recorder) in zip(bindings, recorders) {
+                try await binding.start { frame in recorder.append(frame) }
+                try await binding.perform(.externalRouteActivated(transition(route)))
+            }
+            try await Task.sleep(for: .seconds(3))
+            for (index, binding) in bindings.enumerated() {
+                try await binding.perform(.publish(RuntimeOutboundMessage(route: route, payload: [UInt8(index)])))
+            }
+            try await Task.sleep(for: .seconds(1))
+            for (receiver, recorder) in recorders.enumerated() {
+                for sender in 0..<4 where sender != receiver {
+                    #expect(
+                        recorder.contains(route: route, payload: [UInt8(sender)]),
+                        "peer \(receiver) did not receive the message of peer \(sender)"
+                    )
+                }
+            }
+        }
+    }
+
     private func transition(_ route: String) throws(ProtocolError) -> OwnedExternalRouteTransition {
         try OwnedExternalRouteTransition(sourceID: .zero, actorID: .zero, route: Array(route.utf8))
     }

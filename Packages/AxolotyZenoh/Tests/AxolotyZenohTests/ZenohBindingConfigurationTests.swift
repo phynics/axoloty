@@ -138,6 +138,7 @@ struct ZenohBindingConfigurationTests {
             "mode",
             "connectEndpoint",
             "multicastScoutingEnabled",
+            "gossipScoutingEnabled",
             "maximumProfileKeyBytes",
             "maximumExternalRoutes",
             "receiveKeyCapacity",

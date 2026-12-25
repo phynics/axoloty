@@ -19,7 +19,8 @@ struct CAxolotyZenohSessionLifecycleTests {
             mode: mode,
             connect_endpoint: nil,
             connect_endpoint_length: 0,
-            multicast_scouting_enabled: false
+            multicast_scouting_enabled: false,
+            gossip_scouting_enabled: false
         )
     }
 
@@ -46,7 +47,7 @@ struct CAxolotyZenohSessionLifecycleTests {
 
     private func contractVectors() throws(ZenohFacadeContract.FixtureError) -> ZenohFacadeContract.Vectors {
         let document = try ZenohFacadeContract.load()
-        #expect(document.contractVersion == "2.4.0")
+        #expect(document.contractVersion == "2.5.0")
         return document.vectors
     }
 

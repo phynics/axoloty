@@ -12,12 +12,7 @@ struct ExternalSubscription {
 }
 
 protocol ZenohBindingSession: AnyObject {
-    func open(
-        endpoint: [UInt8],
-        mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool,
-        maximumPayloadBytes: Int
-    ) -> ZenohResult
+    func open(configuration: ZenohBindingConfiguration) -> ZenohResult
     func close() -> ZenohResult
     func publish(route: [UInt8], payload: [UInt8]) -> ZenohResult
     func subscribe(route: [UInt8]) throws(AxolotyError) -> Int
@@ -54,18 +49,14 @@ final class ZenohFacadeSession: ZenohBindingSession {
     private var subscriptions: [(id: Int, handle: ZenohSubscription)] = []
     private var nextSubscriptionID = 0
 
-    func open(
-        endpoint: [UInt8],
-        mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool,
-        maximumPayloadBytes: Int
-    ) -> ZenohResult {
-        withSlice(endpoint) { endpointSlice in
+    func open(configuration: ZenohBindingConfiguration) -> ZenohResult {
+        withSlice(Array(configuration.connectEndpoint.utf8)) { endpointSlice in
             session.open(configuration: ZenohConfiguration(
-                mode: mode.coreMode,
+                mode: configuration.mode.coreMode,
                 connectEndpoint: endpointSlice.length == 0 ? nil : endpointSlice,
-                multicastScoutingEnabled: multicastScoutingEnabled,
-                maximumPayloadBytes: maximumPayloadBytes
+                multicastScoutingEnabled: configuration.multicastScoutingEnabled,
+                gossipScoutingEnabled: configuration.gossipScoutingEnabled,
+                maximumPayloadBytes: configuration.maximumPayloadBytes
             ))
         }
     }

@@ -22,6 +22,8 @@ public struct ZenohConfiguration {
     public var connectEndpoint: ByteSlice?
     /// Whether Zenoh multicast scouting is enabled.
     public var multicastScoutingEnabled: Bool
+    /// Whether peers tell each other about further peers.
+    public var gossipScoutingEnabled: Bool
     /// Maximum encoded payload length in bytes supported in both directions.
     public var maximumPayloadBytes: Int
 
@@ -31,17 +33,21 @@ public struct ZenohConfiguration {
     ///   - mode: Connectivity mode. Defaults to client mode.
     ///   - connectEndpoint: Optional borrowed endpoint bytes.
     ///   - multicastScoutingEnabled: Whether multicast scouting is enabled.
+    ///   - gossipScoutingEnabled: Whether peers tell each other about further
+    ///     peers.
     ///   - maximumPayloadBytes: Maximum payload length in bytes. Defaults to
     ///     ``ZenohFrameStorage/payloadCapacity`` (2,048 bytes).
     public init(
         mode: ZenohMode = .client,
         connectEndpoint: ByteSlice? = nil,
         multicastScoutingEnabled: Bool = false,
+        gossipScoutingEnabled: Bool = false,
         maximumPayloadBytes: Int = ZenohFrameStorage.payloadCapacity
     ) {
         self.mode = mode
         self.connectEndpoint = connectEndpoint
         self.multicastScoutingEnabled = multicastScoutingEnabled
+        self.gossipScoutingEnabled = gossipScoutingEnabled
         self.maximumPayloadBytes = maximumPayloadBytes
     }
 }

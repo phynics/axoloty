@@ -293,6 +293,25 @@ endpoint, for example `ZenohBinding(mode: .peer, connectEndpoint:
 "tcp/192.168.1.10:7447")`, and set `multicastScoutingEnabled` to `false` when
 scouting is not wanted.
 
+A started peer can have no links yet. `start()` returns when the local session
+is open, and the links to other peers follow. A message that a peer sends before
+a link exists does not reach the other side.
+
+Peers do not tell each other about further peers (gossip) by default. With both
+multicast scouting and gossip, four peers on one Mac needed up to 10 seconds
+until all were linked (#1280). Set `gossipScoutingEnabled` to `true` only if
+peers must learn addresses from each other and multicast does not reach them.
+
+If a peer disappears without closing its connections, Zenoh can block a receive
+thread for up to 10 seconds. With the default of two receive threads, two such
+peers delay messages from healthy peers. The application can set more threads
+before it opens the first session. The setting applies to the whole process, so
+Axoloty does not change it:
+
+```sh
+export ZENOH_RUNTIME="(rx: (worker_threads: 8))"
+```
+
 Peer mode does not synthesize a `brokerUnavailable` transport failure from
 router presence, because a peer topology has no router and a peer leaving is
 not itself a transport failure. Concrete operation failures, such as a closed
@@ -317,7 +336,8 @@ run evidence are recorded in
 
 Peer mode is a separate optional level. The Linux `zenoh-live` tier starts
 three host bindings with local multicast scouting and no router, exchanges an
-external route, then verifies delivery after one peer stops. This only
+external route, then verifies delivery after one peer stops. It also starts four peers
+and checks that one message from each reaches the other three. This only
 qualifies that local host scenario. It does not qualify peer-mode router-loss
 recovery, networks outside the test host, embedded peer mode, or device
 behavior. Client-mode router detection and recovery claims do not apply to
@@ -520,6 +540,7 @@ router rejected or lost a connection.
 | Router is not reachable | Check that `zenohd` is running and that its listener matches the binding endpoint. Inspect `sessionOpens` and `sessionFailures`, but do not treat a successful session open as proof of a router connection. Check router logs and network reachability. After an established connection drops, inspect `transportFailures` and `reconnects`. |
 | Connect endpoint is invalid | Check the exact `connectEndpoint` string. Configuration rejects whitespace, quotes, backslashes, non-ASCII bytes, and strings longer than 512 bytes. Client mode additionally rejects an empty string. `ZenohBindingConfiguration(connectEndpoint:)` throws `ZenohBindingConfigurationError.invalidConnectEndpoint`. `ZenohBinding(connectEndpoint:)` maps that failure to `AxolotyError.invalidConfiguration`. |
 | Peers do not discover each other | Peer mode listens on an ephemeral port, so a fixed connect endpoint is not a discovery address. Confirm that multicast scouting is enabled, or pass the peer's actual reachable endpoint. Check that the network forwards multicast traffic. |
+| Peers need about 10 seconds until messages arrive | `gossipScoutingEnabled` is on together with multicast scouting. Leave it off, or wait before the first message. |
 | Oversized frames | Inspect `oversizedSamples` for keys or payloads above configured limits. `receivedFrames` counts frames admitted to the runtime callback. |
 | The runtime goes to `.reconnecting` with `capacityExceeded` and `receiveDrops` increases | A receive queue was full and messages were lost. See [Bursts and full queues](#bursts-and-full-queues). |
 | `receiveDrops` increases and the runtime stays `.running` | A message was dropped because its checksum did not match, or because its route was not valid. See [Damaged messages](#damaged-messages). |

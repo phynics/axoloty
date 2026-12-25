@@ -110,7 +110,8 @@ public struct ZenohSession: ~Copyable {
             mode: configuration.mode == .client ? AXOLOTY_ZENOH_MODE_CLIENT : AXOLOTY_ZENOH_MODE_PEER,
             connect_endpoint: nil,
             connect_endpoint_length: 0,
-            multicast_scouting_enabled: configuration.multicastScoutingEnabled
+            multicast_scouting_enabled: configuration.multicastScoutingEnabled,
+            gossip_scouting_enabled: configuration.gossipScoutingEnabled
         )
 
         let result: axoloty_zenoh_result_t

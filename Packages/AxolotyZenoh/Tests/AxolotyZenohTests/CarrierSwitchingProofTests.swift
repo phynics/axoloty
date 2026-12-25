@@ -1076,13 +1076,7 @@ private final class InProcessZenohSession: ZenohBindingSession, @unchecked Senda
         self.hub = hub
     }
 
-    func open(
-        endpoint: [UInt8],
-        mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool,
-        maximumPayloadBytes: Int
-    ) -> ZenohResult {
-        _ = (endpoint, mode, multicastScoutingEnabled, maximumPayloadBytes)
+    func open(configuration _: ZenohBindingConfiguration) -> ZenohResult {
         lock.withLock { isOpen = true }
         hub.register(self)
         return .success

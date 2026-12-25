@@ -19,7 +19,8 @@ extension CAxolotyZenohSessionLifecycleTests {
                 mode: AXOLOTY_ZENOH_MODE_PEER,
                 connect_endpoint: nil,
                 connect_endpoint_length: 0,
-                multicast_scouting_enabled: true
+                multicast_scouting_enabled: true,
+                gossip_scouting_enabled: false
             )
             var session: OpaquePointer?
             let result = axoloty_zenoh_open(&config, &session)
@@ -183,7 +184,7 @@ extension CAxolotyZenohSessionLifecycleTests {
     @Test("a second peer publishes into the owned queue and poll returns copied bytes")
     func subscribePollRoundTripAndUnsubscribe() async throws {
         let contract = try ZenohFacadeContract.load()
-        #expect(contract.contractVersion == "2.4.0")
+        #expect(contract.contractVersion == "2.5.0")
         let receiver = try await openPeer()
         let publisher = try openPublisher()
         let route = Array(contract.vectors.roundTrip.key.utf8)

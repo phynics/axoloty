@@ -465,14 +465,7 @@ private final class ObservingZenohSession: ZenohBindingSession, @unchecked Senda
 
     func failFirstPollAfterRouterReturn() { record.withLock { $0.failsAfterReturn = true } }
 
-    func open(
-        endpoint: [UInt8], mode: ZenohBindingMode, multicastScoutingEnabled: Bool, maximumPayloadBytes: Int
-    ) -> ZenohResult {
-        base.open(
-            endpoint: endpoint, mode: mode, multicastScoutingEnabled: multicastScoutingEnabled,
-            maximumPayloadBytes: maximumPayloadBytes
-        )
-    }
+    func open(configuration: ZenohBindingConfiguration) -> ZenohResult { base.open(configuration: configuration) }
 
     func close() -> ZenohResult { base.close() }
 
