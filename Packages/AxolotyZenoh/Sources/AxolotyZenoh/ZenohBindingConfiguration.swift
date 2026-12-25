@@ -48,6 +48,12 @@ public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
     /// a public address. With it, this is every endpoint that is neither `quic/` nor
     /// `tcp/` with a literal address of a private network.
     case unencryptedPublicEndpoint
+    /// A peer with certificates has a `tcp/` endpoint and also looks for other hosts.
+    ///
+    /// It could then connect to a host without a certificate that answers on any of its
+    /// networks. Turn off multicast scouting and gossip, or use router mode, which never
+    /// connects to a host that it finds.
+    case unencryptedEndpointWithDiscovery
     /// A path in ``ZenohLinkSecurity`` is empty, too long or has unsupported
     /// characters.
     case invalidSecurityFile
@@ -245,6 +251,10 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         try Self.validateEncryption(
             connect: resolvedEndpoints, listen: listenEndpoints, hasSecurity: security != nil
         )
+        guard mode != .peer || security == nil || !(resolvedScouting || gossipScoutingEnabled)
+            || (resolvedEndpoints + listenEndpoints).allSatisfy({ ZenohEndpoint($0).transport == "quic" }) else {
+            throw .unencryptedEndpointWithDiscovery
+        }
         guard (1...ZenohFrameStorage.keyCapacity).contains(maximumProfileKeyBytes) else {
             throw .maximumProfileKeyBytesOutOfRange
         }

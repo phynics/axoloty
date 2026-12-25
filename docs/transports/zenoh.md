@@ -437,7 +437,10 @@ let entryPoint = try ZenohBinding(
 
 This entry point accepts hosts with a certificate from everywhere, and hosts without one
 at its address in the local network. With certificates, a `tcp/` endpoint must have
-`localhost` or a literal private address. Every other one is an error.
+`localhost` or a literal private address. Every other one is an error. A peer with
+certificates and a `tcp/` endpoint must also have `multicastScoutingEnabled: false`. It
+connects to the hosts that it finds, so it could connect to one without a certificate. An
+entry point does not do this.
 
 A host outside connects with a certificate of its own:
 

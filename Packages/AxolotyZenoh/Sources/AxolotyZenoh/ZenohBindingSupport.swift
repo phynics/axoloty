@@ -201,6 +201,10 @@ enum ZenohBindingSupport {
         case .unencryptedPublicEndpoint:
             option = "connectEndpoints and listenEndpoints"
             reason = "an endpoint that other networks can reach needs quic/ and certificates"
+        case .unencryptedEndpointWithDiscovery:
+            option = "multicastScoutingEnabled and gossipScoutingEnabled"
+            reason = "a peer with certificates and a tcp/ endpoint cannot look for other hosts; "
+                + "turn both off or use router mode"
         case .invalidSecurityFile:
             option = "security"
             reason = "each path must contain 1...1024 bytes without control characters, quote and backslash"

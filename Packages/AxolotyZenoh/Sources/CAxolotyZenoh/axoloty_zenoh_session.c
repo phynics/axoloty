@@ -483,6 +483,18 @@ static bool axoloty_zenoh_transport_is_valid(axoloty_zenoh_endpoint_t endpoint, 
     return !has_security || axoloty_zenoh_endpoint_uses(endpoint, "tcp/");
 }
 
+static bool axoloty_zenoh_uses_tcp(const axoloty_zenoh_config_t *config) {
+    axoloty_zenoh_endpoint_t first = {config->connect_endpoint, config->connect_endpoint_length};
+    bool uses_tcp = axoloty_zenoh_endpoint_uses(first, "tcp/");
+    for (uint32_t index = 0; index < config->further_connect_endpoint_count; index++) {
+        uses_tcp = uses_tcp || axoloty_zenoh_endpoint_uses(config->further_connect_endpoints[index], "tcp/");
+    }
+    for (uint32_t index = 0; index < config->listen_endpoint_count; index++) {
+        uses_tcp = uses_tcp || axoloty_zenoh_endpoint_uses(config->listen_endpoints[index], "tcp/");
+    }
+    return uses_tcp;
+}
+
 static bool axoloty_zenoh_transports_are_valid(const axoloty_zenoh_config_t *config) {
     bool has_security = config->security != NULL;
     axoloty_zenoh_endpoint_t first = {config->connect_endpoint, config->connect_endpoint_length};
@@ -499,7 +511,10 @@ static bool axoloty_zenoh_transports_are_valid(const axoloty_zenoh_config_t *con
             return false;
         }
     }
-    return true;
+    // Only a peer connects to the hosts that it finds. With TCP, it would also connect
+    // to one without a certificate.
+    return !(has_security && config->mode == AXOLOTY_ZENOH_MODE_PEER && axoloty_zenoh_uses_tcp(config) &&
+             (config->multicast_scouting_enabled || config->gossip_scouting_enabled));
 }
 
 static bool axoloty_zenoh_config_is_valid(const axoloty_zenoh_config_t *config) {
@@ -607,18 +622,11 @@ static z_result_t axoloty_zenoh_insert_allowed_names(z_owned_config_t *zenoh_con
 }
 
 /// Requires certificates on both sides of each QUIC link. TCP is possible only if an
-/// endpoint asks for it, so multicast cannot find a way around the certificates.
+/// endpoint asks for it.
 static z_result_t axoloty_zenoh_insert_security(z_owned_config_t *zenoh_config,
                                                 const axoloty_zenoh_config_t *config) {
     const axoloty_zenoh_security_t *security = config->security;
-    axoloty_zenoh_endpoint_t first = {config->connect_endpoint, config->connect_endpoint_length};
-    bool allows_tcp = axoloty_zenoh_endpoint_uses(first, "tcp/");
-    for (uint32_t index = 0; index < config->further_connect_endpoint_count; index++) {
-        allows_tcp = allows_tcp || axoloty_zenoh_endpoint_uses(config->further_connect_endpoints[index], "tcp/");
-    }
-    for (uint32_t index = 0; index < config->listen_endpoint_count; index++) {
-        allows_tcp = allows_tcp || axoloty_zenoh_endpoint_uses(config->listen_endpoints[index], "tcp/");
-    }
+    bool allows_tcp = axoloty_zenoh_uses_tcp(config);
     const char *settings[][2] = {
         {"transport/link/protocols", allows_tcp ? "[\"quic\",\"tcp\"]" : "[\"quic\"]"},
         {"transport/link/tls/enable_mtls", "true"},

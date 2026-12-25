@@ -238,7 +238,8 @@ typedef struct axoloty_zenoh_config_t {
     ///
     /// A `quic/` endpoint needs them. With them, every endpoint is `quic/` without
     /// settings after `#`, or `tcp/`. A peer without a listen endpoint then accepts
-    /// QUIC links on a port that the system chooses. An implementation without
+    /// QUIC links on a port that the system chooses. A peer with a `tcp/` endpoint
+    /// cannot have multicast scouting or gossip. An implementation without
     /// certificates returns ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
     const axoloty_zenoh_security_t *security;
 } axoloty_zenoh_config_t;

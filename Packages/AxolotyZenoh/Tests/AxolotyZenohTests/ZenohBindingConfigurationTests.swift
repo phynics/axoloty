@@ -304,7 +304,8 @@ struct ZenohBindingConfigurationTests {
             let open = {
                 try ZenohBindingConfiguration(
                     mode: .peer, connectEndpoints: connects ? [endpoint] : [],
-                    listenEndpoints: connects ? [] : [endpoint], security: Self.security
+                    listenEndpoints: connects ? [] : [endpoint], multicastScoutingEnabled: false,
+                    security: Self.security
                 )
             }
             if let error {
@@ -313,6 +314,25 @@ struct ZenohBindingConfigurationTests {
                 #expect(throws: Never.self) { try open() }
             }
         }
+    }
+
+    @Test("a peer with certificates and TCP does not look for hosts, because it would connect to all of them")
+    func discoveryWithCertificates() throws(ZenohBindingConfigurationError) {
+        let open = { (mode: ZenohBindingMode, endpoint: String, multicast: Bool, gossip: Bool)
+            throws(ZenohBindingConfigurationError) in
+            try ZenohBindingConfiguration(
+                mode: mode, listenEndpoints: [endpoint], multicastScoutingEnabled: multicast,
+                gossipScoutingEnabled: gossip, security: Self.security
+            )
+        }
+        for (multicast, gossip) in [(true, false), (false, true)] {
+            #expect(throws: ZenohBindingConfigurationError.unencryptedEndpointWithDiscovery) {
+                try open(.peer, "tcp/192.168.1.10:7447", multicast, gossip)
+            }
+            _ = try open(.peer, "quic/[::]:7447", multicast, gossip)
+            _ = try open(.router, "tcp/192.168.1.10:7447", multicast, gossip)
+        }
+        _ = try open(.peer, "tcp/192.168.1.10:7447", false, false)
     }
 
     @Test("QUIC needs certificates, and TLS is not supported")

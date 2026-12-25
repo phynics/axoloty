@@ -48,7 +48,9 @@ Two limits come from Zenoh:
    `tcp/` endpoint needs a literal address of a private network or `localhost`. So an
    entry point can serve its own network without certificates and all others with them.
    A wildcard such as `0.0.0.0` is refused, because it would open the same door to
-   everybody.
+   everybody. A peer with such an endpoint cannot use multicast scouting or gossip. It
+   connects to all hosts that it finds, also to those without a certificate. Zenoh never
+   does this in router mode.
 5. **Without certificates, a literal public listen address is an error.** A wildcard and
    a name stay possible, because they do not show who can reach them.
 6. **Refused certificates can be read.** `start()` names the reason if Zenoh gives one.
