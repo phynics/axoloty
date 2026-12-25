@@ -34,6 +34,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private typealias ObjectRole = ProtocolPayloadReader.ObjectRole
     private typealias PresenceLease = ProtocolPayloadReader.PresenceLease
+    private typealias AdvertisedObject = ProtocolPayloadReader.AdvertisedObject
 
     private struct Association {
         var sourceID = UUID16.zero
@@ -539,18 +540,15 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               frame.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        let valid = payloadReader.validatePayload(frame.payload, for: frame.routingKey.capability)
-        guard valid else { return .rejected(.malformedPayload) }
+        guard let content = payloadReader.validatedContent(of: frame.payload, for: frame.routingKey.capability) else {
+            return .rejected(.malformedPayload)
+        }
+        let advertised = content.advertised
         // Senders also publish noncanonical objects on ADV::<objectType>.
         // Only the core topic drives delivery, even if the alternate arrives first.
-        if frame.routingKey.capability == .advertise, frame.filterKind == .objectType {
-            guard case .identified = payloadReader.advertisedObjectIdentity(frame.payload) else {
-                return .rejected(.malformedPayload)
-            }
-            return .ignored
-        }
-        if presenceState != .disabled, frame.routingKey.capability == .advertise {
-            return processPresenceAdvertise(frame, nowMS: nowMS, sink: &sink)
+        if advertised != nil, frame.filterKind == .objectType { return .ignored }
+        if presenceState != .disabled, let advertised {
+            return processPresenceAdvertise(frame, advertised: advertised, nowMS: nowMS, sink: &sink)
         }
         var ioActorActionCount = 0
         if frame.routingKey.capability == .ioValue {
@@ -591,6 +589,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let objectTransition = planObjectTransition(
             capability: frame.routingKey.capability,
             payload: frame.payload,
+            advertised: advertised,
             sourceID: frame.routingKey.sourceID,
             local: false
         )
@@ -609,7 +608,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let actionCount = max(1, ioActorActionCount) + routeEffects.count + releases.actionCount
         let frameDeliveryKey = responseRequestID.map {
             BorrowedProtocolDeliveryKey.correlated(frame.routingKey.capability, $0)
-        } ?? payloadReader.deliveryKey(for: frame)
+        } ?? payloadReader.deliveryKey(for: frame, objectType: advertised?.objectType)
         guard ProtocolPayloadReader.deliveryKeyFits(frameDeliveryKey) else { return .rejected(.capacityExceeded) }
         // Classification and all rejection-only validation precede sink
         // capacity so unrelated routes and contradictory flags retain their
@@ -852,22 +851,19 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     @inline(never)
     private mutating func processPresenceAdvertise<S: ~Copyable & ProtocolActionSink>(
         _ frame: BorrowedProtocolFrame,
+        advertised: AdvertisedObject,
         nowMS: UInt32,
         sink: inout S
     ) -> ProtocolProcessOutcome {
         let presence: PresenceLease?
-        switch payloadReader.presenceLease(from: frame.payload) {
+        switch advertised.presence {
         case .success(let value): presence = value
         case .rejected(let code): return .rejected(code)
         }
 
         let sourceID = frame.routingKey.sourceID
-        let objectID: UUID16
-        switch payloadReader.advertisedObjectIdentity(frame.payload) {
-        case .identified(let value): objectID = value
-        case .malformed: return .rejected(.malformedPayload)
-        }
-        let role = payloadReader.advertisedObjectRole(frame.payload)
+        let objectID = advertised.objectID
+        let role = advertised.role
         var heldIndex: Int?
         for index in 0..<capacity where objects[index].active {
             guard objects[index].sourceID == sourceID, objects[index].id == objectID else { continue }
@@ -887,6 +883,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return reannouncePresence(
                 index: index,
                 role: role,
+                objectType: advertised.objectType,
                 presence: presence,
                 frame: frame,
                 nowMS: nowMS,
@@ -894,7 +891,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             )
         }
 
-        let deliveryKey = payloadReader.deliveryKey(for: frame)
+        let deliveryKey = payloadReader.deliveryKey(for: frame, objectType: advertised.objectType)
         guard ProtocolPayloadReader.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
         var activeCount = 0
         var freeIndex: Int?
@@ -940,12 +937,13 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private mutating func reannouncePresence<S: ~Copyable & ProtocolActionSink>(
         index: Int,
         role: ObjectRole,
+        objectType: ByteSlice?,
         presence: PresenceLease?,
         frame: BorrowedProtocolFrame,
         nowMS: UInt32,
         sink: inout S
     ) -> ProtocolProcessOutcome {
-        let deliveryKey = payloadReader.deliveryKey(for: frame)
+        let deliveryKey = payloadReader.deliveryKey(for: frame, objectType: objectType)
         guard ProtocolPayloadReader.deliveryKeyFits(deliveryKey) else { return .rejected(.capacityExceeded) }
         // The old incarnation ends here. Other records with the same ID survive.
         var replaced = InlineArray<capacity, Bool>(repeating: false)
@@ -1148,11 +1146,12 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     @inline(never)
     private mutating func processPresenceOutboundAdvertise<S: ~Copyable & ProtocolActionSink>(
         _ operation: ProtocolLocalOperation,
+        advertised: AdvertisedObject,
         nowMS: UInt32,
         sink: inout S
     ) -> ProtocolProcessOutcome {
         let presence: PresenceLease?
-        switch payloadReader.presenceLease(from: operation.payload) {
+        switch advertised.presence {
         case .success(let value): presence = value
         case .rejected(let code): return .rejected(code)
         }
@@ -1161,19 +1160,16 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             sourceID: operation.sourceID,
             correlationID: nil
         ) else { return .rejected(.invalidCorrelation) }
-        let objectID: UUID16
-        switch payloadReader.advertisedObjectIdentity(operation.payload) {
-        case .identified(let value): objectID = value
-        case .malformed: return .rejected(.malformedPayload)
-        }
-        let role = payloadReader.advertisedObjectRole(operation.payload)
+        let objectID = advertised.objectID
+        let role = advertised.role
+        let filters = payloadReader.outboundEventTypeFilters(for: operation, advertised: advertised)
 
         if let index = localObjectIndex(sourceID: operation.sourceID, objectID: objectID) {
             let isRenew = presence != nil
                 && objects[index].leaseMS > 0
                 && objects[index].ownerEpoch == presence?.ownerEpoch
             if let rejection = emitProfilePublications(
-                operation, key: key, filters: payloadReader.outboundEventTypeFilters(for: operation), sink: &sink
+                operation, key: key, filters: filters, sink: &sink
             ) {
                 return .rejected(rejection)
             }
@@ -1208,7 +1204,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return .rejected(.capacityExceeded)
         }
         if let rejection = emitProfilePublications(
-            operation, key: key, filters: payloadReader.outboundEventTypeFilters(for: operation), sink: &sink
+            operation, key: key, filters: filters, sink: &sink
         ) {
             return .rejected(rejection)
         }
@@ -1325,13 +1321,15 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               operation.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        let valid = payloadReader.validatePayload(operation.payload, for: operation.capability)
-        guard valid else { return .rejected(.malformedPayload) }
-        if presenceState != .disabled, operation.capability == .advertise {
-            return processPresenceOutboundAdvertise(operation, nowMS: nowMS, sink: &sink)
+        guard let content = payloadReader.validatedContent(of: operation.payload, for: operation.capability) else {
+            return .rejected(.malformedPayload)
+        }
+        let advertised = content.advertised
+        if presenceState != .disabled, let advertised {
+            return processPresenceOutboundAdvertise(operation, advertised: advertised, nowMS: nowMS, sink: &sink)
         }
         guard let key = try? ProtocolRoutingKey(capability: operation.capability, sourceID: operation.sourceID, correlationID: operation.correlationID) else { return .rejected(.invalidCorrelation) }
-        let filters = payloadReader.outboundEventTypeFilters(for: operation)
+        let filters = payloadReader.outboundEventTypeFilters(for: operation, advertised: advertised)
         var request: ProtocolRequestLedger<capacity>.NewRequest?
         var secondKey: ProtocolRoutingKey?
         switch operation.capability {
@@ -1353,6 +1351,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let objectTransition = planObjectTransition(
             capability: operation.capability,
             payload: operation.payload,
+            advertised: advertised,
             sourceID: operation.sourceID,
             local: true
         )
@@ -1535,16 +1534,16 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private func planObjectTransition(
         capability: ProtocolCapability,
         payload: ByteSlice,
+        advertised: AdvertisedObject?,
         sourceID: UUID16,
         local: Bool
     ) -> ObjectTransitionResult {
         var deadvertiseMask = InlineArray<capacity, Bool>(repeating: false)
         switch capability {
         case .advertise:
-            guard case .identified(let objectID) = payloadReader.advertisedObjectIdentity(payload) else {
-                return .rejected(.malformedPayload)
-            }
-            let role = payloadReader.advertisedObjectRole(payload)
+            guard let advertised else { return .rejected(.malformedPayload) }
+            let objectID = advertised.objectID
+            let role = advertised.role
             var activeCount = 0
             var freeIndex: Int?
             var peerIndex: Int?

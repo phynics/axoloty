@@ -34,15 +34,90 @@ struct ProtocolPayloadReader: Sendable {
         return try? AssociateWireData(from: reader)
     }
 
-    /// Reads the optional presence lease and rejects one that is incomplete
-    /// or out of range.
-    func presenceLease(from payload: ByteSlice) -> PresenceParseResult {
-        let reader = payload.withBytes { pointer, length in
-            codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
+    /// What the processor needs from the payload of an Advertise.
+    ///
+    /// The strings borrow from the payload.
+    struct AdvertisedObject: ~Sendable {
+        /// The presence lease, or the rejection of one that is incomplete or
+        /// out of range. Only a processor with presence looks at it.
+        var presence: PresenceParseResult
+        var objectID: UUID16
+        /// `nil` when the field is absent or not a string.
+        var coreType: ByteSlice?
+        /// `nil` when the field is absent or not a string.
+        var objectType: ByteSlice?
+
+        var role: ObjectRole {
+            guard let coreType else { return .other }
+            if coreType.equals("IoSource") { return .ioSource }
+            if coreType.equals("IoActor") { return .ioActor }
+            return .other
         }
-        guard let advertised = try? AdvertiseWireData(from: reader) else {
-            return .rejected(.malformedPayload)
+    }
+
+    /// What a valid payload tells the processor before it plans a transition.
+    struct ValidatedContent: ~Sendable {
+        /// The object of an Advertise, or `nil` for any other capability.
+        var advertised: AdvertisedObject?
+    }
+
+    /// Validates a payload, and reads the object of an Advertise on the way.
+    ///
+    /// - Returns: The content, or `nil` for a malformed payload.
+    func validatedContent(of payload: ByteSlice, for capability: ProtocolCapability) -> ValidatedContent? {
+        guard capability == .advertise else {
+            return validatePayload(payload, for: capability) ? ValidatedContent(advertised: nil) : nil
         }
+        guard let object = advertisedObject(in: payload) else { return nil }
+        return ValidatedContent(advertised: object)
+    }
+
+    /// Validates the payload of an Advertise and reads it once.
+    ///
+    /// The frame is read here, its keys are checked next, and one walk of the
+    /// object reads the rest. Each step is a function of its own, so the large
+    /// tables of the first two are never on the stack together.
+    ///
+    /// `@inline(never)` is load-bearing: inlining this into
+    /// `ProtocolProcessor.processProfileInbound` adds its temporaries to the
+    /// stack slot of every inbound frame.
+    ///
+    /// CoatyJS requires a non-empty string `objectId`. Axoloty tracks objects by
+    /// ``UUID16``, so an object with any other string is malformed here.
+    ///
+    /// - Returns: The object, or `nil` for a malformed payload. This includes an
+    ///   object that repeats a key, exceeds the work limit of that check, or
+    ///   has no `objectId` that is a UUID.
+    @inline(never)
+    func advertisedObject(in payload: ByteSlice) -> AdvertisedObject? {
+        guard let frame = advertiseFrame(in: payload), frame.object.hasValidKeys() else { return nil }
+        let identity = frame.object.readIdentity()
+        guard let objectID = identity.objectID else { return nil }
+        return AdvertisedObject(
+            presence: frame.presence,
+            objectID: objectID,
+            coreType: identity.coreType,
+            objectType: identity.objectType
+        )
+    }
+
+    /// Reads the frame of an Advertise. The keys of its object are not checked.
+    ///
+    /// `@inline(never)` is load-bearing: the index of the frame leaves the
+    /// stack before the caller checks the keys of the object.
+    @inline(never)
+    private func advertiseFrame(
+        in payload: ByteSlice
+    ) -> (object: WireNestedObject, presence: PresenceParseResult)? {
+        payload.withBytes { pointer, length in
+            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
+            guard let advertised = try? AdvertiseWireData(from: reader),
+                  let object = reader.nestedObject("object") else { return nil }
+            return (object, Self.presence(of: advertised))
+        }
+    }
+
+    private static func presence(of advertised: AdvertiseWireData) -> PresenceParseResult {
         let declaredLease = advertised.leaseMS
         let declaredEpoch = advertised.ownerEpoch
         guard (declaredLease == nil) == (declaredEpoch == nil) else {
@@ -61,16 +136,18 @@ struct ProtocolPayloadReader: Sendable {
 
     /// Returns the key that selects the handlers of an inbound frame.
     ///
+    /// - Parameters:
+    ///   - frame: The inbound frame.
+    ///   - objectType: The object type of an Advertise.
+    ///
     /// `@inline(never)` is load-bearing: inlining this into
     /// `ProtocolProcessor.processProfileInbound` adds the reader of an Associate,
     /// about 1.5 KB, to the stack slot of every inbound frame.
     @inline(never)
-    func deliveryKey(for frame: BorrowedProtocolFrame) -> BorrowedProtocolDeliveryKey {
+    func deliveryKey(for frame: BorrowedProtocolFrame, objectType: ByteSlice?) -> BorrowedProtocolDeliveryKey {
         switch frame.routingKey.capability {
         case .advertise:
-            if let objectType = advertisedObjectType(frame.payload) {
-                return .advertiseFilter(objectType)
-            }
+            if let objectType { return .advertiseFilter(objectType) }
             if let filter = frame.eventTypeFilter { return .advertiseFilter(filter) }
         case .channel:
             if let channel = frame.eventTypeFilter { return .channel(channel) }
@@ -120,18 +197,6 @@ struct ProtocolPayloadReader: Sendable {
         return eventType.validatesFilter(value, isObjectType: kind == .objectType) ? nil : .malformedFrame
     }
 
-    private func advertisedObjectType(_ payload: ByteSlice) -> ByteSlice? {
-        embeddedObject(in: payload)?.readString("objectType")
-    }
-
-    /// Reads the role of an object that ``advertisedObjectIdentity(_:)`` accepted.
-    func advertisedObjectRole(_ payload: ByteSlice) -> ObjectRole {
-        guard let coreType = embeddedObject(in: payload)?.readString("coreType") else { return .other }
-        if coreType.equals("IoSource") { return .ioSource }
-        if coreType.equals("IoActor") { return .ioActor }
-        return .other
-    }
-
     /// Borrows the `object` field of a payload. Its keys are not checked yet.
     ///
     /// `@inline(never)` is load-bearing: the index of the frame leaves the
@@ -148,25 +213,37 @@ struct ProtocolPayloadReader: Sendable {
         secondary: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?
     )
 
-    func outboundEventTypeFilters(for operation: ProtocolLocalOperation) -> PublicationFilters {
+    /// Returns the event type filters of a publication.
+    ///
+    /// - Parameters:
+    ///   - operation: The operation to publish.
+    ///   - advertised: The object of an Advertise, or `nil` for other operations.
+    func outboundEventTypeFilters(
+        for operation: ProtocolLocalOperation,
+        advertised: AdvertisedObject?
+    ) -> PublicationFilters {
         switch operation.capability {
-        case .advertise, .update:
+        case .advertise:
+            return objectFilters(coreType: advertised?.coreType, objectType: advertised?.objectType)
+        case .update:
             // An Update has no identity check, so the keys are checked here.
-            guard let object = embeddedObject(in: operation.payload), object.hasValidKeys(),
-                  let coreType = object.readString("coreType") else {
-                return (nil, nil)
-            }
-            let decodesJSON = codec.profile == .coaty3JSON
-            guard let objectType = object.readString("objectType"),
-                  !Self.isCanonicalObjectType(objectType, for: coreType, decodesJSON: decodesJSON) else {
-                return ((coreType, .direct), nil)
-            }
-            return ((coreType, .direct), (objectType, .objectType))
+            guard let object = embeddedObject(in: operation.payload), object.hasValidKeys() else { return (nil, nil) }
+            let identity = object.readIdentity()
+            return objectFilters(coreType: identity.coreType, objectType: identity.objectType)
         case .channel, .call, .associate:
             return (operation.operationName.map { ($0, .direct) }, nil)
         default:
             return (nil, nil)
         }
+    }
+
+    private func objectFilters(coreType: ByteSlice?, objectType: ByteSlice?) -> PublicationFilters {
+        guard let coreType else { return (nil, nil) }
+        guard let objectType,
+              !Self.isCanonicalObjectType(objectType, for: coreType, decodesJSON: codec.profile == .coaty3JSON) else {
+            return ((coreType, .direct), nil)
+        }
+        return ((coreType, .direct), (objectType, .objectType))
     }
 
     private static func sliceEquals(
@@ -207,32 +284,9 @@ struct ProtocolPayloadReader: Sendable {
         return sliceEquals(objectType, canonical, decodesJSON: decodesJSON)
     }
 
-    /// The result of identifying an Advertise's embedded object.
-    enum AdvertiseObjectIdentity {
-        /// The embedded object map carries a UUID `objectId`.
-        case identified(UUID16)
-        /// The embedded object is not a map, repeats a key, exceeds the work
-        /// limit of that check, or has no `objectId` that is a UUID.
-        case malformed
-    }
-
-    /// Identifies the advertised object from its embedded object map.
-    ///
-    /// CoatyJS requires a plain object with a non-empty string `objectId`.
-    /// Axoloty tracks objects by ``UUID16``, so a non-UUID string cannot be
-    /// tracked and is rejected. A non-map `object` and a missing or wrong-kind
-    /// `objectId` are malformed rather than being keyed by the source ID.
-    ///
-    /// `@inline(never)` is load-bearing: inlining this into
-    /// `ProtocolProcessor.processProfileInbound` adds its temporaries to the
-    /// stack slot of every inbound frame.
-    @inline(never)
-    func advertisedObjectIdentity(_ payload: ByteSlice) -> AdvertiseObjectIdentity {
-        guard let object = embeddedObject(in: payload), object.hasValidKeys(),
-              let objectID = object.readUUID("objectId") else { return .malformed }
-        return .identified(objectID)
-    }
-
+    /// Whether a payload is valid for its family. For a frame or an operation,
+    /// use ``validatedContent(of:for:)``, which also returns the object of an
+    /// Advertise.
     func validatePayload(_ payload: ByteSlice, for capability: ProtocolCapability) -> Bool {
         if capability == .ioValue {
             // IoValue payloads are bare application bytes on both profiles;

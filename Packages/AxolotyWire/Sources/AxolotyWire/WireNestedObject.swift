@@ -53,8 +53,7 @@ public struct WireNestedObject: ~Sendable {
         var fields = WireJSONFieldCursor(bytes: UnsafeBufferPointer(start: bytes, count: length))
         while let field = fields.next() {
             guard wireFieldKeyEquals(bytes: bytes, range: field.key, key: key, decodesEscapes: true) else { continue }
-            guard field.value.count >= 2, bytes[field.value.lowerBound] == 0x22 else { return nil }
-            return ByteSlice(bytes: bytes.advanced(by: field.value.lowerBound + 1), length: field.value.count - 2)
+            return jsonString(field.value)
         }
         return nil
     }
@@ -69,6 +68,57 @@ public struct WireNestedObject: ~Sendable {
             return try? value.readUUID()
         }
         return readString(key).flatMap(UUID16.init(parsing:))
+    }
+
+    /// The fields that identify a Coaty object.
+    ///
+    /// The strings borrow the frame and are encoded as in ``readString(_:)``.
+    @_spi(AxolotyProtocol)
+    public struct Identity: ~Sendable {
+        /// The `objectId`, or `nil` when it is absent or not a UUID.
+        public fileprivate(set) var objectID: UUID16?
+        /// The `coreType`, or `nil` when it is absent or not a string.
+        public fileprivate(set) var coreType: ByteSlice?
+        /// The `objectType`, or `nil` when it is absent or not a string.
+        public fileprivate(set) var objectType: ByteSlice?
+    }
+
+    /// Reads the identifying fields in one walk.
+    ///
+    /// Call ``hasValidKeys()`` first. If a key repeats, the result is not defined.
+    public func readIdentity() -> Identity {
+        var identity = Identity()
+        if isCBOR {
+            _ = try? forEachCBORField { range, value in
+                var value = value
+                if wireFieldKeyEquals(bytes: bytes, range: range, key: "objectId", decodesEscapes: false) {
+                    identity.objectID = try? value.readUUID()
+                } else if wireFieldKeyEquals(bytes: bytes, range: range, key: "coreType", decodesEscapes: false) {
+                    identity.coreType = try? value.readTextString()
+                } else if wireFieldKeyEquals(bytes: bytes, range: range, key: "objectType", decodesEscapes: false) {
+                    identity.objectType = try? value.readTextString()
+                }
+                return true
+            }
+            return identity
+        }
+        var fields = WireJSONFieldCursor(bytes: UnsafeBufferPointer(start: bytes, count: length))
+        while let field = fields.next() {
+            if wireFieldKeyEquals(bytes: bytes, range: field.key, key: "objectId", decodesEscapes: true) {
+                identity.objectID = jsonString(field.value).flatMap(UUID16.init(parsing:))
+            } else if wireFieldKeyEquals(bytes: bytes, range: field.key, key: "coreType", decodesEscapes: true) {
+                identity.coreType = jsonString(field.value)
+            } else if wireFieldKeyEquals(bytes: bytes, range: field.key, key: "objectType", decodesEscapes: true) {
+                identity.objectType = jsonString(field.value)
+            }
+        }
+        return identity
+    }
+
+    /// The content of a JSON string value, without quotes.
+    private func jsonString(_ value: Range<Int>) -> ByteSlice? {
+        guard value.count >= 2, bytes[value.lowerBound] == 0x22 else { return nil }
+        return ByteSlice(bytes: bytes.advanced(by: value.lowerBound + 1), length: value.count - 2)
     }
 
     /// A reader at the value of `key`.
@@ -208,12 +258,36 @@ struct WireJSONFieldCursor {
     }
 
     private mutating func skipString() {
-        offset += 1
-        while offset < bytes.count {
-            let byte = bytes[offset]
-            offset += byte == 0x5C ? 2 : 1
-            if byte == 0x22 { return }
+        guard let base = bytes.baseAddress else { return }
+        let end = bytes.count
+        var cursor = offset + 1
+        while cursor < end {
+            // The string is valid, so only a quote and a backslash matter. Do
+            // not assume alignment.
+            if end - cursor >= 8 {
+                let word = UnsafeRawPointer(base).loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
+                let found = Self.quotesAndBackslashes(in: UInt64(littleEndian: word))
+                guard found != 0 else {
+                    cursor += 8
+                    continue
+                }
+                cursor += found.trailingZeroBitCount / 8
+            }
+            let byte = base[cursor]
+            cursor += byte == 0x5C ? 2 : 1
+            if byte == 0x22 { break }
         }
+        offset = cursor
+    }
+
+    /// Marks the high bit of each quote and backslash. Bytes above the first
+    /// match can be marked by mistake, so use only the lowest mark.
+    @inline(__always)
+    private static func quotesAndBackslashes(in word: UInt64) -> UInt64 {
+        let ones: UInt64 = 0x0101_0101_0101_0101
+        let quotes = word ^ 0x2222_2222_2222_2222
+        let backslashes = word ^ 0x5C5C_5C5C_5C5C_5C5C
+        return (((quotes &- ones) & ~quotes) | ((backslashes &- ones) & ~backslashes)) & 0x8080_8080_8080_8080
     }
 
     private mutating func skipValue() {
