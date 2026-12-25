@@ -64,6 +64,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   an earlier loss gets all announcements again (#1306). Peers could miss the
   runtime until its next reconnect. If this happened while IO routing or
   SensorThings started again, the runtime could stay in `.reconnecting`.
+- An object filter on a property name with a backslash, a quote or a control
+  character matches (#1309). It never matched, and encoding it again changed the
+  name.
 
 ## [1.5.0] - 2026-12-24
 

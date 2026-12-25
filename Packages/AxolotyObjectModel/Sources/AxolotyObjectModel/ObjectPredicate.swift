@@ -431,11 +431,32 @@ public struct ObjectPredicate<let nodeCapacity: Int, let pathCapacity: Int, let 
         let arenaStart = arenaLength
         do throws(WireDecodeError) {
             try value.withDecodedScalars(in: start..<(start + length)) { scalar in
-                appendUTF8Scalar(scalar, failure: &failure)
+                appendPathScalar(scalar, failure: &failure)
             }
         } catch { failure = ObjectError(.invalidPredicatePath) }
         guard failure == nil else { arenaLength = arenaStart; return }
         segments[segmentIndex] = PredicateSegment(start: arenaStart, length: arenaLength - arenaStart)
+    }
+
+    /// Stores a path segment as JSON string content, which the comparison and
+    /// the encoder expect. Only characters that need an escape get one.
+    private mutating func appendPathScalar(_ scalar: UInt32, failure: inout ObjectError?) {
+        switch scalar {
+        case 0x22, 0x5C:
+            appendUTF8Scalar(0x5C, failure: &failure)
+            appendUTF8Scalar(scalar, failure: &failure)
+        case 0..<0x20:
+            // \u00XX
+            appendUTF8Scalar(0x5C, failure: &failure)
+            appendUTF8Scalar(0x75, failure: &failure)
+            appendUTF8Scalar(0x30, failure: &failure)
+            appendUTF8Scalar(0x30, failure: &failure)
+            appendUTF8Scalar(scalar < 0x10 ? 0x30 : 0x31, failure: &failure)
+            let digit = scalar & 0xF
+            appendUTF8Scalar(digit < 10 ? digit + 0x30 : digit + 0x57, failure: &failure)
+        default:
+            appendUTF8Scalar(scalar, failure: &failure)
+        }
     }
 
     private mutating func appendUTF8Scalar(_ scalar: UInt32, failure: inout ObjectError?) {
