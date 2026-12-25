@@ -170,6 +170,34 @@ struct WireNestedObjectTests {
                 #expect(nested.readString("coreType")?.ownedBytes() == indexed.readString("coreType")?.ownedBytes())
                 #expect(nested.readUUID("objectId") == indexed.readUUID("objectId"))
                 #expect(nested.readString("missing") == nil)
+                expectIdentityMatchesSingleReads(nested)
+            }
+        }
+    }
+
+    /// The field walk skips eight bytes of a string at a time.
+    @Test("a string of any length and content ends at its own quote", arguments: 0..<20)
+    func stringEnds(length: Int) throws {
+        // A quote and a backslash with a set high bit, and bytes next to both.
+        for special in [#"\""#, #"\\"#, #"\u0022"#, "\u{A2}", "\u{DC}", "!", "#", "[", "]", "}", ","] {
+            for position in 0...length {
+                let content = String(repeating: "a", count: position) + special
+                    + String(repeating: "b", count: length - position)
+                let bytes = object([
+                    (content, text(content, .coaty3JSON)), ("objectType", text(content, .coaty3JSON)),
+                    ("objectId", text(objectID, .coaty3JSON)),
+                ], .coaty3JSON)
+                try bytes.withUnsafeBufferPointer { buffer in
+                    let nested = try #require(WireCodec(profile: .coaty3JSON).nestedObject(
+                        validating: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+                    ))
+                    let identity = nested.readIdentity()
+                    #expect(identity.objectID == UUID16(parsing: objectID), "\(content)")
+                    let expected = Array(content.utf8)
+                    #expect(identity.objectType.map { slice in
+                        (0..<slice.length).map { slice.byte(at: $0) } == expected.map { Optional($0) }
+                    } == true, "\(content)")
+                }
             }
         }
     }
@@ -190,6 +218,7 @@ struct WireNestedObjectTests {
                 #expect(object.readString("a") == nil)
                 #expect(object.readUUID("objectId") == reader.nestedObject("object")?.readUUID("objectId"))
                 #expect(object.readUUID("objectId")?.bytes.0 == 7)
+                expectIdentityMatchesSingleReads(object)
             }
         }
     }
@@ -210,6 +239,29 @@ struct WireNestedObjectTests {
         #expect(id(valid + [0x30]) == nil)
         // An array of text is not an object with these keys.
         #expect(id(profile == .coaty3JSON ? Array(#"["objectId"]"#.utf8) : [0x81] + text("objectId", profile)) == nil)
+    }
+
+    @Test("the identity of an object is absent field by field", arguments: profiles)
+    func identityOfUnusualObjects(profile: WireProfile) throws {
+        let number: [UInt8] = profile == .coaty3JSON ? Array("1".utf8) : [0x01]
+        let fields: [[(String, [UInt8])]] = [
+            [],
+            [("objectId", text("not-a-uuid", profile)), ("coreType", number), ("objectType", text("com.example.A", profile))],
+            [("objectType", number), ("nested", object([("coreType", text("No", profile))], profile)), ("objectId", number)],
+        ]
+        for value in fields {
+            try object([("object", object(value, profile))], profile).withUnsafeBufferPointer { buffer in
+                let reader = WireCodec(profile: profile).reader(bytes: buffer.baseAddress!, length: buffer.count)
+                expectIdentityMatchesSingleReads(try #require(reader.nestedObject("object")))
+            }
+        }
+    }
+
+    private func expectIdentityMatchesSingleReads(_ object: WireNestedObject) {
+        let identity = object.readIdentity()
+        #expect(identity.objectID == object.readUUID("objectId"))
+        #expect(identity.coreType?.ownedBytes() == object.readString("coreType")?.ownedBytes())
+        #expect(identity.objectType?.ownedBytes() == object.readString("objectType")?.ownedBytes())
     }
 
     // MARK: - Repeated keys among many

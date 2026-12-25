@@ -209,19 +209,19 @@ emission lives in separate helpers. In #1061 the split reduced the frame of
 `processProfileInbound` from 9,208 to 1,672 bytes in a release build and from
 34,968 to 5,768 bytes in a debug build. The three helpers are
 `@inline(never)`; inlining them restores the merged frame. The same applies to
-`advertisedObjectIdentity` and `deliveryKey` of `ProtocolPayloadReader`, which
-each added about 1.5 KB when they were inlined. Since #1307 the first one holds no
-field index. The index of the frame and the key table of the object are in two
-functions that never run at the same time. The table below does not contain
-these functions.
+`advertisedObject` and `deliveryKey` of `ProtocolPayloadReader`, which
+each add about 1.5 KB when they are inlined. The first one reads all that the
+processor needs from an Advertise (#1315). The index of the frame and the key table
+of the object are in two functions that never run at the same time. The table below
+does not contain these functions.
 
 `make measure-receive-stack` prints the current frames. Add
 `STACK_CONFIGURATION=debug` for the debug build. These are the values for the
-protocol sources after #1307:
+protocol sources after #1315:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` | 1,336 B | 5,016 B |
+| `processProfileInbound` | 1,464 B | 5,880 B |
 | `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
 | `emitAssociationChange` | 3,032 B | 5,320 B |
@@ -342,16 +342,16 @@ field before the object's required identity fields. The table shows one
 sample per operation in milliseconds on a shared x86-64 Linux host with
 the pinned Swift 6.4.3 debug build. Measurements exclude fixture construction
 and output encoding. Inbound and outbound times include their own reader
-construction and repeated validation of nested object data.
+construction. The values were measured again for #1315.
 
 | Encoding | Frame | Reader | Inbound | Outbound |
 |---|---:|---:|---:|---:|
-| JSON | 2,048 B | 0.098 | 0.138 | 0.110 |
-| JSON | 8 MiB | 25.514 | 79.720 | 101.200 |
-| JSON | 64 MiB | 91.709 | 698.103 | 926.167 |
-| CBOR | 2,048 B | 0.061 | 1.144 | 0.119 |
-| CBOR | 8 MiB | 8.285 | 66.089 | 76.525 |
-| CBOR | 64 MiB | 66.859 | 430.456 | 548.392 |
+| JSON | 2,048 B | 0.100 | 0.105 | 0.056 |
+| JSON | 8 MiB | 10.871 | 39.228 | 39.442 |
+| JSON | 64 MiB | 86.136 | 314.064 | 313.403 |
+| CBOR | 2,048 B | 0.046 | 0.097 | 0.044 |
+| CBOR | 8 MiB | 7.572 | 7.722 | 7.664 |
+| CBOR | 64 MiB | 60.164 | 60.440 | 60.255 |
 
 On this build, `MemoryLayout.stride` measured 1,056 bytes for the reader,
 96 for the JSON scanner and 8,200 for the optional direct-array index
@@ -367,6 +367,26 @@ has a fixed work limit for each top-level field. About 1,300 unordered integer
 keys fit. A map beyond the limit fails with `payloadExceedsLimit`. Prefix walks
 skip already validated text by length. The samples above cover large strings
 and do not bound worst-case latency.
+
+#### Release build
+
+The debug build above exaggerates the cost of plain Swift loops. This comparison
+for #1315 uses a release build on the same kind of host, and shows the median of 15
+samples (2,001 for the small frame). Each Advertise has one long text field. The
+times are in microseconds.
+
+| Encoding | Frame | Reader | Inbound, 1.6.1 | Inbound, #1315 | Outbound, 1.6.1 | Outbound, #1315 |
+|---|---:|---:|---:|---:|---:|---:|
+| JSON | 1,830 B | 2.0 | 22 | 4.7 | 37 | 4.8 |
+| JSON | 1 MiB | 200 | 10,000 | 560 | 15,000 | 560 |
+| JSON | 8 MiB | 1,700 | 80,000 | 4,800 | 118,000 | 4,700 |
+| CBOR | 1,814 B | 2.3 | 6.7 | 4.7 | 7.2 | 4.7 |
+| CBOR | 1 MiB | 112 | 430 | 113 | 435 | 114 |
+| CBOR | 8 MiB | 970 | 4,100 | 980 | 4,100 | 960 |
+
+An Advertise now costs one reader pass in CBOR. In JSON, the check for repeated
+keys and the search for the identifying fields each read the object once more, so
+it is about three passes. Both skip a text eight bytes at a time, as the reader does.
 
 ### Hosted runtime retention (#1090)
 

@@ -18,6 +18,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
   release. For others the lease still decides. See
   [When a host is lost](docs/transports/zenoh.md#when-a-host-is-lost).
 
+### Changed
+
+- The protocol core reads the payload of an Advertise once instead of 7 to 10 times
+  (#1315). In a release build on x86-64 Linux, an inbound message of 8 MiB takes
+  4.8 ms instead of 80 ms in JSON, and 1.0 ms instead of 4.1 ms in CBOR. For the
+  default limit of 2 KiB, JSON takes 5 µs instead of 22 µs. Results and errors are
+  the same.
+
 ## [1.6.1] - 2026-12-25
 
 ### Fixed

@@ -6,6 +6,7 @@ import AxolotyWire
 
 @Suite("Protocol payload reader")
 struct ProtocolPayloadReaderTests {
+    private static let object = #"{"objectId":"0affa11f-0000-4000-8000-000000000001"}"#
     private let reader = ProtocolPayloadReader(codec: WireCodec(profile: .coaty3JSON))
 
     // MARK: - Presence lease
@@ -19,8 +20,8 @@ struct ProtocolPayloadReaderTests {
         (1_000, 2_147_483_648, false)
     ])
     func presenceLeaseBounds(leaseMS: Int, ownerEpoch: Int, isValid: Bool) throws {
-        let json = #"{"object":{},"leaseMs":\#(leaseMS),"ownerEpoch":\#(ownerEpoch)}"#
-        switch try withBorrowedBytes(json, { reader.presenceLease(from: $0) }) {
+        let json = #"{"object":\#(Self.object),"leaseMs":\#(leaseMS),"ownerEpoch":\#(ownerEpoch)}"#
+        switch try #require(try withBorrowedBytes(json) { reader.advertisedObject(in: $0)?.presence }) {
         case .success(let lease):
             #expect(isValid)
             #expect(lease?.leaseMS == UInt32(leaseMS))
@@ -32,18 +33,49 @@ struct ProtocolPayloadReaderTests {
     }
 
     @Test("a presence lease needs both of its fields or neither", arguments: [
-        (#"{"object":{}}"#, true),
-        (#"{"object":{},"leaseMs":1000}"#, false),
-        (#"{"object":{},"ownerEpoch":1}"#, false)
+        ("", true),
+        (#","leaseMs":1000"#, false),
+        (#","ownerEpoch":1"#, false)
     ])
-    func presenceLeaseFields(json: String, isValid: Bool) throws {
-        switch try withBorrowedBytes(json, { reader.presenceLease(from: $0) }) {
+    func presenceLeaseFields(fields: String, isValid: Bool) throws {
+        let json = #"{"object":\#(Self.object)\#(fields)}"#
+        switch try #require(try withBorrowedBytes(json) { reader.advertisedObject(in: $0)?.presence }) {
         case .success(let lease):
             #expect(isValid)
             #expect(lease?.leaseMS == nil)
         case .rejected(let code):
             #expect(!isValid)
             #expect(code == .malformedPayload)
+        }
+    }
+
+    // MARK: - Advertised object
+
+    @Test("an Advertise needs an object with an ID and without repeated keys", arguments: [
+        #"{"object":{}}"#,
+        #"{"object":{"objectId":"not-a-uuid"}}"#,
+        #"{"object":{"objectId":1}}"#,
+        #"{"object":{"objectId":"0affa11f-0000-4000-8000-000000000001","name":"a","name":"b"}}"#,
+        #"{"object":[]}"#,
+        #"{"other":{"objectId":"0affa11f-0000-4000-8000-000000000001"}}"#,
+        #"{"object":\#(object),"leaseMs":"1000"}"#,
+        #"{"object":\#(object)"#,
+    ])
+    func malformedAdvertise(json: String) throws {
+        let isMalformed = try withBorrowedBytes(json) { reader.advertisedObject(in: $0) == nil }
+        #expect(isMalformed)
+    }
+
+    @Test("one read returns the ID, the types and the role")
+    func advertisedObjectFields() throws {
+        let id = "0affa11f-0000-4000-8000-000000000001"
+        let json = #"{"object":{"objectType":"com.example.A","name":"a","coreType":"IoActor","objectId":"\#(id)"}}"#
+        try withBorrowedBytes(json) { payload in
+            let object = try #require(reader.advertisedObject(in: payload))
+            #expect(object.objectID == UUID16(parsing: id))
+            #expect(object.coreType?.ownedBytes() == Array("IoActor".utf8))
+            #expect(object.objectType?.ownedBytes() == Array("com.example.A".utf8))
+            #expect(object.role == .ioActor)
         }
     }
 
@@ -116,9 +148,12 @@ struct ProtocolPayloadReaderTests {
     private func advertiseFilters(
         coreType: String, objectType: String
     ) throws -> (primary: [UInt8]?, secondary: [UInt8]?) {
-        let json = #"{"object":{"coreType":"\#(coreType)","objectType":"\#(objectType)"}}"#
+        let json = #"{"object":{"objectId":"0affa11f-0000-4000-8000-000000000001","coreType":"\#(coreType)","objectType":"\#(objectType)"}}"#
         return try withBorrowedBytes(json) { payload in
-            let filters = reader.outboundEventTypeFilters(for: .advertise(sourceID: .zero, payload: payload))
+            let filters = reader.outboundEventTypeFilters(
+                for: .advertise(sourceID: .zero, payload: payload),
+                advertised: reader.advertisedObject(in: payload)
+            )
             return (filters.primary?.value.ownedBytes(), filters.secondary?.value.ownedBytes())
         }
     }

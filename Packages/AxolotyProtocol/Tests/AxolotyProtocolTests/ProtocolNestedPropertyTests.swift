@@ -83,8 +83,10 @@ struct ProtocolNestedPropertyTests {
     func roleAndDeliveryKey(count: Int, profile: WireProfile) throws {
         let reader = ProtocolPayloadReader(codec: WireCodec(profile: profile))
         try Self.withFrame("ADV:IoSource", Self.payload(count, profile: profile), profile) { frame in
-            #expect(reader.advertisedObjectRole(frame.payload) == .ioSource)
-            guard case .advertiseFilter(let objectType) = reader.deliveryKey(for: frame) else {
+            #expect(reader.advertisedObject(in: frame.payload)?.role == .ioSource)
+            guard case .advertiseFilter(let objectType) = reader.deliveryKey(
+                for: frame, objectType: reader.advertisedObject(in: frame.payload)?.objectType
+            ) else {
                 Issue.record("expected the object type")
                 return
             }
