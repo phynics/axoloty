@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.5.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.6.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -57,26 +57,9 @@ and explicit resource limits. The owner accepted this direction on
 ## Next releases
 
 The owner accepted this plan on 2026-12-24. The versions show the order and are
-not dates. The owner approves each release. The first step of the plan, safe behavior
-under load, ships in [1.5.0](./releases/1.5.0.md).
-
-### 1.6.0: Zenoh without a central router
-
-[Epic #1281](https://github.com/phynics/axoloty/issues/1281) removes the single
-`zenohd` that every client needs today. Hosts on one network find each other. A
-host with a fixed address can act as an entry point for the others.
-
-- [ADR 0022](./adr/0022-zenoh-without-a-central-router.md) sets the topology and
-  its limits.
-- Peers on one network link within about 2 seconds
-  ([#1280](https://github.com/phynics/axoloty/issues/1280)).
-- The binding gets a router mode, listen endpoints and several connect endpoints
-  ([#1282](https://github.com/phynics/axoloty/issues/1282)). At most two entry
-  points are supported at first.
-- The runtime reports its links, and announces its objects again when a link
-  appears ([#1283](https://github.com/phynics/axoloty/issues/1283)).
-
-This release has no encryption. Use entry points only on networks that you trust.
+not dates. The owner approves each release. Two steps are done: safe behavior
+under load in [1.5.0](./releases/1.5.0.md), and Zenoh without a central router in
+[1.6.0](./releases/1.6.0.md) ([ADR 0022](./adr/0022-zenoh-without-a-central-router.md)).
 
 ### 1.7.0: Zenoh outside one network
 
@@ -87,12 +70,18 @@ This release has no encryption. Use entry points only on networks that you trust
 - The layouts are qualified on two real networks
   ([#1286](https://github.com/phynics/axoloty/issues/1286)).
 
-Gnostic needs the epic before its 1.0
+Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh
 bugs that affect this plan are tracked in
 [#1292](https://github.com/phynics/axoloty/issues/1292). Zenoh stays experimental
 until the conditions in [#1278](https://github.com/phynics/axoloty/issues/1278)
 hold.
+
+### Later
+
+- Typed values on `coaty/3` hosts can have 256 fields instead of 24
+  ([#1340](https://github.com/phynics/axoloty/issues/1340),
+  [ADR 0023](./adr/0023-field-limits-by-role.md)).
 
 ## Completed: Core 1.0 and embedded v1
 
@@ -102,7 +91,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.5.0.md`](./releases/1.5.0.md),
+are [`docs/releases/1.6.0.md`](./releases/1.6.0.md),
+[`docs/releases/1.5.0.md`](./releases/1.5.0.md),
 [`docs/releases/1.4.0.md`](./releases/1.4.0.md),
 [`docs/releases/1.3.0.md`](./releases/1.3.0.md),
 [`docs/releases/1.2.0.md`](./releases/1.2.0.md),
@@ -146,7 +136,8 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
 ### Zenoh status
 
 - **Host binding:** shipped experimental in 0.9.0 as the `AxolotyZenoh`
-  package, in client and peer modes. It is still experimental in 1.5.0.
+  package, in client and peer modes. 1.6.0 adds router mode. It is still
+  experimental in 1.6.0.
 - **Embedded binding:** firmware and carrier work belong to
   `phynics/axoloty-embedded`. Device peer-mode qualification is deferred beyond
   embedded v1.
