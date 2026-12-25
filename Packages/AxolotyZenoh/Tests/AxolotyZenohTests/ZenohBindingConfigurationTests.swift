@@ -12,7 +12,7 @@ struct ZenohBindingConfigurationTests {
     func acceptsConfigurationAndBoundaries() throws(ZenohBindingConfigurationError) {
         let configuration = try ZenohBindingConfiguration(
             mode: .client,
-            connectEndpoint: String(repeating: "x", count: 512),
+            connectEndpoints: [String(repeating: "x", count: 512)],
             maximumProfileKeyBytes: 256,
             maximumExternalRoutes: ZenohBindingConfiguration.maximumExternalRouteCapacity,
             receiveKeyCapacity: 256,
@@ -20,20 +20,20 @@ struct ZenohBindingConfigurationTests {
         )
 
         #expect(configuration.mode == .client)
-        #expect(configuration.connectEndpoint.utf8.count == 512)
+        #expect(configuration.connectEndpoints.first?.utf8.count == 512)
         #expect(configuration.maximumProfileKeyBytes == 256)
         #expect(configuration.maximumExternalRoutes == ZenohBindingConfiguration.maximumExternalRouteCapacity)
         #expect(configuration.receiveKeyCapacity == 256)
         #expect(configuration.receivePayloadCapacity == 2048)
 
         let minimums = try ZenohBindingConfiguration(
-            connectEndpoint: "x",
+            connectEndpoints: ["x"],
             maximumProfileKeyBytes: 1,
             maximumExternalRoutes: 1,
             receiveKeyCapacity: 1,
             receivePayloadCapacity: 1
         )
-        #expect(minimums.connectEndpoint == "x")
+        #expect(minimums.connectEndpoints == ["x"])
         #expect(minimums.maximumProfileKeyBytes == 1)
         #expect(minimums.maximumExternalRoutes == 1)
         #expect(minimums.receiveKeyCapacity == 1)
@@ -45,7 +45,7 @@ struct ZenohBindingConfigurationTests {
         let configuration = try ZenohBindingConfiguration()
 
         #expect(configuration.mode == .client)
-        #expect(configuration.connectEndpoint == "tcp/127.0.0.1:7447")
+        #expect(configuration.connectEndpoints == ["tcp/127.0.0.1:7447"])
         #expect(configuration.maximumProfileKeyBytes == 256)
         #expect(configuration.maximumExternalRoutes == ZenohBindingConfiguration.maximumExternalRouteCapacity)
         #expect(configuration.receiveKeyCapacity == ZenohFrameStorage.keyCapacity)
@@ -79,22 +79,22 @@ struct ZenohBindingConfigurationTests {
     @Test("rejects invalid endpoint bytes and endpoint length")
     func rejectsInvalidEndpoints() {
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(connectEndpoint: "")
+            try ZenohBindingConfiguration(connectEndpoints: [""])
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(connectEndpoint: String(repeating: "x", count: 513))
+            try ZenohBindingConfiguration(connectEndpoints: [String(repeating: "x", count: 513)])
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(connectEndpoint: "tcp/router\n")
+            try ZenohBindingConfiguration(connectEndpoints: ["tcp/router\n"])
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(connectEndpoint: "tcp/127.0.0.1 :7447")
+            try ZenohBindingConfiguration(connectEndpoints: ["tcp/127.0.0.1 :7447"])
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(connectEndpoint: "tcp/\"router\"")
+            try ZenohBindingConfiguration(connectEndpoints: ["tcp/\"router\""])
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(connectEndpoint: "tcp/router\\path")
+            try ZenohBindingConfiguration(connectEndpoints: ["tcp/router\\path"])
         }
     }
 
@@ -136,7 +136,8 @@ struct ZenohBindingConfigurationTests {
 
         #expect(labels == [
             "mode",
-            "connectEndpoint",
+            "connectEndpoints",
+            "listenEndpoints",
             "multicastScoutingEnabled",
             "gossipScoutingEnabled",
             "maximumProfileKeyBytes",
@@ -152,7 +153,7 @@ struct ZenohBindingConfigurationTests {
         let configuration = try ZenohBindingConfiguration(mode: .peer)
 
         #expect(configuration.mode == .peer)
-        #expect(configuration.connectEndpoint == "")
+        #expect(configuration.connectEndpoints.isEmpty)
         #expect(configuration.multicastScoutingEnabled)
     }
 
@@ -161,7 +162,7 @@ struct ZenohBindingConfigurationTests {
         let configuration = try ZenohBindingConfiguration()
 
         #expect(configuration.mode == .client)
-        #expect(configuration.connectEndpoint == "tcp/127.0.0.1:7447")
+        #expect(configuration.connectEndpoints == ["tcp/127.0.0.1:7447"])
         #expect(!configuration.multicastScoutingEnabled)
     }
 
@@ -169,22 +170,83 @@ struct ZenohBindingConfigurationTests {
     func peerAcceptsExplicitSettings() throws(ZenohBindingConfigurationError) {
         let configuration = try ZenohBindingConfiguration(
             mode: .peer,
-            connectEndpoint: "tcp/127.0.0.1:7447",
+            connectEndpoints: ["tcp/127.0.0.1:7447"],
             multicastScoutingEnabled: false
         )
 
         #expect(configuration.mode == .peer)
-        #expect(configuration.connectEndpoint == "tcp/127.0.0.1:7447")
+        #expect(configuration.connectEndpoints == ["tcp/127.0.0.1:7447"])
         #expect(!configuration.multicastScoutingEnabled)
+    }
+
+    @Test("router mode needs a listen endpoint and scouts by default")
+    func routerNeedsListenEndpoint() throws(ZenohBindingConfigurationError) {
+        let configuration = try ZenohBindingConfiguration(
+            mode: .router, connectEndpoints: ["tcp/192.0.2.1:7447"], listenEndpoints: ["tcp/0.0.0.0:7447"]
+        )
+
+        #expect(configuration.connectEndpoints == ["tcp/192.0.2.1:7447"])
+        #expect(configuration.listenEndpoints == ["tcp/0.0.0.0:7447"])
+        #expect(configuration.multicastScoutingEnabled)
+        #expect(throws: ZenohBindingConfigurationError.invalidListenEndpoint) {
+            try ZenohBindingConfiguration(mode: .router)
+        }
+        #expect(throws: ZenohBindingConfigurationError.invalidListenEndpoint) {
+            try ZenohBindingConfiguration(mode: .peer, listenEndpoints: [""])
+        }
+    }
+
+    @Test("client mode needs a connect endpoint and refuses listen endpoints")
+    func clientEndpointRules() {
+        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+            try ZenohBindingConfiguration(connectEndpoints: [])
+        }
+        #expect(throws: ZenohBindingConfigurationError.listenEndpointsInClientMode) {
+            try ZenohBindingConfiguration(listenEndpoints: ["tcp/0.0.0.0:7448"])
+        }
+    }
+
+    @Test("each endpoint list holds four entries")
+    func endpointListsAreBounded() throws(ZenohBindingConfigurationError) {
+        let four = (1...4).map { "tcp/192.0.2.\($0):7447" }
+        #expect(try ZenohBindingConfiguration(connectEndpoints: four).connectEndpoints == four)
+        #expect(throws: ZenohBindingConfigurationError.tooManyEndpoints) {
+            try ZenohBindingConfiguration(connectEndpoints: four + ["tcp/192.0.2.5:7447"])
+        }
+        #expect(throws: ZenohBindingConfigurationError.tooManyEndpoints) {
+            try ZenohBindingConfiguration(mode: .peer, listenEndpoints: four + ["tcp/192.0.2.5:7447"])
+        }
+    }
+
+    @Test("a host does not connect to its own listen endpoint", arguments: [
+        ("tcp/192.0.2.1:7447", "tcp/192.0.2.1:7447", true),
+        ("tcp/127.0.0.1:7447", "tcp/0.0.0.0:7447", true),
+        ("tcp/localhost:7447", "tcp/[::]:7447#iface=eth0", true),
+        ("tcp/[::1]:7447?prio=1", "tcp/[::]:7447", true),
+        ("tcp/LOCALHOST:7447", "tcp/127.0.0.1:7447", true),
+        ("tcp/127.0.0.1:7448", "tcp/0.0.0.0:7447", false),
+        ("udp/127.0.0.1:7447", "tcp/0.0.0.0:7447", false),
+        ("tcp/192.0.2.2:7447", "tcp/0.0.0.0:7447", false),
+        ("tcp/127.0.0.1:0", "tcp/127.0.0.1:0", false),
+    ])
+    func refusesOwnListenEndpoint(connect: String, listen: String, isRefused: Bool) {
+        let open = {
+            try ZenohBindingConfiguration(mode: .router, connectEndpoints: [connect], listenEndpoints: [listen])
+        }
+        if isRefused {
+            #expect(throws: ZenohBindingConfigurationError.connectsToItself) { try open() }
+        } else {
+            #expect(throws: Never.self) { try open() }
+        }
     }
 
     @Test("peer mode still rejects malformed endpoint bytes")
     func peerRejectsInvalidEndpointBytes() {
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(mode: .peer, connectEndpoint: "tcp/router\n")
+            try ZenohBindingConfiguration(mode: .peer, connectEndpoints: ["tcp/router\n"])
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
-            try ZenohBindingConfiguration(mode: .peer, connectEndpoint: String(repeating: "x", count: 513))
+            try ZenohBindingConfiguration(mode: .peer, connectEndpoints: [String(repeating: "x", count: 513)])
         }
     }
 }

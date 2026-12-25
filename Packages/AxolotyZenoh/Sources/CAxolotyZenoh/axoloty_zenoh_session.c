@@ -346,6 +346,79 @@ static bool axoloty_zenoh_endpoint_is_valid(const uint8_t *endpoint, uint32_t le
     return true;
 }
 
+static bool axoloty_zenoh_endpoints_are_valid(const axoloty_zenoh_endpoint_t *endpoints, uint32_t count,
+                                              uint32_t maximum) {
+    if (count > maximum || (count > 0 && endpoints == NULL)) {
+        return false;
+    }
+    for (uint32_t index = 0; index < count; index++) {
+        if (endpoints[index].length == 0 ||
+            !axoloty_zenoh_endpoint_is_valid(endpoints[index].bytes, endpoints[index].length)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool axoloty_zenoh_config_is_valid(const axoloty_zenoh_config_t *config) {
+    switch (config->mode) {
+    case AXOLOTY_ZENOH_MODE_CLIENT:
+        if (config->listen_endpoint_count != 0) {
+            return false;
+        }
+        break;
+    case AXOLOTY_ZENOH_MODE_PEER:
+        break;
+    case AXOLOTY_ZENOH_MODE_ROUTER:
+        if (config->listen_endpoint_count == 0) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+    return axoloty_zenoh_endpoint_is_valid(config->connect_endpoint, config->connect_endpoint_length) &&
+           axoloty_zenoh_endpoints_are_valid(config->further_connect_endpoints,
+                                             config->further_connect_endpoint_count,
+                                             AXOLOTY_ZENOH_MAX_ENDPOINTS - 1) &&
+           axoloty_zenoh_endpoints_are_valid(config->listen_endpoints, config->listen_endpoint_count,
+                                             AXOLOTY_ZENOH_MAX_ENDPOINTS);
+}
+
+static const char *axoloty_zenoh_mode_json(axoloty_zenoh_mode_t mode) {
+    switch (mode) {
+    case AXOLOTY_ZENOH_MODE_PEER:
+        return "\"peer\"";
+    case AXOLOTY_ZENOH_MODE_ROUTER:
+        return "\"router\"";
+    default:
+        return "\"client\"";
+    }
+}
+
+/// Sets a list of valid endpoints as `["<endpoint>","<endpoint>"]`. An empty list
+/// keeps the default of Zenoh.
+static z_result_t axoloty_zenoh_insert_endpoints(z_owned_config_t *zenoh_config, const char *key,
+                                                 const axoloty_zenoh_endpoint_t *endpoints, uint32_t count) {
+    if (count == 0) {
+        return Z_OK;
+    }
+    // Each endpoint adds two quotes and one comma or bracket. The endpoints
+    // contain no quote or backslash, so the array needs no escaping.
+    char json[AXOLOTY_ZENOH_MAX_ENDPOINTS * (AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES + 3) + 2];
+    size_t length = 0;
+    for (uint32_t index = 0; index < count; index++) {
+        json[length++] = index == 0 ? '[' : ',';
+        json[length++] = '"';
+        memcpy(json + length, endpoints[index].bytes, endpoints[index].length);
+        length += endpoints[index].length;
+        json[length++] = '"';
+    }
+    json[length++] = ']';
+    json[length] = '\0';
+    return zc_config_insert_json5(z_config_loan_mut(zenoh_config), key, json);
+}
+
 static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session *slot,
                                                     const axoloty_zenoh_config_t *config) {
     z_owned_config_t zenoh_config;
@@ -356,7 +429,7 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
     z_result_t result = zc_config_insert_json5(
         z_config_loan_mut(&zenoh_config),
         Z_CONFIG_MODE_KEY,
-        config->mode == AXOLOTY_ZENOH_MODE_CLIENT ? "\"client\"" : "\"peer\""
+        axoloty_zenoh_mode_json(config->mode)
     );
     if (result != Z_OK) {
         z_config_drop(z_config_move(&zenoh_config));
@@ -393,23 +466,23 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
         return result;
     }
 
+    axoloty_zenoh_endpoint_t connect[AXOLOTY_ZENOH_MAX_ENDPOINTS];
+    uint32_t connect_count = 0;
     if (config->connect_endpoint_length > 0) {
-        // `["<endpoint>"]` is at most the endpoint plus four delimiters and a
-        // terminator. The endpoint contains no quote or backslash, so the
-        // array is valid JSON5 without escaping.
-        char json[AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES + 5];
-        size_t length = config->connect_endpoint_length;
-        json[0] = '[';
-        json[1] = '"';
-        memcpy(json + 2, config->connect_endpoint, length);
-        json[2 + length] = '"';
-        json[3 + length] = ']';
-        json[4 + length] = '\0';
-        result = zc_config_insert_json5(z_config_loan_mut(&zenoh_config), Z_CONFIG_CONNECT_KEY, json);
-        if (result != Z_OK) {
-            z_config_drop(z_config_move(&zenoh_config));
-            return result;
-        }
+        connect[connect_count++] = (axoloty_zenoh_endpoint_t){
+            config->connect_endpoint, config->connect_endpoint_length};
+    }
+    for (uint32_t index = 0; index < config->further_connect_endpoint_count; index++) {
+        connect[connect_count++] = config->further_connect_endpoints[index];
+    }
+    result = axoloty_zenoh_insert_endpoints(&zenoh_config, Z_CONFIG_CONNECT_KEY, connect, connect_count);
+    if (result == Z_OK) {
+        result = axoloty_zenoh_insert_endpoints(&zenoh_config, Z_CONFIG_LISTEN_KEY,
+                                                config->listen_endpoints, config->listen_endpoint_count);
+    }
+    if (result != Z_OK) {
+        z_config_drop(z_config_move(&zenoh_config));
+        return result;
     }
 
     z_open_options_t options;
@@ -471,10 +544,7 @@ axoloty_zenoh_result_t axoloty_zenoh_open_with_payload_limit(const axoloty_zenoh
     if (max_payload_bytes == 0 || max_payload_bytes > AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
-    if (config->mode != AXOLOTY_ZENOH_MODE_CLIENT && config->mode != AXOLOTY_ZENOH_MODE_PEER) {
-        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
-    }
-    if (!axoloty_zenoh_endpoint_is_valid(config->connect_endpoint, config->connect_endpoint_length)) {
+    if (!axoloty_zenoh_config_is_valid(config)) {
         return AXOLOTY_ZENOH_INVALID_ARGUMENT;
     }
 

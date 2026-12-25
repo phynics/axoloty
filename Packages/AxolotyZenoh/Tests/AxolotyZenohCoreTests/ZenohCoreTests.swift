@@ -240,6 +240,38 @@ struct AxolotyZenohCoreTests {
         #expect(replacement.close() == .success)
     }
 
+    @Test("router mode needs a listen endpoint, and a used address fails the open")
+    func routerModeListens() {
+        var session = ZenohSession()
+        var configuration = ZenohConfiguration(mode: .router)
+        #expect(session.open(configuration: configuration) == .invalidArgument)
+
+        configuration.listenEndpoints = ["tcp/127.0.0.1:37447"]
+        #expect(session.open(configuration: configuration) == .success)
+        var second = ZenohSession()
+        #expect(second.open(configuration: configuration) == .transportError)
+        #expect(session.close() == .success)
+        #expect(second.open(configuration: configuration) == .success)
+        #expect(second.close() == .success)
+    }
+
+    @Test("a session refuses endpoint lists outside its bounds")
+    func endpointListBounds() {
+        func result(mode: ZenohMode, further: [String] = [], listen: [String] = []) -> ZenohResult {
+            var session = ZenohSession()
+            var configuration = ZenohConfiguration(mode: mode)
+            configuration.furtherConnectEndpoints = further
+            configuration.listenEndpoints = listen
+            return session.open(configuration: configuration)
+        }
+        #expect(result(mode: .client, listen: ["tcp/127.0.0.1:0"]) == .invalidArgument)
+        #expect(result(mode: .peer, listen: [""]) == .invalidArgument)
+        #expect(result(mode: .peer, listen: ["tcp/\"x\":1"]) == .invalidArgument)
+        #expect(result(mode: .peer, listen: Array(repeating: "tcp/127.0.0.1:0", count: 5)) == .invalidArgument)
+        #expect(result(mode: .peer, further: Array(repeating: "tcp/127.0.0.1:1", count: 4)) == .invalidArgument)
+        #expect(result(mode: .peer, listen: ["tcp/127.0.0.1:0", "tcp/[::1]:0"]) == .success)
+    }
+
     @Test("concurrent session opens and closes protect registry slots")
     func concurrentSessionOpenAndCloseProtectRegistrySlots() async {
         await withTaskGroup(of: Bool.self) { group in

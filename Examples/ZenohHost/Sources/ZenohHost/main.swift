@@ -29,7 +29,7 @@ struct ZenohHost {
         let mode = arguments[0]
         let endpoint = arguments[1]
         let channel = arguments[2]
-        let configuration = try ZenohBindingConfiguration(connectEndpoint: endpoint)
+        let configuration = try ZenohBindingConfiguration(connectEndpoints: [endpoint])
         let binding = ZenohBinding(configuration: configuration)
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "zenoh-example")
         let events = try builder.events(

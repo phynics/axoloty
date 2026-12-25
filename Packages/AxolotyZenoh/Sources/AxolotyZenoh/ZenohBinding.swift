@@ -121,8 +121,10 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///
     /// - Parameters:
     ///   - mode: Connectivity mode. Defaults to client mode.
-    ///   - connectEndpoint: Zenoh router or peer endpoint. Defaults to the
-    ///     mode's discovery default.
+    ///   - connectEndpoints: Endpoints of other hosts, at most four. The default
+    ///     is `tcp/127.0.0.1:7447` in client mode and none in the other modes.
+    ///   - listenEndpoints: Endpoints that accept connections, at most four.
+    ///     Router mode needs one, and client mode refuses them.
     ///   - multicastScoutingEnabled: Whether Zenoh multicast scouting is
     ///     enabled. Defaults to the mode's discovery default.
     ///   - gossipScoutingEnabled: Whether peers tell each other about further
@@ -138,7 +140,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   setting is outside the validated Zenoh bounds.
     public convenience init(
         mode: ZenohBindingMode = .client,
-        connectEndpoint: String? = nil,
+        connectEndpoints: [String]? = nil,
+        listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
         maximumProfileKeyBytes: Int = 256,
@@ -151,7 +154,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         do {
             configuration = try ZenohBindingConfiguration(
                 mode: mode,
-                connectEndpoint: connectEndpoint,
+                connectEndpoints: connectEndpoints,
+                listenEndpoints: listenEndpoints,
                 multicastScoutingEnabled: multicastScoutingEnabled,
                 gossipScoutingEnabled: gossipScoutingEnabled,
                 maximumProfileKeyBytes: maximumProfileKeyBytes,

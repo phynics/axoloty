@@ -31,6 +31,11 @@ Version 2.4 adds the checksum attachment and its vector. A publication carries i
 An inbound sample that does not match is dropped and reported as
 `AXOLOTY_ZENOH_DAMAGED_FRAME`. A sample without an attachment is admitted as before.
 The rule is in [`docs/protocol/axoloty-1.md`](../../docs/protocol/axoloty-1.md#checksum-on-zenoh).
+Version 2.5 adds fields to `axoloty_zenoh_config_t`: gossip, further connect
+endpoints and listen endpoints. It also adds router mode. Zero in a new field
+means "off", so a caller that clears the structure needs no change. An
+implementation that has no router mode, or that supports one connect endpoint and
+no listen endpoint, returns `AXOLOTY_ZENOH_INVALID_ARGUMENT` for the others.
 A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 

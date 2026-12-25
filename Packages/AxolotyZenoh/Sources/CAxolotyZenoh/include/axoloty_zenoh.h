@@ -54,8 +54,13 @@ typedef enum {
 typedef enum {
     /// Connect to routers only. This is the v1 host profile (AD-7).
     AXOLOTY_ZENOH_MODE_CLIENT = 0,
-    /// Peer mode, kept for the follow-up router-less milestone (#821).
+    /// Connect directly to other hosts.
     AXOLOTY_ZENOH_MODE_PEER = 1,
+    /// Forward between the hosts that connect to this one (since 2.5.0).
+    ///
+    /// Needs a listen endpoint. An implementation that cannot do it returns
+    /// ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+    AXOLOTY_ZENOH_MODE_ROUTER = 2,
 } axoloty_zenoh_mode_t;
 
 /// The fixed number of sessions the façade can hold open at once.
@@ -72,11 +77,14 @@ typedef enum {
 /// supports up to six simultaneous exact external routes.
 #define AXOLOTY_ZENOH_MAX_SUBSCRIBERS 8
 
-/// The largest connect endpoint the façade accepts, in bytes.
+/// The largest endpoint the façade accepts, in bytes.
 ///
 /// Endpoints are configuration, not Coaty routes, so this bound is independent
 /// of the wire route bound.
 #define AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES 512
+
+/// The most connect endpoints of one session, and the most listen endpoints.
+#define AXOLOTY_ZENOH_MAX_ENDPOINTS 4
 
 /// The largest key expression the façade accepts, in bytes.
 #define AXOLOTY_ZENOH_MAX_KEY_BYTES 256
@@ -100,9 +108,19 @@ typedef enum {
 /// were full.
 #define AXOLOTY_ZENOH_MAX_READY_SAMPLE_BYTES 134217728
 
+/// One borrowed endpoint. The rules for ``axoloty_zenoh_config_t/connect_endpoint``
+/// apply, and the length must not be zero.
+typedef struct axoloty_zenoh_endpoint_t {
+    /// Borrowed printable-ASCII endpoint bytes.
+    const uint8_t *bytes;
+    /// The number of valid bytes at ``bytes``.
+    uint32_t length;
+} axoloty_zenoh_endpoint_t;
+
 /// A bounded session configuration.
 ///
-/// Every pointer is borrowed for the duration of ``axoloty_zenoh_open`` only.
+/// Every field after ``connect_endpoint_length`` is off when it is zero, so a
+/// caller can clear the structure and set only what it needs. Every pointer is borrowed for the duration of ``axoloty_zenoh_open`` only.
 /// The façade copies what it needs into its own Zenoh configuration before the
 /// call returns and never retains a caller pointer.
 typedef struct axoloty_zenoh_config_t {
@@ -125,6 +143,21 @@ typedef struct axoloty_zenoh_config_t {
     /// Off is the default. With gossip and multicast, peers on one host needed
     /// about 10 seconds until all were linked (#1280).
     bool gossip_scouting_enabled;
+    /// Borrowed connect endpoints after ``connect_endpoint``, or `NULL` for none
+    /// (since 2.5.0). A client uses one endpoint and moves to another when it
+    /// loses that one. An implementation that supports one endpoint only returns
+    /// ``AXOLOTY_ZENOH_INVALID_ARGUMENT`` for more.
+    const axoloty_zenoh_endpoint_t *further_connect_endpoints;
+    /// The number of elements at ``further_connect_endpoints``. At most
+    /// ``AXOLOTY_ZENOH_MAX_ENDPOINTS`` minus one.
+    uint32_t further_connect_endpoint_count;
+    /// Borrowed endpoints that accept connections, or `NULL` for none (since
+    /// 2.5.0). A client cannot have any, a router needs at least one, and a peer
+    /// without one listens on a port that the system chooses.
+    const axoloty_zenoh_endpoint_t *listen_endpoints;
+    /// The number of elements at ``listen_endpoints``. At most
+    /// ``AXOLOTY_ZENOH_MAX_ENDPOINTS``.
+    uint32_t listen_endpoint_count;
 } axoloty_zenoh_config_t;
 
 /// An open Axoloty Zenoh session.

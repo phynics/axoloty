@@ -13,9 +13,18 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 - Experimental Zenoh: `gossipScoutingEnabled` sets whether peers tell each other
   about further peers (#1280).
+- Experimental Zenoh: `ZenohBindingMode.router` makes an application an entry
+  point for other networks, without a separate `zenohd` (#1282).
+  `listenEndpoints` gives a host fixed addresses. See
+  [Join networks without a central router](docs/transports/zenoh.md#join-networks-without-a-central-router).
 
 ### Changed
 
+- **Breaking, experimental Zenoh:** `connectEndpoints` replaces
+  `connectEndpoint` (#1282). It is a list of up to four addresses. A client uses
+  one and moves to another when it is lost. Write `connectEndpoints: ["…"]`
+  instead of `connectEndpoint: "…"`. `ZenohBindingMode` and
+  `ZenohBindingConfigurationError` have new cases.
 - Experimental Zenoh: gossip between peers is now off by default (#1280). With
   gossip and multicast scouting together, peers on one Mac needed up to 10
   seconds until all were linked. A setup in which peers learn addresses only from

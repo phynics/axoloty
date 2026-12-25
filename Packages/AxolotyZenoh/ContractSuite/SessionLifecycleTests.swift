@@ -15,13 +15,9 @@ struct CAxolotyZenohSessionLifecycleTests {
     private func baseConfiguration(
         mode: axoloty_zenoh_mode_t = AXOLOTY_ZENOH_MODE_PEER
     ) -> axoloty_zenoh_config_t {
-        axoloty_zenoh_config_t(
-            mode: mode,
-            connect_endpoint: nil,
-            connect_endpoint_length: 0,
-            multicast_scouting_enabled: false,
-            gossip_scouting_enabled: false
-        )
+        var configuration = axoloty_zenoh_config_t()
+        configuration.mode = mode
+        return configuration
     }
 
     /// Opens a session, copying the endpoint bytes only through the borrowed
