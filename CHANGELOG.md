@@ -55,6 +55,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
   `UnitOfMeasurement` with texts of full length (#1304). Encoding failed with
   `capacityExceeded` above about 212 bytes for the three texts together. Encoding
   one needs 768 bytes more stack.
+- `stop()` during `start()` no longer leaves a task of IO routing or SensorThings
+  running (#1305). `start()` then throws, as it does when it is stopped earlier.
 
 ## [1.5.0] - 2026-12-24
 

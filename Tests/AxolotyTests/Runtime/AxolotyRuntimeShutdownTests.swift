@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import Synchronization
 import Testing
 @testable import Axoloty
 import AxolotyProtocol
@@ -33,6 +34,39 @@ enum ShutdownRuntime: CaseIterable, Sendable {
 }
 
 extension AxolotyRuntimeTests {
+    @Test("stopping while a module starts leaves no module running")
+    func stopDuringModuleStart() async throws {
+        let steps = Mutex<[String]>([])
+        let gate = AsyncStream<Void>.makeStream()
+        var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test")
+        try builder.registerRuntimeModule(RuntimeModuleRegistration(
+            start: { _ in
+                steps.withLock { $0.append("first starts") }
+                for await _ in gate.stream {}
+                steps.withLock { $0.append("first started") }
+            },
+            run: { _ in steps.withLock { $0.append("first runs") } },
+            stop: { _ in steps.withLock { $0.append("first stops") } }
+        ), key: "first")
+        try builder.registerRuntimeModule(RuntimeModuleRegistration(
+            start: { _ in steps.withLock { $0.append("second starts") } },
+            run: { _ in steps.withLock { $0.append("second runs") } }
+        ), key: "second")
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+
+        let start = Task { try await runtime.start() }
+        try await withTimeout("the first module to start") {
+            while steps.withLock({ $0.isEmpty }) { await Task.yield() }
+        }
+        await runtime.stop()
+        gate.continuation.finish()
+        await #expect(throws: AxolotyError.self) { try await start.value }
+
+        #expect(steps.withLock { $0 } == ["first starts", "first stops", "first started", "first stops"])
+        #expect(await runtime.executor.runtimeModuleTasks.isEmpty)
+        #expect(await runtime.state() == .stopped)
+    }
+
     @Test("stop sends every accepted message before it closes the transport", arguments: ShutdownRuntime.allCases)
     func stopSendsAcceptedMessages(_ kind: ShutdownRuntime) async throws {
         let transport = StuckSendTransport { $0.route.contains("CHN:") }

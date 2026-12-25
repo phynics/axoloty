@@ -285,6 +285,8 @@ actor ProtocolExecutor {
     var pendingTypedIoToken: RuntimeTypedIoPublicationToken? = nil
     var typedIoFlushAttempts = 0
     var runtimeModuleTasks: [Task<Void, Never>] = []
+    /// Set by the shutdown, which can run while a module still starts.
+    var runtimeModulesStopped = false
     let eventRegistrations: [RuntimeEventRegistration]
 
     private let eventStream: @Sendable () -> AsyncStream<RuntimeEvent>
@@ -475,7 +477,9 @@ actor ProtocolExecutor {
             if presencePolicy == .enabled {
                 startPresenceTimer(nowMS: presenceClock.nowMS())
             }
-            await startRuntimeModules()
+            guard await startRuntimeModules() else {
+                return .runtime(code: .notStarted, reason: "runtime start was superseded while its modules started")
+            }
             return nil
         } catch {
             // A concurrent stop/close may have advanced the epoch while the
