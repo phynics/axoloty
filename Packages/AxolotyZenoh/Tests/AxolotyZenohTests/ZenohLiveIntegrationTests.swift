@@ -98,7 +98,7 @@ struct ZenohLiveIntegrationTests {
             try await waitForProcessExit(publisher, description: "native burst publisher")
             #expect(publisher.terminationStatus == 0)
 
-            let callbackBlocked = blockedReceiver.waitForFirstFrame()
+            let callbackBlocked = await blockedReceiver.waitForFirstFrame()
             blockedReceiver.release()
             #expect(callbackBlocked, "burst did not reach the receive callback")
             try await waitFor("full bounded queue to be drained") {
@@ -1017,8 +1017,8 @@ private final class BlockingFrameReceiver: @unchecked Sendable {
         _ = resume.wait(timeout: .now() + .seconds(15))
     }
 
-    func waitForFirstFrame() -> Bool {
-        firstFrame.wait(timeout: .now() + .seconds(15)) == .success
+    func waitForFirstFrame() async -> Bool {
+        await firstFrame.signalled(within: .seconds(15))
     }
 
     func release() { resume.signal() }

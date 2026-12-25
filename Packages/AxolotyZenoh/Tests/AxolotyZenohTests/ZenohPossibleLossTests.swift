@@ -61,7 +61,7 @@ struct ZenohPossibleLossTests {
         let binding = try await startBinding()
         let gate = session.holdNextPublication()
         async let waiting: Void = publish(1, on: binding)
-        #expect(gate.waitUntilEntered())
+        #expect(await gate.waitUntilEntered())
         session.lostRouters += 1
         _ = binding.drainReceiveQueues()
         #expect(counters.snapshot().possiblyLostFrames == 0)

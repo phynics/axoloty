@@ -722,7 +722,7 @@ struct ZenohBindingTests {
         }
         defer { blockedSession.releaseOpen() }
 
-        #expect(blockedSession.waitUntilOpenEntered())
+        #expect(await blockedSession.waitUntilOpenEntered())
 
         let completedBeforeOpenRelease = await Self.runWithinBound(seconds: 2) {
             try await activeBinding.perform(.publish(RuntimeOutboundMessage(
@@ -884,9 +884,7 @@ struct ZenohBindingTests {
             state.complete(result)
             done.signal()
         }
-        guard done.wait(timeout: .now() + .seconds(seconds)) == .success else {
-            return false
-        }
+        guard await done.signalled(within: .seconds(seconds)) else { return false }
         return state.value
     }
 
@@ -958,7 +956,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         fileprivate let entered = DispatchSemaphore(value: 0)
         fileprivate let released = DispatchSemaphore(value: 0)
 
-        func waitUntilEntered() -> Bool { entered.wait(timeout: .now() + .seconds(10)) == .success }
+        func waitUntilEntered() async -> Bool { await entered.signalled(within: .seconds(10)) }
         func release() { released.signal() }
     }
 
@@ -1266,8 +1264,8 @@ private final class BlockingOpenZenohSession: ZenohBindingSession, @unchecked Se
     private let openEntered = DispatchSemaphore(value: 0)
     private let openRelease = DispatchSemaphore(value: 0)
 
-    func waitUntilOpenEntered(timeout: DispatchTimeInterval = .seconds(5)) -> Bool {
-        openEntered.wait(timeout: .now() + timeout) == .success
+    func waitUntilOpenEntered(timeout: DispatchTimeInterval = .seconds(5)) async -> Bool {
+        await openEntered.signalled(within: timeout)
     }
 
     func releaseOpen() {

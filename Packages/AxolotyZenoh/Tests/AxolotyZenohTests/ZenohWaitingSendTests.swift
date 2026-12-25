@@ -17,10 +17,10 @@ struct ZenohWaitingSendTests {
         let binding = try await startBinding()
         let gate = session.holdNextPublication()
         async let waiting: Void = publish(on: binding)
-        #expect(gate.waitUntilEntered())
+        #expect(await gate.waitUntilEntered())
         session.enqueuePublication(route: Self.route, payload: [0xA0])
 
-        #expect(drains(binding, within: .seconds(2)))
+        #expect(await drains(binding, within: .seconds(2)))
         #expect(frames.count == 1)
         gate.release()
         try await waiting
@@ -32,7 +32,7 @@ struct ZenohWaitingSendTests {
         let binding = try await startBinding()
         let gate = session.holdNextPublication()
         async let waiting: Void = publish(on: binding)
-        #expect(gate.waitUntilEntered())
+        #expect(await gate.waitUntilEntered())
         async let stopped: Void = binding.stop()
         try await Task.sleep(for: .milliseconds(100))
         #expect(!session.operations.contains(.close))
@@ -58,13 +58,13 @@ struct ZenohWaitingSendTests {
     }
 
     /// Drains on another thread, so that a failure does not hang the test.
-    private func drains(_ binding: ZenohBinding, within limit: DispatchTimeInterval) -> Bool {
+    private func drains(_ binding: ZenohBinding, within limit: DispatchTimeInterval) async -> Bool {
         let isDrained = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             _ = binding.drainReceiveQueues()
             isDrained.signal()
         }
-        return isDrained.wait(timeout: .now() + limit) == .success
+        return await isDrained.signalled(within: limit)
     }
 
     private func publish(on binding: ZenohBinding) async throws {
