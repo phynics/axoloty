@@ -297,7 +297,16 @@ fixed address.
 
 A started peer can have no links yet. `start()` returns when the local session
 is open, and the links to other peers follow. A message that a peer sends before
-a link exists does not reach the other side.
+a link exists does not reach the other side. Read `linkCounts()` to learn when
+others are there. For a new link, the runtime announces its objects again and
+repeats its open Discover requests. See
+[Links to other hosts](../API.md#links-to-other-hosts).
+
+Zenoh binds multicast to the network addresses that exist when a session opens. A
+laptop that moves to another network would thus find nobody. A host in peer or
+router mode with multicast scouting therefore opens a new session after 30
+seconds without a link, and then every 30 seconds until it has one. The runtime
+stays `.running`, and `transportReconnects` counts the new sessions.
 
 Peers do not tell each other about further peers (gossip) by default. With both
 multicast scouting and gossip, four peers on one Mac needed up to 10 seconds
@@ -316,7 +325,8 @@ export ZENOH_RUNTIME="(rx: (worker_threads: 8))"
 
 Peer mode does not synthesize a `brokerUnavailable` transport failure from
 router presence, because a peer topology has no router and a peer leaving is
-not itself a transport failure. Concrete operation failures, such as a closed
+not itself a transport failure. The runtime stays `.running` with a `linkCount`
+of 0. Concrete operation failures, such as a closed
 session or an invalid argument, still surface as transport failures. Client
 mode keeps the one-second debounced router-loss and recovery behavior.
 
@@ -608,12 +618,13 @@ router rejected or lost a connection.
 | An endpoint is refused | `ZenohBindingConfiguration` throws a `ZenohBindingConfigurationError`, and `ZenohBinding` maps it to `AxolotyError.invalidConfiguration`. An endpoint must not be empty or longer than 512 bytes, and must not contain whitespace, quotes, backslashes or non-ASCII bytes. Client mode needs a connect endpoint and refuses listen endpoints. Router mode needs a listen endpoint. |
 | An entry point does not start | Another process may use the port of `listenEndpoints`. |
 | Peers do not discover each other | Peer mode listens on an ephemeral port, so a fixed connect endpoint is not a discovery address. Confirm that multicast scouting is enabled, or pass the peer's actual reachable endpoint. Check that the network forwards multicast traffic. |
+| A host runs, but nobody gets its messages | `linkCount` in `diagnosticsSnapshot()` is 0 while no other host is connected. |
 | Peers need about 10 seconds until messages arrive | `gossipScoutingEnabled` is on together with multicast scouting. Leave it off, or wait before the first message. |
 | Oversized frames | Inspect `oversizedSamples` for keys or payloads above configured limits. `receivedFrames` counts frames admitted to the runtime callback. |
 | The runtime goes to `.reconnecting` with `capacityExceeded` and `receiveDrops` increases | A receive queue was full and messages were lost. See [Bursts and full queues](#bursts-and-full-queues). |
 | `receiveDrops` increases and the runtime stays `.running` | A message was dropped because its checksum did not match, or because its route was not valid. See [Damaged messages](#damaged-messages). |
 | External route subscription is rejected | The host binding accepts at most six exact external routes per session. Routes containing `*` are not exact Zenoh key expressions. Exact external routes are not namespace-scoped: use distinct route names per namespace to isolate external IO. See the [documented MQTT and Zenoh route difference](../../Packages/AxolotyZenoh/CONFORMANCE.md#mqtt-and-zenoh-protocol-trace-parity-811). |
-| Router loss and recovery debounce | The binding reports loss only after all connected routers remain absent for one second. Inspect `sessionFailures`, runtime state, `transportFailures`, `reconnects`, and `transportReconnects`. A short router interruption can end before the debounce and produce no reconnect. `possiblyLostFrames` also counts the messages of such an interruption. Peer mode never reports router loss. |
+| Router loss and recovery debounce | The binding reports loss only after all connected routers remain absent for one second. Inspect `sessionFailures`, runtime state, `transportFailures`, `reconnects`, and `transportReconnects`. A short router interruption can end before the debounce and produce no reconnect. `possiblyLostFrames` also counts the messages of such an interruption. Peer and router mode never report router loss. They lower `linkCount`, and `possiblyLostFrames` counts the messages of the last 30 seconds. |
 | Live tier does not run | `zenoh-live` requires Linux x86_64 with host container networking, or macOS arm64 with the native toolchain. Check the tier output and `.build/zenoh-live` logs. The tier provisions pinned artifacts and verifies their checksums. |
 
 For the full transport boundary, fixed capacities, and conformance rules, see

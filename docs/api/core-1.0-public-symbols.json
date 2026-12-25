@@ -450,6 +450,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty0A7RuntimeC10linkCountsScSySiGyYaF",
+          "name": "linkCounts()",
+          "kind": "swift.method",
+          "declaration": "func linkCounts() async -> AsyncStream<Int>",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty0A7RuntimeC11diagnosticsScSyAA0B10DiagnosticVGyYaF",
           "name": "diagnostics()",
           "kind": "swift.method",
@@ -2133,6 +2140,13 @@
           "name": "lifecycle",
           "kind": "swift.property",
           "declaration": "var lifecycle: RuntimeLifecycleObservation",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty18RuntimeDiagnosticsV9linkCountSiSgvp",
+          "name": "linkCount",
+          "kind": "swift.property",
+          "declaration": "var linkCount: Int?",
           "classification": "intentional-stable-api"
         },
         {

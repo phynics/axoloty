@@ -36,6 +36,8 @@ endpoints and listen endpoints. It also adds router mode. Zero in a new field
 means "off", so a caller that clears the structure needs no change. An
 implementation that has no router mode, or that supports one connect endpoint and
 no listen endpoint, returns `AXOLOTY_ZENOH_INVALID_ARGUMENT` for the others.
+`axoloty_zenoh_link_status()` is for hosts, and a firmware implementation can
+leave it out.
 A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 

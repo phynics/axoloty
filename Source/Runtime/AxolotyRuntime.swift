@@ -232,6 +232,8 @@ actor ProtocolExecutor {
         WireCodec(profile: wireProfile, maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes)
     }
     nonisolated let transportNotices = RuntimeTransportNotices()
+    nonisolated let linkReports = RuntimeLinkReports()
+    var links = RuntimeLinkState()
     private var softRecoveryEpoch: UInt64?
     private var recoveredDuringSoftRecovery = false
     var transportEpoch: UInt64 = 0
@@ -361,6 +363,7 @@ actor ProtocolExecutor {
         self.presenceExpiryStream = presenceExpiries.stream
         self.presenceExpiryContinuation = presenceExpiries.continuation
         if presencePolicy == .disabled { presenceExpiries.continuation.finish() }
+        self.diagnosticsSnapshotValue.linkCount = transport is any RuntimeLinkReportingTransport ? 0 : nil
         self.diagnosticsSnapshotValue.diagnosticCapacity = definition.capacities.stream
         self.diagnosticsSnapshotValue.capabilities = RuntimeCapabilityInformation(
             protocolCapabilities: definition.capacities.protocolCapabilities,
@@ -431,6 +434,7 @@ actor ProtocolExecutor {
             if let transport = transport as? any RuntimeBrieflyWaitingTransport {
                 await transport.setIngressFullCheck { [transportIngressRelay] in transportIngressRelay.isFull }
             }
+            await installLinkHandler()
             await installTransportCallbacks(epoch: epoch)
             // A stop may have advanced the epoch while the callbacks were
             // installed. Starting now would open a connection after the host
@@ -565,6 +569,7 @@ actor ProtocolExecutor {
         for id in pendingRequestCapabilities.keys { _ = processor.cancel(correlationID: id) }
         recordPendingCancellations(detail: "request cancelled by shutdown")
         presenceExpiryContinuation.finish()
+        finishLinks()
         transition(to: .stopped)
         signalTermination()
         stopTask = nil
@@ -594,6 +599,7 @@ actor ProtocolExecutor {
         transition(to: .closed)
         signalTermination()
         finishIoObservers()
+        finishLinks()
         for registration in eventRegistrations {
             registration.continuation.finish()
         }
@@ -842,6 +848,7 @@ actor ProtocolExecutor {
         )
         diagnosticsSnapshotValue.lifecycle = observation
         updateAutomaticReconnect()
+        scheduleLinkRepetition()
     }
 
     private func recordReconnectStart(_ cause: RuntimeReconnectCause) {

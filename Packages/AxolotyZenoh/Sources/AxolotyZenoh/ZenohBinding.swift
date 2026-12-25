@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
-import Axoloty
+@_spi(AxolotyRuntimeAdapter) import Axoloty
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 import AxolotyZenohCore
@@ -61,7 +61,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// Each of them can wait for a slow router. They wait here and not on the
     /// shared pool of Swift Concurrency. A publication also cannot meet the close
     /// of its session.
-    private let sessionQueue = DispatchQueue(label: "axoloty.zenoh.session")
+    let sessionQueue = DispatchQueue(label: "axoloty.zenoh.session")
     /// Protects the state that the receive pump shares. A publication does not
     /// hold it while it waits, so receiving goes on.
     let stateLock = NSLock()
@@ -83,6 +83,19 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// Returns how many more frames the runtime takes now. Without a runtime
     /// there is no limit.
     var receiveRoom: (@Sendable () -> Int)?
+    var linkHandler: (@Sendable (RuntimeTransportLinks) -> Void)?
+    /// The links at the last poll.
+    var links = ZenohLinkStatus()
+    /// The number of links that the runtime knows.
+    var reportedLinkCount: UInt32 = 0
+    /// When a poll last saw a new link, or `nil` when all links are settled.
+    var newestLinkNanoseconds: UInt64?
+    var hasUnreportedNewLink = false
+    /// When the session last had no link, or `nil` while it has one.
+    var aloneSinceNanoseconds: UInt64?
+    /// A client lost its router, but the runtime was not told, because another
+    /// one can take over at once.
+    var awaitsReplacedRouter = false
     var hasOpenedSession = false
     var receivePump: Task<Void, Never>?
     var hasObservedRouter = false
@@ -94,7 +107,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// No router was seen since the last loss, so Zenoh keeps no publication.
     var isRouterAway = false
     /// How many times a loss was recorded.
-    private var recordedLosses: UInt64 = 0
+    var recordedLosses: UInt64 = 0
     var nextSubscriptionCursor = 0
     var pollBatchFrames = 0
     var pollBatchBytes = 0
@@ -247,7 +260,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
     }
 
-    private func onSessionQueue(
+    func onSessionQueue(
         _ work: @escaping @Sendable () throws(AxolotyError) -> Void
     ) async throws(AxolotyError) {
         let result = await withCheckedContinuation { continuation in
@@ -338,6 +351,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             pollBatchFrames = 0
             pollBatchBytes = 0
             _ = session.close()
+            forgetLinksLocked()
             stopping = false
         }
     }
@@ -434,16 +448,11 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is already started")
         }
         do {
-            try ZenohBindingSupport.requireSuccess(
-                session.open(configuration: configuration), operation: "Zenoh session open"
-            )
+            try openSessionLocked()
         } catch {
             diagnostics?.recordSessionFailure()
             throw error
         }
-        if hasOpenedSession { diagnostics?.recordReconnect() }
-        hasOpenedSession = true
-        diagnostics?.recordSessionOpen()
         hasObservedRouter = false
         routerLossBeganAtNanoseconds = nil
         routerLossReported = false
@@ -452,7 +461,17 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         isRouterAway = false
         self.receive = receive
         started = true
+        pollLinksLocked()
         startReceivePumpLocked()
+    }
+
+    func openSessionLocked() throws(AxolotyError) {
+        try ZenohBindingSupport.requireSuccess(
+            session.open(configuration: configuration), operation: "Zenoh session open"
+        )
+        if hasOpenedSession { diagnostics?.recordReconnect() }
+        hasOpenedSession = true
+        diagnostics?.recordSessionOpen()
     }
 
     private func requireStartedLocked() throws(AxolotyError) {
@@ -496,13 +515,14 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         return recordedLosses
     }
 
-    /// Zenoh accepts publications without a router and does not keep them.
+    /// Zenoh accepts publications without a router and does not keep them. For a
+    /// peer or router without links, that is normal and not a loss.
     ///
     /// - Parameter lossesBefore: The losses recorded before the publication. A
     ///   connection that was lost since then may have taken it, also when the
     ///   router is back.
     private func recordRecentPublicationLocked(lossesBefore: UInt64) {
-        guard configuration.mode == .client else { return }
+        guard configuration.mode == .client || links.count > 0 else { return }
         if isRouterAway || recordedLosses != lossesBefore {
             diagnostics?.recordPossibleLoss(1)
         } else {
@@ -521,12 +541,13 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         let losses = session.lostRouterCount()
         guard losses != countedRouterLosses else { return }
         countedRouterLosses = losses
+        awaitsReplacedRouter = true
         recordPossibleLossLocked()
     }
 
     /// Records the publications that the lost router may not have received.
     func recordPossibleLossLocked() {
-        isRouterAway = true
+        isRouterAway = configuration.mode == .client
         recordedLosses += 1
         let count = recentPublications.take(before: routerLossBeganAtNanoseconds ?? monotonicNowNanoseconds())
         if count > 0 { diagnostics?.recordPossibleLoss(count) }
@@ -560,7 +581,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         activeNamespace = namespace
     }
 
-    private func installProfileSubscriptions(namespace: String) throws(AxolotyError) -> [Int] {
+    func installProfileSubscriptions(namespace: String) throws(AxolotyError) -> [Int] {
         var installed: [Int] = []
         for route in ZenohBindingSupport.profileInterestRoutes(namespace: namespace) {
             do {

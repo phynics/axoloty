@@ -955,6 +955,8 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private var _mutateQueuedBytesAfterPoll = false
     private var _closeResult: ZenohResult = .success
     private var _publishResult: ZenohResult = .success
+    private var _openResult: ZenohResult = .success
+    private var _links: ZenohLinkStatus?
     private var _unsubscribeResult: ZenohResult = .success
     private var _subscribeFailureOnAttempt: Int?
     private var _connectedRouters: UInt32 = 0
@@ -995,6 +997,16 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         get { lock.withLock { _publishResult } }
         set { lock.withLock { _publishResult = newValue } }
     }
+    var openResult: ZenohResult {
+        get { lock.withLock { _openResult } }
+        set { lock.withLock { _openResult = newValue } }
+    }
+    /// `nil` leaves the links unknown, so the binding does not act on them.
+    var links: ZenohLinkStatus? {
+        get { lock.withLock { _links } }
+        set { lock.withLock { _links = newValue } }
+    }
+    func linkStatus() -> ZenohLinkStatus? { links }
     var unsubscribeResult: ZenohResult {
         get { lock.withLock { _unsubscribeResult } }
         set { lock.withLock { _unsubscribeResult = newValue } }
@@ -1030,7 +1042,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
                 Array((configuration.connectEndpoints.first ?? "").utf8), mode: configuration.mode,
                 multicastScoutingEnabled: configuration.multicastScoutingEnabled
             ))
-            return .success
+            return _openResult
         }
     }
 

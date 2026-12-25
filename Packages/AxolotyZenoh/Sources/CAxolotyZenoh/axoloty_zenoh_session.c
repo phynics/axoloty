@@ -54,6 +54,9 @@ struct axoloty_zenoh_session {
     atomic_bool open;
     uint32_t max_payload_bytes;
     atomic_uint lost_routers;
+    /// Connections of any kind that were opened and lost.
+    atomic_uint opened_links;
+    atomic_uint lost_links;
     // Changes with each open, so a late event of an old session is ignored.
     atomic_uint event_generation;
     atomic_uint ready_sample_count;
@@ -501,18 +504,26 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
 static void axoloty_zenoh_transport_event(z_loaned_transport_event_t *event, void *context) {
     uintptr_t token = (uintptr_t)context;
     struct axoloty_zenoh_session *slot = &g_sessions[token & 0x3u];
-    if (z_transport_event_kind(event) == Z_SAMPLE_KIND_DELETE &&
-        z_transport_whatami(z_transport_event_transport(event)) == Z_WHATAMI_ROUTER &&
-        atomic_load_explicit(&slot->event_generation, memory_order_acquire) == (unsigned)(token >> 2)) {
+    if (atomic_load_explicit(&slot->event_generation, memory_order_acquire) != (unsigned)(token >> 2)) {
+        return;
+    }
+    if (z_transport_event_kind(event) != Z_SAMPLE_KIND_DELETE) {
+        atomic_fetch_add_explicit(&slot->opened_links, 1, memory_order_release);
+        return;
+    }
+    atomic_fetch_add_explicit(&slot->lost_links, 1, memory_order_release);
+    if (z_transport_whatami(z_transport_event_transport(event)) == Z_WHATAMI_ROUTER) {
         atomic_fetch_add_explicit(&slot->lost_routers, 1, memory_order_release);
     }
 }
 
 // The event API of zenoh-c is marked unstable. The pinned release has it.
-static z_result_t axoloty_zenoh_count_lost_routers(struct axoloty_zenoh_session *slot) {
+static z_result_t axoloty_zenoh_count_link_events(struct axoloty_zenoh_session *slot) {
     unsigned generation = (atomic_load_explicit(&slot->event_generation, memory_order_relaxed) + 1) &
                           UINT32_C(0x3FFFFFFF);
     atomic_store_explicit(&slot->lost_routers, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->opened_links, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->lost_links, 0, memory_order_relaxed);
     atomic_store_explicit(&slot->event_generation, generation, memory_order_release);
     uintptr_t token = ((uintptr_t)generation << 2) | (uintptr_t)(slot - g_sessions);
     z_owned_closure_transport_event_t callback;
@@ -568,8 +579,7 @@ axoloty_zenoh_result_t axoloty_zenoh_open_with_payload_limit(const axoloty_zenoh
         atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
-    atomic_store_explicit(&slot->lost_routers, 0, memory_order_relaxed);
-    if (config->mode == AXOLOTY_ZENOH_MODE_CLIENT && axoloty_zenoh_count_lost_routers(slot) != Z_OK) {
+    if (axoloty_zenoh_count_link_events(slot) != Z_OK) {
         z_session_drop(z_session_move(&slot->zenoh_session));
         atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
@@ -1140,6 +1150,36 @@ axoloty_zenoh_result_t axoloty_zenoh_lost_router_count(const axoloty_zenoh_sessi
         return AXOLOTY_ZENOH_NOT_OPEN;
     }
     *out_count = (uint32_t)atomic_load_explicit(&slot->lost_routers, memory_order_acquire);
+    return AXOLOTY_ZENOH_OK;
+}
+
+static void axoloty_zenoh_count_link(z_loaned_transport_t *transport, void *context) {
+    (void)transport;
+    uint32_t *count = context;
+    (*count)++;
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_link_status(const axoloty_zenoh_session_t *session,
+                                                 axoloty_zenoh_link_status_t *out_status) {
+    if (out_status == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    *out_status = (axoloty_zenoh_link_status_t){0};
+    struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
+    if (slot == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
+        return AXOLOTY_ZENOH_NOT_OPEN;
+    }
+    z_owned_closure_transport_t callback;
+    z_closure_transport(&callback, axoloty_zenoh_count_link, NULL, &out_status->count);
+    if (z_info_transports(z_session_loan(&slot->zenoh_session), z_closure_transport_move(&callback)) != Z_OK) {
+        out_status->count = 0;
+        return AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+    out_status->opened = (uint32_t)atomic_load_explicit(&slot->opened_links, memory_order_acquire);
+    out_status->lost = (uint32_t)atomic_load_explicit(&slot->lost_links, memory_order_acquire);
     return AXOLOTY_ZENOH_OK;
 }
 

@@ -59,7 +59,11 @@ extension ProtocolExecutor {
                 guard let action = actionSink[index] else { continue }
                 switch action {
                 case .publish(let publication):
-                    effects.append(.publish(publication.owned()))
+                    let owned = publication.owned()
+                    if reportsLinks, presencePolicy == .disabled, operation.capability == .advertise {
+                        links.announcements.append(owned)
+                    }
+                    effects.append(.publish(owned))
                 case .externalRouteActivated(let transition):
                     effects.append(.externalRouteActivated(transition.owned()))
                 case .externalRouteDeactivated(let transition):
@@ -133,6 +137,7 @@ extension ProtocolExecutor {
     }
 
     func publishLifecycleAdvertisement(epoch: UInt64, nowMS: UInt32) async throws {
+        links.announcements.removeAll()
         guard let identity = definition.identity else { return }
         let operation = RuntimeOperation.advertise(
             sourceID: identity.id,

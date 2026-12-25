@@ -29,6 +29,29 @@ public enum ZenohRouterCountResult: Equatable {
 }
 
 #if !hasFeature(Embedded)
+/// The connections of a session to other hosts.
+public struct ZenohLinkStatus: Equatable, Sendable {
+    /// Connections that are open now.
+    public let count: UInt32
+    /// Connections opened since the session opened. A connection that already
+    /// existed when the open returned can be missing here.
+    public let opened: UInt32
+    /// Connections lost since the session opened.
+    public let lost: UInt32
+
+    /// Creates a status.
+    ///
+    /// - Parameters:
+    ///   - count: Connections that are open now.
+    ///   - opened: Connections opened since the session opened.
+    ///   - lost: Connections lost since the session opened.
+    public init(count: UInt32 = 0, opened: UInt32 = 0, lost: UInt32 = 0) {
+        self.count = count
+        self.opened = opened
+        self.lost = lost
+    }
+}
+
 /// Per-session ready-sample queue and process-wide C allocation statistics.
 public struct ZenohSessionMemoryStats: Equatable, Sendable {
     /// Frames currently queued in the session's receive rings.
@@ -328,6 +351,17 @@ public struct ZenohSession: ~Copyable {
         var count: UInt32 = 0
         _ = axoloty_zenoh_lost_router_count(handle, &count)
         return count
+    }
+
+    /// Reads the connections to other hosts, in every mode.
+    ///
+    /// - Returns: The status, or `nil` when the session is closed or Zenoh
+    ///   refuses the query.
+    public func linkStatus() -> ZenohLinkStatus? {
+        guard let handle else { return nil }
+        var status = axoloty_zenoh_link_status_t()
+        guard axoloty_zenoh_link_status(handle, &status) == AXOLOTY_ZENOH_OK else { return nil }
+        return ZenohLinkStatus(count: status.count, opened: status.opened, lost: status.lost)
     }
 
     /// Reads ready-sample queue and process-wide allocation statistics for this session.

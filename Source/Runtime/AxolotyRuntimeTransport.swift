@@ -237,6 +237,40 @@ public protocol RuntimePacedTransport: AxolotyRuntimeTransport {
     func setReceiveRoom(_ room: @escaping @Sendable () -> Int) async
 }
 
+/// The open connections of a transport to other hosts.
+@_spi(AxolotyRuntimeAdapter)
+public struct RuntimeTransportLinks: Equatable, Sendable {
+    /// The number of open connections.
+    public let count: Int
+    /// Whether a connection was opened since the last report. The other host may
+    /// have missed earlier messages, so the runtime repeats its announcements and
+    /// open Discover requests.
+    public let hasNewLink: Bool
+
+    /// Creates a report.
+    ///
+    /// - Parameters:
+    ///   - count: The number of open connections.
+    ///   - hasNewLink: Whether a connection was opened since the last report.
+    public init(count: Int, hasNewLink: Bool) {
+        self.count = count
+        self.hasNewLink = hasNewLink
+    }
+}
+
+/// A transport that knows its connections to other hosts.
+@_spi(AxolotyRuntimeAdapter)
+public protocol RuntimeLinkReportingTransport: AxolotyRuntimeTransport {
+    /// Installs the function that takes link reports. Called before the start.
+    ///
+    /// The transport calls it when the number changes or a new link appears, also
+    /// when the number is then the same. A new session starts with no links.
+    ///
+    /// - Parameter handler: Takes a report. It is synchronous, returns at once and
+    ///   is safe to call from any thread.
+    func setLinkHandler(_ handler: @escaping @Sendable (RuntimeTransportLinks) -> Void) async
+}
+
 /// A transport that cannot stop reading, but can wait for a short time before it
 /// passes on a frame. MQTT is one.
 ///
