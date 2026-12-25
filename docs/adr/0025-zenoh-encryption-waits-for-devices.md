@@ -44,7 +44,7 @@ This design does not protect devices:
 
 - Zenoh links stay without encryption. Use entry points only in networks that you trust,
   or connect the networks with an encrypted tunnel such as a VPN.
-- Release 1.7.0 waits for #1285, so it also waits for this solution.
+- No release waits for #1285. Release 1.7.0 ships without encrypted links.
 - The new errors for unsafe endpoints are a part of #1349 and wait too. Axoloty still
   accepts a public listen address without encryption.
 

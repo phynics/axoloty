@@ -65,10 +65,6 @@ under load in [1.5.0](./releases/1.5.0.md), and Zenoh without a central router i
 
 - The runtime reports a lost host sooner than the presence lease does
   ([#1284](https://github.com/phynics/axoloty/issues/1284)).
-- Links are encrypted, and hosts show who they are
-  ([#1285](https://github.com/phynics/axoloty/issues/1285)). This waits for a
-  solution that includes devices
-  ([ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md)).
 - The layouts are qualified on two real networks
   ([#1286](https://github.com/phynics/axoloty/issues/1286)).
 
@@ -81,6 +77,10 @@ hold.
 
 ### Later
 
+- Zenoh links are encrypted, and hosts show who they are
+  ([#1285](https://github.com/phynics/axoloty/issues/1285)). This waits for a
+  solution that includes devices
+  ([ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md)).
 - Typed values on `coaty/3` hosts can have 256 fields instead of 24
   ([#1340](https://github.com/phynics/axoloty/issues/1340),
   [ADR 0023](./adr/0023-field-limits-by-role.md)).
