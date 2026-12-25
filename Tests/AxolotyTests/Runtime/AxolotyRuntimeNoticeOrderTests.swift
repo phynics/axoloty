@@ -140,4 +140,57 @@ extension AxolotyRuntimeTests {
         try await waitUntil("recovered session") { await runtime.state() == .running }
         await runtime.stop()
     }
+
+    @Test("a session lost and recovered during a recovery gets all announcements again")
+    func lossDuringRecoveryRepeatsAnnouncements() async throws {
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try ShutdownRuntime.identity.definition(), transport: transport)
+        try await runtime.start()
+        let announcements = await transport.advertisementCount
+        try #require(announcements > 0)
+        await transport.reportFailure()
+        try await waitUntil("first loss") { await runtime.executor.waitsForRecovery }
+
+        await transport.blockNextPublication()
+        await transport.recover()
+        try await waitUntil("announcement in flight") { await transport.waitingForPublication() }
+        await transport.reportFailure()
+        try await waitUntil("second loss") { await runtime.executor.sessionLost }
+        await transport.recover()
+        try await waitUntil("second recovery") { await !runtime.executor.sessionLost }
+        #expect(await runtime.state() == .reconnecting)
+        await transport.releasePublication()
+
+        try await waitUntil("recovered session") { await runtime.state() == .running }
+        #expect(await transport.advertisementCount == 3 * announcements)
+        await runtime.stop()
+    }
+
+    @Test("a session lost and recovered while the modules start again does not stay lost")
+    func lossDuringModuleRestart() async throws {
+        let starts = Mutex(0)
+        let gate = AsyncStream<Void>.makeStream()
+        var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test")
+        try builder.registerRuntimeModule(RuntimeModuleRegistration(
+            start: { _ in
+                let count = starts.withLock { $0 += 1; return $0 }
+                if count == 2 { for await _ in gate.stream {} }
+            },
+            run: { _ in }
+        ), key: "module")
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+        await transport.reportFailure()
+        try await waitUntil("first loss") { await runtime.executor.waitsForRecovery }
+        await transport.recover()
+        try await waitUntil("module restart") { starts.withLock { $0 } == 2 }
+
+        await transport.reportFailure()
+        try await waitUntil("second loss") { await runtime.state() == .reconnecting }
+        await transport.recover()
+        try await waitUntil("recovered session") { await runtime.state() == .running }
+        gate.continuation.finish()
+        await runtime.stop()
+    }
 }

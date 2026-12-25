@@ -60,6 +60,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - The SensorThings registry handles messages in the order in which they arrive
   (#1303). A sensor that was withdrawn and advertised again at once could be
   missing afterwards. The registry also uses three event streams fewer.
+- A session that is lost and recovered again while the runtime still recovers from
+  an earlier loss gets all announcements again (#1306). Peers could miss the
+  runtime until its next reconnect. If this happened while IO routing or
+  SensorThings started again, the runtime could stay in `.reconnecting`.
 
 ## [1.5.0] - 2026-12-24
 

@@ -760,6 +760,15 @@ actor ProtocolExecutor {
         }
         guard !Task.isCancelled, reconnectAttemptIsCurrent(epoch) else { return }
         try requireUsableSession()
+        if softRecoveryEpoch == epoch, recoveredDuringSoftRecovery {
+            // The session was lost and recovered while this attempt announced
+            // the local objects, so peers may have missed them.
+            throw RuntimeUnusableSession(
+                code: .brokerUnavailable, detail: "the transport lost its session again during the recovery"
+            )
+        }
+        // The modules start below. A recovery during that time needs a new attempt.
+        softRecoveryEpoch = nil
         if let presenceReadyMS { resumePresence(nowMS: presenceReadyMS) }
         transition(to: .running)
         startTransportIngressPump(epoch: epoch)
