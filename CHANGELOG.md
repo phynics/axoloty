@@ -83,6 +83,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
   that size for each typed value (#1313). On Linux, a small value with a limit of
   8 MiB cost about 0.5 ms or more for the buffer, and now costs a few
   microseconds. A value of several MiB can take a few milliseconds longer.
+- A runtime on `axoloty/1` handles an Advertise of an application type once
+  (#1311). Such a message arrives on two routes. When the object table was full,
+  the application got it twice. Otherwise `events()` reported the second one as
+  `duplicate`, or as `accepted` with presence. It now reports `ignored`, as on
+  `coaty/3`.
 
 ## [1.5.0] - 2026-12-24
 

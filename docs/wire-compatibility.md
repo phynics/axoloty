@@ -52,6 +52,7 @@ test and a row here:
 | Present-but-wrong-kind event fields | `WireDTOFieldKindTests`, `ProtocolProcessorFieldKindTests`, and `PresenceTraceParityTests` cover both profiles, unchanged state, borrowed/owned parity, and tag-37 shape checks. | No bytes change. Borrowed DTOs now reject wrong-kind fields instead of treating them as absent; malformed Advertise identity is rejected before state mutation. |
 | Object-type Advertise filter (`ADV::<objectType>`) | `ProtocolProcessorObjectLifecycleTests`, `StaticRuntimeTests`, `PresenceTraceParityTests`, `AxolotyRuntimeEventsTests`, and `run-axoloty-advertise.sh` | [#1097](https://github.com/phynics/axoloty/issues/1097) aligns emitted Advertise topics with CoatyJS across all twelve core types and unknown core types: `ADV::<objectType>` is emitted whenever `objectType` differs from `coaty.<coreType>`, and canonical objects (including `coaty.CoatyObject`) no longer emit `ADV::`. |
 | Peer Advertise delivery on `coaty/3` | `ProtocolTraceTests.capturedPeerAdvertise`, `peerAdvertiseAtCapacity`, and `WireCBORTraceParityTests` | [Decision 1A](https://github.com/phynics/axoloty/issues/1119) changes [delivery cardinality and tracking](#peer-advertise-delivery-and-tracking) without changing wire bytes. |
+| Peer Advertise on two routes of `axoloty/1` | `ProtocolProcessorTests.bothAdvertiseRoutes`, `bothAdvertiseRoutesWithFullTable`, `bothAdvertiseRoutesRenewLease`, and `PresenceTraceParityTests.objectTypeObserverGetsAdvertiseOnce` | None. [#1311](https://github.com/phynics/axoloty/issues/1311) makes an `axoloty/1` receiver ignore a valid `ADV::<objectType>` copy, as on `coaty/3`. No bytes change. See [delivery and tracking](#peer-advertise-delivery-and-tracking). |
 
 Owned raw fields retain the exact bytes of the profile that produced them and
 are tagged with that profile; a cross-profile re-encode is rejected as
@@ -285,8 +286,14 @@ rows. A Deadvertise still delivers, but only a tracked object removed by its
 owner triggers endpoint cleanup. Rows for an untracked endpoint can persist
 until explicit disassociation or transport reset.
 
-This correction applies only to `coaty/3`. [ADR 0015](./adr/0015-axoloty-1-soft-state-presence.md)
-still governs `axoloty/1`. With presence off, repeats remain duplicates.
+The rule for the double-colon copy applies to `axoloty/1` too
+([#1311](https://github.com/phynics/axoloty/issues/1311)): the copy delivers
+nothing and renews no lease. Every Axoloty release that sends the copy sends the
+core topic first. Up to 1.5.0, a receiver handled the copy as a repeat. An
+object that it could not track was then delivered twice.
+
+The rule for repeats on the core topic applies only to `coaty/3`. [ADR 0015](./adr/0015-axoloty-1-soft-state-presence.md)
+still governs them on `axoloty/1`. With presence off, repeats remain duplicates.
 With presence enabled, unleased repeats remain duplicates, same-epoch
 renewals are silent, and a changed epoch re-announces.
 

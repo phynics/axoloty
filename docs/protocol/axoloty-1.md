@@ -26,6 +26,28 @@ bounds apply. ADV, UPD, CHN, CLL, and ASC require nonempty event filters,
 with a double-colon object-type form on ADV and UPD. The other families
 carry only the event code in that level.
 
+### Advertise on two routes
+
+A sender publishes an Advertise on `ADV:<coreType>`, the core route. If the
+object type is not the standard one of a Coaty core type, such as
+`coaty.IoSource` for `IoSource`, it publishes the same payload also on
+`ADV::<objectType>`, the object-type route. A sender must not use the
+object-type route alone.
+
+A receiver handles only the message on the core route. It ignores the message on
+the object-type route, also when it arrives first or alone. Such a message
+delivers nothing, tracks no object and renews no lease. It is rejected as
+malformed if it has no valid object with an `objectId`. The range of its lease
+fields is not checked.
+
+An observer of one object type also gets the message of the core route, because
+the receiver compares the `objectType` in the payload and not the route. A
+transport must therefore not subscribe to the object-type route alone. A single
+colon always marks a core route, whatever name follows it.
+[`coaty/3`](./coaty-core-3.md) has the same rule. Up to release 1.5.0, a receiver
+on `axoloty/1` handled both messages
+([#1311](https://github.com/phynics/axoloty/issues/1311)).
+
 The route prefix is the authoritative encoding signal on every transport,
 because subscriptions partition on routes and MQTT 3.1.1 has no content type.
 A transport that supports encoding metadata (for example the Zenoh `Encoding`
