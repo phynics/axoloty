@@ -9,6 +9,44 @@ enum RuntimeContractError: Error, Sendable {
     case undecodable(reason: String)
 }
 
+/// The zero-filled buffer that one encoding writes into.
+///
+/// A large buffer is an anonymous mapping, not `calloc`: glibc reuses a freed
+/// large block and then clears all of it on every call, about 0.5 ms for 8 MiB.
+/// A mapping needs no clear and costs only the pages that the codec writes.
+/// Both are zero-filled, so a byte that the codec did not write holds no old
+/// data. A codec can replace its writer, and the runtime then reads such bytes.
+private struct EncodingBuffer {
+    /// Up to this size, clearing costs less than a mapping.
+    private static let largestAllocatedBytes = 64 * 1024
+
+    let bytes: UnsafeMutablePointer<UInt8>
+    private let capacity: Int
+
+    init?(capacity: Int) {
+        guard capacity > 0 else { return nil }
+        let storage: UnsafeMutableRawPointer?
+        if capacity <= Self.largestAllocatedBytes {
+            storage = calloc(capacity, 1)
+        } else {
+            let mapping = mmap(nil, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+            storage = mapping == MAP_FAILED ? nil : mapping
+        }
+        guard let storage else { return nil }
+        bytes = storage.assumingMemoryBound(to: UInt8.self)
+        self.capacity = capacity
+    }
+
+    /// Gives the buffer back. Call it exactly once.
+    func release() {
+        if capacity <= Self.largestAllocatedBytes {
+            free(bytes)
+        } else {
+            munmap(bytes, capacity)
+        }
+    }
+}
+
 /// Runs contract codecs and builds the event envelopes around their values.
 ///
 /// The envelopes are the ones `AxolotyWire` encodes for every other host
@@ -42,12 +80,11 @@ enum RuntimeContractWire {
         _ value: Value, using codec: RuntimeValueCodec<Value>, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let capacity = wire.maximumPayloadBytes
-        // Zeroed pages are mapped lazily, so a large ceiling costs little.
-        guard capacity > 0, let storage = calloc(capacity, 1) else {
+        guard let encoding = EncodingBuffer(capacity: capacity) else {
             throw .notEncodable(reason: "no encoding buffer")
         }
-        defer { free(storage) }
-        let buffer = storage.assumingMemoryBound(to: UInt8.self)
+        defer { encoding.release() }
+        let buffer = encoding.bytes
         var writer = wire.writer(buffer: buffer, capacity: capacity)
         do {
             try codec.encodeValue(value, &writer)

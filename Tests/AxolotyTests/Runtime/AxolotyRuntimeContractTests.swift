@@ -53,6 +53,30 @@ private let readingCodec: RuntimeValueCodec<Reading> = integerCodec(
     "celsius", get: \.celsius, make: { Reading(celsius: $0) }
 )
 
+/// A codec that writes a text of `count` characters as the whole value.
+private let textCodec = RuntimeValueCodec<Int>(
+    encode: { count, writer in
+        let text = [UInt8](repeating: UInt8(ascii: "a"), count: count)
+        try text.withUnsafeBufferPointer { bytes in
+            try writer.writeEncodedStringValue(ByteSlice(bytes: bytes.baseAddress!, length: bytes.count))
+        }
+    },
+    decode: { bytes, _ in bytes.length }
+)
+
+/// What ``textCodec`` writes.
+private func encodedText(_ count: Int, _ profile: WireProfile) -> [UInt8] {
+    let content = [UInt8](repeating: UInt8(ascii: "a"), count: count)
+    guard profile == .axoloty1CBOR else { return Array("\"".utf8) + content + Array("\"".utf8) }
+    let head: [UInt8] = switch count {
+    case ..<24: [0x60 | UInt8(count)]
+    case ..<256: [0x78, UInt8(count)]
+    case ..<65_536: [0x79, UInt8(count >> 8), UInt8(truncatingIfNeeded: count)]
+    default: [0x7A] + [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: count >> $0) }
+    }
+    return head + content
+}
+
 private struct Sensor: Sendable {
     let id: UUID16
 }
@@ -297,6 +321,36 @@ extension AxolotyRuntimeTests {
         }
         #expect(throws: RuntimeContractError.self) {
             _ = try RuntimeContractWire.encodeValue([], using: .encoded, wire: wire)
+        }
+    }
+
+    // The limits are on both sides of 64 KiB, where the encoding buffer changes.
+    @Test(
+        "a value is encoded up to the payload limit and not past it",
+        arguments: profiles, [2_048, 65_536, 65_537, 8 * 1024 * 1024]
+    )
+    func contractEncodingLimit(profile: WireProfile, limit: Int) throws {
+        let wire = WireCodec(profile: profile, maximumPayloadBytes: limit)
+        // Two quotes in JSON, and the head of a text of this length in CBOR.
+        let overhead = profile == .coaty3JSON ? 2 : limit <= 65_538 ? 3 : 5
+        let small = try RuntimeContractWire.encodeValue(30, using: textCodec, wire: wire)
+        #expect(small == encodedText(30, profile))
+
+        let largest = try RuntimeContractWire.encodeValue(limit - overhead, using: textCodec, wire: wire)
+        #expect(largest.count == limit)
+        // Compared apart, so that a failure does not print megabytes.
+        let isExpected = largest == encodedText(limit - overhead, profile)
+        #expect(isExpected)
+
+        do throws(RuntimeContractError) {
+            _ = try RuntimeContractWire.encodeValue(limit - overhead + 1, using: textCodec, wire: wire)
+            Issue.record("expected a failure")
+        } catch {
+            guard case .notEncodable(let reason) = error else {
+                Issue.record("unexpected error: \(String(describing: error))")
+                return
+            }
+            #expect(reason == "the value codec failed: bufferOverflow")
         }
     }
 
