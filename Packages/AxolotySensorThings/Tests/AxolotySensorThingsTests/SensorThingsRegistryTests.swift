@@ -140,6 +140,38 @@ func registryThingDeadvertisementRemovesSensorsAtomically() async throws {
     await runtime.stop()
 }
 
+@Test("The registry keeps a sensor that is withdrawn and advertised again at once")
+func registryAppliesEventsInOrder() async throws {
+    let thingID = try fixtureID(registryThingID)
+    var builder = try RuntimeBuilder(sourceID: .zero, namespace: "registry-tests")
+    let streams = try builder.sensorThings { configuration in
+        try configuration.observations(forSensorsOf: thingID, buffering: .dropOldest(capacity: 8))
+    }
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: SensorThingsRecordingTransport())
+    try await runtime.start()
+    var catalogue = streams.catalogueChanges.makeAsyncIterator()
+    let sender = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    let advertiseRoute = "coaty/3/registry-tests/ADV:CoatyObject/\(sender)"
+    let sensor = advertisePayload(try fixtureSensor(id: registrySensorID, parentID: registryThingID))
+    let withdrawal = Array(#"{"objectIds":["\#(registrySensorID)"]}"#.utf8)
+
+    #expect(await runtime.receive(.profile(
+        route: advertiseRoute, payload: advertisePayload(try fixtureThing(id: registryThingID)), nowMS: 1
+    )) == .accepted)
+    #expect(await runtime.receive(.profile(route: advertiseRoute, payload: sensor, nowMS: 2)) == .accepted)
+    #expect(try await nextValue(&catalogue).kind == .added)
+
+    for round in 1...50 {
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/registry-tests/DAD/\(sender)", payload: withdrawal, nowMS: 3
+        )) == .accepted)
+        #expect(await runtime.receive(.profile(route: advertiseRoute, payload: sensor, nowMS: 3)) == .accepted)
+        try #require(try await nextValue(&catalogue).kind == .removed, "round \(round)")
+        try #require(try await nextValue(&catalogue).kind == .added, "round \(round)")
+    }
+    await runtime.stop()
+}
+
 @Test("The registry reads discovery payloads above 2,048 bytes")
 func registryReadsLargePayloads() async throws {
     let thingID = try fixtureID(registryThingID)
@@ -174,14 +206,12 @@ func registryReadsLargePayloads() async throws {
     #expect(await runtime.receive(.profile(
         route: "coaty/3/registry-tests/RTV/\(sender)/\(correlation)", payload: retrieve, nowMS: 2
     )) == .accepted)
-    // The Thing and the Sensors arrive on separate streams. If the Sensors are
-    // read first, each change already reports all of them.
     var added: Set<ObjectID> = []
     var total = 0
     for _ in sensorIDs {
         let change = try await nextValue(&catalogue)
         #expect(change.kind == .added)
-        #expect(change.total.count >= total)
+        #expect(change.total.count == total + 1)
         total = change.total.count
         added.insert(try #require(change.sensor).envelope.objectID)
     }

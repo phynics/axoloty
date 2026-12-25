@@ -400,31 +400,19 @@ public struct SensorThingsConfiguration {
         let observationPair = AsyncStream<ThingSensorObservationDelivery>.makeStream(
             bufferingPolicy: sensorThingsBufferingPolicy(buffering, capacity: builder.capacities.stream)
         )
-        let eventStreams: (
-            RuntimeEventStream,
-            RuntimeEventStream,
-            RuntimeEventStream,
-            RuntimeEventStream,
-            RuntimeEventStream
-        )
+        let observationStream: RuntimeEventStream
+        let objectStream: RuntimeEventStream
         do {
-            eventStreams = try (
-                builder.events(matching: .family(.channel), buffering: buffering),
-                builder.events(matching: .family(.advertise), buffering: .dropOldest(capacity: min(builder.capacities.stream, 64))),
-                builder.events(matching: .family(.deadvertise), buffering: .dropOldest(capacity: min(builder.capacities.stream, 64))),
-                builder.events(matching: .family(.resolve), buffering: .dropOldest(capacity: min(builder.capacities.stream, 64))),
-                builder.events(matching: .family(.retrieve), buffering: .dropOldest(capacity: min(builder.capacities.stream, 64)))
+            observationStream = try builder.events(matching: .family(.channel), buffering: buffering)
+            objectStream = try builder.events(
+                matchingAny: [.family(.advertise), .family(.deadvertise), .family(.resolve), .family(.retrieve)],
+                buffering: .dropOldest(capacity: min(builder.capacities.stream, 64))
             )
         } catch {
             cataloguePair.continuation.finish()
             observationPair.continuation.finish()
             throw error
         }
-        let observationStream = eventStreams.0
-        let advertiseStream = eventStreams.1
-        let deadvertiseStream = eventStreams.2
-        let resolveStream = eventStreams.3
-        let retrieveStream = eventStreams.4
         let streams = ThingSensorObservationStreams(
             catalogueChanges: cataloguePair.stream,
             observations: observationPair.stream
@@ -435,10 +423,7 @@ public struct SensorThingsConfiguration {
             catalogueContinuation: cataloguePair.continuation,
             observationContinuation: observationPair.continuation,
             observationStream: observationStream,
-            advertiseStream: advertiseStream,
-            deadvertiseStream: deadvertiseStream,
-            resolveStream: resolveStream,
-            retrieveStream: retrieveStream,
+            objectStream: objectStream,
             maximumSensors: limits.maximumSensors
         )
         return streams

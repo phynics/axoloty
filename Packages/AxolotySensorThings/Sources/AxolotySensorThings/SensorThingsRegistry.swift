@@ -112,10 +112,9 @@ struct SensorThingsRegistryRegistration: Sendable {
     let queryCorrelationID: UUID16
 
     let observationStream: RuntimeEventStream
-    let advertiseStream: RuntimeEventStream
-    let deadvertiseStream: RuntimeEventStream
-    let resolveStream: RuntimeEventStream
-    let retrieveStream: RuntimeEventStream
+    /// Advertise, Deadvertise, Resolve and Retrieve in the order of receipt. In
+    /// separate streams, a withdrawn sensor could come back or a new one get lost.
+    let objectStream: RuntimeEventStream
     let catalogueContinuation: AsyncStream<SensorThingsCatalogueChange>.Continuation
     let observationContinuation: AsyncStream<ThingSensorObservationDelivery>.Continuation
 
@@ -125,20 +124,14 @@ struct SensorThingsRegistryRegistration: Sendable {
         catalogueContinuation: AsyncStream<SensorThingsCatalogueChange>.Continuation,
         observationContinuation: AsyncStream<ThingSensorObservationDelivery>.Continuation,
         observationStream: RuntimeEventStream,
-        advertiseStream: RuntimeEventStream,
-        deadvertiseStream: RuntimeEventStream,
-        resolveStream: RuntimeEventStream,
-        retrieveStream: RuntimeEventStream,
+        objectStream: RuntimeEventStream,
         maximumSensors: Int
     ) {
         self.thingID = thingID
         self.discoverCorrelationID = registryCorrelationID(thingID: thingID, discriminator: 1)
         self.queryCorrelationID = registryCorrelationID(thingID: thingID, discriminator: 2)
         self.observationStream = observationStream
-        self.advertiseStream = advertiseStream
-        self.deadvertiseStream = deadvertiseStream
-        self.resolveStream = resolveStream
-        self.retrieveStream = retrieveStream
+        self.objectStream = objectStream
         self.catalogueContinuation = catalogueContinuation
         self.observationContinuation = observationContinuation
         self.coordinator = SensorThingsRegistryCoordinator(
@@ -170,24 +163,7 @@ struct SensorThingsRegistryRegistration: Sendable {
     func run(runtime: RuntimeModuleContext) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                for await event in self.advertiseStream {
-                    await self.coordinator.advertise(event, diagnose: runtime.diagnose)
-                }
-            }
-            group.addTask {
-                for await event in self.deadvertiseStream {
-                    await self.coordinator.deadvertise(event, diagnose: runtime.diagnose)
-                }
-            }
-            group.addTask {
-                for await event in self.resolveStream where event.context.correlationID == self.discoverCorrelationID {
-                    await self.coordinator.resolve(event, diagnose: runtime.diagnose)
-                }
-            }
-            group.addTask {
-                for await event in self.retrieveStream where event.context.correlationID == self.queryCorrelationID {
-                    await self.coordinator.retrieve(event, diagnose: runtime.diagnose)
-                }
+                for await event in self.objectStream { await self.handleObjects(event, runtime: runtime) }
             }
             group.addTask {
                 for await event in self.observationStream {
@@ -198,15 +174,27 @@ struct SensorThingsRegistryRegistration: Sendable {
         }
     }
 
+    private func handleObjects(_ event: RuntimeEventValue, runtime: RuntimeModuleContext) async {
+        switch event.family {
+        case .advertise:
+            await coordinator.advertise(event, diagnose: runtime.diagnose)
+        case .deadvertise:
+            await coordinator.deadvertise(event, diagnose: runtime.diagnose)
+        case .resolve where event.context.correlationID == discoverCorrelationID:
+            await coordinator.resolve(event, diagnose: runtime.diagnose)
+        case .retrieve where event.context.correlationID == queryCorrelationID:
+            await coordinator.retrieve(event, diagnose: runtime.diagnose)
+        default:
+            break
+        }
+    }
+
     func stop(runtime: RuntimeModuleContext) async {
         _ = await runtime.cancelRequest(discoverCorrelationID)
         _ = await runtime.cancelRequest(queryCorrelationID)
         await coordinator.finish()
         observationStream.finish()
-        advertiseStream.finish()
-        deadvertiseStream.finish()
-        resolveStream.finish()
-        retrieveStream.finish()
+        objectStream.finish()
     }
 
     func finishStreams() {
