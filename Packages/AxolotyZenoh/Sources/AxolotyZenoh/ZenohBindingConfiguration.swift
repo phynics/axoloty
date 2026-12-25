@@ -59,6 +59,11 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     public let connectEndpoint: String
     /// Whether Zenoh multicast scouting is enabled for peer discovery.
     public let multicastScoutingEnabled: Bool
+    /// Whether peers tell each other about further peers (gossip).
+    ///
+    /// Without it, peers find each other by multicast scouting or by configured
+    /// endpoints only.
+    public let gossipScoutingEnabled: Bool
     /// The largest Coaty profile key accepted by the binding, in UTF-8 bytes.
     public let maximumProfileKeyBytes: Int
     /// The maximum number of exact external routes tracked at once, in addition
@@ -90,6 +95,9 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ///     least one byte.
     ///   - multicastScoutingEnabled: Whether Zenoh multicast scouting is
     ///     enabled. Defaults to the mode's discovery default.
+    ///   - gossipScoutingEnabled: Whether peers tell each other about further
+    ///     peers. Off by default, because it can delay the first links by about
+    ///     10 seconds.
     ///   - maximumProfileKeyBytes: Largest Coaty profile key accepted. Must be
     ///     in `1...256`.
     ///   - maximumExternalRoutes: Maximum exact external routes tracked in
@@ -108,6 +116,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         mode: ZenohBindingMode = .client,
         connectEndpoint: String? = nil,
         multicastScoutingEnabled: Bool? = nil,
+        gossipScoutingEnabled: Bool = false,
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
@@ -118,6 +127,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             mode: mode,
             connectEndpoint: connectEndpoint,
             multicastScoutingEnabled: multicastScoutingEnabled,
+            gossipScoutingEnabled: gossipScoutingEnabled,
             maximumProfileKeyBytes: maximumProfileKeyBytes,
             maximumExternalRoutes: maximumExternalRoutes,
             receiveKeyCapacity: receiveKeyCapacity,
@@ -131,6 +141,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         mode: ZenohBindingMode = .client,
         connectEndpoint: String? = nil,
         multicastScoutingEnabled: Bool? = nil,
+        gossipScoutingEnabled: Bool = false,
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
@@ -141,6 +152,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             mode: mode,
             connectEndpoint: connectEndpoint,
             multicastScoutingEnabled: multicastScoutingEnabled,
+            gossipScoutingEnabled: gossipScoutingEnabled,
             maximumProfileKeyBytes: maximumProfileKeyBytes,
             maximumExternalRoutes: maximumExternalRoutes,
             receiveKeyCapacity: receiveKeyCapacity,
@@ -154,6 +166,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         mode: ZenohBindingMode,
         connectEndpoint: String?,
         multicastScoutingEnabled: Bool?,
+        gossipScoutingEnabled: Bool,
         maximumProfileKeyBytes: Int,
         maximumExternalRoutes: Int,
         receiveKeyCapacity: Int,
@@ -188,6 +201,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         self.mode = mode
         self.connectEndpoint = resolvedEndpoint
         self.multicastScoutingEnabled = resolvedScouting
+        self.gossipScoutingEnabled = gossipScoutingEnabled
         self.maximumProfileKeyBytes = maximumProfileKeyBytes
         self.maximumExternalRoutes = maximumExternalRoutes
         self.receiveKeyCapacity = receiveKeyCapacity

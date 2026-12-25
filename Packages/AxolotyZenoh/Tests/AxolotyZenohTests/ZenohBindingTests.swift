@@ -62,6 +62,19 @@ struct ZenohBindingTests {
             mode: .peer,
             multicastScoutingEnabled: true
         ), .close])
+        #expect(session.lastConfiguration?.gossipScoutingEnabled == false)
+    }
+
+    @Test("forwards the gossip setting when opening")
+    func openForwardsGossip() async throws {
+        let session = RecordingZenohSession()
+        let configuration = try ZenohBindingConfiguration(mode: .peer, gossipScoutingEnabled: true)
+        let binding = try makeBinding(configuration: configuration, session: session)
+
+        try await binding.start { _ in }
+        await binding.stop()
+
+        #expect(session.lastConfiguration?.gossipScoutingEnabled == true)
     }
 
     @Test("peer mode never reports a router-loss failure or recovery")
@@ -938,7 +951,7 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
     private var nextID = 0
     private var queuedPolls: [Int: [PollEntry]] = [:]
     private var _pollCount = 0
-    private var _lastOpenedMaximumPayloadBytes: Int?
+    private var _lastConfiguration: ZenohBindingConfiguration?
     private var _mutateQueuedBytesAfterPoll = false
     private var _closeResult: ZenohResult = .success
     private var _publishResult: ZenohResult = .success
@@ -968,7 +981,8 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
 
     var operations: [Operation] { lock.withLock { _operations } }
     var pollCount: Int { lock.withLock { _pollCount } }
-    var lastOpenedMaximumPayloadBytes: Int? { lock.withLock { _lastOpenedMaximumPayloadBytes } }
+    var lastConfiguration: ZenohBindingConfiguration? { lock.withLock { _lastConfiguration } }
+    var lastOpenedMaximumPayloadBytes: Int? { lastConfiguration?.maximumPayloadBytes }
     var mutateQueuedBytesAfterPoll: Bool {
         get { lock.withLock { _mutateQueuedBytesAfterPoll } }
         set { lock.withLock { _mutateQueuedBytesAfterPoll = newValue } }
@@ -1009,15 +1023,13 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         case result(ZenohResult)
     }
 
-    func open(
-        endpoint: [UInt8],
-        mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool,
-        maximumPayloadBytes: Int
-    ) -> ZenohResult {
+    func open(configuration: ZenohBindingConfiguration) -> ZenohResult {
         lock.withLock {
-            _lastOpenedMaximumPayloadBytes = maximumPayloadBytes
-            _operations.append(.open(endpoint, mode: mode, multicastScoutingEnabled: multicastScoutingEnabled))
+            _lastConfiguration = configuration
+            _operations.append(.open(
+                Array(configuration.connectEndpoint.utf8), mode: configuration.mode,
+                multicastScoutingEnabled: configuration.multicastScoutingEnabled
+            ))
             return .success
         }
     }
@@ -1272,13 +1284,7 @@ private final class BlockingOpenZenohSession: ZenohBindingSession, @unchecked Se
         openRelease.signal()
     }
 
-    func open(
-        endpoint: [UInt8],
-        mode: ZenohBindingMode,
-        multicastScoutingEnabled: Bool,
-        maximumPayloadBytes: Int
-    ) -> ZenohResult {
-        _ = (endpoint, mode, multicastScoutingEnabled, maximumPayloadBytes)
+    func open(configuration _: ZenohBindingConfiguration) -> ZenohResult {
         openEntered.signal()
         _ = openRelease.wait(timeout: .now() + .seconds(10))
         return .success

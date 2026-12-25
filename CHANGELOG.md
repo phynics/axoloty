@@ -9,6 +9,18 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- Experimental Zenoh: `gossipScoutingEnabled` sets whether peers tell each other
+  about further peers (#1280).
+
+### Changed
+
+- Experimental Zenoh: gossip between peers is now off by default (#1280). With
+  gossip and multicast scouting together, peers on one Mac needed up to 10
+  seconds until all were linked. A setup in which peers learn addresses only from
+  each other must set `gossipScoutingEnabled` to `true`.
+
 ## [1.5.0] - 2026-12-24
 
 Read [Before you upgrade](docs/releases/1.5.0.md#before-you-upgrade) first.

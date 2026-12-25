@@ -50,7 +50,7 @@ path so the embedded conformance runner can compile the same source against its
 local harness modules. The tradeoff is that the embedded conformance runner
 must explicitly refresh its revision pin when the contract changes; it must not
 copy and maintain a second contract. **`phynics/axoloty-embedded#8` must re-pin
-the Axoloty revision that contains contract 2.4.0, with the advisory encoding
+the Axoloty revision that contains contract 2.5.0, with the advisory encoding
 rule and the checksum; pico must implement the same rules and vectors, or record a divergence with
 capture or test evidence.** The `axoloty-zenoh-facade-v2.json` filename remains
 because the major ABI generation is still version 2; the additive minor version

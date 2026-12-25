@@ -120,6 +120,11 @@ typedef struct axoloty_zenoh_config_t {
     uint32_t connect_endpoint_length;
     /// Whether multicast scouting is enabled for this session.
     bool multicast_scouting_enabled;
+    /// Whether peers tell each other about further peers (since 2.5.0).
+    ///
+    /// Off is the default. With gossip and multicast, peers on one host needed
+    /// about 10 seconds until all were linked (#1280).
+    bool gossip_scouting_enabled;
 } axoloty_zenoh_config_t;
 
 /// An open Axoloty Zenoh session.
