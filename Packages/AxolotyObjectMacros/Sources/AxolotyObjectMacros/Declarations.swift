@@ -4,6 +4,9 @@ import AxolotyObjectModel
 
 /// Synthesizes a portable object schema and its ``ObjectSchema`` conformance.
 ///
+/// A schema can have 24 fields. One object can hold 24 fields in total, and the
+/// envelope takes four to eight of them.
+///
 /// - Parameters:
 ///   - objectType: The bounded object type identifier.
 ///   - coreType: The exact Coaty core profile value.

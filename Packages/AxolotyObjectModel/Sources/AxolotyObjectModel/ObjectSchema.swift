@@ -362,6 +362,9 @@ public struct ObjectFieldDecoder: ~Copyable {
 }
 
 /// The schema contract implemented by manual and generated models.
+///
+/// A schema can have 24 fields, and one object can hold 24 fields in total. The
+/// envelope takes four to eight of them. Optional fields without a value take none.
 public protocol ObjectSchema: Sendable {
     /// Immutable schema metadata.
     static var schema: PortableObjectSchema<Self> { get }

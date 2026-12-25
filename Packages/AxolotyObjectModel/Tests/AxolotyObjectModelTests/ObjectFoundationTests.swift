@@ -501,3 +501,72 @@ private struct TrailingManualSchema: ObjectSchema {
     let matches = object.encodedEquals("{\"a\":1}")
     #expect(matches)
 }
+
+private let wideSchemaKeys: [StaticString] = [
+    "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11",
+    "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23",
+]
+
+/// 24 optional fields, of which the first `present` have a value.
+private struct WideManualSchema: ObjectSchema {
+    var present: Int
+
+    static let schema: PortableObjectSchema<Self> = {
+        var fields = InlineArray<24, ObjectFieldDescriptor>(repeating: .empty)
+        for (index, key) in wideSchemaKeys.enumerated() {
+            fields[index] = ObjectFieldDescriptor(key: ObjectFieldKey(key)!, index: UInt8(index), flags: .optional)
+        }
+        return PortableObjectSchema(
+            objectType: ObjectType("com.example.Wide")!, coreType: .coatyObject, fieldCount: 24, fields: fields
+        )
+    }()
+
+    init(decoding fields: borrowing ObjectFieldDecoder) throws(ObjectDecodingError) {
+        present = 0
+        for key in wideSchemaKeys where try fields.decodeIfPresent(key, as: Int.self) != nil { present += 1 }
+    }
+
+    init(present: Int) { self.present = present }
+
+    borrowing func encodeFields<let editorCapacity: Int>(to encoder: inout ObjectFieldEncoder<editorCapacity>) throws(ObjectEncodingError) {
+        for (index, key) in wideSchemaKeys.enumerated() {
+            let value: Int? = index < present ? index : nil
+            try value.encode(to: &encoder, forKey: key)
+        }
+    }
+}
+
+@Test func emptyOptionalFieldsNeedNoPlace() throws {
+    let envelope = try ObjectEnvelope<128, 128>(
+        objectID: ObjectID(uuid: .zero), objectType: WideManualSchema.schema.objectType,
+        name: BoundedEncodedText<128>("wide")!, coreType: .coatyObject
+    )
+    // The envelope takes 4 of the 24 fields.
+    for present in [0, 4, 20] {
+        let object = try BoundedObject<WideManualSchema, 2048, 24>(
+            envelope: envelope, fields: WideManualSchema(present: present)
+        )
+        #expect(object.present == present)
+    }
+    do {
+        _ = try BoundedObject<WideManualSchema, 2048, 24>(envelope: envelope, fields: WideManualSchema(present: 21))
+        Issue.record("an object with 25 fields was accepted")
+    } catch {
+        #expect(error.reason == .capacityExceeded)
+    }
+}
+
+@Test func removeAfterSetInNewObject() throws {
+    var editor = ObjectEditor<64>(empty: ())
+    try editor.remove("a")
+    try editor.set("a", to: .bool(true))
+    try editor.set("b", to: .bool(true))
+    try editor.remove("a")
+    do { try editor.remove("quote\""); Issue.record("invalid key accepted") }
+    catch { #expect(error.reason == .invalidEditValue) }
+    let object = try BoundedDynamicObject<64, 24>(committing: &editor)
+    let found = object.withFields { fields in
+        (fields.withValue(for: "a") { _ in }, fields.withValue(for: "b") { _ in })
+    }
+    #expect(found == (false, true))
+}

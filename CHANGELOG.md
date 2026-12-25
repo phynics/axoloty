@@ -67,6 +67,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - An object filter on a property name with a backslash, a quote or a control
   character matches (#1309). It never matched, and encoding it again changed the
   name.
+- A typed object with many empty optional fields can be created (#1310). It failed
+  with `capacityExceeded` because each empty field took one of the 24 places.
 
 ## [1.5.0] - 2026-12-24
 
