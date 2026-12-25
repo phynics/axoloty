@@ -36,32 +36,28 @@ enum PredicateContainment {
 
     private static func arrayContains(_ value: ByteSlice, _ operand: ByteSlice, _ work: inout ContainmentWork) -> Bool {
         guard work.spendVisit(of: operand) else { return false }
-        var result = true
-        do throws(WireDecodeError) {
-            try reader(operand).withArrayElements { wanted in
-                if result { result = anyElement(of: value, contains: wanted, &work) }
-            }
-        } catch {
+        guard var wantedElements = PredicateArrayCursor(operand) else {
             work.exceeded = true
             return false
         }
-        return result
+        while let wanted = wantedElements.next() {
+            guard anyElement(of: value, contains: wanted, &work) else { return false }
+        }
+        return true
     }
 
     private static func anyElement(
         of value: ByteSlice, contains wanted: ByteSlice, _ work: inout ContainmentWork
     ) -> Bool {
         guard work.spendVisit(of: value) else { return false }
-        var found = false
-        do throws(WireDecodeError) {
-            try reader(value).withArrayElements { candidate in
-                if !found { found = contains(candidate, wanted, &work) }
-            }
-        } catch {
+        guard var candidates = PredicateArrayCursor(value) else {
             work.exceeded = true
             return false
         }
-        return found
+        while let candidate = candidates.next() {
+            if contains(candidate, wanted, &work) { return true }
+        }
+        return false
     }
 
     private static func objectContains(
@@ -94,22 +90,16 @@ enum PredicateContainment {
         _ value: ByteSlice, array operand: ByteSlice, _ work: inout ContainmentWork
     ) -> Bool {
         guard work.spendVisit(of: operand) else { return false }
-        var result = true
-        var index = 0
-        do throws(WireDecodeError) {
-            try reader(operand).withArrayElements { wanted in
-                let wantedIndex = index
-                index += 1
-                guard result else { return }
-                result = property(of: value, contains: wanted, &work) { candidateKey in
-                    arrayIndex(candidateKey) == wantedIndex
-                }
-            }
-        } catch {
+        guard var wantedElements = PredicateArrayCursor(operand) else {
             work.exceeded = true
             return false
         }
-        return result
+        var index = 0
+        while let wanted = wantedElements.next() {
+            guard property(of: value, contains: wanted, &work, matching: { arrayIndex($0) == index }) else { return false }
+            index += 1
+        }
+        return true
     }
 
     /// Tests whether the property that `isWantedKey` selects contains `wanted`.
