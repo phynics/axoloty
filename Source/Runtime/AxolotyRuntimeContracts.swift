@@ -12,7 +12,8 @@ public struct RuntimeCallContract<Parameters: Sendable, Output: Sendable>: Senda
 
     /// Creates a contract.
     ///
-    /// Parameter and result objects hold at most 24 top-level fields.
+    /// Parameter and result objects hold at most 256 top-level fields on
+    /// `coaty/3` and 24 on `axoloty/1`. See ``RuntimeValueCodec``.
     ///
     /// - Parameters:
     ///   - operation: The operation name, 1 to 128 UTF-8 bytes without route separators.
@@ -89,7 +90,7 @@ public struct RuntimeObjectContract<Object: Sendable>: Sendable {
     /// `coreType`, `objectType` and `name`, and the types of the optional
     /// common fields. `objectId` must be a UUID. Fields that only one core type
     /// requires are not checked. An object that fails, has another `objectType`
-    /// than ``objectType`` or has more than 24 top-level fields makes
+    /// than ``objectType`` or has too many fields for ``RuntimeValueCodec`` makes
     /// ``AxolotyRuntime/publish(_:)`` throw
     /// ``RuntimePublicationError/notEncodable(reason:)``.
     ///
@@ -177,7 +178,8 @@ public struct RuntimeChannelContract<Object: Sendable, PrivateData: Sendable>: S
     /// not an object, makes ``AxolotyRuntime/publish(_:)`` throw
     /// ``RuntimePublicationError/notEncodable(reason:)``.
     ///
-    /// The object and the private data hold at most 24 top-level fields each.
+    /// The object and the private data each hold at most 256 top-level fields on
+    /// `coaty/3` and 24 on `axoloty/1`. See ``RuntimeValueCodec``.
     ///
     /// - Parameters:
     ///   - object: The object to publish.

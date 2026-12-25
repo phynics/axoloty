@@ -228,6 +228,44 @@ func registryReadsLargePayloads() async throws {
     await runtime.stop()
 }
 
+@Test("The registry reports a Sensor above 24 fields and ignores other large objects")
+func registryReportsWideSensors() async throws {
+    let thingID = try fixtureID(registryThingID)
+    var builder = try RuntimeBuilder(sourceID: .zero, namespace: "registry-tests")
+    _ = try builder.sensorThings { configuration in
+        try configuration.observations(forSensorsOf: thingID, buffering: .dropOldest(capacity: 4))
+    }
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: SensorThingsRecordingTransport())
+    let diagnostics = await runtime.diagnostics()
+    try await runtime.start()
+    let sender = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    let extra = Array((0..<25).map { ",\"p\($0)\":0" }.joined().utf8)
+    let other = Array("""
+    {"objectId":"\(registryObservationID)","coreType":"CoatyObject","objectType":"com.example.Wide","name":"w"
+    """.utf8)
+    let sensor = fixtureBytes(try fixtureSensor(id: registrySensorID, parentID: registryThingID)).dropLast()
+    for (index, object) in [other, Array(sensor)].enumerated() {
+        var payload = Array(#"{"object":"#.utf8)
+        payload += object
+        payload += extra
+        payload += Array("}}".utf8)
+        #expect(await runtime.receive(.profile(
+            route: "coaty/3/registry-tests/ADV:CoatyObject/\(sender)",
+            payload: payload,
+            nowMS: UInt32(index + 1)
+        )) == .accepted)
+    }
+    // The first refusal is for the Sensor, so the other object raised none.
+    var iterator = diagnostics.makeAsyncIterator()
+    var diagnostic = try await nextValue(&iterator)
+    while diagnostic.kind != .capacityExceeded, diagnostic.kind != .malformedPayload {
+        diagnostic = try await nextValue(&iterator)
+    }
+    #expect(diagnostic.kind == .capacityExceeded)
+    #expect(diagnostic.detail.contains("Sensor object"))
+    await runtime.stop()
+}
+
 private func advertisePayload<Schema: ObjectSchema>(_ object: consuming Object<Schema>) -> [UInt8] {
     let bytes = fixtureBytes(object)
     return Array("{\"object\":".utf8) + bytes + Array("}".utf8)

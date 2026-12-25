@@ -115,6 +115,36 @@ public struct WireNestedObject: ~Sendable {
         return identity
     }
 
+    /// Borrows the complete values of several fields in one walk.
+    ///
+    /// Call ``hasValidKeys()`` first. If a key repeats, the result is not defined.
+    ///
+    /// - Parameter keys: The fields to read.
+    /// - Returns: For each key its encoded value, or `nil` when the field is absent.
+    public func readValues<let count: Int>(
+        _ keys: InlineArray<count, StaticString>
+    ) -> InlineArray<count, ByteSlice?> {
+        var values = InlineArray<count, ByteSlice?>(repeating: nil)
+        func store(_ key: Range<Int>, _ value: Range<Int>) {
+            for index in 0..<count
+            where wireFieldKeyEquals(bytes: bytes, range: key, key: keys[index], decodesEscapes: !isCBOR) {
+                values[index] = ByteSlice(bytes: bytes.advanced(by: value.lowerBound), length: value.count)
+            }
+        }
+        if isCBOR {
+            _ = try? forEachCBORField { key, value in
+                var end = value
+                guard (try? end.skipValidatedItem()) != nil else { return false }
+                store(key, value.offset..<end.offset)
+                return true
+            }
+            return values
+        }
+        var fields = WireJSONFieldCursor(bytes: UnsafeBufferPointer(start: bytes, count: length))
+        while let field = fields.next() { store(field.key, field.value) }
+        return values
+    }
+
     /// The content of a JSON string value, without quotes.
     private func jsonString(_ value: Range<Int>) -> ByteSlice? {
         guard value.count >= 2, bytes[value.lowerBound] == 0x22 else { return nil }
@@ -186,6 +216,59 @@ extension WireCodec {
 }
 
 #if canImport(_JSONCore)
+extension WireReader {
+    /// Checks one JSON value that a frame can nest.
+    ///
+    /// Unlike ``isValidJSONValue(_:maximumPayloadBytes:)``, this accepts an
+    /// object with any number of fields. A repeated key of that object fails.
+    ///
+    /// - Returns: The first failure, or `nil` for a valid value.
+    @_spi(AxolotyRuntimeAdapter)
+    public static func nestedJSONValueFailure(_ value: ByteSlice, maximumPayloadBytes: Int) -> WireDecodeError? {
+        guard value.length > 0 else { return WireDecodeError(.unexpectedEndOfInput, byteOffset: 0) }
+        guard value.length <= maximumPayloadBytes else {
+            return WireDecodeError(.payloadExceedsLimit, byteOffset: maximumPayloadBytes)
+        }
+        return nestedJSONFailure(UnsafeBufferPointer(
+            start: value.pointer.assumingMemoryBound(to: UInt8.self), count: value.length
+        ))
+    }
+
+    /// Counts the fields of a JSON object without validating it.
+    ///
+    /// Malformed input is safe, but its count has no meaning.
+    ///
+    /// - Returns: The number of fields, or zero when the value is not an object.
+    @_spi(AxolotyRuntimeAdapter)
+    public static func jsonFieldCount(_ value: ByteSlice) -> Int {
+        guard value.length > 0 else { return 0 }
+        let bytes = UnsafeBufferPointer(
+            start: value.pointer.assumingMemoryBound(to: UInt8.self), count: value.length
+        )
+        guard WireJSONFieldCursor.isObject(bytes) else { return 0 }
+        var fields = WireJSONFieldCursor(bytes: bytes)
+        var count = 0
+        while fields.next() != nil { count += 1 }
+        return count
+    }
+}
+
+extension WireWriter {
+    /// Writes one complete JSON value that a frame nests.
+    ///
+    /// Unlike ``writeRawValue(_:)``, this accepts an object with any number of
+    /// fields, so the result can be too large for the root of a frame.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func writeNestedJSONValue(_ value: ByteSlice) throws(WireEncodeError) {
+        guard value.length <= remaining else { throw .bufferOverflow }
+        guard profile == .coaty3JSON,
+              WireReader.nestedJSONValueFailure(value, maximumPayloadBytes: value.length) == nil else {
+            throw .invalidValue
+        }
+        try writeTrustedValue(value)
+    }
+}
+
 /// Validates one JSON value that a frame nests.
 ///
 /// The rules are those of ``WireReader``, except that an object can have any
@@ -320,23 +403,25 @@ struct WireJSONFieldCursor {
 
 /// Finds a repeated key among any number of JSON keys with fixed storage.
 ///
-/// The first pass is part of the scan and keeps the first 48 keys. It compares
+/// The first pass is part of the scan and keeps the first 86 keys. It compares
 /// each later key with them. Each further pass starts at the first key that did
-/// not fit, keeps the next 48 keys, and compares the keys after them. Together
+/// not fit, keeps the next 86 keys, and compares the keys after them. Together
 /// the passes compare every pair.
 ///
 /// The passes grow with the square of the key count, so ``workLimit`` bounds
 /// the bytes that all passes after the first can read.
 struct WireJSONKeyCheck {
     /// The limit for an unsorted CBOR map. It admits two further passes over a
-    /// frame of 8 MiB, so 144 keys fit at any size.
+    /// frame of 8 MiB, so 258 keys fit at any size. A typed value of the host
+    /// runtime can have 256.
     static var workLimit: Int { CBORReader.MapKeyStarts.rescanLimit }
 
     private let bytes: UnsafeBufferPointer<UInt8>
-    private var starts = InlineArray<48, Int>(repeating: 0)
-    private var ends = InlineArray<48, Int>(repeating: 0)
+    // Half the size of `Int`, for the stacks of devices. No frame reaches 4 GiB.
+    private var starts = InlineArray<86, UInt32>(repeating: 0)
+    private var ends = InlineArray<86, UInt32>(repeating: 0)
     // Most keys differ in the hash, so few comparisons read the keys.
-    private var hashes = InlineArray<48, UInt32>(repeating: 0)
+    private var hashes = InlineArray<86, UInt32>(repeating: 0)
     private var held = 0
     // The quote of the first key that did not fit.
     private var next: Int?
@@ -357,13 +442,14 @@ struct WireJSONKeyCheck {
         for index in 0..<held where hashes[index] == hash {
             // A peer can make long keys with one hash.
             try charge(key.count + 1, at: key.lowerBound)
-            if wireFieldKeysEqual(bytes: bytes, lhs: starts[index]..<ends[index], rhs: key, decodesEscapes: true) {
+            let earlier = Int(starts[index])..<Int(ends[index])
+            if wireFieldKeysEqual(bytes: bytes, lhs: earlier, rhs: key, decodesEscapes: true) {
                 throw WireDecodeError(.duplicateField, byteOffset: key.lowerBound)
             }
         }
         if held < starts.count {
-            starts[held] = key.lowerBound
-            ends[held] = key.upperBound
+            starts[held] = UInt32(truncatingIfNeeded: key.lowerBound)
+            ends[held] = UInt32(truncatingIfNeeded: key.upperBound)
             hashes[held] = hash
             held += 1
         } else if next == nil {

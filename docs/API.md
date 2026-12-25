@@ -646,8 +646,18 @@ let read = try RuntimeCallContract(
   for one profile only, and nothing transcodes them.
 - Codecs run on the caller's task or the handler's task, never on the runtime.
 - Call parameters must be an object or an array.
-- An object holds at most 24 top-level fields, for every contract value:
-  parameters, results, advertised objects, private data and `encoded` bytes.
+- An object holds a limited number of top-level fields. This is for every contract
+  value: parameters, results, advertised objects, private data and `encoded` bytes.
+  A nested object has no such limit.
+
+  | Codec | On `coaty/3` | On `axoloty/1` |
+  |---|---:|---:|
+  | `json()` | 256 | not supported |
+  | `encoded`, `init(encode:decode:)` | 256 | 24 |
+  | `object` | 24 | 24 |
+
+  The limits of the other roles are in
+  [Limits of fields by role](wire-compatibility.md#limits-of-fields-by-role).
 - `RuntimeObjectContract` makes Advertise publications. The codec writes the
   whole object. Its `objectType` must be the contract's.
 - `deadvertisement(objectID:)` withdraws an object that the runtime advertises.

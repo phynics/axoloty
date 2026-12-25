@@ -314,13 +314,12 @@ extension RuntimeContractWire {
     private static func typedObject<Value>(
         _ object: ByteSlice, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws -> Value {
-        // The reader cannot index a longer object, so it has no type to compare.
-        try requireFieldLimit(object, wire: wire)
-        let matches = object.withBytes { pointer, count in
-            let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
-            return (try? reader.validate()) != nil && isObjectType(objectType, reader: reader, wire: wire)
+        try requireFieldLimit(object, wire: wire, isIndexed: codec.isIndexed)
+        // `nil` for an object with a repeated key, too.
+        guard let received = wire.nestedObject(validating: object)?.readValues(["objectType"])[0],
+              isObjectType(objectType, string(received, wire: wire)) else {
+            throw RuntimeContractError.undecodable(reason: otherObjectTypeReason)
         }
-        guard matches else { throw RuntimeContractError.undecodable(reason: otherObjectTypeReason) }
         return try codec.decodeValue(object, wire)
     }
 

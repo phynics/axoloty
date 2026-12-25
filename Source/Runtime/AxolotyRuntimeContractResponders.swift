@@ -219,13 +219,9 @@ extension RuntimeContractWire {
         _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String,
         objectID: UUID16?, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
-        let object = try contractObject(value, using: codec, objectType: objectType, wire: wire)
-        if let objectID {
-            let actual = try withEnvelope(object, wire: wire) { reader, _ in reader.readUUID("objectId") }
-            guard actual == objectID else {
-                throw .notEncodable(reason: "the object's objectId is not the requested one")
-            }
-        }
+        let object = try contractObject(
+            value, using: codec, objectType: objectType, objectID: objectID, wire: wire
+        )
         return try envelope(wire) {
             .resolve(try OwnedResolveWireData(codec: wire, object: object, relatedObjects: nil, privateData: nil))
         }

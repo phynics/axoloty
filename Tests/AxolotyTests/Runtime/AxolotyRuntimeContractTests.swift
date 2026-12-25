@@ -827,12 +827,46 @@ extension AxolotyRuntimeTests {
         }
     }
 
-    @Test("an object holds at most the indexed field count", arguments: profiles)
-    func contractFieldLimit(profile: WireProfile) throws {
+    @Test("an object codec holds 24 fields on both profiles", arguments: profiles)
+    func objectCodecFieldLimit(profile: WireProfile) throws {
         let wire = codec(profile)
-        let limit = WireBufferConfig.maxIndexedFields
+        let objects = RuntimeValueCodec<[UInt8]>.object(
+            encode: RuntimeValueCodec<[UInt8]>.encoded.encodeValue, decode: { _, _ in [] }
+        )
+        func fields(_ count: Int) -> [UInt8] {
+            let keys = (10..<(10 + count)).map { "k\($0)" }
+            guard profile == .coaty3JSON else {
+                return cborHead(5, count) + keys.flatMap { cborText($0) + cborInt(1) }
+            }
+            return Array("{\(keys.map { "\"\($0)\":1" }.joined(separator: ","))}".utf8)
+        }
+        #expect(try RuntimeContractWire.encodeValue(fields(24), using: objects, wire: wire) == fields(24))
+        #expect(RuntimeContractWire.returnResult(
+            wrapped("result", fields(24), profile), using: objects, wire: wire
+        ) == .success([]))
+        do throws(RuntimeContractError) {
+            _ = try RuntimeContractWire.encodeValue(fields(25), using: objects, wire: wire)
+            Issue.record("encoded 25 fields")
+        } catch {
+            #expect(String(describing: error).contains("at most 24 top-level fields"))
+        }
+        let result = RuntimeContractWire.returnResult(
+            wrapped("result", fields(25), profile), using: objects, wire: wire
+        )
+        guard case .failure(.undecodable(let reason)) = result else {
+            Issue.record("decoded 25 fields")
+            return
+        }
+        #expect(reason.contains("at most 24 top-level fields"))
+    }
+
+    @Test("an object holds at most the fields of its profile", arguments: profiles)
+    func contractFieldLimit(profile: WireProfile) throws {
+        let wire = WireCodec(profile: profile, maximumPayloadBytes: 16_384)
+        let limit = profile == .coaty3JSON ? 256 : 24
         func encoded(_ count: Int) -> [UInt8] {
-            let keys = fieldKeys.prefix(count).map { "\($0)" }
+            let keys = count <= fieldKeys.count
+                ? fieldKeys.prefix(count).map { "\($0)" } : (100..<(100 + count)).map { "k\($0)" }
             guard profile == .coaty3JSON else {
                 return cborHead(5, count) + keys.flatMap { cborText($0) + cborInt(1) }
             }
@@ -850,19 +884,23 @@ extension AxolotyRuntimeTests {
             },
             decode: { _, _ in 0 }
         )
-        #expect(try RuntimeContractWire.encodeValue(limit, using: written, wire: wire) == encoded(limit))
+        #expect(try RuntimeContractWire.encodeValue(24, using: written, wire: wire) == encoded(24))
+        if profile == .coaty3JSON {
+            #expect(try RuntimeContractWire.encodeValue(25, using: written, wire: wire) == encoded(25))
+        } else {
+            expectFieldLimit(limit) { try RuntimeContractWire.encodeValue(25, using: written, wire: wire) }
+        }
         #expect(try RuntimeContractWire.encodeValue(encoded(limit), using: .encoded, wire: wire) == encoded(limit))
-        expectFieldLimit { try RuntimeContractWire.encodeValue(limit + 1, using: written, wire: wire) }
-        expectFieldLimit {
+        expectFieldLimit(limit) {
             try RuntimeContractWire.encodeValue(encoded(limit + 1), using: .encoded, wire: wire)
         }
     }
 
-    private func expectFieldLimit(_ attempt: () throws -> [UInt8]) {
+    private func expectFieldLimit(_ limit: Int, _ attempt: () throws -> [UInt8]) {
         #expect {
             _ = try attempt()
         } throws: { error in
-            String(describing: error).contains("at most \(WireBufferConfig.maxIndexedFields) top-level fields")
+            String(describing: error).contains("at most \(limit) top-level fields")
         }
     }
 

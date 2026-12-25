@@ -82,6 +82,20 @@ async function run() {
             },
             "received-return"
         );
+    } else if (scenario === "wide-object") {
+        const wide = {};
+        for (let index = 0; index < 100; index++) { wide[`p${index}`] = index; }
+        receive(
+            () => manager.publishCall(CallEvent.with("wire-wide-operation", wide)),
+            event => {
+                const result = event.data.result;
+                if (Object.keys(result).length !== 100 ||
+                    Object.keys(wide).some(key => result[key] !== wide[key] + 1)) {
+                    throw new Error("Invalid wide Return response from Axoloty");
+                }
+            },
+            "received-return"
+        );
     } else {
         throw new Error(`unsupported scenario: ${scenario}`);
     }

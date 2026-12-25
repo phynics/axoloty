@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-@_spi(AxolotyRuntimeAdapter) import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) @_spi(AxolotyProtocol) import AxolotyWire
 import Foundation
 
 /// A value that a contract codec could not encode or decode.
@@ -55,13 +55,34 @@ enum RuntimeContractWire {
     /// The largest Return that carries a remote error, as for raw handlers.
     static let maximumRemoteErrorBytes = 1_024
 
-    private static let fieldLimitReason =
-        "an object holds at most \(WireBufferConfig.maxIndexedFields) top-level fields"
+    /// The most top-level fields of a typed object on `coaty/3`.
+    static let maximumJSONFields = 256
 
-    /// Refuses a value the wire reader cannot index because of its field count.
+    /// The most top-level fields of a typed object. See ADR 0023.
+    static func fieldLimit(_ profile: WireProfile) -> Int {
+        profile == .coaty3JSON ? maximumJSONFields : WireBufferConfig.maxIndexedFields
+    }
+
+    private static func fieldLimitReason(_ limit: Int) -> String {
+        "an object holds at most \(limit) top-level fields"
+    }
+
+    /// Refuses an object with more fields than its profile allows.
+    ///
+    /// It checks nothing else, so a malformed value can pass.
+    ///
+    /// - Parameter isIndexed: Whether a ``WireReader`` reads the fields. Its
+    ///   index holds 24 on every profile.
     static func requireFieldLimit(
-        _ value: ByteSlice, wire: WireCodec
+        _ value: ByteSlice, wire: WireCodec, isIndexed: Bool = false
     ) throws(RuntimeContractError) {
+        let limit = isIndexed ? WireBufferConfig.maxIndexedFields : fieldLimit(wire.profile)
+        if wire.profile == .coaty3JSON {
+            guard WireReader.jsonFieldCount(value) <= limit else {
+                throw .notEncodable(reason: fieldLimitReason(limit))
+            }
+            return
+        }
         let overflows = value.withBytes { pointer, count in
             let reader = wire.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count)
             do throws(WireDecodeError) {
@@ -72,7 +93,7 @@ enum RuntimeContractWire {
                 return false
             }
         }
-        if overflows { throw .notEncodable(reason: fieldLimitReason) }
+        if overflows { throw .notEncodable(reason: fieldLimitReason(limit)) }
     }
 
     /// Encodes one value and checks that the codec wrote exactly one.
@@ -92,7 +113,7 @@ enum RuntimeContractWire {
             throw error
         } catch {
             if error as? WireEncodeError == .invalidValue, isObjectFull(writer) {
-                throw .notEncodable(reason: fieldLimitReason)
+                throw .notEncodable(reason: fieldLimitReason(WireBufferConfig.maxIndexedFields))
             }
             // ErrorKit gives "\(error)" another meaning, which can be an empty text.
             throw .notEncodable(reason: "the value codec failed: \(String(describing: error))")
@@ -102,9 +123,20 @@ enum RuntimeContractWire {
             throw .notEncodable(reason: "the value codec did not write exactly one complete value")
         }
         let value = ByteSlice(bytes: buffer, length: length)
-        guard !leftContainerOpen(writer), isOneValue(value, wire: wire) else {
-            try requireFieldLimit(value, wire: wire)
-            throw .notEncodable(reason: "the value codec did not write exactly one complete value")
+        let incomplete = "the value codec did not write exactly one complete value"
+        switch wire.profile {
+        case .coaty3JSON:
+            if let failure = WireReader.nestedJSONValueFailure(value, maximumPayloadBytes: capacity) {
+                // A large object with very many keys exceeds the work of the key check.
+                if case .payloadExceedsLimit = failure.reason { try requireFieldLimit(value, wire: wire) }
+                throw .notEncodable(reason: incomplete)
+            }
+            try requireFieldLimit(value, wire: wire, isIndexed: codec.isIndexed)
+        case .axoloty1CBOR:
+            guard !leftContainerOpen(writer), isOneCBORItem(value, wire: wire) else {
+                try requireFieldLimit(value, wire: wire)
+                throw .notEncodable(reason: incomplete)
+            }
         }
         return Array(UnsafeBufferPointer(start: buffer, count: length))
     }
@@ -119,28 +151,21 @@ enum RuntimeContractWire {
 
     /// An unclosed CBOR container looks complete when it is empty, also behind a tag.
     private static func leftContainerOpen(_ writer: WireWriter) -> Bool {
-        guard writer.profile == .axoloty1CBOR else { return false }
         var object = writer
         var array = writer
         return (try? object.endObject()) != nil || (try? array.endArray()) != nil
     }
 
-    private static func isOneValue(_ bytes: ByteSlice, wire: WireCodec) -> Bool {
-        switch wire.profile {
-        case .coaty3JSON:
-            return WireReader.isValidJSONValue(bytes, maximumPayloadBytes: wire.maximumPayloadBytes)
-        case .axoloty1CBOR:
-            return bytes.withBytes { pointer, count in
-                var reader = CBORReader(
-                    bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count,
-                    maximumStringLength: wire.maximumPayloadBytes
-                )
-                guard (try? reader.skipItem()) != nil else { return false }
-                return reader.isAtEnd
-            }
+    private static func isOneCBORItem(_ bytes: ByteSlice, wire: WireCodec) -> Bool {
+        bytes.withBytes { pointer, count in
+            var reader = CBORReader(
+                bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count,
+                maximumStringLength: wire.maximumPayloadBytes
+            )
+            guard (try? reader.skipItem()) != nil else { return false }
+            return reader.isAtEnd
         }
     }
-
 }
 
 // MARK: - Envelopes
@@ -166,24 +191,29 @@ extension RuntimeContractWire {
     }
 
     /// Encodes a Coaty object that must carry the contract's `objectType`.
+    ///
+    /// - Parameter objectID: The identifier that the object must have, if any.
     static func contractObject<Value>(
-        _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
+        _ value: Value, using codec: RuntimeValueCodec<Value>, objectType: String,
+        objectID: UUID16? = nil, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let object = try encodeValue(value, using: codec, wire: wire)
-        try requireCoatyObject(object, wire: wire)
+        let identity = try requireCoatyObject(object, wire: wire)
         // The route follows the object, so a different type would leave the contract.
-        try withEnvelope(object, wire: wire) { reader, _ in
-            guard isObjectType(objectType, reader: reader, wire: wire) else {
-                throw RuntimeContractError.notEncodable(reason: otherObjectTypeReason)
-            }
+        guard isObjectType(objectType, identity.objectType) else {
+            throw .notEncodable(reason: otherObjectTypeReason)
+        }
+        guard objectID == nil || objectID == identity.objectID else {
+            throw .notEncodable(reason: "the object's objectId is not the requested one")
         }
         return object
     }
 
     static let otherObjectTypeReason = "the object's objectType is not the contract's"
 
-    static func isObjectType(_ objectType: String, reader: WireReader, wire: WireCodec) -> Bool {
-        string("objectType", reader: reader, wire: wire)?.utf8.elementsEqual(objectType.utf8) ?? false
+    /// Compares bytes, because Swift compares strings by canonical equivalence.
+    static func isObjectType(_ objectType: String, _ received: String?) -> Bool {
+        received?.utf8.elementsEqual(objectType.utf8) ?? false
     }
 
     /// A Channel event with one object and optional private data.
@@ -233,53 +263,108 @@ extension RuntimeContractWire {
     /// Identifiers must also be UUIDs where the runtime requires them: CBOR
     /// writes them tagged, so `ObjectEnvelope`, which reads JSON only, does not
     /// apply.
+    ///
+    /// - Returns: The object's `objectId` and `objectType`.
+    @discardableResult
     private static func requireCoatyObject(
         _ object: [UInt8], wire: WireCodec
-    ) throws(RuntimeContractError) {
-        try withEnvelope(object, wire: wire) { reader, _ in
-            func require(_ valid: Bool, _ field: String) throws {
-                guard valid else {
-                    throw RuntimeContractError.notEncodable(reason: "the object's \(field) is missing or invalid")
-                }
+    ) throws(RuntimeContractError) -> (objectID: UUID16, objectType: String) {
+        func invalid(_ field: String) -> RuntimeContractError {
+            .notEncodable(reason: "the object's \(field) is missing or invalid")
+        }
+        // An object can have more fields than an index holds, so read them in one walk.
+        return try withFields(
+            [
+                "objectId", "objectType", "name", "coreType",
+                "externalId", "parentObjectId", "locationId", "isDeactivated",
+            ],
+            of: object, wire: wire
+        ) { fields throws(RuntimeContractError) in
+            func text(_ index: Int) -> String? { fields[index].flatMap { string($0, wire: wire) } }
+            func isText(_ index: Int) -> Bool { text(index).map { !$0.isEmpty } ?? false }
+            func isIdentifier(_ index: Int) -> Bool {
+                fields[index].flatMap { uuid($0, wire: wire) } != nil || isText(index)
             }
-            func isText(_ key: StaticString) -> Bool {
-                string(key, reader: reader, wire: wire).map { !$0.isEmpty } ?? false
-            }
-            try require(reader.readUUID("objectId") != nil, "objectId")
-            try require(isText("objectType"), "objectType")
-            try require(string("name", reader: reader, wire: wire) != nil, "name")
-            try require(string("coreType", reader: reader, wire: wire).map(coreTypes.contains) ?? false, "coreType")
+
+            guard let objectID = fields[0].flatMap({ uuid($0, wire: wire) }) else { throw invalid("objectId") }
+            guard let objectType = text(1), !objectType.isEmpty else { throw invalid("objectType") }
+            guard text(2) != nil else { throw invalid("name") }
+            guard text(3).map(coreTypes.contains) ?? false else { throw invalid("coreType") }
             // Optional fields may be absent, but not null or of another type.
-            try require(reader.readField("externalId") == nil || isText("externalId"), "externalId")
-            try require(
-                reader.readField("parentObjectId") == nil || reader.readUUID("parentObjectId") != nil
-                    || isText("parentObjectId"), "parentObjectId"
-            )
-            try require(
-                reader.readField("locationId") == nil || reader.readUUID("locationId") != nil
-                    || isText("locationId"), "locationId"
-            )
-            try require(
-                reader.readField("isDeactivated") == nil || reader.readBool("isDeactivated") != nil,
-                "isDeactivated"
-            )
+            guard fields[4] == nil || isText(4) else { throw invalid("externalId") }
+            guard fields[5] == nil || isIdentifier(5) else { throw invalid("parentObjectId") }
+            guard fields[6] == nil || isIdentifier(6) else { throw invalid("locationId") }
+            guard fields[7].map({ isBoolean($0, wire: wire) }) ?? true else { throw invalid("isDeactivated") }
+            return (objectID, objectType)
+        }
+    }
+
+    /// Lends the values of `keys` in one encoded object to `body`.
+    private static func withFields<let count: Int, Output>(
+        _ keys: InlineArray<count, StaticString>, of object: [UInt8], wire: WireCodec,
+        _ body: (InlineArray<count, ByteSlice?>) throws(RuntimeContractError) -> Output
+    ) throws(RuntimeContractError) -> Output {
+        let result: Result<Output, RuntimeContractError> = object.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress,
+                  let fields = wire.nestedObject(validating: ByteSlice(bytes: base, length: buffer.count))
+            else { return .failure(.notEncodable(reason: "the value is not an object")) }
+            do throws(RuntimeContractError) {
+                return .success(try body(fields.readValues(keys)))
+            } catch {
+                return .failure(error)
+            }
+        }
+        return try result.get()
+    }
+
+    /// The UUID in one encoded value.
+    private static func uuid(_ value: ByteSlice, wire: WireCodec) -> UUID16? {
+        value.withBytes { pointer, count in
+            let bytes = pointer.assumingMemoryBound(to: UInt8.self)
+            switch wire.profile {
+            case .axoloty1CBOR:
+                var reader = CBORReader(bytes: bytes, length: count, maximumStringLength: count)
+                return try? reader.readUUID()
+            case .coaty3JSON:
+                guard count >= 2, bytes[0] == UInt8(ascii: "\"") else { return nil }
+                return UUID16(parsing: ByteSlice(bytes: bytes + 1, length: count - 2))
+            }
+        }
+    }
+
+    private static func isBoolean(_ value: ByteSlice, wire: WireCodec) -> Bool {
+        let first = value.byte(at: 0)
+        switch wire.profile {
+        case .axoloty1CBOR: return first == 0xF4 || first == 0xF5
+        case .coaty3JSON: return first == UInt8(ascii: "t") || first == UInt8(ascii: "f")
+        }
+    }
+
+    /// The decoded text of one encoded value, or `nil` when it is not a string.
+    static func string(_ value: ByteSlice, wire: WireCodec) -> String? {
+        value.withBytes { pointer, count -> String? in
+            switch wire.profile {
+            case .axoloty1CBOR:
+                var reader = CBORReader(
+                    bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count
+                )
+                guard let content = try? reader.readTextString() else { return nil }
+                return content.withBytes { String(bytes: UnsafeRawBufferPointer(start: $0, count: $1), encoding: .utf8) }
+            case .coaty3JSON:
+                let quoted = UnsafeRawBufferPointer(start: pointer, count: count)
+                guard count >= 2, quoted[0] == UInt8(ascii: "\"") else { return nil }
+                guard quoted.contains(UInt8(ascii: "\\")) else {
+                    return String(bytes: quoted[1..<(count - 1)], encoding: .utf8)
+                }
+                // Only a JSON decoder resolves the escapes.
+                return try? JSONDecoder().decode(String.self, from: Data(quoted))
+            }
         }
     }
 
     /// The decoded text of a string field, or `nil` when it is not a string.
     static func string(_ key: StaticString, reader: WireReader, wire: WireCodec) -> String? {
-        guard let content = reader.readString(key) else { return nil }
-        switch wire.profile {
-        case .axoloty1CBOR:
-            return content.withBytes { pointer, count in
-                String(bytes: UnsafeRawBufferPointer(start: pointer, count: count), encoding: .utf8)
-            }
-        case .coaty3JSON:
-            // The quoted value carries the escapes a JSON decoder resolves.
-            guard let quoted = reader.readField(key) else { return nil }
-            let data = quoted.withBytes { Data(bytes: $0, count: $1) }
-            return try? JSONDecoder().decode(String.self, from: data)
-        }
+        reader.readField(key).flatMap { string($0, wire: wire) }
     }
 
     static func envelope(

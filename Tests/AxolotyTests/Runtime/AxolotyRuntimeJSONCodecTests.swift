@@ -76,10 +76,10 @@ private struct JSONNode: Sendable {
     let runtime: AxolotyRuntime
 
     init(
-        _ source: String, profile: WireProfile = .coaty3JSON,
+        _ source: String, profile: WireProfile = .coaty3JSON, capacities: RuntimeCapacities? = nil,
         configure: (inout RuntimeBuilder) throws -> Void = { _ in }
     ) async throws {
-        var builder = try RuntimeBuilder(sourceID: try #require(UUID16(parsing: source)), namespace: "test")
+        var builder = try RuntimeBuilder(sourceID: try #require(UUID16(parsing: source)), namespace: "test", capacities: capacities ?? RuntimeCapacities())
         try configure(&builder)
         transport = TestTransport(wireProfile: profile)
         runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
@@ -161,18 +161,87 @@ extension AxolotyRuntimeTests {
 
     @Test("the contract limits apply to the JSON codec")
     func jsonCodecLimits() throws {
+        let wide = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: 128 * 1_024)
         func fields(_ count: Int) -> [String: Int] {
             Dictionary(uniqueKeysWithValues: (0..<count).map { ("k\($0)", $0) })
         }
-        #expect(try decoded(encoded(fields(24)), as: [String: Int].self) == fields(24))
-        #expect(refusal(fields(25))?.contains("24 top-level fields") == true)
-        #expect(throws: RuntimeContractError.self) {
-            _ = try decoded(Array(JSONEncoder().encode(fields(25))), as: [String: Int].self)
+        for count in [24, 25, 255, 256] {
+            let bytes = try RuntimeContractWire.encodeValue(fields(count), using: .json(), wire: wide)
+            #expect(try decoded(bytes, as: [String: Int].self) == fields(count))
+        }
+        for count in [257, 5_000] {
+            do throws(RuntimeContractError) {
+                _ = try RuntimeContractWire.encodeValue(fields(count), using: .json(), wire: wide)
+                Issue.record("\(count) fields were encoded")
+            } catch {
+                #expect(String(describing: error).contains("at most 256 top-level fields"))
+            }
+            let result = RuntimeContractWire.returnResult(
+                Array(#"{"result":"#.utf8) + (try JSONEncoder().encode(fields(count))) + Array("}".utf8),
+                using: RuntimeValueCodec<[String: Int]>.json(), wire: wide
+            )
+            guard case .failure(.undecodable(let reason)) = result else {
+                Issue.record("\(count) fields were decoded")
+                continue
+            }
+            #expect(reason.contains("at most 256 top-level fields"))
         }
         // Two quotes complete the text.
         let largest = WireBufferConfig.maxPayloadSize - 2
         #expect(refusal(String(repeating: "x", count: largest)) == nil)
         #expect(refusal(String(repeating: "x", count: largest + 1)) != nil)
+    }
+
+    @Test("256 fields fit in a value of 8 MiB")
+    func jsonCodecLargeValue() throws {
+        let hosted = WireCodec(profile: .coaty3JSON, maximumPayloadBytes: 8 * 1_024 * 1_024)
+        var fields = Dictionary(uniqueKeysWithValues: (0..<255).map { ("k\($0)", "") })
+        fields["large"] = String(repeating: "x", count: 8 * 1_024 * 1_024 - 4_096)
+        let bytes = try RuntimeContractWire.encodeValue(fields, using: .json(), wire: hosted)
+        let value = try bytes.withUnsafeBufferPointer { buffer in
+            try RuntimeValueCodec<[String: String]>.json().decodeValue(
+                ByteSlice(bytes: buffer.baseAddress!, length: buffer.count), hosted
+            )
+        }
+        #expect(value == fields)
+    }
+
+    @Test("an object with up to 256 fields is observed, with 257 it is refused", arguments: [25, 255, 256, 257])
+    func jsonCodecWideObject(count: Int) async throws {
+        typealias Fields = [String: String]
+        let contract = try RuntimeObjectContract<Fields>(objectType: probeType, object: .json())
+        var object = ["objectId": probeID, "coreType": "CoatyObject", "objectType": probeType, "name": "wide"]
+        for index in 4..<count { object["k\(index)"] = "" }
+        let sent = object
+        let large = try RuntimeCapacities(hosted: RuntimeHostedLimits(maximumPayloadBytes: 16_384), base: RuntimeCapacities())
+        let sender = try await JSONNode(responderID, capacities: large)
+        let reader = try await JSONNode(requesterID, capacities: large)
+
+        if count > 256 {
+            await #expect(throws: RuntimePublicationError.self) {
+                try await sender.runtime.publish(contract.advertisement(sent))
+            }
+            #expect(await sender.transport.sentCount() == 0)
+        }
+        let payload = Array(#"{"object":"#.utf8) + (try JSONEncoder().encode(sent)) + Array("}".utf8)
+        try await reader.runtime.observe(contract, overflow: .lossy(capacity: 4)) { events in
+            if count > 256 {
+                try #require(await reader.runtime.receive(.profile(
+                    route: "coaty/3/test/ADV:CoatyObject/\(responderID)", payload: payload, nowMS: monotonicNowMS()
+                )) == .accepted)
+            } else {
+                try await sender.runtime.publish(contract.advertisement(sent))
+                try await sender.forward("ADV", to: reader)
+            }
+            var iterator = events.makeAsyncIterator()
+            switch try #require(await iterator.next()).result {
+            case .success(let received): #expect(count <= 256 && received == sent)
+            case .failure(.undecodable(let reason)): #expect(count > 256 && reason.contains("at most 256"))
+            case .failure(let failure): Issue.record("unexpected \(failure)")
+            }
+        }
+        await sender.runtime.close()
+        await reader.runtime.close()
     }
 
     @Test("a JSON object without the Coaty fields is not published")

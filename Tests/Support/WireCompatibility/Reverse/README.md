@@ -48,7 +48,7 @@ Run it only in the supported container environment:
 
 ```sh
 Tests/Support/WireCompatibility/Reverse/run-coatyjs-to-axoloty-advertise.sh
-WIRE_SCENARIOS="deadvertise channel discover-resolve query-retrieve update-complete call-return" \
+WIRE_SCENARIOS="deadvertise channel discover-resolve query-retrieve update-complete call-return wide-object" \
   Tests/Support/WireCompatibility/Reverse/run-coatyjs-to-axoloty-core.sh
 ```
 

@@ -47,10 +47,10 @@ for _ in $(seq 1 30); do
 done
 runtime exec "$BROKER" bash -c '>/dev/tcp/127.0.0.1/1883' >/dev/null
 
-SCENARIOS="${WIRE_SCENARIOS:-deadvertise channel}"
+SCENARIOS="${WIRE_SCENARIOS:-deadvertise channel wide-object}"
 for scenario in $SCENARIOS; do
     case "$scenario" in
-        deadvertise|channel|discover-resolve|query-retrieve|update-complete|call-return) ;;
+        deadvertise|channel|discover-resolve|query-retrieve|update-complete|call-return|wide-object) ;;
         *) echo "Unsupported JS -> modern core scenario: $scenario" >&2; exit 64 ;;
     esac
 
@@ -70,6 +70,9 @@ for scenario in $SCENARIOS; do
             ;;
         call-return)
             test_filter="AxolotyCallReturnConsumerTests"
+            ;;
+        wide-object)
+            test_filter="AxolotyWideObjectConsumerTests"
             ;;
     esac
 
@@ -103,7 +106,7 @@ for scenario in $SCENARIOS; do
             requester_script="/agent/coatyjs-core-requester.js"
             requester_mount="$ROOT_DIR/Tests/Support/WireCompatibility/Reverse/coatyjs-core-requester.js:/agent/coatyjs-core-requester.js:ro"
             ;;
-        update-complete|call-return)
+        update-complete|call-return|wide-object)
             requester_script="/agent/coatyjs-to-modern-requester.js"
             requester_mount="$ROOT_DIR/Tests/Support/WireCompatibility/Reverse/coatyjs-to-modern-requester.js:/agent/coatyjs-to-modern-requester.js:ro"
             ;;

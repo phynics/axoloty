@@ -74,8 +74,25 @@ Both profiles count the root as level 1, include empty containers and
 exclude scalars. Each CBOR tag adds one level. Nested maps and objects
 have no separate key count limit within the frame. This includes the
 advertised object, the fields of an owned event and a raw field of the
-writer ([#1307](https://github.com/phynics/axoloty/issues/1307)). Typed
-contracts and object models still read at most 24 fields of an object.
+writer ([#1307](https://github.com/phynics/axoloty/issues/1307)). The
+roles that read the fields of an object have the limits below.
+
+#### Limits of fields by role
+
+The numbers are top-level fields of one object
+([ADR 0023](adr/0023-field-limits-by-role.md)).
+
+| Role | `coaty/3` | `axoloty/1` |
+|---|---:|---:|
+| Outer object of a message | 24 | 24 |
+| Object inside a message, delivered as bytes | no limit | no limit |
+| Typed value of a host, with `json()`, `encoded` or `init(encode:decode:)` | 256 | 24, no `json()` |
+| Typed value of a host, with `object` | 24 | 24 |
+| Object model, macros, filters, SensorThings and IO routing | 24 | 24 |
+| Devices (static runtime), reading fields | 24 | 24 |
+
+CoatyJS has no limit. A host reports a typed value above its limit as
+`undecodable`, and the reason names the limit. The raw events still deliver it.
 
 In `coaty/3`, Axoloty refuses a repeated key in the object of an Advertise, in
 an object-valued field of an owned event and in a raw field of the writer. It
@@ -84,9 +101,9 @@ checks every map.
 
 With fixed storage, this check takes time that grows with the square of the key
 count, so both profiles limit its work to 16,777,216 units. For JSON, a unit is
-one byte that is read again. An object of up to 64 KiB, or with up to 144 keys
+one byte that is read again. An object of up to 64 KiB, or with up to 258 keys
 in 8 MiB, does not reach the limit, unless a peer picks keys that collide in the
-check. Evenly filled objects reach it at about 1,580 keys in 1 MiB and 240 keys
+check. Evenly filled objects reach it at about 2,830 keys in 1 MiB and 430 keys
 in 8 MiB. An Advertise above the limit is rejected as `malformedPayload`, and
 `ownedEvent()` throws `payloadExceedsLimit`. A sorted CBOR map has no such limit.
 

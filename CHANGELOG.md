@@ -20,6 +20,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Changed
 
+- A typed value on `coaty/3` can have up to 256 top-level fields (#1340). The limit
+  was 24. This applies to `json()`, `encoded` and `init(encode:decode:)` of
+  `RuntimeValueCodec`, in both directions. `object` codecs and every codec on
+  `axoloty/1` keep 24. Axoloty 1.6.1 and earlier cannot read a larger typed
+  value. See [Limits of fields by role](docs/wire-compatibility.md#limits-of-fields-by-role).
 - The protocol core reads the payload of an Advertise once instead of 7 to 10 times
   (#1315). In a release build on x86-64 Linux, an inbound message of 8 MiB takes
   4.8 ms instead of 80 ms in JSON, and 1.0 ms instead of 4.1 ms in CBOR. For the
@@ -31,6 +36,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
+- The SensorThings registry reports an object above 24 fields or 2,048 bytes as
+  `capacityExceeded`, not as `malformedPayload`. It no longer reports large objects
+  that are not SensorThings objects (#1340).
 - Stopping a runtime while it connects over MQTT no longer waits up to 10 seconds
   (`operationTimeoutMS`) for a broker that accepts the TCP connection and does not
   answer (#1345).
