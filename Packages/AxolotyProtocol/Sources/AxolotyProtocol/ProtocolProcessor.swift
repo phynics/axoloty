@@ -513,10 +513,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         let valid = payloadReader.validatePayload(frame.payload, for: frame.routingKey.capability)
         guard valid else { return .rejected(.malformedPayload) }
-        // CoatyJS also publishes noncanonical objects on ADV::<objectType>.
+        // Senders also publish noncanonical objects on ADV::<objectType>.
         // Only the core topic drives delivery, even if the alternate arrives first.
-        if frame.profile == .coaty3JSON, frame.routingKey.capability == .advertise,
-           frame.filterKind == .objectType {
+        if frame.routingKey.capability == .advertise, frame.filterKind == .objectType {
             guard case .identified = payloadReader.advertisedObjectIdentity(frame.payload) else {
                 return .rejected(.malformedPayload)
             }

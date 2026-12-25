@@ -636,4 +636,158 @@ extension ProtocolProcessorTests {
         #expect(try Self.advertise(announce, from: Self.peer, into: &processor, nowMS: 200).0 == .accepted)
         #expect(processor.state.activeObjects == 1)
     }
+
+    // MARK: - The two routes of an application type
+
+    private static func receive(
+        _ payload: [UInt8],
+        filter: String,
+        into processor: inout ProtocolProcessor<4>,
+        nowMS: UInt32
+    ) throws -> (ProtocolProcessOutcome, Int) {
+        try withCBORFrame(topic: "axoloty/1/presence/ADV:\(filter)/\(peer)", payload: payload) { frame in
+            var sink = InlineProtocolActionSink<8>()
+            let outcome = processor.processInbound(.profile(frame), nowMS: nowMS, sink: &sink)
+            return (outcome, sink.count)
+        }
+    }
+
+    /// Receives one Advertise on the core route and on the object-type route.
+    /// The second one must change nothing.
+    ///
+    /// - Returns: The outcome and the number of actions of the core route.
+    private static func receiveOnBothRoutes(
+        _ payload: [UInt8],
+        objectTypeFirst: Bool,
+        into processor: inout ProtocolProcessor<4>,
+        nowMS: UInt32
+    ) throws -> (ProtocolProcessOutcome, Int) {
+        var core: (ProtocolProcessOutcome, Int) = (.ignored, 0)
+        for isObjectType in [objectTypeFirst, !objectTypeFirst] {
+            guard isObjectType else {
+                core = try receive(payload, filter: "CoatyObject", into: &processor, nowMS: nowMS)
+                continue
+            }
+            let before = processor.state
+            let alternate = try receive(payload, filter: ":com.example.Device", into: &processor, nowMS: nowMS)
+            #expect(alternate.0 == .ignored)
+            #expect(alternate.1 == 0)
+            #expect(processor.state == before)
+        }
+        return core
+    }
+
+    private static func devicePayload(leaseMS: Int? = 1_000, ownerEpoch: Int? = 1) throws -> [UInt8] {
+        try advertisePayload(
+            objectID: peer, leaseMS: leaseMS, ownerEpoch: ownerEpoch,
+            coreType: "CoatyObject", objectType: "com.example.Device"
+        )
+    }
+
+    private static func makeProcessor(hasPresence: Bool) throws -> ProtocolProcessor<4> {
+        try ProtocolProcessor<4>(
+            wireCodec: WireCodec(profile: .axoloty1CBOR),
+            presencePolicy: hasPresence ? .enabled : .disabled
+        )
+    }
+
+    @Test("an axoloty/1 Advertise on both routes is delivered once", arguments: [false, true], [false, true])
+    func bothAdvertiseRoutes(hasPresence: Bool, objectTypeFirst: Bool) throws {
+        for leaseMS in [nil, 1_000] as [Int?] {
+            var processor = try Self.makeProcessor(hasPresence: hasPresence)
+            let payload = try Self.devicePayload(leaseMS: leaseMS, ownerEpoch: leaseMS == nil ? nil : 1)
+            let first = try Self.receiveOnBothRoutes(
+                payload, objectTypeFirst: objectTypeFirst, into: &processor, nowMS: 100
+            )
+            #expect(first.0 == .accepted)
+            #expect(first.1 == 1)
+            #expect(processor.state.activeObjects == 1)
+
+            let again = try Self.receiveOnBothRoutes(
+                payload, objectTypeFirst: objectTypeFirst, into: &processor, nowMS: 200
+            )
+            #expect(again.0 == (hasPresence && leaseMS != nil ? .accepted : .rejected(.duplicate)))
+            #expect(again.1 == 0)
+            #expect(processor.state.activeObjects == 1)
+        }
+    }
+
+    /// The runtime cannot recognise a repeat of an object without a slot, so it
+    /// delivers each one. The second route must not add another delivery.
+    @Test("a full table delivers an axoloty/1 Advertise on both routes once", arguments: [false, true], [false, true])
+    func bothAdvertiseRoutesWithFullTable(hasPresence: Bool, objectTypeFirst: Bool) throws {
+        var processor = try Self.makeProcessor(hasPresence: hasPresence)
+        for index in 0..<4 {
+            let object = "00000000-0000-4000-8000-00000000026\(index)"
+            let payload = try Self.advertisePayload(objectID: object, leaseMS: 60_000, ownerEpoch: 1)
+            #expect(try Self.advertise(payload, from: object, into: &processor, nowMS: 1).0 == .accepted)
+        }
+        let payload = try Self.devicePayload()
+        for nowMS in [100, 200] as [UInt32] {
+            let result = try Self.receiveOnBothRoutes(
+                payload, objectTypeFirst: objectTypeFirst, into: &processor, nowMS: nowMS
+            )
+            #expect(result.0 == .accepted)
+            #expect(result.1 == 1)
+            #expect(processor.state.activeObjects == 4)
+        }
+    }
+
+    @Test("a lease on both routes is renewed and announced again once", arguments: [false, true])
+    func bothAdvertiseRoutesRenewLease(objectTypeFirst: Bool) throws {
+        var processor = try Self.makePresenceProcessor()
+        let payload = try Self.devicePayload()
+        #expect(try Self.receiveOnBothRoutes(
+            payload, objectTypeFirst: objectTypeFirst, into: &processor, nowMS: 100
+        ).1 == 1)
+        let generation = processor.state.generation
+        #expect(try Self.receiveOnBothRoutes(
+            payload, objectTypeFirst: objectTypeFirst, into: &processor, nowMS: 600
+        ).0 == .accepted)
+        #expect(processor.state.generation == generation)
+
+        let restarted = try Self.receiveOnBothRoutes(
+            Self.devicePayload(ownerEpoch: 2), objectTypeFirst: objectTypeFirst, into: &processor, nowMS: 1_200
+        )
+        #expect(restarted.0 == .accepted)
+        #expect(restarted.1 == 1)
+        #expect(processor.state.generation == generation &+ 1)
+
+        // The core route alone keeps the lease.
+        let alone = try Self.receive(
+            Self.devicePayload(ownerEpoch: 2), filter: ":com.example.Device", into: &processor, nowMS: 2_000
+        )
+        #expect(alone.0 == .ignored)
+        #expect(processor.expirePresence(nowMS: 2_199) == nil)
+        #expect(processor.expirePresence(nowMS: 2_200) != nil)
+    }
+
+    @Test("a malformed object on the axoloty/1 object-type route is rejected", arguments: [false, true])
+    func malformedObjectTypeRoute(hasPresence: Bool) throws {
+        var processor = try Self.makeProcessor(hasPresence: hasPresence)
+        let before = processor.state
+        let payload = try Self.encodeCBOR { writer in
+            let emptyMap: [UInt8] = [0xA0]
+            try writer.beginObject()
+            try emptyMap.withUnsafeBufferPointer { buffer throws in
+                try writer.writeRawField("object", ByteSlice(bytes: buffer.baseAddress!, length: buffer.count))
+            }
+            try writer.endObject()
+        }
+        let result = try Self.receive(payload, filter: ":com.example.Device", into: &processor, nowMS: 1)
+        #expect(result.0 == .rejected(.malformedPayload))
+        #expect(result.1 == 0)
+        #expect(processor.state == before)
+    }
+
+    /// The device smoke agent of `phynics/axoloty-embedded` sends only this route.
+    @Test("a single colon is a core route, also with an object type", arguments: [false, true])
+    func singleColonObjectType(hasPresence: Bool) throws {
+        var processor = try Self.makeProcessor(hasPresence: hasPresence)
+        let payload = try Self.devicePayload(leaseMS: nil, ownerEpoch: nil)
+        let result = try Self.receive(payload, filter: "com.example.Device", into: &processor, nowMS: 1)
+        #expect(result.0 == .accepted)
+        #expect(result.1 == 1)
+        #expect(processor.state.activeObjects == 1)
+    }
 }
