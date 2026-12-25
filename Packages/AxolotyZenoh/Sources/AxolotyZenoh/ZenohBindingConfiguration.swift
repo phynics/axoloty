@@ -54,6 +54,15 @@ public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
     /// networks. Turn off multicast scouting and gossip, or use router mode, which never
     /// connects to a host that it finds.
     case unencryptedEndpointWithDiscovery
+    /// A peer with certificates looks for other hosts, but
+    /// ``ZenohLinkSecurity/allowedNames`` is `nil`.
+    ///
+    /// When Zenoh connects, it also accepts the certificates of public authorities. A
+    /// host that answers the search could therefore use its own public certificate.
+    case discoveryNeedsAllowedNames
+    /// A `quic/` connect endpoint has a literal IPv6 address, which the pinned Zenoh
+    /// cannot use for QUIC. Use a name or an IPv4 address.
+    case unsupportedIPv6Endpoint
     /// A path in ``ZenohLinkSecurity`` is empty, too long or has unsupported
     /// characters.
     case invalidSecurityFile
@@ -255,6 +264,10 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             || (resolvedEndpoints + listenEndpoints).allSatisfy({ ZenohEndpoint($0).transport == "quic" }) else {
             throw .unencryptedEndpointWithDiscovery
         }
+        guard mode != .peer || !(resolvedScouting || gossipScoutingEnabled)
+            || security.map({ $0.allowedNames != nil }) ?? true else {
+            throw .discoveryNeedsAllowedNames
+        }
         guard (1...ZenohFrameStorage.keyCapacity).contains(maximumProfileKeyBytes) else {
             throw .maximumProfileKeyBytesOutOfRange
         }
@@ -313,6 +326,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             if endpoint.transport == "quic" {
                 guard hasSecurity else { throw .encryptionNeedsSecurity }
                 guard !text.contains("#") else { throw .endpointSettingsNotAllowed }
+                guard index >= connect.count || !endpoint.hasIPv6Address else { throw .unsupportedIPv6Endpoint }
             } else if endpoint.transport.hasPrefix("tls") {
                 throw .unsupportedTransport
             } else if hasSecurity {

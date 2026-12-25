@@ -253,7 +253,7 @@ struct ZenohBindingConfigurationTests {
 
     private static let security = ZenohLinkSecurity(
         authorityFile: "/certificates/ca.pem", certificateFile: "/certificates/host.pem",
-        privateKeyFile: "/certificates/host.key"
+        privateKeyFile: "/certificates/host.key", allowedNames: ["entry-a"]
     )
 
     @Test("without certificates, a host does not listen on a literal public address", arguments: [
@@ -269,6 +269,8 @@ struct ZenohBindingConfigurationTests {
         ("tcp/[fd00::1]:7447", false),
         ("tcp/[::1]:7447", false),
         ("tcp/100.64.0.1:7447", false),
+        ("udp/224.0.0.225:7447", false),
+        ("udp/[ff02::1]:7447", false),
         ("tcp/0.0.0.0:7447", false),
         ("tcp/[::]:7447", false),
         ("tcp/entry.example:7447", false),
@@ -287,7 +289,6 @@ struct ZenohBindingConfigurationTests {
 
     @Test("with certificates, TCP needs a literal private address", arguments: [
         ("quic/203.0.113.7:7447", nil),
-        ("quic/[::]:7447", nil),
         ("quic/entry.example:7447?prio=1", nil),
         ("tcp/192.168.1.10:7447", nil),
         ("tcp/localhost:7447", nil),
@@ -296,6 +297,7 @@ struct ZenohBindingConfigurationTests {
         ("tcp/entry.example:7447", .unencryptedPublicEndpoint),
         ("tcp/203.0.113.7:7447", .unencryptedPublicEndpoint),
         ("udp/192.168.1.10:7447", .unencryptedPublicEndpoint),
+        ("udp/224.0.0.225:7447", .unencryptedPublicEndpoint),
         ("tls/entry.example:7447", .unsupportedTransport),
         ("quic/entry.example:7447#verify_name_on_connect=false", .endpointSettingsNotAllowed),
     ] as [(String, ZenohBindingConfigurationError?)])
@@ -335,6 +337,32 @@ struct ZenohBindingConfigurationTests {
         _ = try open(.peer, "tcp/192.168.1.10:7447", false, false)
     }
 
+    @Test("a peer that looks for hosts needs their names, because Zenoh also accepts public certificates")
+    func discoveryNeedsNames() throws(ZenohBindingConfigurationError) {
+        let security = ZenohLinkSecurity(authorityFile: "ca", certificateFile: "host", privateKeyFile: "key")
+        #expect(throws: ZenohBindingConfigurationError.discoveryNeedsAllowedNames) {
+            try ZenohBindingConfiguration(mode: .peer, security: security)
+        }
+        #expect(throws: ZenohBindingConfigurationError.discoveryNeedsAllowedNames) {
+            try ZenohBindingConfiguration(
+                mode: .peer, multicastScoutingEnabled: false, gossipScoutingEnabled: true, security: security
+            )
+        }
+        _ = try ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: false, security: security)
+        _ = try ZenohBindingConfiguration(mode: .router, listenEndpoints: ["quic/[::]:7447"], security: security)
+        _ = try ZenohBindingConfiguration(mode: .peer, security: Self.security)
+    }
+
+    @Test("a QUIC connection needs a name or an IPv4 address")
+    func literalIPv6() throws(ZenohBindingConfigurationError) {
+        #expect(throws: ZenohBindingConfigurationError.unsupportedIPv6Endpoint) {
+            try ZenohBindingConfiguration(connectEndpoints: ["quic/[2001:db8::7]:7447"], security: Self.security)
+        }
+        _ = try ZenohBindingConfiguration(
+            mode: .router, listenEndpoints: ["quic/[2001:db8::7]:7447"], security: Self.security
+        )
+    }
+
     @Test("QUIC needs certificates, and TLS is not supported")
     func encryptedTransports() {
         #expect(throws: ZenohBindingConfigurationError.encryptionNeedsSecurity) {
@@ -345,7 +373,7 @@ struct ZenohBindingConfigurationTests {
         }
     }
 
-    @Test("paths of certificates are plain text", arguments: ["", "a\"b", "a\\b", "a\nb", String(repeating: "x", count: 1_025)])
+    @Test("paths of certificates are plain text", arguments: ["", "a\"b", "a\\b", "a\nb", "a;b", "a?b", "a#b", String(repeating: "x", count: 1_025)])
     func refusesPath(path: String) {
         for index in 0..<3 {
             var paths = ["ca", "host", "key"]

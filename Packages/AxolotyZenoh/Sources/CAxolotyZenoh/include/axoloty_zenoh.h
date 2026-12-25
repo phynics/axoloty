@@ -141,14 +141,15 @@ typedef struct axoloty_zenoh_text_t {
 
 /// The certificates for QUIC links (since 2.7.0).
 ///
-/// Each side of a link must show a certificate of the private authority. The
-/// connecting side also checks that the certificate has the name or address of the
-/// endpoint. Neither check can be turned off. A link ends when the certificate of
-/// the other host expires.
+/// Each side of a link must show a certificate. The listening side accepts only those of
+/// the private authority. The connecting side checks that the certificate has the name or
+/// address of the endpoint, and also accepts public authorities, because Zenoh cannot
+/// turn them off yet. ``allowed_names`` with names that no public authority issues
+/// refuses these. No check can be turned off.
 ///
-/// Zenoh reads the files again for each new link, so a replaced file needs no new
-/// session. A path has at most ``AXOLOTY_ZENOH_MAX_PATH_BYTES`` bytes, and no
-/// control character, `"` or `\`.
+/// Zenoh reads the files again when it connects. A listening session keeps the files
+/// that it opened with. A path has at most ``AXOLOTY_ZENOH_MAX_PATH_BYTES`` bytes, and
+/// no control character or one of `"`, `\`, `;`, `?` and `#`.
 typedef struct axoloty_zenoh_security_t {
     /// Path of the PEM file with the certificate of the private authority.
     axoloty_zenoh_text_t authority_file;
@@ -238,8 +239,9 @@ typedef struct axoloty_zenoh_config_t {
     ///
     /// A `quic/` endpoint needs them. With them, every endpoint is `quic/` without
     /// settings after `#`, or `tcp/`. A peer without a listen endpoint then accepts
-    /// QUIC links on a port that the system chooses. A peer with a `tcp/` endpoint
-    /// cannot have multicast scouting or gossip. An implementation without
+    /// QUIC links on a port that the system chooses. A peer that
+    /// looks for other hosts by multicast or gossip needs allowed names and has no
+    /// `tcp/` endpoint. An implementation without
     /// certificates returns ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
     const axoloty_zenoh_security_t *security;
 } axoloty_zenoh_config_t;

@@ -11,9 +11,12 @@ import Foundation
 /// of the same private authority, and the certificate of the listening side must have
 /// the name or address that the other side connects to. No setting turns this off.
 ///
-/// Zenoh reads the files again for each new link. To replace a certificate, replace
-/// its files before it expires. The host needs no restart. A link ends when the
-/// certificate of the other host expires, and a connecting host then connects again.
+/// When Zenoh connects, it also accepts a certificate of a public authority for the name
+/// of the endpoint. Set ``allowedNames`` to names that no public authority issues, such
+/// as `entry-a`, to refuse them.
+///
+/// To replace a certificate, replace its files before it expires. A host that connects
+/// uses them for its next link. A host that listens uses them after it starts again.
 public struct ZenohLinkSecurity: Sendable, Equatable {
     /// The most names in ``allowedNames``.
     public static let maximumAllowedNameCount = 64
@@ -39,8 +42,8 @@ public struct ZenohLinkSecurity: Sendable, Equatable {
     ///
     /// - Parameters:
     ///   - authorityFile: Path of the certificate of the private authority. Each
-    ///     path has at most 1,024 UTF-8 bytes, and no control character, `"` or
-    ///     `\\`.
+    ///     path has at most 1,024 UTF-8 bytes, and no control character or one of
+    ///     `"`, `\\`, `;`, `?` and `#`.
     ///   - certificateFile: Path of the certificate of this host.
     ///   - privateKeyFile: Path of the private key of this host.
     ///   - allowedNames: The common names that may exchange messages with this
@@ -63,7 +66,9 @@ public struct ZenohLinkSecurity: Sendable, Equatable {
 
     func validate() throws(ZenohBindingConfigurationError) {
         for path in [authorityFile, certificateFile, privateKeyFile] {
-            guard (1...1_024).contains(path.utf8.count), Self.hasPlainCharacters(path) else {
+            // Zenoh puts the paths into endpoint settings, where these have a meaning.
+            guard (1...1_024).contains(path.utf8.count), Self.hasPlainCharacters(path),
+                  !path.contains(where: { ";?#".contains($0) }) else {
                 throw .invalidSecurityFile
             }
         }

@@ -443,10 +443,18 @@ static bool axoloty_zenoh_text_is_valid(axoloty_zenoh_text_t text, uint32_t maxi
     return true;
 }
 
+/// Zenoh puts the paths into endpoint settings, where these characters have a meaning.
+static bool axoloty_zenoh_path_is_valid(axoloty_zenoh_text_t path) {
+    return axoloty_zenoh_text_is_valid(path, AXOLOTY_ZENOH_MAX_PATH_BYTES) &&
+           memchr(path.bytes, ';', path.length) == NULL &&
+           memchr(path.bytes, '?', path.length) == NULL &&
+           memchr(path.bytes, '#', path.length) == NULL;
+}
+
 static bool axoloty_zenoh_security_is_valid(const axoloty_zenoh_security_t *security) {
-    if (!axoloty_zenoh_text_is_valid(security->authority_file, AXOLOTY_ZENOH_MAX_PATH_BYTES) ||
-        !axoloty_zenoh_text_is_valid(security->certificate_file, AXOLOTY_ZENOH_MAX_PATH_BYTES) ||
-        !axoloty_zenoh_text_is_valid(security->private_key_file, AXOLOTY_ZENOH_MAX_PATH_BYTES) ||
+    if (!axoloty_zenoh_path_is_valid(security->authority_file) ||
+        !axoloty_zenoh_path_is_valid(security->certificate_file) ||
+        !axoloty_zenoh_path_is_valid(security->private_key_file) ||
         security->allowed_name_count > AXOLOTY_ZENOH_MAX_ALLOWED_NAMES ||
         (security->allowed_name_count > 0 && security->allowed_names == NULL)) {
         return false;
@@ -512,9 +520,12 @@ static bool axoloty_zenoh_transports_are_valid(const axoloty_zenoh_config_t *con
         }
     }
     // Only a peer connects to the hosts that it finds. With TCP, it would also connect
-    // to one without a certificate.
-    return !(has_security && config->mode == AXOLOTY_ZENOH_MODE_PEER && axoloty_zenoh_uses_tcp(config) &&
-             (config->multicast_scouting_enabled || config->gossip_scouting_enabled));
+    // to one without a certificate. With QUIC, the other host chooses the name that is
+    // checked, so a public certificate for any name would be enough.
+    bool finds_hosts = config->mode == AXOLOTY_ZENOH_MODE_PEER &&
+                       (config->multicast_scouting_enabled || config->gossip_scouting_enabled);
+    return !has_security || !finds_hosts ||
+           (config->security->allowed_name_count > 0 && !axoloty_zenoh_uses_tcp(config));
 }
 
 static bool axoloty_zenoh_config_is_valid(const axoloty_zenoh_config_t *config) {

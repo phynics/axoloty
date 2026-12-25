@@ -67,7 +67,9 @@ extension ZenohPeerLiveIntegrationTests {
         defer { certificates.remove() }
         let addresses = "DNS:peer," + localAddresses().map { "IP:\($0)" }.joined(separator: ",")
         let peers = try ["peer-a", "peer-b"].map {
-            try ZenohBinding(mode: .peer, security: try certificates.issue($0, address: addresses))
+            try ZenohBinding(mode: .peer, security: try certificates.issue(
+                $0, address: addresses, allowedNames: ["peer-a", "peer-b"]
+            ))
         }
         try await withStoppedBindings(peers) {
             try await exchange(try await startHosts(peers), marker: 1)
@@ -162,15 +164,21 @@ extension ZenohPeerLiveIntegrationTests {
         }
     }
 
-    @Test("a client uses replaced certificate files when its old certificate expires")
+    /// The test waits until two seconds after the end of the old certificate and then
+    /// replaces the entry point. A link is then possible only with the new files. Right
+    /// at the end it is not, because Zenoh compares whole seconds.
+    @Test("a client uses replaced certificate files for its next link")
     func replacedCertificate() async throws {
         let certificates = try ZenohTestCertificates()
         defer { certificates.remove() }
         let endpoint = try secureEndpoint()
-        let entry = try secureEntryPoint(listen: [endpoint], security: try certificates.issue("entry"))
-        let security = try certificates.issue("host-a", validUntil: Date(timeIntervalSinceNow: 8))
+        let entrySecurity = try certificates.issue("entry")
+        let entry = try secureEntryPoint(listen: [endpoint], security: entrySecurity)
+        let nextEntry = try secureEntryPoint(listen: [endpoint], security: entrySecurity)
+        let end = Date(timeIntervalSinceNow: 8)
+        let security = try certificates.issue("host-a", validUntil: end)
         let client = try ZenohBinding(connectEndpoints: [endpoint], security: security)
-        try await withStoppedBindings([client, entry]) {
+        try await withStoppedBindings([client, entry, nextEntry]) {
             let hosts = try await startHosts([entry, client])
             try await exchange(hosts, marker: 1)
             let before = ZenohBinding.certificateRefusals()
@@ -179,7 +187,9 @@ extension ZenohPeerLiveIntegrationTests {
                 ZenohBinding.certificateRefusals().count > before.count
             }
             #expect(ZenohBinding.certificateRefusals().lastReason == .expired)
-            try await exchange(hosts, marker: 2)
+            await entry.stop()
+            try await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow) + 2))
+            try await exchange([try await startHosts([nextEntry])[0], hosts[1]], marker: 2)
         }
     }
 

@@ -205,9 +205,15 @@ enum ZenohBindingSupport {
             option = "multicastScoutingEnabled and gossipScoutingEnabled"
             reason = "a peer with certificates and a tcp/ endpoint cannot look for other hosts; "
                 + "turn both off or use router mode"
+        case .discoveryNeedsAllowedNames:
+            option = "security.allowedNames"
+            reason = "a peer that looks for other hosts needs the names that it accepts"
+        case .unsupportedIPv6Endpoint:
+            option = "connectEndpoints"
+            reason = "a quic/ endpoint needs a name or an IPv4 address"
         case .invalidSecurityFile:
             option = "security"
-            reason = "each path must contain 1...1024 bytes without control characters, quote and backslash"
+            reason = "each path must contain 1...1024 bytes without control characters and \" \\ ; ? #"
         case .invalidAllowedName:
             option = "security.allowedNames"
             reason = "must have 1...\(ZenohLinkSecurity.maximumAllowedNameCount) names of 1...64 printable ASCII "

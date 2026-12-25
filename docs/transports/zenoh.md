@@ -437,10 +437,7 @@ let entryPoint = try ZenohBinding(
 
 This entry point accepts hosts with a certificate from everywhere, and hosts without one
 at its address in the local network. With certificates, a `tcp/` endpoint must have
-`localhost` or a literal private address. Every other one is an error. A peer with
-certificates and a `tcp/` endpoint must also have `multicastScoutingEnabled: false`. It
-connects to the hosts that it finds, so it could connect to one without a certificate. An
-entry point does not do this.
+`localhost` or a literal private address. Every other one is an error.
 
 A host outside connects with a certificate of its own:
 
@@ -450,10 +447,17 @@ let client = try ZenohBinding(
     security: ZenohLinkSecurity(
         authorityFile: "/etc/axoloty/ca.pem",
         certificateFile: "/etc/axoloty/laptop.pem",
-        privateKeyFile: "/etc/axoloty/laptop.key"
+        privateKeyFile: "/etc/axoloty/laptop.key",
+        allowedNames: ["entry-a", "entry-b"]
     )
 )
 ```
+
+Use a name or an IPv4 address in a `quic/` connect endpoint. Zenoh cannot connect to a
+literal IPv6 address with QUIC.
+
+Peers can also use certificates. They find each other by multicast, as without them, but
+they need `allowedNames` and cannot have a `tcp/` endpoint.
 
 **Create the certificates** with your own authority. `openssl` 3 can do it. Create the
 authority once, and keep `ca.key` away from the hosts:
@@ -482,13 +486,18 @@ openssl x509 -req -in entry-a.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
 **Allow only some hosts** with `allowedNames`, for example
 `allowedNames: ["entry-b", "laptop"]`. An entry point must also list the other entry
 points. A host with another name can still connect, but no message passes, and it cannot
-see why. There is no list of revoked certificates. To shut out a host before its
-certificate expires, leave its name out and start the entry points again.
+see why. On a host that connects, always list the names of its entry points. The reason
+is the first limit below.
 
-**Replace a certificate** by replacing its files. The host needs no restart, because
-Zenoh reads them again for each new link. Do it before the old one expires. A link ends
-when the certificate of the other host expires, and a client then connects again with
-its current files. Messages in between can be lost, as with every lost connection.
+There is no list of revoked certificates. To shut out a host before its certificate
+expires, leave its name out and start the entry points again. Do not rely on the end of
+its certificate alone, because a running link can outlive it.
+
+**Replace a certificate** by replacing its files before the old one expires. A host that
+connects uses the new files for its next link. A host that listens, such as an entry
+point, must start again. When the certificate of the other host expires, Zenoh closes the
+link, and the client connects again with its current files. Messages in between can be
+lost, as with every lost connection.
 
 **Find out why a host is refused.** `start()` of a client fails and names the reason if
 Zenoh gives one. A peer or an entry point starts without a link. There, and on a host
@@ -499,10 +508,12 @@ refusals in this process and the last reason. For this, Axoloty takes over the l
 Know these limits:
 
 - **Zenoh also trusts the public certificate authorities when it connects** (zenoh 2711).
-  If one of them issued a certificate for the name of your entry point to somebody else,
-  that host could pose as the entry point. Use a name that exists only in your network,
-  or a private address, if this matters to you. For hosts that connect to you, only your
-  own authority counts.
+  Somebody with a public certificate for the name of your entry point could pose as it.
+  `allowedNames` prevents this if the names in your certificates are ones that no public
+  authority issues, such as `entry-a` and not `entry-a.example.com`. For hosts that
+  connect to you, only your own authority counts.
+- **A link can outlive a certificate.** In a test on one machine, 3 of 10 links to an
+  entry point with an expired certificate stayed open. New links were refused.
 - **`tls/` is refused.** The pinned Zenoh can crash with it (zenoh 2910).
 - **A public address without encryption is refused** in `listenEndpoints`. Axoloty cannot
   see this for a wildcard such as `0.0.0.0` or for a name. Check these yourself.

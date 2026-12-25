@@ -40,7 +40,7 @@ struct ZenohEndpoint {
     enum Reach {
         case privateNetwork
         case publicNetwork
-        /// A name or a wildcard address does not show it.
+        /// A name, a wildcard or a multicast address does not show it.
         case unknown
     }
 
@@ -57,6 +57,7 @@ struct ZenohEndpoint {
         if address[..<10].allSatisfy({ $0 == 0 }), address[10] == 0xFF, address[11] == 0xFF {
             return Self.reach(ofIPv4: Array(address[12...]))
         }
+        if address[0] == 0xFF { return .unknown }
         let isPrivate = address[0] & 0xFE == 0xFC || (address[0] == 0xFE && address[1] & 0xC0 == 0x80)
         return isPrivate ? .privateNetwork : .publicNetwork
     }
@@ -68,6 +69,7 @@ struct ZenohEndpoint {
         case (10, _), (127, _), (192, 168), (169, 254), (172, 16...31): .privateNetwork
         // Some VPNs use this range, but it can also belong to all customers of a provider.
         case (100, 64...127): .unknown
+        case (224...239, _): .unknown
         default: .publicNetwork
         }
     }
@@ -77,6 +79,7 @@ struct ZenohEndpoint {
         return inet_pton(family, text, &address) == 1 ? address : nil
     }
 
+    var hasIPv6Address: Bool { host.hasPrefix("[") }
     private var isWildcard: Bool { host == "0.0.0.0" || host == "[::]" }
     private var isLoopback: Bool { host == "[::1]" || host.hasPrefix("127.") }
 }
