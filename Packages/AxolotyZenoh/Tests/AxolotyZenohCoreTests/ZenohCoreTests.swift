@@ -212,6 +212,25 @@ struct AxolotyZenohCoreTests {
         #expect(receiver.close() == .success)
     }
 
+    @Test("a borrowed session can poll")
+    func borrowedPoll() {
+        // The binding polls while another thread publishes with the same session.
+        func poll(
+            _ session: borrowing ZenohSession, from subscription: ZenohSubscription, into storage: inout ZenohFrameStorage
+        ) -> ZenohPollResult {
+            session.poll(from: subscription, into: &storage)
+        }
+        var session = ZenohSession()
+        #expect(session.open(configuration: ZenohConfiguration(mode: .peer)) == .success)
+        guard case let .subscribed(subscription) = withSlice("axoloty/core/borrowed", { session.subscribe(key: $0) }) else {
+            Issue.record("the subscription was refused")
+            return
+        }
+        var storage = ZenohFrameStorage()
+        #expect(poll(session, from: subscription, into: &storage) == .result(.queueEmpty))
+        #expect(session.close() == .success)
+    }
+
     @Test("storage capacities match default receive bounds without inline payload slots and reject oversized publish views")
     func fixedStorageBounds() {
         #expect(MemoryLayout<ZenohFrameStorage>.size < ZenohFrameStorage.payloadCapacity)
