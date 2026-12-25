@@ -473,6 +473,49 @@ extension CAxolotyZenohSessionLifecycleTests {
         axoloty_zenoh_test_publisher_close(publisher)
     }
 
+    @Test("a full queue is reported at the gap although the queue is never empty")
+    func fullQueueIsReportedAtTheGap() async throws {
+        let receiver = try await openPeer()
+        let publisher = try openPublisher()
+        let vector = try ZenohFacadeContract.load().vectors.queueOverflow
+        let route = Array(vector.key.utf8)
+        let accepted = payloadsThatFillQueue(vector)
+        let (subscribeResult, openedSubscription) = subscribe(receiver, to: route)
+        #expect(subscribeResult == AXOLOTY_ZENOH_OK)
+        let subscription = try #require(openedSubscription)
+        try await Task.sleep(for: .milliseconds(250))
+
+        for payload in accepted + [vector.overflowPayload] {
+            #expect(publish(publisher, key: route, payload: payload) == 0)
+        }
+        var dropped: UInt32 = 0
+        for _ in 0..<200 where dropped == 0 {
+            #expect(axoloty_zenoh_dropped_frame_count(receiver, subscription, &dropped) == AXOLOTY_ZENOH_OK)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(dropped == 1)
+
+        // Four new frames take the places of the first four.
+        let later: [[UInt8]] = (0..<4).map { [0xEE, UInt8($0)] }
+        for expected in accepted.prefix(later.count) {
+            #expect(poll(receiver, subscription: subscription).2 == expected)
+        }
+        for payload in later { #expect(publish(publisher, key: route, payload: payload) == 0) }
+        #expect(try await waitForDepth(UInt32(accepted.count), on: receiver, subscription: subscription)
+            == UInt32(accepted.count))
+
+        for expected in accepted.dropFirst(later.count) {
+            #expect(poll(receiver, subscription: subscription).2 == expected)
+        }
+        #expect(poll(receiver, subscription: subscription).0 == AXOLOTY_ZENOH_QUEUE_FULL)
+        for expected in later {
+            #expect(poll(receiver, subscription: subscription).2 == expected)
+        }
+        #expect(poll(receiver, subscription: subscription).0 == AXOLOTY_ZENOH_QUEUE_EMPTY)
+        #expect(axoloty_zenoh_close(receiver) == AXOLOTY_ZENOH_OK)
+        axoloty_zenoh_test_publisher_close(publisher)
+    }
+
     @Test("maximum key and payload are accepted; maximum plus one is counted and dropped")
     func oversizedFramesAreNotTruncated() async throws {
         let contract = try ZenohFacadeContract.load()

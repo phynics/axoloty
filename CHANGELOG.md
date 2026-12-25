@@ -42,6 +42,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - Experimental Zenoh: `possiblyLostFrames` also counts messages in peer mode when
   a link is lost (#1283).
 
+### Fixed
+
+- Experimental Zenoh: a full receive queue is reported also while messages keep
+  arriving (#1301). Before, the runtime could go on for a long time with messages
+  missing. It now reports the loss before it delivers any later message.
+
 ## [1.5.0] - 2026-12-24
 
 Read [Before you upgrade](docs/releases/1.5.0.md#before-you-upgrade) first.

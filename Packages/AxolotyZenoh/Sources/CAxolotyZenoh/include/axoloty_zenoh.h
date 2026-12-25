@@ -390,14 +390,15 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
 /// lengths output pointers to valid storage. Empty payloads are valid. A too-
 /// small output buffer leaves the queued frame untouched and returns invalid
 /// argument. A successful poll releases one queue slot, including after drops.
-/// Once queued frames are drained, asynchronous full-queue and oversized-frame
-/// drops are each reported once as ``AXOLOTY_ZENOH_QUEUE_FULL`` and
-/// ``AXOLOTY_ZENOH_FRAME_TOO_LARGE``. A sample whose advisory Zenoh `Encoding`
+/// A frame dropped by a full queue is reported once as
+/// ``AXOLOTY_ZENOH_QUEUE_FULL``, at the place of the gap: after the frames that
+/// were queued before the first drop, and before any frame that was queued later
+/// (since 2.5.0). The other notifications come when no frame is queued. An
+/// oversized frame is reported once as ``AXOLOTY_ZENOH_FRAME_TOO_LARGE``. A sample whose advisory Zenoh `Encoding`
 /// was not `application/cbor` is still delivered and is separately reported
 /// once as ``AXOLOTY_ZENOH_UNSUPPORTED_ENCODING``. A sample whose checksum does
-/// not match is dropped and reported once as ``AXOLOTY_ZENOH_DAMAGED_FRAME``. Full-queue notifications are
-/// returned first when several kinds are pending; all counters remain
-/// cumulative for the lifetime of the subscription.
+/// not match is dropped and reported once as ``AXOLOTY_ZENOH_DAMAGED_FRAME``. All
+/// counters remain cumulative for the lifetime of the subscription.
 ///
 /// - Parameters:
 ///   - session: An open session.
