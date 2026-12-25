@@ -79,6 +79,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   runtime now also run for one that the runtime sends. Such an `Associate` takes
   up to three places in the dispatch queue instead of one. See
   [Typed IO endpoints](docs/API.md#typed-io-endpoints).
+- A host runtime with a payload limit above 64 KiB no longer clears a buffer of
+  that size for each typed value (#1313). On Linux, a small value with a limit of
+  8 MiB cost about 0.5 ms or more for the buffer, and now costs a few
+  microseconds. A value of several MiB can take a few milliseconds longer.
 
 ## [1.5.0] - 2026-12-24
 
