@@ -540,18 +540,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               frame.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        let advertised: AdvertisedObject?
-        if frame.routingKey.capability == .advertise {
-            guard let object = payloadReader.advertisedObject(in: frame.payload) else {
-                return .rejected(.malformedPayload)
-            }
-            advertised = object
-        } else {
-            guard payloadReader.validatePayload(frame.payload, for: frame.routingKey.capability) else {
-                return .rejected(.malformedPayload)
-            }
-            advertised = nil
+        guard let content = payloadReader.validatedContent(of: frame.payload, for: frame.routingKey.capability) else {
+            return .rejected(.malformedPayload)
         }
+        let advertised = content.advertised
         // Senders also publish noncanonical objects on ADV::<objectType>.
         // Only the core topic drives delivery, even if the alternate arrives first.
         if advertised != nil, frame.filterKind == .objectType { return .ignored }
@@ -1329,18 +1321,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
               operation.payload.length <= sink.maximumPayloadBytes else {
             return .rejected(.capacityExceeded)
         }
-        let advertised: AdvertisedObject?
-        if operation.capability == .advertise {
-            guard let object = payloadReader.advertisedObject(in: operation.payload) else {
-                return .rejected(.malformedPayload)
-            }
-            advertised = object
-        } else {
-            guard payloadReader.validatePayload(operation.payload, for: operation.capability) else {
-                return .rejected(.malformedPayload)
-            }
-            advertised = nil
+        guard let content = payloadReader.validatedContent(of: operation.payload, for: operation.capability) else {
+            return .rejected(.malformedPayload)
         }
+        let advertised = content.advertised
         if presenceState != .disabled, let advertised {
             return processPresenceOutboundAdvertise(operation, advertised: advertised, nowMS: nowMS, sink: &sink)
         }

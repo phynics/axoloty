@@ -55,6 +55,23 @@ struct ProtocolPayloadReader: Sendable {
         }
     }
 
+    /// What a valid payload tells the processor before it plans a transition.
+    struct ValidatedContent: ~Sendable {
+        /// The object of an Advertise, or `nil` for any other capability.
+        var advertised: AdvertisedObject?
+    }
+
+    /// Validates a payload, and reads the object of an Advertise on the way.
+    ///
+    /// - Returns: The content, or `nil` for a malformed payload.
+    func validatedContent(of payload: ByteSlice, for capability: ProtocolCapability) -> ValidatedContent? {
+        guard capability == .advertise else {
+            return validatePayload(payload, for: capability) ? ValidatedContent(advertised: nil) : nil
+        }
+        guard let object = advertisedObject(in: payload) else { return nil }
+        return ValidatedContent(advertised: object)
+    }
+
     /// Validates the payload of an Advertise and reads it once.
     ///
     /// The frame is read here, its keys are checked next, and one walk of the
@@ -267,8 +284,9 @@ struct ProtocolPayloadReader: Sendable {
         return sliceEquals(objectType, canonical, decodesJSON: decodesJSON)
     }
 
-    /// Whether a payload is valid for its family. For an Advertise, use
-    /// ``advertisedObject(in:)``, which also returns what it read.
+    /// Whether a payload is valid for its family. For a frame or an operation,
+    /// use ``validatedContent(of:for:)``, which also returns the object of an
+    /// Advertise.
     func validatePayload(_ payload: ByteSlice, for capability: ProtocolCapability) -> Bool {
         if capability == .ioValue {
             // IoValue payloads are bare application bytes on both profiles;
