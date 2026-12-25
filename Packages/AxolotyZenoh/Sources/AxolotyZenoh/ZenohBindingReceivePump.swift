@@ -98,7 +98,8 @@ extension ZenohBinding {
                 recovered: false, isActive: false, hasMoreQueuedWork: false
             )
         }
-        let subscriptions = profileSubscriptions + externalSubscriptions.map(\.subscription)
+        let subscriptions = isWithoutSession
+            ? [] : profileSubscriptions + externalSubscriptions.map(\.subscription)
         let routeState = ZenohInboundRouteState(
             activeNamespace: activeNamespace,
             externalRoutes: externalSubscriptions.map(\.route),

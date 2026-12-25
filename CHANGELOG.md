@@ -34,8 +34,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   seconds until all were linked. A setup in which peers learn addresses only from
   each other must set `gossipScoutingEnabled` to `true`.
 - Experimental Zenoh: for each new link, a runtime announces its objects again
-  and repeats its open Discover requests (#1283). A host that joins later thus
-  sees both. A responder can run twice for one request. The requester still gets
+  and repeats its open Discover requests (#1283). A host that joins later sees
+  both from each host with a direct link to it, but not from hosts behind an entry
+  point. A responder can run twice for one request. The requester still gets
   each object once per host.
 - Experimental Zenoh: a peer without a link opens a new session every 30 seconds
   (#1283). It finds other hosts again after its network address changed.
@@ -62,8 +63,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   missing afterwards. The registry also uses three event streams fewer.
 - A session that is lost and recovered again while the runtime still recovers from
   an earlier loss gets all announcements again (#1306). Peers could miss the
-  runtime until its next reconnect. If this happened while IO routing or
-  SensorThings started again, the runtime could stay in `.reconnecting`.
+  runtime until its next reconnect. With a custom transport for `coaty/3`, the
+  runtime could also stay in `.reconnecting` if this happened while IO routing or
+  SensorThings started again.
 - An object filter on a property name with a backslash, a quote or a control
   character matches (#1309). It never matched, and encoding it again changed the
   name.

@@ -52,6 +52,17 @@ struct BoundedCBORObjectTests {
         }
     }
 
+    @Test("a cut-off text that claims more than the capacity is malformed")
+    func rejectsCutOffText() {
+        // {"a": text of 255 bytes}, but the text is missing.
+        do {
+            let _: BoundedCBORObject<64, 2> = try decode([0xA1, 0x61, 0x61, 0x78, 0xFF])
+            Issue.record("a cut-off object was accepted")
+        } catch {
+            #expect(error.reason == .invalidObject)
+        }
+    }
+
     @Test("CBOR object rejects malformed maps and capacity overflow")
     func rejectsInvalidAndOversizedObjects() {
         do {

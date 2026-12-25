@@ -1065,12 +1065,14 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     }
     for (;;) {
         unsigned position = atomic_load_explicit(&subscription->receive_dequeue_position, memory_order_relaxed);
+        struct axoloty_zenoh_receive_frame *frame =
+            &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
+        // Read the sequence before the gap. A frame from after a gap then also
+        // makes the gap visible, so the frame cannot overtake the report.
+        unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
         if (axoloty_zenoh_consume_gap(subscription, position)) {
             return AXOLOTY_ZENOH_QUEUE_FULL;
         }
-        struct axoloty_zenoh_receive_frame *frame =
-            &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
-        unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
         if (sequence != position + 1) {
             return axoloty_zenoh_next_notification_or_empty(subscription);
         }
@@ -1129,12 +1131,14 @@ axoloty_zenoh_result_t axoloty_zenoh_poll_sample(const axoloty_zenoh_session_t *
     }
     for (;;) {
         unsigned position = atomic_load_explicit(&subscription->receive_dequeue_position, memory_order_relaxed);
+        struct axoloty_zenoh_receive_frame *frame =
+            &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
+        // Read the sequence before the gap. A frame from after a gap then also
+        // makes the gap visible, so the frame cannot overtake the report.
+        unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
         if (axoloty_zenoh_consume_gap(subscription, position)) {
             return AXOLOTY_ZENOH_QUEUE_FULL;
         }
-        struct axoloty_zenoh_receive_frame *frame =
-            &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
-        unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
         if (sequence != position + 1) {
             return axoloty_zenoh_next_notification_or_empty(subscription);
         }

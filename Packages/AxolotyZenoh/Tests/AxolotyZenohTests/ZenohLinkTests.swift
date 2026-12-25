@@ -161,15 +161,100 @@ struct ZenohLinkTests {
         await binding.stop()
     }
 
-    @Test("a session that does not open again is a transport failure")
+    @Test("a host whose new session does not open keeps running and tries again")
     func newSessionFails() async throws {
         session.links = ZenohLinkStatus()
         let binding = try await startBinding(mode: .peer)
+        try await binding.activateProfileInterest(namespace: "links")
         now.advance(by: 30 * second)
         session.openResult = .transportError
         await binding.openNewSession()
-        #expect(recorder.failures == [.brokerUnavailable])
+        #expect(counters.snapshot().sessionFailures == 1)
+        let failed = session.operations.count
+
+        // Nobody is linked, so the message reaches nobody. A route is noted.
+        try await publish(1, on: binding)
+        let route = Array("external/links".utf8)
+        try await binding.perform(.externalRouteActivated(
+            OwnedExternalRouteTransition(sourceID: .zero, actorID: .zero, route: route)
+        ))
+        #expect(binding.drainReceiveQueuesStep().isActive)
+        #expect(session.operations.count == failed)
+
+        now.advance(by: 29 * second)
+        #expect(!binding.drainReceiveQueuesStep().needsNewSession)
+        now.advance(by: second)
+        #expect(binding.drainReceiveQueuesStep().needsNewSession)
+        session.openResult = .success
+        await binding.openNewSession()
+        let routes = session.operations.dropFirst(failed).compactMap { operation -> [UInt8]? in
+            guard case .subscribe(let route, _) = operation else { return nil }
+            return route
+        }
+        #expect(routes == ZenohBindingSupport.profileInterestRoutes(namespace: "links").map { Array($0.utf8) } + [route])
+        #expect(recorder.failures.isEmpty)
+        #expect(counters.snapshot().possiblyLostFrames == 0)
         await binding.stop()
+    }
+
+    @Test("a host can stop while its new session does not open")
+    func stopWithoutSession() async throws {
+        session.links = ZenohLinkStatus()
+        let binding = try await startBinding(mode: .peer)
+        try await binding.activateProfileInterest(namespace: "links")
+        now.advance(by: 30 * second)
+        session.openResult = .transportError
+        await binding.openNewSession()
+        let failed = session.operations.count
+        try await binding.deactivateProfileInterest(namespace: "links")
+        await binding.stop()
+        #expect(session.operations.count == failed)
+
+        session.openResult = .success
+        try await binding.start(receive: { _ in }, lastWill: nil)
+        try await binding.activateProfileInterest(namespace: "links")
+        await binding.stop()
+        #expect(recorder.failures.isEmpty)
+    }
+
+    @Test("links that keep appearing do not hold back earlier ones")
+    func steadyNewLinks() async throws {
+        let binding = try await startBinding(mode: .peer)
+        for index in 1...5 {
+            session.links = ZenohLinkStatus(count: UInt32(index), opened: UInt32(index))
+            poll(binding)
+            now.advance(by: 100_000_000)
+        }
+        poll(binding)
+        #expect(recorder.links == (1...4).map { RuntimeTransportLinks(count: $0, hasNewLink: true) })
+        await binding.stop()
+    }
+
+    @Test("a peer counts a publication that waited while its only link was lost")
+    func linkLostDuringAPublication() async throws {
+        let binding = try await startBinding(mode: .peer)
+        session.links = ZenohLinkStatus(count: 1, opened: 1)
+        poll(binding)
+        let gate = session.holdNextPublication()
+        async let waiting: Void = publish(1, on: binding)
+        #expect(await gate.waitUntilEntered())
+        session.links = ZenohLinkStatus(count: 0, opened: 1, lost: 1)
+        poll(binding)
+        gate.release()
+        try await waiting
+        #expect(counters.snapshot().possiblyLostFrames == 1)
+        await binding.stop()
+    }
+
+    @Test("a peer counts a link that is lost just before the stop")
+    func linkLostBeforeStop() async throws {
+        let binding = try await startBinding(mode: .peer)
+        session.links = ZenohLinkStatus(count: 1, opened: 1)
+        poll(binding)
+        try await publish(2, on: binding)
+        session.links = ZenohLinkStatus(count: 0, opened: 1, lost: 1)
+        await binding.stop()
+        #expect(counters.snapshot().possiblyLostFrames == 2)
     }
 
     @Test("a host that does not use multicast keeps its session", arguments: [ZenohBindingMode.client, .peer, .router])

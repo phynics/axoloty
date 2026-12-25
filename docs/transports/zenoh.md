@@ -306,7 +306,10 @@ Zenoh binds multicast to the network addresses that exist when a session opens. 
 laptop that moves to another network would thus find nobody. A host in peer or
 router mode with multicast scouting therefore opens a new session after 30
 seconds without a link, and then every 30 seconds until it has one. The runtime
-stays `.running`, and `transportReconnects` counts the new sessions.
+stays `.running`, and `transportReconnects` counts the new sessions. If a new
+session does not open, for example because the address of a listen endpoint is
+gone, the host is still alone and tries again 30 seconds later. `sessionFailures`
+counts these attempts.
 
 Peers do not tell each other about further peers (gossip) by default. With both
 multicast scouting and gossip, four peers on one Mac needed up to 10 seconds

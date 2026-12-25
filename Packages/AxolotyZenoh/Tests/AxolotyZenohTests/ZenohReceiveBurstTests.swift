@@ -120,8 +120,11 @@ struct ZenohReceiveBurstTests {
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: binding)
         try await runtime.start()
 
-        // Subscription 1 is the first profile interest of the session.
+        // Subscription 1 is the first profile interest of the session. The runtime
+        // drops what it has not handled when the loss arrives, so read 5 first.
         Self.enqueue(5, in: session)
+        var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next().map(Self.sequence) == 5)
         session.enqueue(.result(.queueFull), for: 1)
         // This one is from after the gap.
         Self.enqueue(6, in: session)
@@ -135,8 +138,6 @@ struct ZenohReceiveBurstTests {
         await runtime.reconnect()
         #expect(await runtime.state() == .running)
         Self.enqueue(7, in: session)
-        var iterator = events.makeAsyncIterator()
-        #expect(await iterator.next().map(Self.sequence) == 5)
         #expect(await iterator.next().map(Self.sequence) == 7)
         await runtime.stop()
     }
