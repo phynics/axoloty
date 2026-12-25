@@ -51,6 +51,28 @@ struct axoloty_zenoh_subscription {
     struct axoloty_zenoh_receive_frame receive_queue[AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
 };
 
+/// One host that appeared or went away.
+struct axoloty_zenoh_liveliness_change {
+    atomic_uint sequence;
+    bool alive;
+    uint32_t key_length;
+    uint8_t key[AXOLOTY_ZENOH_MAX_KEY_BYTES];
+};
+
+struct axoloty_zenoh_liveliness {
+    z_owned_liveliness_token_t token;
+    z_owned_subscriber_t subscriber;
+    bool has_token;
+    bool has_subscriber;
+    atomic_uint generation;
+    atomic_uint active_callbacks;
+    atomic_uint enqueue_position;
+    atomic_uint dequeue_position;
+    /// A change did not fit, so the waiting ones do not show the current state.
+    atomic_bool lost_change;
+    struct axoloty_zenoh_liveliness_change queue[AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY];
+};
+
 struct axoloty_zenoh_session {
     z_owned_session_t zenoh_session;
     atomic_bool reserved;
@@ -67,6 +89,7 @@ struct axoloty_zenoh_session {
     atomic_uint_fast64_t ready_sample_bytes;
     atomic_uint_fast64_t peak_ready_sample_bytes;
     struct axoloty_zenoh_subscription subscribers[AXOLOTY_ZENOH_MAX_SUBSCRIBERS];
+    struct axoloty_zenoh_liveliness liveliness;
 };
 
 static struct axoloty_zenoh_session g_sessions[AXOLOTY_ZENOH_MAX_SESSIONS];
@@ -230,6 +253,8 @@ _Static_assert((AXOLOTY_ZENOH_MAX_SUBSCRIBERS & (AXOLOTY_ZENOH_MAX_SUBSCRIBERS -
 _Static_assert(AXOLOTY_ZENOH_MAX_SESSIONS * AXOLOTY_ZENOH_MAX_SUBSCRIBERS <= 32,
                "callback tokens reserve five low bits for session and subscriber slots");
 _Static_assert((AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY & (AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY - 1)) == 0,
+               "queue positions wrap, so the queue capacity must be a power of two");
+_Static_assert((AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY & (AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY - 1)) == 0,
                "queue positions wrap, so the queue capacity must be a power of two");
 
 // The number of unreported drops is in the upper half of `pending_gap`, and the
@@ -573,6 +598,195 @@ static z_result_t axoloty_zenoh_count_link_events(struct axoloty_zenoh_session *
     );
 }
 
+static void axoloty_zenoh_receive_liveliness(z_loaned_sample_t *sample, void *context) {
+    uintptr_t callback_token = (uintptr_t)context;
+    struct axoloty_zenoh_liveliness *liveliness = &g_sessions[callback_token & 0x3u].liveliness;
+    atomic_fetch_add_explicit(&liveliness->active_callbacks, 1, memory_order_seq_cst);
+    if (atomic_load_explicit(&liveliness->generation, memory_order_seq_cst) != (unsigned)(callback_token >> 2)) {
+        goto callback_done;
+    }
+    z_view_string_t key_view;
+    z_keyexpr_as_view_string(z_sample_keyexpr(sample), &key_view);
+    const struct z_loaned_string_t *key_string = z_view_string_loan(&key_view);
+    size_t key_length = z_string_len(key_string);
+    // No host of this façade declares such a key.
+    if (key_length == 0 || key_length > AXOLOTY_ZENOH_MAX_KEY_BYTES) {
+        goto callback_done;
+    }
+    unsigned position = atomic_load_explicit(&liveliness->enqueue_position, memory_order_relaxed);
+    struct axoloty_zenoh_liveliness_change *change;
+    for (;;) {
+        change = &liveliness->queue[position % AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY];
+        unsigned sequence = atomic_load_explicit(&change->sequence, memory_order_acquire);
+        int32_t difference = (int32_t)(sequence - position);
+        if (difference == 0) {
+            if (atomic_compare_exchange_weak_explicit(&liveliness->enqueue_position, &position, position + 1,
+                                                      memory_order_relaxed, memory_order_relaxed)) {
+                break;
+            }
+        } else if (difference < 0) {
+            atomic_store_explicit(&liveliness->lost_change, true, memory_order_release);
+            goto callback_done;
+        } else {
+            position = atomic_load_explicit(&liveliness->enqueue_position, memory_order_relaxed);
+        }
+    }
+    memcpy(change->key, z_string_data(key_string), key_length);
+    change->key_length = (uint32_t)key_length;
+    change->alive = z_sample_kind(sample) != Z_SAMPLE_KIND_DELETE;
+    atomic_store_explicit(&change->sequence, position + 1, memory_order_release);
+callback_done:
+    atomic_fetch_sub_explicit(&liveliness->active_callbacks, 1, memory_order_release);
+}
+
+/// Invalidates the callback of the watch, waits for running ones and empties the queue.
+static unsigned axoloty_zenoh_reset_liveliness(struct axoloty_zenoh_liveliness *liveliness) {
+    unsigned generation = (atomic_load_explicit(&liveliness->generation, memory_order_relaxed) + 1) &
+                          UINT32_C(0x3FFFFFFF);
+    atomic_store_explicit(&liveliness->generation, generation, memory_order_seq_cst);
+    while (atomic_load_explicit(&liveliness->active_callbacks, memory_order_seq_cst) != 0) {
+    }
+    atomic_store_explicit(&liveliness->enqueue_position, 0, memory_order_relaxed);
+    atomic_store_explicit(&liveliness->dequeue_position, 0, memory_order_relaxed);
+    atomic_store_explicit(&liveliness->lost_change, false, memory_order_relaxed);
+    for (unsigned index = 0; index < AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY; index++) {
+        atomic_store_explicit(&liveliness->queue[index].sequence, index, memory_order_relaxed);
+    }
+    return generation;
+}
+
+/// Withdraws the token and ends the watch.
+static void axoloty_zenoh_end_liveliness(struct axoloty_zenoh_liveliness *liveliness) {
+    if (liveliness->has_token) {
+        z_liveliness_token_drop(z_liveliness_token_move(&liveliness->token));
+        liveliness->has_token = false;
+    }
+    if (liveliness->has_subscriber) {
+        z_subscriber_drop(z_subscriber_move(&liveliness->subscriber));
+        liveliness->has_subscriber = false;
+    }
+    (void)axoloty_zenoh_reset_liveliness(liveliness);
+}
+
+/// Checks the session and the key, and creates the key expression of a liveliness call.
+static axoloty_zenoh_result_t axoloty_zenoh_liveliness_key(const axoloty_zenoh_session_t *session,
+                                                           const uint8_t *key,
+                                                           uint32_t key_length,
+                                                           z_owned_keyexpr_t *out_key) {
+    struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
+    if (slot == NULL || key == NULL || key_length == 0 || key_length > AXOLOTY_ZENOH_MAX_KEY_BYTES ||
+        memchr(key, 0, key_length) != NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
+        return AXOLOTY_ZENOH_NOT_OPEN;
+    }
+    if (z_keyexpr_is_canon((const char *)key, key_length) != Z_OK ||
+        z_keyexpr_from_substr(out_key, (const char *)key, key_length) != Z_OK) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    return AXOLOTY_ZENOH_OK;
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_declare_liveliness(axoloty_zenoh_session_t *session,
+                                                        const uint8_t *key,
+                                                        uint32_t key_length) {
+    z_owned_keyexpr_t key_expr;
+    axoloty_zenoh_result_t checked = axoloty_zenoh_liveliness_key(session, key, key_length, &key_expr);
+    if (checked != AXOLOTY_ZENOH_OK) {
+        return checked;
+    }
+    struct axoloty_zenoh_liveliness *liveliness = &session->liveliness;
+    axoloty_zenoh_result_t result = AXOLOTY_ZENOH_CAPACITY_EXCEEDED;
+    if (!liveliness->has_token) {
+        z_liveliness_token_options_t options;
+        z_liveliness_token_options_default(&options);
+        liveliness->has_token = z_liveliness_declare_token(z_session_loan(&session->zenoh_session),
+                                                           &liveliness->token,
+                                                           z_keyexpr_loan(&key_expr),
+                                                           &options) == Z_OK;
+        result = liveliness->has_token ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+    z_keyexpr_drop(z_keyexpr_move(&key_expr));
+    return result;
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_watch_liveliness(axoloty_zenoh_session_t *session,
+                                                      const uint8_t *key,
+                                                      uint32_t key_length) {
+    z_owned_keyexpr_t key_expr;
+    axoloty_zenoh_result_t checked = axoloty_zenoh_liveliness_key(session, key, key_length, &key_expr);
+    if (checked != AXOLOTY_ZENOH_OK) {
+        return checked;
+    }
+    struct axoloty_zenoh_liveliness *liveliness = &session->liveliness;
+    axoloty_zenoh_result_t result = AXOLOTY_ZENOH_CAPACITY_EXCEEDED;
+    if (!liveliness->has_subscriber) {
+        uintptr_t callback_token = ((uintptr_t)axoloty_zenoh_reset_liveliness(liveliness) << 2) |
+                                   (uintptr_t)(session - g_sessions);
+        z_owned_closure_sample_t callback;
+        z_closure_sample(&callback, axoloty_zenoh_receive_liveliness, NULL, (void *)callback_token);
+        z_liveliness_subscriber_options_t options;
+        z_liveliness_subscriber_options_default(&options);
+        options.history = true;
+        liveliness->has_subscriber = z_liveliness_declare_subscriber(z_session_loan(&session->zenoh_session),
+                                                                     &liveliness->subscriber,
+                                                                     z_keyexpr_loan(&key_expr),
+                                                                     z_closure_sample_move(&callback),
+                                                                     &options) == Z_OK;
+        result = liveliness->has_subscriber ? AXOLOTY_ZENOH_OK : AXOLOTY_ZENOH_TRANSPORT_ERROR;
+    }
+    z_keyexpr_drop(z_keyexpr_move(&key_expr));
+    return result;
+}
+
+/// Frees the oldest waiting change for a new one.
+static void axoloty_zenoh_release_liveliness_change(struct axoloty_zenoh_liveliness *liveliness, unsigned position) {
+    atomic_store_explicit(&liveliness->queue[position % AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY].sequence,
+                          position + AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY, memory_order_release);
+    atomic_store_explicit(&liveliness->dequeue_position, position + 1, memory_order_relaxed);
+}
+
+axoloty_zenoh_result_t axoloty_zenoh_poll_liveliness(axoloty_zenoh_session_t *session,
+                                                     uint8_t *key,
+                                                     uint32_t key_capacity,
+                                                     uint32_t *out_key_length,
+                                                     bool *out_alive) {
+    struct axoloty_zenoh_session *slot = axoloty_zenoh_slot(session);
+    if (slot == NULL || key == NULL || out_key_length == NULL || out_alive == NULL ||
+        key_capacity < AXOLOTY_ZENOH_MAX_KEY_BYTES) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    *out_key_length = 0;
+    *out_alive = false;
+    if (!atomic_load_explicit(&slot->open, memory_order_acquire)) {
+        return AXOLOTY_ZENOH_NOT_OPEN;
+    }
+    struct axoloty_zenoh_liveliness *liveliness = &slot->liveliness;
+    unsigned position = atomic_load_explicit(&liveliness->dequeue_position, memory_order_relaxed);
+    if (atomic_exchange_explicit(&liveliness->lost_change, false, memory_order_acq_rel)) {
+        // The lost change can be newer than the waiting ones. Without it they
+        // would show a living host as gone, so none of them is reported.
+        while (atomic_load_explicit(
+                   &liveliness->queue[position % AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY].sequence,
+                   memory_order_acquire) == position + 1) {
+            axoloty_zenoh_release_liveliness_change(liveliness, position);
+            position++;
+        }
+        return AXOLOTY_ZENOH_QUEUE_FULL;
+    }
+    struct axoloty_zenoh_liveliness_change *change =
+        &liveliness->queue[position % AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY];
+    if (atomic_load_explicit(&change->sequence, memory_order_acquire) != position + 1) {
+        return AXOLOTY_ZENOH_QUEUE_EMPTY;
+    }
+    memcpy(key, change->key, change->key_length);
+    *out_key_length = change->key_length;
+    *out_alive = change->alive;
+    axoloty_zenoh_release_liveliness_change(liveliness, position);
+    return AXOLOTY_ZENOH_OK;
+}
+
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
                                           axoloty_zenoh_session_t **out_session) {
     return axoloty_zenoh_open_with_payload_limit(config, AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES, out_session);
@@ -663,6 +877,8 @@ axoloty_zenoh_result_t axoloty_zenoh_close(axoloty_zenoh_session_t *session) {
             (void)axoloty_zenoh_unsubscribe(session, (axoloty_zenoh_subscription_t *)token);
         }
     }
+
+    axoloty_zenoh_end_liveliness(&slot->liveliness);
 
     z_close_options_t options;
     z_close_options_default(&options);
