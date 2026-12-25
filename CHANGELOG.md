@@ -9,6 +9,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-25
+
+Read [Before you upgrade](docs/releases/1.7.0.md#before-you-upgrade) first.
+
 ### Added
 
 - On Zenoh, a runtime with presence notices after about 3 seconds that a host
@@ -1278,7 +1282,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/phynics/axoloty/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/phynics/axoloty/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/phynics/axoloty/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/phynics/axoloty/compare/v1.4.0...v1.5.0
