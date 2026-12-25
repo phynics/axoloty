@@ -251,8 +251,10 @@ extension ProtocolExecutor {
                 // A Deadvertise that removes an association endpoint reports
                 // the released slots against the Deadvertise frame. That frame
                 // already reached handlers and event streams as a delivery, so
-                // only a wire Associate frame dispatches again here.
-                if transition.delivery.routingKey.capability == .associate {
+                // only a wire Associate frame dispatches again here. An
+                // Associate of this runtime has no topic. Its publication
+                // already gave the application one event.
+                if transition.delivery.routingKey.capability == .associate, transition.delivery.topic != nil {
                     recordInboundResponse(transition.delivery)
                     emitRegisteredEvents(for: transition.delivery, owned: action, nowMS: nowMS, lease: lease)
                     dispatchToHandler(action, operation: operationName(for: transition.delivery), lease: lease)

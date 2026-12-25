@@ -24,6 +24,7 @@ private actor ExternalRouteTransport: AxolotyRuntimeTransport {
     private(set) var activations: [String] = []
     private(set) var publishedPayloads: [[UInt8]] = []
     private var failsReleases = false
+    private var failsNextPublication = false
     private var holdsNextActivation = false
     private var heldActivation: CheckedContinuation<Void, Never>?
     private var losesConnectionOnActivation = false
@@ -46,6 +47,10 @@ private actor ExternalRouteTransport: AxolotyRuntimeTransport {
     func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
         switch effect {
         case .publish(let message):
+            if failsNextPublication {
+                failsNextPublication = false
+                throw AxolotyError.network(error: TestTransportFailure(), reason: "connection closed")
+            }
             publishedPayloads.append(message.payload)
         case .externalRouteActivated(let transition):
             let route = String(decoding: transition.route, as: UTF8.self)
@@ -85,6 +90,7 @@ private actor ExternalRouteTransport: AxolotyRuntimeTransport {
 
     func refuse(_ routes: Set<String>) { refusedRoutes = routes }
     func failReleases() { failsReleases = true }
+    func failNextPublication() { failsNextPublication = true }
     func holdNextActivation() { holdsNextActivation = true }
     var isHoldingActivation: Bool { heldActivation != nil }
     func refuseHeldActivation() {
@@ -137,12 +143,20 @@ private struct ExternalRouteHost {
         try await runtime.start()
     }
 
+    private func associatePayload(_ source: Int, _ route: String?) -> [UInt8] {
+        let field = route.map { #","associatingRoute":"\#($0)""# } ?? ""
+        return Array(#"{"ioSourceId":"\#(sourceID(source))","ioActorId":"\#(actorID)"\#(field)}"#.utf8)
+    }
+
+    /// Publishes the Associate from this runtime.
+    func publishAssociate(_ source: Int, with route: String?) async -> RuntimeReceipt {
+        await runtime.publish(.associateInContext(contextName: "ctx", payload: associatePayload(source, route)))
+    }
+
     /// Associates one source with the local actor. A `nil` route ends the association.
     func associate(_ source: Int, with route: String?) async {
-        let field = route.map { #","associatingRoute":"\#($0)""# } ?? ""
-        let payload = #"{"ioSourceId":"\#(sourceID(source))","ioActorId":"\#(actorID)"\#(field)}"#
         #expect(await runtime.receive(.profile(
-            route: "coaty/3/routes/ASC:ctx/\(sourceID(source))", payload: Array(payload.utf8), nowMS: 1
+            route: "coaty/3/routes/ASC:ctx/\(sourceID(source))", payload: associatePayload(source, route), nowMS: 1
         )) == .accepted)
     }
 
@@ -217,6 +231,64 @@ extension AxolotyRuntimeTests {
         #expect(try await nextValue(&associations).hasAssociations)
         try await host.publishAndWait(1)
         #expect(await host.transport.references == ["plant/late": 1])
+        #expect(try await host.runtime.io.state(of: host.actor).hasAssociations)
+        await host.runtime.close()
+    }
+
+    @Test("a local Associate can end the association of a peer Associate")
+    func localAssociateReleasesPeerAssociation() async throws {
+        let host = try await ExternalRouteHost(transport: ExternalRouteTransport())
+        await host.associate(1, with: "plant/active")
+        try await host.publishAndWait(1)
+        #expect(await host.transport.references == ["plant/active": 1])
+
+        #expect(await host.publishAssociate(1, with: nil) == .accepted)
+        try await host.publishAndWait(2)
+        #expect(await host.transport.references.isEmpty)
+        #expect(try await host.runtime.io.state(of: host.actor).hasAssociations == false)
+        await host.runtime.close()
+    }
+
+    @Test("a local Associate that does not fit in the dispatch queue changes nothing")
+    func localAssociateNeedsQueueSpace() async throws {
+        let host = try await ExternalRouteHost(transport: ExternalRouteTransport(), dispatch: 2)
+        try await waitUntil("space for the first association") {
+            await host.publishAssociate(1, with: "plant/first") == .accepted
+        }
+        try await waitUntil("the first subscription") { await host.transport.references == ["plant/first": 1] }
+
+        // The publication, the release, and the activation need three slots.
+        #expect(await host.publishAssociate(1, with: "plant/second") == .rejected(.capacityExceeded))
+        #expect(await host.transport.references == ["plant/first": 1])
+        #expect(try await host.runtime.io.state(of: host.actor).associationCount == 1)
+
+        try await waitUntil("space for the removal") { await host.publishAssociate(1, with: nil) == .accepted }
+        try await waitUntil("space for the second association") {
+            await host.publishAssociate(1, with: "plant/second") == .accepted
+        }
+        try await waitUntil("the second subscription") { await host.transport.references == ["plant/second": 1] }
+        await host.runtime.close()
+    }
+
+    @Test("a local Associate that fails to send takes effect when the broker returns it")
+    func failedLocalAssociateRecovers() async throws {
+        let host = try await ExternalRouteHost(transport: ExternalRouteTransport())
+        try await host.publishAndWait(0)
+        await host.transport.failNextPublication()
+        #expect(await host.publishAssociate(1, with: "plant/active") == .accepted)
+        try await waitUntil("the connection loss") { await host.runtime.state() == .reconnecting }
+
+        await host.runtime.reconnect()
+        #expect(await host.runtime.state() == .running)
+        try await host.publishAndWait(1)
+        let sent = await host.transport.publishedPayloads.map { String(decoding: $0, as: UTF8.self) }
+        #expect(sent.count { $0.contains("plant/active") } == 1)
+        #expect(await host.transport.activations.isEmpty)
+        #expect(try await host.runtime.io.state(of: host.actor).hasAssociations == false)
+
+        await host.associate(1, with: "plant/active")
+        try await host.publishAndWait(2)
+        #expect(await host.transport.references == ["plant/active": 1])
         #expect(try await host.runtime.io.state(of: host.actor).hasAssociations)
         await host.runtime.close()
     }

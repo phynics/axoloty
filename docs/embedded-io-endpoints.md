@@ -21,6 +21,14 @@ The static runtime has no IO router. A peer selects the routes and sends the
 `Associate` messages. An actor can have several sources. It keeps its
 association state until the last source detaches.
 
+A program can also send an `Associate` for its own endpoint with
+`send(.associate(...))`. It has the same effect as one from a peer. `drain` gives
+the message, the association change, and the external route to subscribe to or
+leave. Handlers for `.capability(.associate)` run once. The copy that a broker
+returns is ignored. See
+[Static runtime](./API.md#static-runtime) for the one case that a runtime with a
+capacity of 1 rejects.
+
 The transport binding supplies the route classifier. Pass an
 `ExactProtocolRouteClassifier` to name one external route. Without a classifier,
 `StaticFramedRuntime` accepts no external route, and `StaticRuntime` accepts only

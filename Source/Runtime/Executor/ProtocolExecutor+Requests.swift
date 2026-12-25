@@ -180,9 +180,9 @@ extension ProtocolExecutor {
             recordOutboundPressure(error)
             return rejectRequest(operation, .capacityExceeded)
         }
-        let maximumActionCount = operation.capability == .associate
-            ? min(definition.capacities.dispatch, remainingOutboundCapacity + 1)
-            : remainingOutboundCapacity
+        let maximumActionCount = maximumOutboundActions(
+            of: operation.capability, queueSpace: remainingOutboundCapacity
+        )
         let processorNowMS = presencePolicy == .enabled && operation.capability == .advertise
             ? UInt32(truncatingIfNeeded: presenceClock.nowMS())
             : nowMS
@@ -213,6 +213,13 @@ extension ProtocolExecutor {
             recordLocalPresence(operation)
         }
         return receipt
+    }
+
+    /// Returns how many actions an operation can emit into `queueSpace` slots.
+    ///
+    /// The association change that an Associate reports takes no queue slot.
+    private func maximumOutboundActions(of capability: ProtocolCapability, queueSpace: Int) -> Int {
+        capability == .associate ? queueSpace + 1 : queueSpace
     }
 
     private func admitsLocalWork(duringModuleShutdown: Bool) -> Bool {
@@ -359,8 +366,10 @@ extension ProtocolExecutor {
                 // Only a failed sink preflight can improve as sends complete.
                 // A full object table, for example, must not starve the tail.
                 if actionSink.releaseBlocked && pendingReleases > 0 { return }
-                if let needed = actionSink.rejectedActionCount,
-                   needed <= definition.capacities.dispatch, !pendingOutboundEffects.isEmpty {
+                let largest = maximumOutboundActions(
+                    of: operation.value.capability, queueSpace: definition.capacities.dispatch
+                )
+                if let needed = actionSink.rejectedActionCount, needed <= largest, !pendingOutboundEffects.isEmpty {
                     return
                 }
                 offlineOperations.removeFirst()

@@ -927,6 +927,79 @@ extension WireCBORTraceParityTests {
         }
     }
 
+    @Test("A local Associate has the same effects on host and static, and its echo has none",
+          arguments: [WireProfile.coaty3JSON, .axoloty1CBOR])
+    func localAssociateParity(profile: WireProfile) async {
+        do {
+            let host = AxolotyRuntime(
+                definition: try RuntimeBuilder(sourceID: .zero, namespace: "own").finish(),
+                transport: TestTransport(wireProfile: profile)
+            )
+            try await host.start()
+            defer { await host.stop() }
+            let external: StaticString = "external/a"
+            var runtime = StaticRuntime<4, 512>(
+                definition: try StaticRuntimeDefinition(registryID: ObjectID(uuid: .zero), wireCodec: WireCodec(profile: profile)),
+                routeClassifier: ExactProtocolRouteClassifier(externalRoute: external)
+            )
+            let prefix = profile == .coaty3JSON ? "coaty/3/own" : "axoloty/1/own"
+            let source = try #require(UUID16(parsing: "33333333-3333-4333-8333-333333333333"))
+            let actor = try #require(UUID16(parsing: "11111111-1111-4111-8111-111111111111"))
+            let metadata: StaticString = #"{"objectId":"11111111-1111-4111-8111-111111111111","coreType":"IoActor","objectType":"coaty.IoActor","name":"actor","valueType":"com.example.Bool"}"#
+            let advertisement = try runtimeAdvertisePayload(
+                objectBytes: BoundedIoBytes<2048>(copying: ByteSlice(
+                    bytes: metadata.utf8Start, length: metadata.utf8CodeUnitCount
+                )),
+                profile: profile
+            )
+            #expect(await host.publish(.advertise(advertisement)) == .accepted)
+            let advertised = advertisement.withUnsafeBufferPointer { bytes in
+                runtime.send(.advertise(sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)))
+            }
+            #expect(advertised == .accepted)
+            _ = await compareActionsAndState(host, &runtime)
+
+            for (route, count) in [(String(describing: external), 1), (nil, 0)] as [(String?, Int)] {
+                let association = try OwnedAssociateWireData(
+                    profile: profile, ioSourceId: source, ioActorId: actor,
+                    associatingRoute: route.map { Array($0.utf8) }, isExternalRoute: nil, updateRate: nil
+                )
+                let payload = try OwnedWireEvent.associate(association).encodedBytes(capacity: 512)
+                #expect(await host.publish(.associateInContext(contextName: "context", payload: payload)) == .accepted)
+                let sent = Array("context".utf8).withUnsafeBufferPointer { context in
+                    payload.withUnsafeBufferPointer { bytes in
+                        runtime.send(.associate(
+                            sourceID: .zero, payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count),
+                            contextName: ByteSlice(bytes: context.baseAddress!, length: context.count)
+                        ))
+                    }
+                }
+                #expect(sent == .accepted)
+                let result = await compareActionsAndState(host, &runtime)
+                // The publication, the association change, and the route change.
+                #expect(result.actions.count == 3)
+                #expect(result.state.associationSourceIDs.count == count)
+
+                let topic = "\(prefix)/ASC:context/\(CoatyRoute.uuidString(.zero))"
+                #expect(await host.receive(.profile(route: topic, payload: payload, nowMS: 2)) == .ignored)
+                let echo = Array(topic.utf8).withUnsafeBufferPointer { route in
+                    payload.withUnsafeBufferPointer { bytes in
+                        runtime.receive(
+                            topic: ByteSlice(bytes: route.baseAddress!, length: route.count),
+                            payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count), nowMS: 2
+                        )
+                    }
+                }
+                #expect(echo == .ignored)
+                let afterEcho = await compareActionsAndState(host, &runtime)
+                #expect(afterEcho.actions.isEmpty)
+                #expect(afterEcho.state == result.state)
+            }
+        } catch {
+            Issue.record(error)
+        }
+    }
+
     @discardableResult
     private func receiveBoth(
         _ host: AxolotyRuntime, _ runtime: inout StaticRuntime<4, 512>, topic: String, payload: [UInt8]

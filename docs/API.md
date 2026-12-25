@@ -247,8 +247,8 @@ The default route classifier treats every nonempty route as Coaty traffic. An
 adapter that advertises `.externalRouteSubscriptions` classifies as `.external`
 the exact external routes that it can subscribe to. If a subscription change for
 such a route fails, the session continues. A refused subscription ends the
-association, and the runtime tries the route again when a peer repeats the
-Associate. `transportFailed` diagnostics report these failures, at most one every
+association, and the runtime tries the route again when the Associate is
+repeated. `transportFailed` diagnostics report these failures, at most one every
 ten seconds. An adapter reports a lost connection through its failure handler.
 The runtime includes the capability set in `RuntimeCapabilityInformation`,
 alongside protocol capabilities, the selected wire profile, and finite
@@ -898,6 +898,23 @@ waits for a reconnect. After `.stopped`, `.failed` or `.closed`, end the loop.
 `.rejected(.malformedPayload)` means that the value itself is wrong, and
 `.rejected(.invalidEndpoint)` that the handle belongs to another runtime.
 
+An `Associate` can come from a peer or from the runtime itself, for example from
+`basicIoRouting`. If it names an endpoint of the runtime, both have the same
+effect: the association streams report the change, and the runtime subscribes to an
+external route of its own actor or leaves it. For an `Associate` that the runtime
+sends:
+
+- The change takes effect when `publish` returns `.accepted`. The runtime
+  subscribes after it has sent the message.
+- The application gets one `associate` event, with the provenance `.local`. The
+  copy that a broker returns changes nothing.
+- It takes up to three places in the dispatch queue: one for the message, one to
+  leave a route and one to subscribe. If they are not free, `publish` returns
+  `.rejected(.capacityExceeded)` and nothing changes.
+- If the connection is lost before the message is sent, the association ends, as
+  all associations do. The runtime sends the message after the reconnect, and the
+  association starts again when the broker returns it.
+
 ### Test an application
 
 `TestMQTTBroker` runs in your test process and needs no other service. Add the
@@ -1127,7 +1144,12 @@ growable collection is part of the static runtime.
 
 A static withdrawal or presence re-announce can retain one triggering
 action and up to two actions per association row. The presets therefore
-hold up to 3, 33 and 129 lifecycle actions respectively. They share a
+hold up to 3, 33 and 129 lifecycle actions respectively. An Associate that
+the runtime sends for one of its own endpoints needs up to four actions, which
+fit from a capacity of 2. `StaticRuntimeTiny` rejects one case with
+`capacityExceeded` and changes nothing: moving its actor from one external route
+directly to another. Remove the association first, drain, and then send the new
+one. The actions share a
 single payload arena. The 2,048-byte topic and route arena is supplemented
 for lifecycle actions by 256 bytes per row, so distinct maximum-length
 routes fit alongside the triggering topic. Ordinary publication limits

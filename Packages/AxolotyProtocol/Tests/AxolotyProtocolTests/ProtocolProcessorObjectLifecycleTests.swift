@@ -279,7 +279,8 @@ extension ProtocolProcessorTests {
             return inbound.processInbound(.profile(frame), nowMS: 3, sink: &sink)
         }
         let outboundAssociate = try associate.withUTF8 { bytes in
-            var sink = InlineProtocolActionSink<1>()
+            // The publication and the association change.
+            var sink = InlineProtocolActionSink<2>()
             let operation = try ProtocolLocalOperation(
                 capability: .associate,
                 sourceID: source,
