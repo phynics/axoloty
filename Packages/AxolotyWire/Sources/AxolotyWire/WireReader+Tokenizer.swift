@@ -106,8 +106,11 @@ import _JSONCore
 struct WireJSONScanner {
     let bytes: UnsafeBufferPointer<UInt8>
     let containers: UnsafeMutableBufferPointer<UInt8>
-    let index: UnsafeMutablePointer<WireFieldIndex>
+    // A scan either indexes the root fields or, for a value that a frame
+    // nests, only checks the root keys.
+    let index: UnsafeMutablePointer<WireFieldIndex>?
     let elements: UnsafeMutablePointer<WireArrayElements>?
+    let keys: UnsafeMutablePointer<WireJSONKeyCheck>?
     private var depth = 0
     private var offset = 0
     private var key: Range<Int>?
@@ -116,18 +119,20 @@ struct WireJSONScanner {
     init(
         bytes: UnsafeBufferPointer<UInt8>,
         containers: UnsafeMutableBufferPointer<UInt8>,
-        index: UnsafeMutablePointer<WireFieldIndex>,
-        elements: UnsafeMutablePointer<WireArrayElements>?
+        index: UnsafeMutablePointer<WireFieldIndex>?,
+        elements: UnsafeMutablePointer<WireArrayElements>?,
+        keys: UnsafeMutablePointer<WireJSONKeyCheck>? = nil
     ) {
         self.bytes = bytes
         self.containers = containers
         self.index = index
         self.elements = elements
+        self.keys = keys
     }
 
     mutating func scan() throws(WireDecodeError) {
         try whitespace()
-        index.pointee.rootObject = bytes[offset] == 0x7B
+        index?.pointee.rootObject = bytes[offset] == 0x7B
         while true {
             if depth == 1 { directStart = offset }
             let first = bytes[offset]
@@ -172,7 +177,7 @@ struct WireJSONScanner {
         }
         while offset < bytes.count && Self.isWhitespace(bytes[offset]) { offset += 1 }
         guard offset == bytes.count else { throw unexpected() }
-        index.pointee.completeValue = true
+        index?.pointee.completeValue = true
     }
 
     private mutating func prepareMember() throws(WireDecodeError) {
@@ -191,6 +196,10 @@ struct WireJSONScanner {
         guard depth == 1 else { return }
         let raw = directStart..<offset
         if let key {
+            guard let index else {
+                try keys?.pointee.check(key)
+                return
+            }
             let content = kind == .string ? (directStart + 1)..<(offset - 1) : raw
             index.pointee.append(WireFieldSlot(key: key, value: raw, content: content, kind: kind), bytes: bytes)
             if let failure = index.pointee.failure { throw failure }

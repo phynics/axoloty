@@ -264,18 +264,22 @@ extension WireWriter {
 
     /// Writes a key-value pair where the value is a raw fragment
     /// (number, object, array, etc.) in the active profile's format.
+    ///
+    /// An object fragment can have any number of fields within the frame.
     public mutating func writeRawField(
         _ key: StaticString, _ value: ByteSlice
     ) throws(WireEncodeError) {
         guard value.length <= remaining else { throw .bufferOverflow }
         if isCBOR {
-            try cborValidateCompleteItem(value)
+            try cborValidateNestedItem(value)
             try cborBeginField(key)
             try writeByteSlice(value)
             return
         }
         #if canImport(_JSONCore)
-        guard WireReader.isValidJSONValue(value, maximumPayloadBytes: rawValueLimit) else { throw .invalidValue }
+        guard value.length > 0, value.length <= rawValueLimit else { throw .invalidValue }
+        let bytes = UnsafeBufferPointer(start: value.pointer.assumingMemoryBound(to: UInt8.self), count: value.length)
+        guard nestedJSONFailure(bytes) == nil else { throw .invalidValue }
         try writeKey(key)
         try writeByteSlice(value)
         #else
@@ -802,6 +806,16 @@ extension WireWriter {
         let complete = value.withBytes { pointer, count in
             var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: rawValueLimit)
             guard (try? reader.skipItem()) != nil else { return false }
+            return reader.isAtEnd
+        }
+        guard complete else { throw .invalidValue }
+    }
+
+    /// Validates a fragment that becomes a field, whose map can have any number of keys.
+    private func cborValidateNestedItem(_ value: ByteSlice) throws(WireEncodeError) {
+        let complete = value.withBytes { pointer, count in
+            var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: rawValueLimit)
+            guard (try? reader.skipNestedItem()) != nil else { return false }
             return reader.isAtEnd
         }
         guard complete else { throw .invalidValue }

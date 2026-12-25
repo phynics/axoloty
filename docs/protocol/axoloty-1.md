@@ -113,7 +113,8 @@ Readers reject:
 - non-minimal integer, length, and simple-value encodings;
 - semantic tags outside the allow-list;
 - duplicate map keys (text, byte-string, and integer keys);
-- unsorted maps whose duplicate-key check exceeds a fixed work limit, which
+- unsorted maps whose duplicate-key check exceeds a
+  [fixed work limit](../wire-compatibility.md#reader-structure-limits), which
   only frames above the default capacity can reach;
 - container nesting beyond the compile-time bound;
 - invalid UTF-8 in text strings.

@@ -415,6 +415,28 @@ extension CBORReader {
         try skipItem(depth: 0)
     }
 
+    /// Skips one item with the rules of ``skipItem()``, except that a root map
+    /// can hold any number of keys. Use it for a value that a frame nests.
+    mutating func skipNestedItem() throws(WireDecodeError) {
+        var keys = MapKeyStarts(base: offset)
+        try walkItem(depth: 0, limitsRootKeys: false, keys: &keys)
+    }
+
+    /// Skips one item that a reader has already validated. It checks no keys
+    /// again, so its cost is linear.
+    mutating func skipValidatedItem() throws(WireDecodeError) {
+        var pending: UInt = 1
+        while pending > 0 {
+            let (major, additional, start) = try readInitial()
+            pending -= 1
+            let children = try skipHead(major: major, additional: additional, start: start, validateText: false)
+            guard children <= UInt.max - pending else {
+                throw WireDecodeError(.integerOverflow, byteOffset: start)
+            }
+            pending += children
+        }
+    }
+
     struct Container {
         var remaining: UInt = 0
         // Offset of the first pair. Zero is reserved for arrays and tags,
@@ -430,10 +452,12 @@ extension CBORReader {
 
     private mutating func skipItem(depth: Int) throws(WireDecodeError) {
         var keys = MapKeyStarts(base: offset)
-        try walkItem(depth: depth, keys: &keys)
+        try walkItem(depth: depth, limitsRootKeys: depth == 0, keys: &keys)
     }
 
-    private mutating func walkItem(depth: Int, keys: inout MapKeyStarts) throws(WireDecodeError) {
+    private mutating func walkItem(
+        depth: Int, limitsRootKeys: Bool, keys: inout MapKeyStarts
+    ) throws(WireDecodeError) {
         var stack = WireNestingStorage(repeating: Container())
         var open = 0
         var rootKeyCount = 0
@@ -447,7 +471,7 @@ extension CBORReader {
                 if stack[open - 1].expectsKey && major <= 3 {
                     let first = stack[open - 1].mapStart
                     try checkKey(start: start, first: first, greatest: &stack[open - 1].greatestKey, keys: &keys)
-                    if depth == 0 && open == 1 {
+                    if limitsRootKeys && open == 1 {
                         guard rootKeyCount < WireBufferConfig.maxIndexedFields else {
                             throw WireDecodeError(.fieldIndexOverflow, byteOffset: start)
                         }
@@ -461,7 +485,7 @@ extension CBORReader {
                     // Only a standalone reader with an explicitly larger
                     // maximumDepth can exceed the profile's inline stack.
                     offset = start
-                    try walkItem(depth: depth + open, keys: &keys)
+                    try walkItem(depth: depth + open, limitsRootKeys: false, keys: &keys)
                 } else {
                     stack[open] = Container(remaining: children, mapStart: major == 5 ? offset : 0)
                     open += 1

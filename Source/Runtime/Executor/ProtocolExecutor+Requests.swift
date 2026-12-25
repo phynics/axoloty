@@ -235,7 +235,7 @@ extension ProtocolExecutor {
                 return .malformedPayload
             }
             guard operation.sourceID == definition.sourceID else { return nil }
-            let objectID = advertisedObjectID(in: reader, codec: codec) ?? operation.sourceID
+            let objectID = advertisedObjectID(in: reader) ?? operation.sourceID
             return localPresence.contains(where: {
                 $0.sourceID == operation.sourceID && $0.objectID == objectID
             }) ? .protocol(.duplicate) : nil

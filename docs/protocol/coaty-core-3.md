@@ -116,6 +116,7 @@ for the common and hosted capacity targets.
 The root object is level 1. Each object or array adds one level, even
 when empty. Scalars add none. Entering level 33 fails with `invalidNesting`.
 Axoloty applies the [same limits to CBOR](./axoloty-1.md#bounds).
+A check for repeated keys has a [fixed work limit](../wire-compatibility.md#reader-structure-limits).
 These limits [deliberately differ from CoatyJS](../wire-compatibility.md#reader-structure-limits).
 
 Axoloty matches the pinned CoatyJS reference where possible. A captured discrepancy is a defect unless matching is impossible or more harmful than an intentional break. Any unavoidable divergence requires regression coverage, evidence, and an update to [`docs/wire-compatibility.md`](../wire-compatibility.md).

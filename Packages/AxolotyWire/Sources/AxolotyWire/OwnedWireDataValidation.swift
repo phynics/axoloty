@@ -23,11 +23,8 @@ private func validateOwnedJSONSyntax(
     guard bytes.count <= maximumPayloadBytes else {
         throw WireDecodeError(.payloadExceedsLimit, byteOffset: bytes.count, field: field)
     }
-    try bytes.withUnsafeBufferPointer { buffer throws(WireDecodeError) in
-        let reader = WireReader(bytes: buffer.baseAddress!, length: buffer.count, maximumPayloadBytes: maximumPayloadBytes)
-        if let failure = reader.index.failure {
-            throw WireDecodeError(failure.reason, byteOffset: failure.byteOffset, field: field)
-        }
+    if let failure = bytes.withUnsafeBufferPointer({ nestedJSONFailure($0) }) {
+        throw WireDecodeError(failure.reason, byteOffset: failure.byteOffset, field: field)
     }
 }
 
@@ -109,6 +106,7 @@ private func validateOwnedJSON(
 ///
 /// A `textContent` field carries plain UTF-8 string content; every other shape
 /// carries exactly one complete CBOR item accepted by the `axoloty/1` reader.
+/// The frame nests the item, so the limit for root keys does not apply.
 /// Ascending map-key order is a writer rule, not a reader rule, so a retained
 /// raw field keeps a peer's key order unchanged.
 private func validateOwnedCBOR(
@@ -162,7 +160,7 @@ private func validateOwnedCBOR(
             maximumStringLength: maximumPayloadBytes
         )
         do throws(WireDecodeError) {
-            try reader.skipItem()
+            try reader.skipNestedItem()
         } catch {
             return error
         }

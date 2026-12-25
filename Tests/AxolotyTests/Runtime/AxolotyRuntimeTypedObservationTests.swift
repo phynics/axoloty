@@ -680,6 +680,30 @@ extension AxolotyRuntimeTests {
         await node.runtime.close()
     }
 
+    @Test("an object above the typed field limit is an explicit failure", arguments: typedProfiles)
+    func objectObservationFieldLimit(profile: WireProfile) async throws {
+        let extra = (10..<31).map { "p\($0)" }
+        var object = sensorObject(sensorID, sensorType, profile)
+        if profile == .coaty3JSON {
+            object.removeLast()
+            object += Array(extra.map { ",\"\($0)\":0" }.joined().utf8) + Array("}".utf8)
+        } else {
+            object.replaceSubrange(0..<1, with: cborHead(5, 25))
+            object += extra.flatMap { cborText($0) + [0] }
+        }
+        let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
+        let node = try await TypedNode(requesterID, profile: profile)
+        try await node.runtime.observe(try sensorContract(), overflow: .lossy(capacity: 4)) { events in
+            await node.receive(
+                "\(prefix)/test/ADV:CoatyObject/\(responderID)", wrapped("object", object, profile)
+            )
+            var iterator = events.makeAsyncIterator()
+            let refused = try #require(await iterator.next())
+            #expect(failureReason(refused)?.contains("at most 24 top-level fields") == true)
+        }
+        await node.runtime.close()
+    }
+
     @Test("a typed observation survives a reconnect and ends on overflow", arguments: typedProfiles)
     func objectObservationScope(profile: WireProfile) async throws {
         let sensors = try sensorContract()

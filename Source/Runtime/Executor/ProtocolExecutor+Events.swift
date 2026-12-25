@@ -142,14 +142,8 @@ extension ProtocolExecutor {
         let codec = frameCodec
         return payload.withBytes { pointer, length in
             let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            guard let object = reader.readField("object") else { return nil }
-            return object.withBytes { objectPointer, objectLength in
-                let objectReader = codec.reader(
-                    bytes: objectPointer.assumingMemoryBound(to: UInt8.self),
-                    length: objectLength
-                )
-                return objectReader.readString("objectType")
-            }
+            // The processor has already accepted this publication.
+            return reader.nestedObject("object")?.readString("objectType")
         }
     }
 
