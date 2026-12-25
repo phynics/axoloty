@@ -258,12 +258,36 @@ struct WireJSONFieldCursor {
     }
 
     private mutating func skipString() {
-        offset += 1
-        while offset < bytes.count {
-            let byte = bytes[offset]
-            offset += byte == 0x5C ? 2 : 1
-            if byte == 0x22 { return }
+        guard let base = bytes.baseAddress else { return }
+        let end = bytes.count
+        var cursor = offset + 1
+        while cursor < end {
+            // The string is valid, so only a quote and a backslash matter. Do
+            // not assume alignment.
+            if end - cursor >= 8 {
+                let word = UnsafeRawPointer(base).loadUnaligned(fromByteOffset: cursor, as: UInt64.self)
+                let found = Self.quotesAndBackslashes(in: UInt64(littleEndian: word))
+                guard found != 0 else {
+                    cursor += 8
+                    continue
+                }
+                cursor += found.trailingZeroBitCount / 8
+            }
+            let byte = base[cursor]
+            cursor += byte == 0x5C ? 2 : 1
+            if byte == 0x22 { break }
         }
+        offset = cursor
+    }
+
+    /// Marks the high bit of each quote and backslash. Bytes above the first
+    /// match can be marked by mistake, so use only the lowest mark.
+    @inline(__always)
+    private static func quotesAndBackslashes(in word: UInt64) -> UInt64 {
+        let ones: UInt64 = 0x0101_0101_0101_0101
+        let quotes = word ^ 0x2222_2222_2222_2222
+        let backslashes = word ^ 0x5C5C_5C5C_5C5C_5C5C
+        return (((quotes &- ones) & ~quotes) | ((backslashes &- ones) & ~backslashes)) & 0x8080_8080_8080_8080
     }
 
     private mutating func skipValue() {

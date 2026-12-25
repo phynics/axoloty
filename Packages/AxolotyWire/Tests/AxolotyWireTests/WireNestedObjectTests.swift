@@ -175,6 +175,33 @@ struct WireNestedObjectTests {
         }
     }
 
+    /// The field walk skips eight bytes of a string at a time.
+    @Test("a string of any length and content ends at its own quote", arguments: 0..<20)
+    func stringEnds(length: Int) throws {
+        // A quote and a backslash with a set high bit, and bytes next to both.
+        for special in [#"\""#, #"\\"#, #"\u0022"#, "\u{A2}", "\u{DC}", "!", "#", "[", "]", "}", ","] {
+            for position in 0...length {
+                let content = String(repeating: "a", count: position) + special
+                    + String(repeating: "b", count: length - position)
+                let bytes = object([
+                    (content, text(content, .coaty3JSON)), ("objectType", text(content, .coaty3JSON)),
+                    ("objectId", text(objectID, .coaty3JSON)),
+                ], .coaty3JSON)
+                try bytes.withUnsafeBufferPointer { buffer in
+                    let nested = try #require(WireCodec(profile: .coaty3JSON).nestedObject(
+                        validating: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+                    ))
+                    let identity = nested.readIdentity()
+                    #expect(identity.objectID == UUID16(parsing: objectID), "\(content)")
+                    let expected = Array(content.utf8)
+                    #expect(identity.objectType.map { slice in
+                        (0..<slice.length).map { slice.byte(at: $0) } == expected.map { Optional($0) }
+                    } == true, "\(content)")
+                }
+            }
+        }
+    }
+
     @Test("a nested CBOR object needs text keys")
     func cborKeyKinds() throws {
         let tagged: [UInt8] = [0xD8, 0x25, 0x50] + Array(repeating: 7, count: 16)
