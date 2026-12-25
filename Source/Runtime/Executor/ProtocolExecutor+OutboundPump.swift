@@ -35,6 +35,7 @@ extension ProtocolExecutor {
             publishDuePresence(nowMS: presenceClock.nowMS())
         }
         flushOfflineOperations(nowMS: monotonicNowMS())
+        servePublicationWaiters()
     }
 
     func installOutboundPump() {

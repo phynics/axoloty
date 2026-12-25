@@ -604,6 +604,20 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty0A7RuntimeC7publish_13waitingAtMostAA0B7ReceiptOAA0B15OneWayOperationO_s8DurationVtYaF",
+          "name": "publish(_:waitingAtMost:)",
+          "kind": "swift.method",
+          "declaration": "func publish(_ operation: RuntimeOneWayOperation, waitingAtMost limit: Duration) async -> RuntimeReceipt",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty0A7RuntimeC7publish_13waitingAtMostyAA0B16TypedPublicationV_s8DurationVtYaAA0bH5ErrorOYKF",
+          "name": "publish(_:waitingAtMost:)",
+          "kind": "swift.method",
+          "declaration": "func publish(_ publication: RuntimeTypedPublication, waitingAtMost limit: Duration) async throws(RuntimePublicationError)",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty0A7RuntimeC7publish_5nowMSAA0B7ReceiptOAA0B15OneWayOperationO_s6UInt32VSgtYaF",
           "name": "publish(_:nowMS:)",
           "kind": "swift.method",

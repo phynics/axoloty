@@ -386,11 +386,38 @@ make a queue smaller.
 | Queue | When it is full |
 |---|---|
 | Received messages (`ingress`) | The runtime fails with `capacityExceeded` and cannot be used again. `run()` and `withRunning` throw. |
-| Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. The [reply of a handler](#replies-when-the-queue-is-full) is still sent. |
+| Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. A publication can [wait for room](#wait-for-room-to-publish). The [reply of a handler](#replies-when-the-queue-is-full) is still sent. |
 | Open requests (`protocolMaximumPendingCorrelations`) | See [request delivery](#request-delivery-and-migration). |
 | Handlers that run (`handlersInFlight`, 16 by default) | The new message gets no handler. Replies that wait beyond `dispatch` count here for new requests. A `handlerSaturation` is counted. |
 | A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. In a hosted runtime, unread events also share a [byte budget](#memory-held-by-a-hosted-runtime). |
 | A scoped observation | Its overflow policy decides. The runtime continues. |
+
+#### Wait for room to publish
+
+A publication can wait until the `dispatch` queue takes it. Give it the longest
+time to wait:
+
+```swift
+let receipt = await runtime.publish(
+    .channel(identifier: "progress", payload: payload), waitingAtMost: .seconds(5)
+)
+try await runtime.publish(progress.publication(value), waitingAtMost: .seconds(5))
+```
+
+- Publications that wait keep their order. A publication that does not wait can go
+  before them.
+- `.accepted` says that the runtime took the message. It is not sent yet.
+- The result is `capacityExceeded` when there was no room in time, or when the task
+  was cancelled. The message is then not sent.
+- At most `dispatch` publications can wait. One more is refused at once.
+- A message that can never fit is refused without the full wait. An Advertise of an
+  application object takes two places, so it needs a `dispatch` of 2 or more.
+- `stop()` ends the wait with `notRunning`.
+- During a reconnect, the publication takes a place in the queue for that time.
+- In a hosted runtime, it also waits for the [byte budget](#memory-held-by-a-hosted-runtime).
+- Requests cannot wait. Their deadline starts when the runtime accepts them.
+
+Do not use a long wait for values that get old. Publish the newest value instead.
 
 Experimental Zenoh holds received messages back in its own queue until the
 runtime has room, so a burst does not fill `ingress`. If its own queue is full,

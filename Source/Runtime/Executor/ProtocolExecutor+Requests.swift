@@ -351,6 +351,17 @@ extension ProtocolExecutor {
         ))
     }
 
+    /// Whether an operation that was just refused fits when sends complete.
+    ///
+    /// Only a failed sink preflight can improve. A full object table, for
+    /// example, must not starve the operations behind it.
+    func fitsAfterSends(_ capability: ProtocolCapability) -> Bool {
+        if actionSink.releaseBlocked && pendingReleases > 0 { return true }
+        let largest = maximumOutboundActions(of: capability, queueSpace: definition.capacities.dispatch)
+        guard let needed = actionSink.rejectedActionCount else { return false }
+        return needed <= largest && !pendingOutboundEffects.isEmpty
+    }
+
     func flushOfflineOperations(nowMS: UInt32, duringShutdown: Bool = false) {
         guard state == .running || duringShutdown, !offlineOperations.isEmpty, !flushingOfflineOperations else { return }
         flushingOfflineOperations = true
@@ -364,15 +375,7 @@ extension ProtocolExecutor {
             case .accepted:
                 offlineOperations.removeFirst()
             case .rejected(.capacityExceeded):
-                // Only a failed sink preflight can improve as sends complete.
-                // A full object table, for example, must not starve the tail.
-                if actionSink.releaseBlocked && pendingReleases > 0 { return }
-                let largest = maximumOutboundActions(
-                    of: operation.value.capability, queueSpace: definition.capacities.dispatch
-                )
-                if let needed = actionSink.rejectedActionCount, needed <= largest, !pendingOutboundEffects.isEmpty {
-                    return
-                }
+                if fitsAfterSends(operation.value.capability) { return }
                 offlineOperations.removeFirst()
                 emit(.init(kind: .capacityExceeded, detail: "offline operation exceeds available runtime capacity"))
             case let .rejected(rejection):

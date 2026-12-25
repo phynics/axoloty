@@ -247,6 +247,35 @@ extension AxolotyRuntime {
     /// - Throws: ``RuntimePublicationError`` when the value cannot be encoded
     ///   or the runtime refuses it. Nothing is submitted then.
     public func publish(_ publication: RuntimeTypedPublication) async throws(RuntimePublicationError) {
+        let operation = try encodedOperation(publication)
+        try Self.requireAdmission(await publish(operation))
+    }
+
+    /// Encodes a publication, and waits for room when the queue is full.
+    ///
+    /// ``publish(_:)`` throws at once in that case. The publications that wait
+    /// keep their order. Another publication that does not wait can go before
+    /// them. Otherwise this does the same as ``publish(_:)``.
+    ///
+    /// - Parameters:
+    ///   - publication: The typed publication.
+    ///   - limit: The longest time to wait. Zero does not wait.
+    /// - Throws: ``RuntimePublicationError`` when the value cannot be encoded or
+    ///   the runtime refuses it. The rejection is `capacityExceeded` when there
+    ///   was no room in time, when the task was cancelled, or when
+    ///   ``RuntimeCapacities/dispatch`` publications wait already. Nothing is
+    ///   submitted then.
+    public func publish(
+        _ publication: RuntimeTypedPublication, waitingAtMost limit: Duration
+    ) async throws(RuntimePublicationError) {
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        let operation = try encodedOperation(publication)
+        try Self.requireAdmission(await executor.publish(operation, waitingUntil: deadline))
+    }
+
+    private func encodedOperation(
+        _ publication: RuntimeTypedPublication
+    ) throws(RuntimePublicationError) -> RuntimeOperation {
         let payload: [UInt8]
         do throws(RuntimeContractError) {
             payload = try publication.encode(executor.contractCodec)
@@ -256,12 +285,15 @@ extension AxolotyRuntime {
                 throw .notEncodable(reason: reason)
             }
         }
-        let receipt = await publish(RuntimeOperation(
+        return RuntimeOperation(
             capability: publication.capability,
             sourceID: executor.definition.sourceID,
             payload: payload,
             operationName: publication.operationName
-        ))
+        )
+    }
+
+    private static func requireAdmission(_ receipt: RuntimeReceipt) throws(RuntimePublicationError) {
         do throws(RuntimeAdmissionError) {
             try receipt.requireAdmission()
         } catch {
