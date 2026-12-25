@@ -47,6 +47,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - Experimental Zenoh: a full receive queue is reported also while messages keep
   arriving (#1301). Before, the runtime could go on for a long time with messages
   missing. It now reports the loss before it delivers any later message.
+- A runtime on `axoloty/1` starts with an identity and 24 or more IO endpoints
+  (#1300). An array on this profile could not hold more than 24 items.
 
 ## [1.5.0] - 2026-12-24
 

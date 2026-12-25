@@ -3,7 +3,7 @@
 import AxolotyObjectModel
 import AxolotyProtocol
 import AxolotyTestSupport
-import AxolotyWire
+@_spi(AxolotyProtocol) import AxolotyWire
 import Foundation
 import Testing
 @testable import Axoloty
@@ -123,6 +123,36 @@ struct AxolotyRuntimeIoTests {
         })
         #expect(withdrawals.allSatisfy { $0.route == "coaty/3/host-io-wire/DAD/\(owner)" })
         #expect(sourceHandle.id != actorHandle.id)
+    }
+
+    /// The identity takes one of the 64 places. As JSON, 52 IDs fill the default
+    /// payload limit of 2,048 bytes.
+    @Test("a runtime with an identity and the most endpoints that fit starts", arguments: [
+        (WireProfile.coaty3JSON, 51), (.axoloty1CBOR, 63),
+    ])
+    func willNamesEveryEndpoint(profile: WireProfile, endpoints: Int) async throws {
+        func endpointID(_ index: Int) -> String {
+            "00000000-0000-4000-8000-0000000001" + (index < 16 ? "0" : "") + String(index, radix: 16)
+        }
+        let identity = try RuntimeIdentity(id: try #require(UUID16(parsing: endpointID(endpoints))), name: "many-endpoints")
+        var builder = try RuntimeBuilder(identity: identity, namespace: "many-endpoints")
+        for index in 0..<endpoints {
+            _ = try builder.ioSource(metadata: runtimeIoSourceMetadata(endpointID(index)), as: Bool.self)
+        }
+        let transport = TestTransport(wireProfile: profile)
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+
+        let will = try #require(await transport.lastWills.first ?? nil)
+        var withdrawn: Set<UUID16> = []
+        try will.payload.withUnsafeBufferPointer { buffer in
+            let codec = WireCodec(profile: profile, maximumPayloadBytes: buffer.count)
+            try codec.reader(bytes: buffer.baseAddress!, length: buffer.count).readIdentifierElements("objectIds") { id in
+                if let id { withdrawn.insert(id) }
+            }
+        }
+        #expect(withdrawn == Set((0...endpoints).compactMap { UUID16(parsing: endpointID($0)) }))
+        await runtime.stop()
     }
 
     @Test("host raw actor receives all 17 JSON-start non-JSON payloads while JSON actor rejects malformed JSON and empty payloads reject")
