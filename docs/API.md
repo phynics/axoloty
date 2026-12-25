@@ -1004,9 +1004,27 @@ instead of the rest of the lease; see
 [When a host is lost](transports/zenoh.md#when-a-host-is-lost). The
 stream is advisory: expiry and Advertise delivery travel on separate streams,
 so a consumer can observe a healing Advertise before the expiry report that
-preceded it. Expiry does not release Associate routing rows; a re-announce, the
-owner's Deadvertise, or a transport reset does. A peer that declares no lease
-never expires.
+preceded it. To order them, compare times as described below. Expiry does not release
+Associate routing rows; a re-announce, the owner's Deadvertise, or a transport reset
+does. A peer that declares no lease never expires.
+
+### Order expiries and advertisements
+
+`RuntimePresenceExpiry.atMS` and `RuntimeEventContext.receiptTimeMS` use the same
+clock: monotonic milliseconds that wrap at 32 bits. For one object of one source,
+the later time is the newer state. Subtract with `&-`, and read the result as `Int32`:
+
+```swift
+let isGone = Int32(bitPattern: expiry.atMS &- advertisement.context.receiptTimeMS) > 0
+```
+
+- **Do not ignore an expiry because an Advertise arrived shortly before it.** On Zenoh,
+  the expiry of a lost host can come 2.5 seconds after its last Advertise. Before 1.7.0,
+  most of the lease lay between them. An ignored expiry is not repeated.
+- The delay between the two streams has no upper limit.
+- An Advertise can wait in the receive queue while the lease of its object ends. The
+  object is then reported as expired although its owner is alive. The next refresh of
+  the owner has a later time, by default within about 10 seconds.
 
 Presence requires the `axoloty/1` profile. Enabling it on a `coaty/3` transport
 fails `start()` with `AxolotyError.invalidConfiguration(option: "presence", …)`
