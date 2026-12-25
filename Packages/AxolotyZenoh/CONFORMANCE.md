@@ -37,7 +37,8 @@ means "off", so a caller that clears the structure needs no change. An
 implementation that has no router mode, or that supports one connect endpoint and
 no listen endpoint, returns `AXOLOTY_ZENOH_INVALID_ARGUMENT` for the others.
 `axoloty_zenoh_link_status()` is for hosts, and a firmware implementation can
-leave it out.
+leave it out. Version 2.5 also sets when a full queue is reported, so an
+implementation that reports it only when the queue is empty must change.
 A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 
@@ -98,6 +99,9 @@ shared contract suite. In particular:
 - subscriber saturation and stale or foreign handles fail without partial
   mutation;
 - queue saturation drops newest frames and reports the bounded drop count;
+- a full queue is reported at the place of the gap: after the frames that were
+  queued before the first drop, and before any later frame, also when the queue
+  is never empty (since 2.5.0);
 - over-limit inbound keys and payloads are discarded and reported, never
   truncated;
 - a publication carries its checksum, and a sample that does not match its
@@ -120,7 +124,7 @@ shared contract suite. In particular:
 | Binary payload | `subscribePollRoundTripAndUnsubscribe` and `copiesBorrowedPayload` |
 | Multiple subscribers | `multipleSubscribersReceiveSameFrame` |
 | Concurrent subscriptions and independent removal | `concurrentSubscriptionSlots` |
-| Queue overflow | `fullQueueDropsNewest` |
+| Queue overflow | `fullQueueDropsNewest`, `fullQueueIsReportedAtTheGap` |
 | Advisory encoding admission | `profileRouteForeignEncodingIsAdmitted`, `profileRouteUnlabeledSampleIsAdmitted`, `externalRouteForeignEncodingIsAdmitted` |
 | Checksum | `publicationCarriesChecksum`, `damagedFramesAreDropped` |
 | Key overflow | `oversizedFramesAreNotTruncated` |

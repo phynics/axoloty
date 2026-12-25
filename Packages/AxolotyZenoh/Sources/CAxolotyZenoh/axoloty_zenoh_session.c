@@ -38,7 +38,10 @@ struct axoloty_zenoh_subscription {
     atomic_uint dropped_frames;
     atomic_uint oversized_frames;
     atomic_uint unsupported_encoding_frames;
-    atomic_uint pending_full_results;
+    /// Frames dropped because the queue was full: how many are not reported yet,
+    /// and before which queue position the first of them belongs. See
+    /// `axoloty_zenoh_record_gap`.
+    atomic_uint_fast64_t pending_gap;
     atomic_uint pending_oversized_results;
     atomic_uint pending_unsupported_results;
     atomic_uint pending_damaged_results;
@@ -229,6 +232,39 @@ _Static_assert(AXOLOTY_ZENOH_MAX_SESSIONS * AXOLOTY_ZENOH_MAX_SUBSCRIBERS <= 32,
 _Static_assert((AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY & (AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY - 1)) == 0,
                "queue positions wrap, so the queue capacity must be a power of two");
 
+// The number of unreported drops is in the upper half of `pending_gap`, and the
+// position of the first one is in the lower half. One atomic holds both, because
+// Zenoh calls the callback from several threads.
+static void axoloty_zenoh_record_gap(struct axoloty_zenoh_subscription *subscription, unsigned position) {
+    uint_fast64_t pending = atomic_load_explicit(&subscription->pending_gap, memory_order_relaxed);
+    uint_fast64_t updated;
+    do {
+        uint32_t count = (uint32_t)(pending >> 32);
+        uint32_t first = (uint32_t)pending;
+        if (count == 0 || (int32_t)(position - first) < 0) {
+            first = position;
+        }
+        if (count < UINT32_MAX) {
+            count++;
+        }
+        updated = ((uint_fast64_t)count << 32) | first;
+    } while (!atomic_compare_exchange_weak_explicit(&subscription->pending_gap, &pending, updated,
+                                                    memory_order_release, memory_order_relaxed));
+}
+
+/// Takes one report of a dropped frame when all frames from before the gap were polled.
+static bool axoloty_zenoh_consume_gap(struct axoloty_zenoh_subscription *subscription, unsigned dequeue_position) {
+    uint_fast64_t pending = atomic_load_explicit(&subscription->pending_gap, memory_order_acquire);
+    while ((pending >> 32) != 0 && (int32_t)(dequeue_position - (uint32_t)pending) >= 0) {
+        if (atomic_compare_exchange_weak_explicit(&subscription->pending_gap, &pending,
+                                                  pending - (UINT64_C(1) << 32),
+                                                  memory_order_acq_rel, memory_order_acquire)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool axoloty_zenoh_consume_pending_result(atomic_uint *pending) {
     unsigned count = atomic_load_explicit(pending, memory_order_acquire);
     while (count != 0) {
@@ -272,7 +308,7 @@ static void axoloty_zenoh_reset_receive_queue(struct axoloty_zenoh_session *slot
         frame->payload_length = 0;
         atomic_store_explicit(&frame->sequence, index, memory_order_relaxed);
     }
-    atomic_store_explicit(&subscription->pending_full_results, 0, memory_order_relaxed);
+    atomic_store_explicit(&subscription->pending_gap, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->pending_oversized_results, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->pending_unsupported_results, 0, memory_order_relaxed);
     atomic_store_explicit(&subscription->pending_damaged_results, 0, memory_order_relaxed);
@@ -808,7 +844,8 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
     // the limit by one frame for each of Zenoh's receive threads.
     if (atomic_load_explicit(&slot->ready_sample_bytes, memory_order_acquire) + payload_length >
         AXOLOTY_ZENOH_MAX_READY_SAMPLE_BYTES) {
-        atomic_fetch_add_explicit(&subscription->pending_full_results, 1, memory_order_relaxed);
+        axoloty_zenoh_record_gap(
+            subscription, atomic_load_explicit(&subscription->receive_enqueue_position, memory_order_relaxed));
         atomic_fetch_add_explicit(&subscription->dropped_frames, 1, memory_order_release);
         goto callback_done;
     }
@@ -828,7 +865,7 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
                 break;
             }
         } else if (difference < 0) {
-            atomic_fetch_add_explicit(&subscription->pending_full_results, 1, memory_order_relaxed);
+            axoloty_zenoh_record_gap(subscription, position);
             atomic_fetch_add_explicit(&subscription->dropped_frames, 1, memory_order_release);
             goto callback_done;
         } else {
@@ -846,7 +883,7 @@ static void axoloty_zenoh_receive_sample(z_loaned_sample_t *sample, void *contex
             frame->valid = false;
             frame->key_length = 0;
             frame->payload_length = 0;
-            atomic_fetch_add_explicit(&subscription->pending_full_results, 1, memory_order_relaxed);
+            axoloty_zenoh_record_gap(subscription, position);
             atomic_fetch_add_explicit(&subscription->dropped_frames, 1, memory_order_release);
             atomic_store_explicit(&frame->sequence, position + 1, memory_order_release);
             goto callback_done;
@@ -993,9 +1030,6 @@ axoloty_zenoh_result_t axoloty_zenoh_unsubscribe(const axoloty_zenoh_session_t *
 
 static axoloty_zenoh_result_t axoloty_zenoh_next_notification_or_empty(
     struct axoloty_zenoh_subscription *subscription) {
-    if (axoloty_zenoh_consume_pending_result(&subscription->pending_full_results)) {
-        return AXOLOTY_ZENOH_QUEUE_FULL;
-    }
     if (axoloty_zenoh_consume_pending_result(&subscription->pending_oversized_results)) {
         return AXOLOTY_ZENOH_FRAME_TOO_LARGE;
     }
@@ -1031,6 +1065,9 @@ axoloty_zenoh_result_t axoloty_zenoh_poll(const axoloty_zenoh_session_t *session
     }
     for (;;) {
         unsigned position = atomic_load_explicit(&subscription->receive_dequeue_position, memory_order_relaxed);
+        if (axoloty_zenoh_consume_gap(subscription, position)) {
+            return AXOLOTY_ZENOH_QUEUE_FULL;
+        }
         struct axoloty_zenoh_receive_frame *frame =
             &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
         unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);
@@ -1092,6 +1129,9 @@ axoloty_zenoh_result_t axoloty_zenoh_poll_sample(const axoloty_zenoh_session_t *
     }
     for (;;) {
         unsigned position = atomic_load_explicit(&subscription->receive_dequeue_position, memory_order_relaxed);
+        if (axoloty_zenoh_consume_gap(subscription, position)) {
+            return AXOLOTY_ZENOH_QUEUE_FULL;
+        }
         struct axoloty_zenoh_receive_frame *frame =
             &subscription->receive_queue[position % AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY];
         unsigned sequence = atomic_load_explicit(&frame->sequence, memory_order_acquire);

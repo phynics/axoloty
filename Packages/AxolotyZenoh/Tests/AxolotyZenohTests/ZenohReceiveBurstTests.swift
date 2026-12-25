@@ -121,7 +121,10 @@ struct ZenohReceiveBurstTests {
         try await runtime.start()
 
         // Subscription 1 is the first profile interest of the session.
+        Self.enqueue(5, in: session)
         session.enqueue(.result(.queueFull), for: 1)
+        // This one is from after the gap.
+        Self.enqueue(6, in: session)
         let deadline = ContinuousClock.now + .seconds(10)
         while await runtime.state() != .reconnecting, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
@@ -133,6 +136,7 @@ struct ZenohReceiveBurstTests {
         #expect(await runtime.state() == .running)
         Self.enqueue(7, in: session)
         var iterator = events.makeAsyncIterator()
+        #expect(await iterator.next().map(Self.sequence) == 5)
         #expect(await iterator.next().map(Self.sequence) == 7)
         await runtime.stop()
     }
