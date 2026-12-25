@@ -291,4 +291,66 @@ extension WireFrameCapacityTests {
             return
         }
     }
+
+    /// All fields of a root map share one work limit. A frame gains nothing if
+    /// it spreads unsorted keys over several fields.
+    @Test
+    func unorderedCBORMapsShareOneWorkLimit() {
+        func failure(fieldCount: Int) -> WireDecodeError.Reason? {
+            var bytes: [UInt8] = [0xA0 + UInt8(fieldCount)]
+            for field in 0..<fieldCount {
+                bytes += [0x61, 0x61 + UInt8(field), 0xB9]
+                bytes += withUnsafeBytes(of: UInt16(1_000).bigEndian) { Array($0) }
+                for key in (0..<1_000).reversed() {
+                    bytes.append(0x1A)
+                    bytes += withUnsafeBytes(of: UInt32(key + 65_536).bigEndian) { Array($0) }
+                    bytes.append(0)
+                }
+            }
+            return indexFailure(of: bytes, profile: .axoloty1CBOR)
+        }
+        #expect(failure(fieldCount: 1) == nil)
+        guard case .payloadExceedsLimit? = failure(fieldCount: 3) else {
+            Issue.record("Each field received its own work limit")
+            return
+        }
+    }
+
+    /// Long root keys that differ only at the end are compared with each other
+    /// up to a fixed limit.
+    @Test(arguments: WireProfile.allCases)
+    func longRootKeysHaveABoundedDuplicateCheck(profile: WireProfile) {
+        func failure(keyLength: Int, isLastRepeated: Bool = false) -> WireDecodeError.Reason? {
+            var bytes: [UInt8] = profile == .coaty3JSON ? [0x7B] : [0xB8, 24]
+            for field in 0..<24 {
+                let ending = 0x61 + UInt8(isLastRepeated && field == 23 ? 22 : field)
+                let key = [UInt8](repeating: 0x61, count: keyLength - 1) + [ending]
+                if profile == .coaty3JSON {
+                    bytes += (field == 0 ? [0x22] : [0x2C, 0x22]) + key + [0x22, 0x3A, 0x30]
+                } else {
+                    bytes += [0x7A] + withUnsafeBytes(of: UInt32(keyLength).bigEndian) { Array($0) } + key + [0]
+                }
+            }
+            if profile == .coaty3JSON { bytes.append(0x7D) }
+            return indexFailure(of: bytes, profile: profile)
+        }
+        // CBOR requires a five-byte head from 65,536 bytes on.
+        guard case .payloadExceedsLimit? = failure(keyLength: 70_000) else {
+            Issue.record("Accepted long keys beyond the work limit")
+            return
+        }
+        guard profile == .coaty3JSON else { return }
+        #expect(failure(keyLength: 3_700) == nil)
+        guard case .duplicateField? = failure(keyLength: 3_700, isLastRepeated: true) else {
+            Issue.record("Skipped a duplicate key within the work limit")
+            return
+        }
+    }
+
+    private func indexFailure(of bytes: [UInt8], profile: WireProfile) -> WireDecodeError.Reason? {
+        let codec = WireCodec(profile: profile, maximumPayloadBytes: bytes.count)
+        return bytes.withUnsafeBufferPointer { buffer in
+            codec.reader(bytes: buffer.baseAddress!, length: buffer.count).index.failure?.reason
+        }
+    }
 }

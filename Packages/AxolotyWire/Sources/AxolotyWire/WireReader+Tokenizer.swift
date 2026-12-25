@@ -47,6 +47,12 @@ import _JSONCore
         // 0.8 KB on every reader construction.
         var slots = InlineArray<24, WireFieldSlot>(repeating: .empty)
 
+        // Each new key is compared with every earlier key. The limit stops keys
+        // that are long and almost equal before they cost a multiple of the
+        // frame size. 24 keys of 3,700 bytes always fit.
+        private static var comparisonLimit: UInt32 { 1 << 20 }
+        private var comparisonWork: UInt32 = 0
+
         func slot(_ n: Int) -> WireFieldSlot? {
             guard n >= 0 && n < count else { return nil }
             return slots[n]
@@ -67,8 +73,8 @@ import _JSONCore
                 if failure == nil { failure = WireDecodeError(.unexpectedEndOfInput, byteOffset: bytes.count) }
                 return
             }
-            guard !hasDuplicate(value, bytes: bytes) else {
-                if failure == nil { failure = WireDecodeError(.duplicateField, byteOffset: value.key.lowerBound) }
+            if let reason = rejectionReason(for: value, bytes: bytes) {
+                if failure == nil { failure = WireDecodeError(reason, byteOffset: value.key.lowerBound) }
                 return
             }
             guard count < WireBufferConfig.maxIndexedFields,
@@ -84,13 +90,19 @@ import _JSONCore
             isBounded(value.key, bytes: bytes) && isBounded(value.value, bytes: bytes) && isBounded(value.content, bytes: bytes)
         }
 
-        private func hasDuplicate(_ value: WireFieldSlot, bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-            for n in 0..<count where wireFieldKeysEqual(
-                bytes: bytes, lhs: slots[n].key, rhs: value.key, decodesEscapes: decodesKeyEscapes
-            ) {
-                return true
+        private mutating func rejectionReason(
+            for value: WireFieldSlot, bytes: UnsafeBufferPointer<UInt8>
+        ) -> WireDecodeError.Reason? {
+            for n in 0..<count {
+                let earlier = slots[n].key
+                let cost = min(earlier.count, value.key.count)
+                guard cost <= Int(Self.comparisonLimit - comparisonWork) else { return .payloadExceedsLimit }
+                comparisonWork += UInt32(cost)
+                if wireFieldKeysEqual(bytes: bytes, lhs: earlier, rhs: value.key, decodesEscapes: decodesKeyEscapes) {
+                    return .duplicateField
+                }
             }
-            return false
+            return nil
         }
 
         private func isBounded(_ range: Range<Int>, bytes: UnsafeBufferPointer<UInt8>) -> Bool {

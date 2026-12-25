@@ -111,6 +111,7 @@ for the common and hosted capacity targets.
 |---|---|
 | Nesting, including the root | 32 levels |
 | Indexed root object | 24 keys |
+| Comparison of root keys | 1,048,576 bytes; 24 keys of 3,700 bytes always fit |
 | Nested objects | No separate key count limit within the frame |
 
 The root object is level 1. Each object or array adds one level, even

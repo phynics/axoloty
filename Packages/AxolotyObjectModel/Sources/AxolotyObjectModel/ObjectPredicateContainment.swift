@@ -36,7 +36,7 @@ enum PredicateContainment {
 
     private static func arrayContains(_ value: ByteSlice, _ operand: ByteSlice, _ work: inout ContainmentWork) -> Bool {
         guard work.spendVisit(of: operand) else { return false }
-        guard var wantedElements = PredicateArrayCursor(operand) else {
+        guard var wantedElements = PredicateValueCursor(elementsOf: operand) else {
             work.exceeded = true
             return false
         }
@@ -50,7 +50,7 @@ enum PredicateContainment {
         of value: ByteSlice, contains wanted: ByteSlice, _ work: inout ContainmentWork
     ) -> Bool {
         guard work.spendVisit(of: value) else { return false }
-        guard var candidates = PredicateArrayCursor(value) else {
+        guard var candidates = PredicateValueCursor(elementsOf: value) else {
             work.exceeded = true
             return false
         }
@@ -64,25 +64,14 @@ enum PredicateContainment {
         _ value: ByteSlice, object operand: ByteSlice, _ work: inout ContainmentWork
     ) -> Bool {
         guard work.spendVisit(of: operand) else { return false }
-        var result = true
-        do throws(WireDecodeError) {
-            try reader(operand).withObjectFields { wanted in
-                guard result else { return }
-                wanted.withBorrowedKey { key in
-                    wanted.withBorrowedValue { wantedValue in
-                        wantedValue.withBorrowedByteSlice { wantedBytes in
-                            result = property(of: value, contains: wantedBytes, &work) { candidateKey in
-                                key.semanticEquals(candidateKey)
-                            }
-                        }
-                    }
-                }
-            }
-        } catch {
+        guard var wantedFields = PredicateValueCursor(fieldsOf: operand) else {
             work.exceeded = true
             return false
         }
-        return result
+        while let (key, wanted) = wantedFields.nextField() {
+            guard property(of: value, contains: wanted, &work, matching: { key.semanticEquals($0) }) else { return false }
+        }
+        return true
     }
 
     /// An array is an object with its indexes as keys, as in JavaScript.
@@ -90,7 +79,7 @@ enum PredicateContainment {
         _ value: ByteSlice, array operand: ByteSlice, _ work: inout ContainmentWork
     ) -> Bool {
         guard work.spendVisit(of: operand) else { return false }
-        guard var wantedElements = PredicateArrayCursor(operand) else {
+        guard var wantedElements = PredicateValueCursor(elementsOf: operand) else {
             work.exceeded = true
             return false
         }
@@ -105,36 +94,27 @@ enum PredicateContainment {
     /// Tests whether the property that `isWantedKey` selects contains `wanted`.
     private static func property(
         of value: ByteSlice, contains wanted: ByteSlice, _ work: inout ContainmentWork,
-        matching isWantedKey: (borrowing WireValueView) -> Bool
+        matching isWantedKey: (ByteSlice) -> Bool
     ) -> Bool {
         guard work.spendVisit(of: value) else { return false }
-        var found = false
-        do throws(WireDecodeError) {
-            try reader(value).withObjectFields { candidate in
-                var isWanted = false
-                candidate.withBorrowedKey { key in isWanted = isWantedKey(key) }
-                guard isWanted else { return }
-                candidate.withBorrowedValue { candidateValue in
-                    candidateValue.withBorrowedByteSlice { candidateBytes in
-                        found = contains(candidateBytes, wanted, &work)
-                    }
-                }
-            }
-        } catch {
+        guard var candidates = PredicateValueCursor(fieldsOf: value) else {
             work.exceeded = true
             return false
         }
-        return found
+        while let (key, candidate) = candidates.nextField() {
+            if isWantedKey(key) { return contains(candidate, wanted, &work) }
+        }
+        return false
     }
 
     /// Reads a key as an array index without leading zeros. Three digits are
     /// enough for each element that a visit can return.
-    private static func arrayIndex(_ key: borrowing WireValueView) -> Int? {
+    private static func arrayIndex(_ key: ByteSlice) -> Int? {
         var index = 0
         var digitCount = 0
         var isIndex = true
         do throws(WireDecodeError) {
-            try key.withDecodedScalars(in: 0..<key.length) { scalar in
+            try reader(key).withStringScalars { scalar in
                 let hasLeadingZero = digitCount > 0 && index == 0
                 guard isIndex, digitCount < 3, !hasLeadingZero, scalar >= 0x30, scalar <= 0x39 else {
                     isIndex = false

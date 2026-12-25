@@ -49,29 +49,32 @@ enum ObjectPredicateMatcher {
     }
 
     private static func objectEqual(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        var leftCount = 0; var result = true
-        do throws(WireDecodeError) { try reader(lhs).withObjectFields { left in
-            leftCount += 1; var found = false
-            left.withBorrowedKey { key in
-                do throws(WireDecodeError) { try reader(rhs).withObjectFields { right in right.withBorrowedKey { rightKey in
-                    if key.semanticEquals(rightKey) {
-                        right.withBorrowedValue { rv in left.withBorrowedValue { lv in
-                            rv.withBorrowedByteSlice { rightBytes in
-                                lv.withBorrowedByteSlice { leftBytes in found = jsonEqual(leftBytes, rightBytes, &exceeded) }
-                            }
-                        } }
-                    }
-                } } } catch { exceeded = true; result = false }
+        guard var left = PredicateValueCursor(fieldsOf: lhs), let right = PredicateValueCursor(fieldsOf: rhs) else {
+            exceeded = true
+            return false
+        }
+        var result = true
+        var unmatchedCount = 0
+        var counter = right
+        while counter.nextField() != nil { unmatchedCount += 1 }
+        while let (key, leftValue) = left.nextField() {
+            var candidates = right
+            var isFound = false
+            while !isFound, let (candidateKey, rightValue) = candidates.nextField() {
+                guard key.semanticEquals(candidateKey) else { continue }
+                isFound = true
+                if !jsonEqual(leftValue, rightValue, &exceeded) { result = false }
             }
-            if !found { result = false }
-        }; if result { var rightCount = 0; try reader(rhs).withObjectFields { _ in rightCount += 1 }; if rightCount != leftCount { result = false } } } catch { exceeded = true; return false }
-        return result
+            if !isFound { result = false }
+            unmatchedCount -= 1
+        }
+        return result && unmatchedCount == 0
     }
 
     private static func arrayEqual(_ lhs: ByteSlice, _ rhs: ByteSlice, _ exceeded: inout Bool) -> Bool {
         // Check both arrays even if the first is empty. An array that is too
         // long must never look like an empty one.
-        guard var left = PredicateArrayCursor(lhs), var right = PredicateArrayCursor(rhs) else {
+        guard var left = PredicateValueCursor(elementsOf: lhs), var right = PredicateValueCursor(elementsOf: rhs) else {
             exceeded = true
             return false
         }
@@ -91,7 +94,7 @@ enum ObjectPredicateMatcher {
     }
 
     private static func hasEqualElement(_ lhs: ByteSlice, _ wanted: ByteSlice, _ exceeded: inout Bool) -> Bool {
-        guard var candidates = PredicateArrayCursor(lhs) else {
+        guard var candidates = PredicateValueCursor(elementsOf: lhs) else {
             exceeded = true
             return false
         }

@@ -413,9 +413,10 @@ public struct WireReader: ~Sendable {
         do throws(WireDecodeError) {
             let pairCount = try reader.readMapHeader()
             index.pointee.rootObject = true
+            var rescanWork = 0
             for _ in 0..<pairCount {
                 let keyRange = try reader.readTextKeyRange()
-                let item = try reader.readIndexedItem()
+                let item = try reader.readIndexedItem(rescanWork: &rescanWork)
                 index.pointee.append(
                     WireFieldSlot(key: keyRange, value: item.value, content: item.content, kind: item.kind),
                     bytes: buffer

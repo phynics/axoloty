@@ -115,7 +115,8 @@ Readers reject:
 - duplicate map keys (text, byte-string, and integer keys);
 - unsorted maps whose duplicate-key check exceeds a
   [fixed work limit](../wire-compatibility.md#reader-structure-limits), which
-  only frames above the default capacity can reach;
+  only frames above the default capacity can reach. All fields of a frame share
+  this limit;
 - container nesting beyond the compile-time bound;
 - invalid UTF-8 in text strings.
 
@@ -166,6 +167,7 @@ reader rejects other tags as `cborUnsupportedTag`.
 | Default frame capacity | 2,048 bytes | ``WireBufferConfig.maxPayloadSize`` |
 | Nesting, including the root | 32 levels | ``WireBufferConfig.maxCBORNestingDepth`` |
 | Indexed root map | 24 keys | ``WireBufferConfig.maxIndexedFields`` |
+| Comparison of root keys | 1,048,576 bytes; 24 keys of 3,700 bytes always fit | Fixed |
 | Nested maps | No separate key count limit | Frame capacity |
 | Tracked objects of a host runtime, own and peer together | 256 | `RuntimeCapacities.protocolMaximumObjects` |
 
