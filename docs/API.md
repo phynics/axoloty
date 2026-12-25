@@ -121,6 +121,9 @@ The number is an upper limit. Most of the messages can have arrived:
 - Over MQTT, it counts the messages since the last ping that the broker answered.
 - Over Zenoh in client mode, it counts the messages of the 30 seconds before the
   router was lost, and those that Zenoh took while the router was away.
+- Over Zenoh in peer and router mode, it counts the messages of the 30 seconds
+  before a link was lost, also if the other hosts got them. The runtime stays
+  `.running`. A message that a host sends while it has no link is not counted.
 
 A clean `stop()` or `reconnect()` adds nothing. Sometimes only the counter
 reports a loss: when the runtime had to force the MQTT connection closed, and when
@@ -162,6 +165,45 @@ func keepConnected(_ runtime: AxolotyRuntime) async throws {
 still connecting. They can wait for the carrier to give up its connect. Over
 MQTT this takes at most `connectionTimeoutMS` plus `operationTimeoutMS` of
 `MQTTBindingConfiguration`, 10 seconds each by default.
+
+### Links to other hosts
+
+Over Zenoh, a host can run while nobody is connected to it. A link is an open
+connection to another host or to a router. The runtime reports the number of its
+links:
+
+- `diagnosticsSnapshot().linkCount` is the current number. It is `nil` if the
+  transport does not report links, as over MQTT.
+- `linkCounts()` returns a stream with the current number and then each change. A
+  slow reader gets only the newest number. The stream ends when the runtime
+  stops, and at once if the transport does not report links.
+
+```swift
+for await count in await runtime.linkCounts() {
+    print(count == 0 ? "nobody is connected" : "\(count) links")
+}
+```
+
+A new link counts after 200 milliseconds, because the hosts first tell each other
+what they subscribe to. A lost link stops counting at once.
+
+A link says nothing about the hosts behind an entry point or a router. A client
+has one link, no matter how many other hosts use the same router.
+
+A new host missed everything that was sent before its link. When a link appears,
+the runtime therefore sends these messages again:
+
+- the objects that it announces with [presence](#soft-state-presence), or its
+  identity and IO endpoints if it has no presence
+- each open Discover with a payload of up to 2,048 bytes
+
+It waits 100 milliseconds first, so that links that appear together cause one
+repetition, and repeats at most once per second. Other messages are not
+repeated. That includes an Advertise that you publish yourself without presence.
+
+A host that was already connected gets a repeated Discover too, and its responder
+can run twice. The requester still gets each object once per host, for up to 256
+answers per request.
 
 ## Host transport interface
 

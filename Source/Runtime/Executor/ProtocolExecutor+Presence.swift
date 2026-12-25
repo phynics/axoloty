@@ -275,6 +275,19 @@ extension ProtocolExecutor {
         }
     }
 
+    /// Makes every local object due soon, for a peer that has just been linked.
+    ///
+    /// The objects are spread over the next ticks, so that they fill at most half
+    /// of the outbound queue at a time.
+    func repeatPresence(nowMS: UInt64) {
+        let batch = max(1, definition.capacities.dispatch / 2)
+        for index in localPresence.indices {
+            let dueMS = nowMS + UInt64(index / batch) * Self.presenceTickMS
+            localPresence[index].nextRefreshAtMS = min(localPresence[index].nextRefreshAtMS, dueMS)
+        }
+        publishDuePresence(nowMS: nowMS)
+    }
+
     private func expirePeerPresence(nowMS: UInt32) {
         var removed = false
         for _ in 0..<definition.capacities.protocolMaximumObjects {

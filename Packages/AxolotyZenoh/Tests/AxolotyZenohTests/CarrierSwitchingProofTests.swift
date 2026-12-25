@@ -624,7 +624,7 @@ private enum CarrierProofError: Error {
     case streamEnded
 }
 
-private struct ThermometerRecord: Equatable, Sendable {
+struct ThermometerRecord: Equatable, Sendable {
     let objectID: UUID16
     let name: String
     let calibrationOffset: Int
@@ -638,7 +638,7 @@ private struct TelemetryRecord: Equatable, Sendable {
     let sawExplicitNullNote: Bool
 }
 
-private enum ThermometerSchema {
+enum ThermometerSchema {
     static let objectType = "com.example.Thermometer"
     static let readOperation = "thermometer.read"
     static let telemetryChannel = "thermometer.telemetry"
@@ -850,7 +850,7 @@ private enum ThermometerSchema {
         return try encodeOwnedEvent(.channel(owned), codec: codec)
     }
 
-    static func decodeTelemetry(_ bytes: [UInt8], codec: WireCodec) throws -> TelemetryRecord {
+    fileprivate static func decodeTelemetry(_ bytes: [UInt8], codec: WireCodec) throws -> TelemetryRecord {
         let privateBytes = try bytes.withUnsafeBufferPointer { buffer -> [UInt8] in
             guard let base = buffer.baseAddress else { throw CarrierProofError.malformedPayload }
             let reader = codec.reader(bytes: base, length: buffer.count)

@@ -306,6 +306,22 @@ public final class AxolotyRuntime: Sendable {
         await executor.presenceExpiries()
     }
 
+    /// Returns the number of open links to other hosts, and each later change.
+    ///
+    /// A link is an open connection of the transport. With experimental Zenoh, a
+    /// running host in peer or router mode can have none: nobody is there, or the
+    /// host is still connecting. A message that it publishes meanwhile reaches
+    /// nobody. When a link appears, the runtime announces its objects and sends
+    /// its open Discover requests again.
+    ///
+    /// The stream starts with the present number. A slow reader gets only the
+    /// newest one. The stream finishes when the runtime stops. It is empty if the
+    /// transport does not report links, such as MQTT.
+    /// - Returns: A stream of its own for each call.
+    public func linkCounts() async -> AsyncStream<Int> {
+        await executor.linkCounts()
+    }
+
     /// Returns coalesced supervision counters without exposing transport state.
     public func diagnosticsSnapshot() async -> RuntimeDiagnostics {
         await executor.diagnosticsSnapshot()

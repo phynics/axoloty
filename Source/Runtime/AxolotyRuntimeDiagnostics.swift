@@ -27,6 +27,10 @@ public struct RuntimeDiagnostics: Sendable, Equatable {
     /// lost after they were sent. This is an upper limit. The runtime does not
     /// send them again.
     public var possiblyLostFrames: UInt64 = 0
+    /// Open connections to other hosts, or `nil` if the transport does not report
+    /// them, such as MQTT. It says nothing about hosts behind a broker or router.
+    /// See ``AxolotyRuntime/linkCounts()``.
+    public var linkCount: Int?
     /// Inbound transport samples discarded before the runtime callback.
     public var receiveDrops: UInt64 = 0
     /// Inbound transport samples rejected because route or payload capacity was exceeded.

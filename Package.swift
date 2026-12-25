@@ -285,6 +285,7 @@ let package = Package(
                 "Runtime/Executor/ProtocolExecutor+Outbound.swift",
                 "Runtime/Executor/ProtocolExecutor+Conformance.swift",
                 "Runtime/Executor/ProtocolExecutor+Handlers.swift",
+                "Runtime/Executor/ProtocolExecutor+Links.swift",
                 "Runtime/Executor/ProtocolExecutor+Presence.swift",
                 "Runtime/Executor/ProtocolExecutor+Ingress.swift",
                 "Runtime/Executor/ProtocolExecutor+Events.swift",

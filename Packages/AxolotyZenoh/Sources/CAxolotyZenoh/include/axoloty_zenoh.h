@@ -453,7 +453,7 @@ void axoloty_zenoh_sample_release(axoloty_zenoh_sample_t *sample);
 ///
 /// Zenoh keeps a connection in ``axoloty_zenoh_connected_router_count`` while it
 /// closes it, and can connect again at once. This number also shows a loss that
-/// the router count does not show. It is always zero in peer mode. Host only.
+/// the router count does not show. Host only.
 ///
 /// - Parameters:
 ///   - session: An open session.
@@ -462,6 +462,31 @@ void axoloty_zenoh_sample_release(axoloty_zenoh_sample_t *sample);
 ///   ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
 axoloty_zenoh_result_t axoloty_zenoh_lost_router_count(const axoloty_zenoh_session_t *session,
                                                        uint32_t *out_count);
+
+/// The connections of a session to other hosts.
+typedef struct axoloty_zenoh_link_status_t {
+    /// Connections that are open now.
+    uint32_t count;
+    /// Connections opened since the session opened. A connection that already
+    /// existed when ``axoloty_zenoh_open`` returned can be missing here.
+    uint32_t opened;
+    /// Connections lost since the session opened.
+    uint32_t lost;
+} axoloty_zenoh_link_status_t;
+
+/// Reads the connections of a session to other hosts, in every mode (since
+/// 2.5.0). Host only.
+///
+/// The counters also show a connection that was lost and replaced between two
+/// calls.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - out_status: Receives the numbers. Must not be `NULL`.
+/// - Returns: ``AXOLOTY_ZENOH_OK``, ``AXOLOTY_ZENOH_NOT_OPEN``,
+///   ``AXOLOTY_ZENOH_TRANSPORT_ERROR``, or ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+axoloty_zenoh_result_t axoloty_zenoh_link_status(const axoloty_zenoh_session_t *session,
+                                                 axoloty_zenoh_link_status_t *out_status);
 
 /// Reads ready-sample queue accounting for ``session`` and process-wide
 /// allocation totals.

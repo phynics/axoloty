@@ -14,6 +14,8 @@ struct ZenohReceiveDrain {
     let hasMoreQueuedWork: Bool
     /// Whether the step ended because the runtime has no more room.
     var isWaitingForRoom = false
+    /// Whether the session has been without links for so long that a new one helps.
+    var needsNewSession = false
 }
 
 private enum ZenohSubscriptionPollStep {
@@ -77,6 +79,7 @@ extension ZenohBinding {
                     guard let self else { return }
                     let step = self.drainReceiveQueuesStep()
                     guard step.isActive else { return }
+                    if step.needsNewSession { await self.openNewSession() }
                     guard step.hasMoreQueuedWork else { break }
                     if step.isWaitingForRoom {
                         try? await Task.sleep(nanoseconds: ZenohBindingSupport.receivePumpPacingNanoseconds)
@@ -104,6 +107,7 @@ extension ZenohBinding {
         var frames: [RuntimeInboundFrame] = []
         var storage = ZenohFrameStorage()
         let connectivity = pollRouterConnectivityLocked()
+        pollLinksLocked()
         var failure = connectivity.failure
         var isActive = true
         var batchBytes = 0
@@ -180,7 +184,8 @@ extension ZenohBinding {
             recovered: isActive && connectivity.recovered,
             isActive: isActive,
             hasMoreQueuedWork: hasMoreQueuedWork,
-            isWaitingForRoom: isWaitingForRoom
+            isWaitingForRoom: isWaitingForRoom,
+            needsNewSession: isActive && !hasMoreQueuedWork && needsNewSessionLocked()
         )
     }
 
@@ -215,6 +220,7 @@ extension ZenohBinding {
             return (nil, false)
         }
         routerLossReported = true
+        awaitsReplacedRouter = false
         recordPossibleLossLocked()
         return (
             RuntimeTransportFailure(

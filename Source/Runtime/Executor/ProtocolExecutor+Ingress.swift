@@ -129,6 +129,10 @@ extension ProtocolExecutor {
                             parseFailure = "route profile differs from the runtime profile"
                         }
                         if outcome == .rejected(.capacityExceeded) { recordInboundCapacityRejection() }
+                        if case .accepted = outcome, isRepeatedAnswer(borrowed.routingKey, payload: payload) {
+                            actionSink.removeAll()
+                            return .ignored
+                        }
                         if case .accepted = outcome {
                             if (capability == .advertise || capability == .deadvertise),
                                hasDelivery(for: capability) {
@@ -271,6 +275,7 @@ extension ProtocolExecutor {
                         effects.append(.typedIoPublication(ownedPublication, token: token))
                         pendingTypedIoToken = nil
                     } else {
+                        retainForNewLinks(ownedPublication)
                         effects.append(.publish(ownedPublication))
                     }
                 }

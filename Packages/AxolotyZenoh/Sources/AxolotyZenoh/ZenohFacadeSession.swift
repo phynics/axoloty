@@ -7,7 +7,7 @@ import AxolotyZenohCore
 
 struct ExternalSubscription {
     let route: [UInt8]
-    let subscription: Int
+    var subscription: Int
     var referenceCount: Int
 }
 
@@ -21,11 +21,14 @@ protocol ZenohBindingSession: AnyObject {
     func connectedRouterCount() -> ZenohRouterCountResult
     /// The number of router connections lost since `open`.
     func lostRouterCount() -> UInt32
+    /// The connections to other hosts, or `nil` if they cannot be read now.
+    func linkStatus() -> ZenohLinkStatus?
     func memoryStats() -> ZenohSessionMemoryStats?
 }
 
 extension ZenohBindingSession {
     func lostRouterCount() -> UInt32 { 0 }
+    func linkStatus() -> ZenohLinkStatus? { nil }
     func memoryStats() -> ZenohSessionMemoryStats? { nil }
 }
 
@@ -113,6 +116,8 @@ final class ZenohFacadeSession: ZenohBindingSession {
     }
 
     func lostRouterCount() -> UInt32 { session.lostRouterCount() }
+
+    func linkStatus() -> ZenohLinkStatus? { session.linkStatus() }
 
     func memoryStats() -> ZenohSessionMemoryStats? {
         session.memoryStats()

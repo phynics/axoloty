@@ -17,6 +17,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   point for other networks, without a separate `zenohd` (#1282).
   `listenEndpoints` gives a host fixed addresses. See
   [Join networks without a central router](docs/transports/zenoh.md#join-networks-without-a-central-router).
+- A host runtime reports how many other hosts it is connected to (#1283).
+  `linkCount` of `diagnosticsSnapshot()` is the current number, and
+  `linkCounts()` streams each change. Only Zenoh reports links. Over MQTT the
+  number is `nil`. See [Links to other hosts](docs/API.md#links-to-other-hosts).
 
 ### Changed
 
@@ -29,6 +33,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
   gossip and multicast scouting together, peers on one Mac needed up to 10
   seconds until all were linked. A setup in which peers learn addresses only from
   each other must set `gossipScoutingEnabled` to `true`.
+- Experimental Zenoh: for each new link, a runtime announces its objects again
+  and repeats its open Discover requests (#1283). A host that joins later thus
+  sees both. A responder can run twice for one request. The requester still gets
+  each object once per host.
+- Experimental Zenoh: a peer without a link opens a new session every 30 seconds
+  (#1283). It finds other hosts again after its network address changed.
+- Experimental Zenoh: `possiblyLostFrames` also counts messages in peer mode when
+  a link is lost (#1283).
 
 ## [1.5.0] - 2026-12-24
 
