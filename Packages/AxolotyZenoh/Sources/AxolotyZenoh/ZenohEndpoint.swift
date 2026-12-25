@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
+import Foundation
 
 /// The parts of `<protocol>/<host>:<port>` that show whether a configuration
-/// connects to itself.
+/// connects to itself, and from where others can reach an endpoint.
 ///
-/// It finds only addresses that name this host in the configuration itself. The
+/// For the first, it finds only addresses that name this host in the configuration itself. The
 /// address of a network interface in `connectEndpoints` with a wildcard in
 /// `listenEndpoints` is not found.
 struct ZenohEndpoint {
-    private let transport: Substring
+    let transport: Substring
     private let host: String
     private let port: Substring
 
@@ -34,6 +35,46 @@ struct ZenohEndpoint {
     func accepts(_ target: ZenohEndpoint) -> Bool {
         guard transport == target.transport, port == target.port, port != "0" else { return false }
         return host == target.host || (isWildcard && (target.isWildcard || target.isLoopback))
+    }
+
+    enum Reach {
+        case privateNetwork
+        case publicNetwork
+        /// A name or a wildcard address does not show it.
+        case unknown
+    }
+
+    /// From where a literal address can be reached.
+    var reach: Reach {
+        if let address = Self.bytes(of: host, family: AF_INET, count: 4) { return Self.reach(ofIPv4: address) }
+        let name = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+        // An address of a link can name its interface after `%`.
+        guard let address = Self.bytes(of: String(name.prefix { $0 != "%" }), family: AF_INET6, count: 16) else {
+            return .unknown
+        }
+        if address.allSatisfy({ $0 == 0 }) { return .unknown }
+        if address.dropLast().allSatisfy({ $0 == 0 }), address[15] == 1 { return .privateNetwork }
+        if address[..<10].allSatisfy({ $0 == 0 }), address[10] == 0xFF, address[11] == 0xFF {
+            return Self.reach(ofIPv4: Array(address[12...]))
+        }
+        let isPrivate = address[0] & 0xFE == 0xFC || (address[0] == 0xFE && address[1] & 0xC0 == 0x80)
+        return isPrivate ? .privateNetwork : .publicNetwork
+    }
+
+    /// Loopback, link-local and private use.
+    private static func reach(ofIPv4 address: [UInt8]) -> Reach {
+        switch (address[0], address[1]) {
+        case (0, _): .unknown
+        case (10, _), (127, _), (192, 168), (169, 254), (172, 16...31): .privateNetwork
+        // Some VPNs use this range, but it can also belong to all customers of a provider.
+        case (100, 64...127): .unknown
+        default: .publicNetwork
+        }
+    }
+
+    private static func bytes(of text: String, family: Int32, count: Int) -> [UInt8]? {
+        var address = [UInt8](repeating: 0, count: count)
+        return inet_pton(family, text, &address) == 1 ? address : nil
     }
 
     private var isWildcard: Bool { host == "0.0.0.0" || host == "[::]" }

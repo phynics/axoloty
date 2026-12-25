@@ -147,6 +147,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///     enabled. Defaults to the mode's discovery default.
     ///   - gossipScoutingEnabled: Whether peers tell each other about further
     ///     peers. Off by default.
+    ///   - security: The certificates for `quic/` endpoints, or `nil` for none.
     ///   - maximumProfileKeyBytes: Maximum profile key length.
     ///   - maximumExternalRoutes: Maximum exact external routes.
     ///   - receiveKeyCapacity: Maximum received key length.
@@ -162,6 +163,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
+        security: ZenohLinkSecurity? = nil,
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
@@ -176,6 +178,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 listenEndpoints: listenEndpoints,
                 multicastScoutingEnabled: multicastScoutingEnabled,
                 gossipScoutingEnabled: gossipScoutingEnabled,
+                security: security,
                 maximumProfileKeyBytes: maximumProfileKeyBytes,
                 maximumExternalRoutes: maximumExternalRoutes,
                 receiveKeyCapacity: receiveKeyCapacity,
@@ -478,9 +481,13 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     }
 
     func openSessionLocked() throws(AxolotyError) {
-        try ZenohBindingSupport.requireSuccess(
-            session.open(configuration: configuration), operation: "Zenoh session open"
-        )
+        try configuration.security?.requireReadableFiles()
+        let refusals = Self.certificateRefusals()
+        let result = session.open(configuration: configuration)
+        if result == .transportError, configuration.security != nil {
+            throw ZenohCertificateRefusals.openFailure(before: refusals, after: Self.certificateRefusals())
+        }
+        try ZenohBindingSupport.requireSuccess(result, operation: "Zenoh session open")
         hasDeclaredLiveliness = false
         if hasOpenedSession { diagnostics?.recordReconnect() }
         hasOpenedSession = true

@@ -43,6 +43,10 @@ Version 2.6 adds `axoloty_zenoh_declare_liveliness()`,
 `axoloty_zenoh_watch_liveliness()` and `axoloty_zenoh_poll_liveliness()`. They are for
 hosts, and a firmware implementation can leave them out. The other hosts then use the
 presence lease of the device.
+Version 2.7 adds certificates for QUIC links: the `security` field of
+`axoloty_zenoh_config_t` and `axoloty_zenoh_certificate_refusals()`. An
+implementation without certificates returns `AXOLOTY_ZENOH_INVALID_ARGUMENT` when the
+field is set, and can leave out the function.
 A conformance report MUST identify both this contract version and the exact
 Axoloty Git revision that supplied it.
 
@@ -62,7 +66,7 @@ path so the embedded conformance runner can compile the same source against its
 local harness modules. The tradeoff is that the embedded conformance runner
 must explicitly refresh its revision pin when the contract changes; it must not
 copy and maintain a second contract. **`phynics/axoloty-embedded#8` must re-pin
-the Axoloty revision that contains contract 2.6.0, with the advisory encoding
+the Axoloty revision that contains contract 2.7.0, with the advisory encoding
 rule and the checksum; pico must implement the same rules and vectors, or record a divergence with
 capture or test evidence.** The `axoloty-zenoh-facade-v2.json` filename remains
 because the major ABI generation is still version 2; the additive minor version

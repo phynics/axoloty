@@ -97,6 +97,10 @@ static atomic_uint_fast64_t g_active_allocations = 0;
 static atomic_uint_fast64_t g_active_allocated_bytes = 0;
 static atomic_uint_fast64_t g_total_allocations = 0;
 static atomic_uint_fast64_t g_total_releases = 0;
+/// The refused certificates: the count, the problem in bits 32 to 39, and in bit 40
+/// whether it was the certificate of this host. One value, so a reader never mixes two.
+static atomic_uint_fast64_t g_certificate_refusals = 0;
+static atomic_bool g_reads_zenoh_log = false;
 
 static void axoloty_zenoh_record_peak_u32(atomic_uint *peak, uint32_t candidate) {
     unsigned current = atomic_load_explicit(peak, memory_order_relaxed);
@@ -424,6 +428,78 @@ static bool axoloty_zenoh_endpoints_are_valid(const axoloty_zenoh_endpoint_t *en
     return true;
 }
 
+static bool axoloty_zenoh_text_is_valid(axoloty_zenoh_text_t text, uint32_t maximum) {
+    if (text.bytes == NULL || text.length == 0 || text.length > maximum) {
+        return false;
+    }
+    for (uint32_t index = 0; index < text.length; index++) {
+        uint8_t byte = text.bytes[index];
+        if (byte < 0x20 || byte == 0x7F || byte == '"' || byte == '\\') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool axoloty_zenoh_security_is_valid(const axoloty_zenoh_security_t *security) {
+    if (!axoloty_zenoh_text_is_valid(security->authority_file, AXOLOTY_ZENOH_MAX_PATH_BYTES) ||
+        !axoloty_zenoh_text_is_valid(security->certificate_file, AXOLOTY_ZENOH_MAX_PATH_BYTES) ||
+        !axoloty_zenoh_text_is_valid(security->private_key_file, AXOLOTY_ZENOH_MAX_PATH_BYTES) ||
+        security->allowed_name_count > AXOLOTY_ZENOH_MAX_ALLOWED_NAMES ||
+        (security->allowed_name_count > 0 && security->allowed_names == NULL)) {
+        return false;
+    }
+    for (uint32_t index = 0; index < security->allowed_name_count; index++) {
+        axoloty_zenoh_text_t name = security->allowed_names[index];
+        if (!axoloty_zenoh_text_is_valid(name, AXOLOTY_ZENOH_MAX_ALLOWED_NAME_BYTES) ||
+            memchr(name.bytes, '*', name.length) != NULL) {
+            return false;
+        }
+        for (uint32_t byte = 0; byte < name.length; byte++) {
+            if (name.bytes[byte] > 0x7E) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool axoloty_zenoh_endpoint_uses(axoloty_zenoh_endpoint_t endpoint, const char *prefix) {
+    size_t length = strlen(prefix);
+    return endpoint.length > length && memcmp(endpoint.bytes, prefix, length) == 0;
+}
+
+/// Whether the transport of a valid endpoint fits to the certificates. The settings
+/// after `#` could turn off the checks of a QUIC link.
+static bool axoloty_zenoh_transport_is_valid(axoloty_zenoh_endpoint_t endpoint, bool has_security) {
+    if (endpoint.length == 0) {
+        return true;
+    }
+    if (axoloty_zenoh_endpoint_uses(endpoint, "quic/")) {
+        return has_security && memchr(endpoint.bytes, '#', endpoint.length) == NULL;
+    }
+    return !has_security || axoloty_zenoh_endpoint_uses(endpoint, "tcp/");
+}
+
+static bool axoloty_zenoh_transports_are_valid(const axoloty_zenoh_config_t *config) {
+    bool has_security = config->security != NULL;
+    axoloty_zenoh_endpoint_t first = {config->connect_endpoint, config->connect_endpoint_length};
+    if (!axoloty_zenoh_transport_is_valid(first, has_security)) {
+        return false;
+    }
+    for (uint32_t index = 0; index < config->further_connect_endpoint_count; index++) {
+        if (!axoloty_zenoh_transport_is_valid(config->further_connect_endpoints[index], has_security)) {
+            return false;
+        }
+    }
+    for (uint32_t index = 0; index < config->listen_endpoint_count; index++) {
+        if (!axoloty_zenoh_transport_is_valid(config->listen_endpoints[index], has_security)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool axoloty_zenoh_config_is_valid(const axoloty_zenoh_config_t *config) {
     switch (config->mode) {
     case AXOLOTY_ZENOH_MODE_CLIENT:
@@ -446,7 +522,9 @@ static bool axoloty_zenoh_config_is_valid(const axoloty_zenoh_config_t *config) 
                                              config->further_connect_endpoint_count,
                                              AXOLOTY_ZENOH_MAX_ENDPOINTS - 1) &&
            axoloty_zenoh_endpoints_are_valid(config->listen_endpoints, config->listen_endpoint_count,
-                                             AXOLOTY_ZENOH_MAX_ENDPOINTS);
+                                             AXOLOTY_ZENOH_MAX_ENDPOINTS) &&
+           (config->security == NULL || axoloty_zenoh_security_is_valid(config->security)) &&
+           axoloty_zenoh_transports_are_valid(config);
 }
 
 static const char *axoloty_zenoh_mode_json(axoloty_zenoh_mode_t mode) {
@@ -481,6 +559,151 @@ static z_result_t axoloty_zenoh_insert_endpoints(z_owned_config_t *zenoh_config,
     json[length++] = ']';
     json[length] = '\0';
     return zc_config_insert_json5(z_config_loan_mut(zenoh_config), key, json);
+}
+
+/// Sets a valid text as `"<text>"`.
+static z_result_t axoloty_zenoh_insert_text(z_owned_config_t *zenoh_config, const char *key,
+                                            axoloty_zenoh_text_t text) {
+    char json[AXOLOTY_ZENOH_MAX_PATH_BYTES + 3];
+    json[0] = '"';
+    memcpy(json + 1, text.bytes, text.length);
+    json[text.length + 1] = '"';
+    json[text.length + 2] = '\0';
+    return zc_config_insert_json5(z_config_loan_mut(zenoh_config), key, json);
+}
+
+/// Lets messages pass only to and from hosts with an allowed name. A host on a
+/// `tcp/` endpoint has no name and is allowed if the configuration has one.
+static z_result_t axoloty_zenoh_insert_allowed_names(z_owned_config_t *zenoh_config,
+                                                     const axoloty_zenoh_security_t *security,
+                                                     bool allows_tcp) {
+    static const char head[] =
+        "{enabled:true,default_permission:\"deny\",rules:[{id:\"all\",permission:\"allow\","
+        "flows:[\"egress\",\"ingress\"],key_exprs:[\"**\"],messages:[\"put\",\"delete\","
+        "\"declare_subscriber\",\"query\",\"reply\",\"declare_queryable\",\"liveliness_token\","
+        "\"liveliness_query\",\"declare_liveliness_subscriber\"]}],"
+        "subjects:[{id:\"tcp\",link_protocols:[\"tcp\"]},{id:\"names\",cert_common_names:[";
+    static const char names_only[] = "]}],policies:[{rules:[\"all\"],subjects:[\"names\"]}]}";
+    static const char names_and_tcp[] = "]}],policies:[{rules:[\"all\"],subjects:[\"names\",\"tcp\"]}]}";
+    char json[sizeof(head) + sizeof(names_and_tcp) +
+              AXOLOTY_ZENOH_MAX_ALLOWED_NAMES * (AXOLOTY_ZENOH_MAX_ALLOWED_NAME_BYTES + 3)];
+    size_t length = sizeof(head) - 1;
+    memcpy(json, head, length);
+    for (uint32_t index = 0; index < security->allowed_name_count; index++) {
+        axoloty_zenoh_text_t name = security->allowed_names[index];
+        if (index > 0) {
+            json[length++] = ',';
+        }
+        json[length++] = '"';
+        memcpy(json + length, name.bytes, name.length);
+        length += name.length;
+        json[length++] = '"';
+    }
+    const char *tail = allows_tcp ? names_and_tcp : names_only;
+    memcpy(json + length, tail, strlen(tail) + 1);
+    return zc_config_insert_json5(z_config_loan_mut(zenoh_config), "access_control", json);
+}
+
+/// Requires certificates on both sides of each QUIC link. TCP is possible only if an
+/// endpoint asks for it, so multicast cannot find a way around the certificates.
+static z_result_t axoloty_zenoh_insert_security(z_owned_config_t *zenoh_config,
+                                                const axoloty_zenoh_config_t *config) {
+    const axoloty_zenoh_security_t *security = config->security;
+    axoloty_zenoh_endpoint_t first = {config->connect_endpoint, config->connect_endpoint_length};
+    bool allows_tcp = axoloty_zenoh_endpoint_uses(first, "tcp/");
+    for (uint32_t index = 0; index < config->further_connect_endpoint_count; index++) {
+        allows_tcp = allows_tcp || axoloty_zenoh_endpoint_uses(config->further_connect_endpoints[index], "tcp/");
+    }
+    for (uint32_t index = 0; index < config->listen_endpoint_count; index++) {
+        allows_tcp = allows_tcp || axoloty_zenoh_endpoint_uses(config->listen_endpoints[index], "tcp/");
+    }
+    const char *settings[][2] = {
+        {"transport/link/protocols", allows_tcp ? "[\"quic\",\"tcp\"]" : "[\"quic\"]"},
+        {"transport/link/tls/enable_mtls", "true"},
+        {"transport/link/tls/verify_name_on_connect", "true"},
+        {"transport/link/tls/close_link_on_expiration", "true"},
+    };
+    z_result_t result = Z_OK;
+    for (size_t index = 0; result == Z_OK && index < sizeof(settings) / sizeof(settings[0]); index++) {
+        result = zc_config_insert_json5(z_config_loan_mut(zenoh_config), settings[index][0], settings[index][1]);
+    }
+    const struct {
+        const char *key;
+        axoloty_zenoh_text_t path;
+    } files[] = {
+        {"transport/link/tls/root_ca_certificate", security->authority_file},
+        {"transport/link/tls/listen_certificate", security->certificate_file},
+        {"transport/link/tls/listen_private_key", security->private_key_file},
+        {"transport/link/tls/connect_certificate", security->certificate_file},
+        {"transport/link/tls/connect_private_key", security->private_key_file},
+    };
+    for (size_t index = 0; result == Z_OK && index < sizeof(files) / sizeof(files[0]); index++) {
+        result = axoloty_zenoh_insert_text(zenoh_config, files[index].key, files[index].path);
+    }
+    if (result == Z_OK && config->mode == AXOLOTY_ZENOH_MODE_PEER && config->listen_endpoint_count == 0) {
+        // The default of Zenoh listens on TCP.
+        result = zc_config_insert_json5(z_config_loan_mut(zenoh_config), Z_CONFIG_LISTEN_KEY,
+                                        "[\"quic/[::]:0\"]");
+    }
+    if (result == Z_OK && security->allowed_name_count > 0) {
+        result = axoloty_zenoh_insert_allowed_names(zenoh_config, security, allows_tcp);
+    }
+    return result;
+}
+
+static void axoloty_zenoh_record_refusal(axoloty_zenoh_certificate_problem_t problem, bool is_own_certificate) {
+    uint_fast64_t current = atomic_load_explicit(&g_certificate_refusals, memory_order_relaxed);
+    uint_fast64_t next;
+    do {
+        next = (uint32_t)(current + 1) | (uint_fast64_t)problem << 32 | (uint_fast64_t)is_own_certificate << 40;
+    } while (!atomic_compare_exchange_weak_explicit(&g_certificate_refusals, &current, next,
+                                                    memory_order_release, memory_order_relaxed));
+}
+
+static bool axoloty_zenoh_contains(const char *bytes, size_t length, const char *text) {
+    size_t text_length = strlen(text);
+    for (size_t index = 0; index + text_length <= length; index++) {
+        if (memcmp(bytes + index, text, text_length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Finds refused certificates in the log of Zenoh, which reports them nowhere else.
+/// The live tests check these texts with the pinned release.
+static void axoloty_zenoh_read_log(zc_log_severity_t severity, const z_loaned_string_t *message, void *context) {
+    (void)severity;
+    (void)context;
+    const char *bytes = z_string_data(message);
+    size_t length = z_string_len(message);
+    if (axoloty_zenoh_contains(bytes, length, "remote certificate chain expired")) {
+        axoloty_zenoh_record_refusal(AXOLOTY_ZENOH_CERTIFICATE_EXPIRED, false);
+        return;
+    }
+    if (!axoloty_zenoh_contains(bytes, length, "invalid peer certificate")) {
+        return;
+    }
+    axoloty_zenoh_certificate_problem_t problem = AXOLOTY_ZENOH_CERTIFICATE_INVALID;
+    if (axoloty_zenoh_contains(bytes, length, "UnknownIssuer")) {
+        problem = AXOLOTY_ZENOH_CERTIFICATE_UNKNOWN_AUTHORITY;
+    } else if (axoloty_zenoh_contains(bytes, length, "certificate expired")) {
+        problem = AXOLOTY_ZENOH_CERTIFICATE_EXPIRED;
+    } else if (axoloty_zenoh_contains(bytes, length, "not valid for name")) {
+        problem = AXOLOTY_ZENOH_CERTIFICATE_WRONG_NAME;
+    }
+    bool is_own_certificate = axoloty_zenoh_contains(bytes, length, "aborted by peer") ||
+                              axoloty_zenoh_contains(bytes, length, "ConnectionClosed(");
+    axoloty_zenoh_record_refusal(problem, is_own_certificate);
+}
+
+static void axoloty_zenoh_start_reading_log(void) {
+    if (atomic_exchange_explicit(&g_reads_zenoh_log, true, memory_order_acq_rel)) {
+        return;
+    }
+    zc_owned_closure_log_t callback;
+    zc_closure_log(&callback, axoloty_zenoh_read_log, NULL, NULL);
+    zc_init_log_with_callback(ZC_LOG_SEVERITY_WARN, zc_closure_log_move(&callback));
 }
 
 static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session *slot,
@@ -544,6 +767,10 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
         result = axoloty_zenoh_insert_endpoints(&zenoh_config, Z_CONFIG_LISTEN_KEY,
                                                 config->listen_endpoints, config->listen_endpoint_count);
     }
+    if (result == Z_OK && config->security != NULL) {
+        axoloty_zenoh_start_reading_log();
+        result = axoloty_zenoh_insert_security(&zenoh_config, config);
+    }
     if (result != Z_OK) {
         z_config_drop(z_config_move(&zenoh_config));
         return result;
@@ -594,6 +821,68 @@ static z_result_t axoloty_zenoh_count_link_events(struct axoloty_zenoh_session *
     return z_declare_background_transport_events_listener(
         z_session_loan(&slot->zenoh_session),
         z_closure_transport_event_move(&callback),
+        &options
+    );
+}
+
+/// A copy of the allowed names. The listener owns it, because the caller lends the
+/// names only while the session opens.
+struct axoloty_zenoh_allowed_names {
+    uint32_t count;
+    uint32_t lengths[AXOLOTY_ZENOH_MAX_ALLOWED_NAMES];
+    uint8_t names[AXOLOTY_ZENOH_MAX_ALLOWED_NAMES][AXOLOTY_ZENOH_MAX_ALLOWED_NAME_BYTES];
+};
+
+/// Counts a host that shows a valid certificate with a name that is not allowed.
+/// Zenoh drops its messages and says nothing.
+static void axoloty_zenoh_check_name(z_loaned_link_event_t *event, void *context) {
+    const struct axoloty_zenoh_allowed_names *allowed = context;
+    if (z_link_event_kind(event) == Z_SAMPLE_KIND_DELETE) {
+        return;
+    }
+    const z_loaned_link_t *link = z_link_event_link(event);
+    z_owned_string_t name;
+    z_owned_string_t address;
+    z_link_auth_identifier(link, &name);
+    z_link_dst(link, &address);
+    const char *name_bytes = z_string_data(z_string_loan(&name));
+    size_t name_length = z_string_len(z_string_loan(&name));
+    size_t address_length = z_string_len(z_string_loan(&address));
+    bool is_allowed = address_length < 5 || memcmp(z_string_data(z_string_loan(&address)), "quic/", 5) != 0;
+    for (uint32_t index = 0; !is_allowed && index < allowed->count; index++) {
+        is_allowed = allowed->lengths[index] == name_length &&
+                     memcmp(allowed->names[index], name_bytes, name_length) == 0;
+    }
+    z_string_drop(z_string_move(&name));
+    z_string_drop(z_string_move(&address));
+    if (!is_allowed) {
+        axoloty_zenoh_record_refusal(AXOLOTY_ZENOH_CERTIFICATE_NOT_ALLOWED, false);
+    }
+}
+
+static z_result_t axoloty_zenoh_check_names(struct axoloty_zenoh_session *slot,
+                                            const axoloty_zenoh_security_t *security) {
+    if (security == NULL || security->allowed_name_count == 0) {
+        return Z_OK;
+    }
+    struct axoloty_zenoh_allowed_names *allowed = malloc(sizeof(*allowed));
+    if (allowed == NULL) {
+        return Z_EGENERIC;
+    }
+    allowed->count = security->allowed_name_count;
+    for (uint32_t index = 0; index < allowed->count; index++) {
+        allowed->lengths[index] = security->allowed_names[index].length;
+        memcpy(allowed->names[index], security->allowed_names[index].bytes, allowed->lengths[index]);
+    }
+    z_owned_closure_link_event_t callback;
+    z_closure_link_event(&callback, axoloty_zenoh_check_name, free, allowed);
+    z_link_events_listener_options_t options;
+    z_link_events_listener_options_default(&options);
+    // A link can exist before this call.
+    options.history = true;
+    return z_declare_background_link_events_listener(
+        z_session_loan(&slot->zenoh_session),
+        z_closure_link_event_move(&callback),
         &options
     );
 }
@@ -787,6 +1076,17 @@ axoloty_zenoh_result_t axoloty_zenoh_poll_liveliness(axoloty_zenoh_session_t *se
     return AXOLOTY_ZENOH_OK;
 }
 
+axoloty_zenoh_result_t axoloty_zenoh_certificate_refusals(axoloty_zenoh_certificate_refusals_t *out_refusals) {
+    if (out_refusals == NULL) {
+        return AXOLOTY_ZENOH_INVALID_ARGUMENT;
+    }
+    uint_fast64_t refusals = atomic_load_explicit(&g_certificate_refusals, memory_order_acquire);
+    out_refusals->count = (uint32_t)refusals;
+    out_refusals->problem = (axoloty_zenoh_certificate_problem_t)((refusals >> 32) & 0xFF);
+    out_refusals->is_own_certificate = ((refusals >> 40) & 1) != 0;
+    return AXOLOTY_ZENOH_OK;
+}
+
 axoloty_zenoh_result_t axoloty_zenoh_open(const axoloty_zenoh_config_t *config,
                                           axoloty_zenoh_session_t **out_session) {
     return axoloty_zenoh_open_with_payload_limit(config, AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES, out_session);
@@ -829,7 +1129,7 @@ axoloty_zenoh_result_t axoloty_zenoh_open_with_payload_limit(const axoloty_zenoh
         atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;
     }
-    if (axoloty_zenoh_count_link_events(slot) != Z_OK) {
+    if (axoloty_zenoh_count_link_events(slot) != Z_OK || axoloty_zenoh_check_names(slot, config->security) != Z_OK) {
         z_session_drop(z_session_move(&slot->zenoh_session));
         atomic_store_explicit(&slot->reserved, false, memory_order_release);
         return AXOLOTY_ZENOH_TRANSPORT_ERROR;

@@ -125,7 +125,7 @@ extension ZenohPeerLiveIntegrationTests {
         }
     }
 
-    private func presenceRuntime(
+    func presenceRuntime(
         _ index: Int, namespace: String, transport: any AxolotyRuntimeTransport, leaseMS: UInt32 = 45_000
     ) throws -> AxolotyRuntime {
         let presence = try RuntimePresenceConfiguration(leaseMS: leaseMS)

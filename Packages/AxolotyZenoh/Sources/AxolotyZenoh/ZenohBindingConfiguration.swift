@@ -35,6 +35,24 @@ public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
     case tooManyEndpoints
     /// A connect endpoint leads to a listen endpoint of the same configuration.
     case connectsToItself
+    /// A `quic/` endpoint needs ``ZenohBindingConfiguration/security``.
+    case encryptionNeedsSecurity
+    /// A `tls/` endpoint. The pinned `zenoh-c` can crash with it. Use `quic/`.
+    case unsupportedTransport
+    /// A `quic/` endpoint has settings after `#`. They could turn off the check of
+    /// certificates.
+    case endpointSettingsNotAllowed
+    /// An endpoint without encryption can be reached from other networks.
+    ///
+    /// Without ``ZenohBindingConfiguration/security``, this is a listen endpoint with
+    /// a public address. With it, this is every endpoint that is neither `quic/` nor
+    /// `tcp/` with a literal address of a private network.
+    case unencryptedPublicEndpoint
+    /// A path in ``ZenohLinkSecurity`` is empty, too long or has unsupported
+    /// characters.
+    case invalidSecurityFile
+    /// ``ZenohLinkSecurity/allowedNames`` is empty, too long or has a malformed name.
+    case invalidAllowedName
     /// The profile-key limit is outside the supported range.
     case maximumProfileKeyBytesOutOfRange
     /// The external-route limit is outside the supported range.
@@ -89,6 +107,11 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     /// Without it, peers find each other by multicast scouting or by configured
     /// endpoints only.
     public let gossipScoutingEnabled: Bool
+    /// The certificates for `quic/` endpoints, or `nil` for none.
+    ///
+    /// With them, this host uses only QUIC links, and TCP for the `tcp/` endpoints in
+    /// this configuration. A peer without a listen endpoint accepts QUIC links.
+    public let security: ZenohLinkSecurity?
     /// The largest Coaty profile key accepted by the binding, in UTF-8 bytes.
     public let maximumProfileKeyBytes: Int
     /// The maximum number of exact external routes tracked at once, in addition
@@ -128,6 +151,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ///   - gossipScoutingEnabled: Whether peers tell each other about further
     ///     peers. Off by default, because it can delay the first links by about
     ///     10 seconds.
+    ///   - security: The certificates for `quic/` endpoints, or `nil` for none.
     ///   - maximumProfileKeyBytes: Largest Coaty profile key accepted. Must be
     ///     in `1...256`.
     ///   - maximumExternalRoutes: Maximum exact external routes tracked in
@@ -148,6 +172,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
+        security: ZenohLinkSecurity? = nil,
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
@@ -160,6 +185,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             listenEndpoints: listenEndpoints,
             multicastScoutingEnabled: multicastScoutingEnabled,
             gossipScoutingEnabled: gossipScoutingEnabled,
+            security: security,
             maximumProfileKeyBytes: maximumProfileKeyBytes,
             maximumExternalRoutes: maximumExternalRoutes,
             receiveKeyCapacity: receiveKeyCapacity,
@@ -175,6 +201,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
+        security: ZenohLinkSecurity? = nil,
         maximumProfileKeyBytes: Int = 256,
         maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
         receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
@@ -187,6 +214,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             listenEndpoints: listenEndpoints,
             multicastScoutingEnabled: multicastScoutingEnabled,
             gossipScoutingEnabled: gossipScoutingEnabled,
+            security: security,
             maximumProfileKeyBytes: maximumProfileKeyBytes,
             maximumExternalRoutes: maximumExternalRoutes,
             receiveKeyCapacity: receiveKeyCapacity,
@@ -202,6 +230,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         listenEndpoints: [String],
         multicastScoutingEnabled: Bool?,
         gossipScoutingEnabled: Bool,
+        security: ZenohLinkSecurity?,
         maximumProfileKeyBytes: Int,
         maximumExternalRoutes: Int,
         receiveKeyCapacity: Int,
@@ -212,6 +241,10 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         let resolvedEndpoints = connectEndpoints ?? (mode == .client ? [Self.defaultClientConnectEndpoint] : [])
         let resolvedScouting = multicastScoutingEnabled ?? (mode != .client)
         try Self.validateEndpoints(mode: mode, connect: resolvedEndpoints, listen: listenEndpoints)
+        try security?.validate()
+        try Self.validateEncryption(
+            connect: resolvedEndpoints, listen: listenEndpoints, hasSecurity: security != nil
+        )
         guard (1...ZenohFrameStorage.keyCapacity).contains(maximumProfileKeyBytes) else {
             throw .maximumProfileKeyBytesOutOfRange
         }
@@ -233,6 +266,7 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         self.listenEndpoints = listenEndpoints
         self.multicastScoutingEnabled = resolvedScouting
         self.gossipScoutingEnabled = gossipScoutingEnabled
+        self.security = security
         self.maximumProfileKeyBytes = maximumProfileKeyBytes
         self.maximumExternalRoutes = maximumExternalRoutes
         self.receiveKeyCapacity = receiveKeyCapacity
@@ -258,6 +292,26 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
             listeners.contains { $0.accepts(target) }
         }) else {
             throw .connectsToItself
+        }
+    }
+
+    private static func validateEncryption(
+        connect: [String], listen: [String], hasSecurity: Bool
+    ) throws(ZenohBindingConfigurationError) {
+        for (index, text) in (connect + listen).enumerated() {
+            let endpoint = ZenohEndpoint(text)
+            if endpoint.transport == "quic" {
+                guard hasSecurity else { throw .encryptionNeedsSecurity }
+                guard !text.contains("#") else { throw .endpointSettingsNotAllowed }
+            } else if endpoint.transport.hasPrefix("tls") {
+                throw .unsupportedTransport
+            } else if hasSecurity {
+                guard endpoint.transport == "tcp", endpoint.reach == .privateNetwork else {
+                    throw .unencryptedPublicEndpoint
+                }
+            } else if index >= connect.count, endpoint.reach == .publicNetwork {
+                throw .unencryptedPublicEndpoint
+            }
         }
     }
 }

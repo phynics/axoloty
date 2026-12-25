@@ -189,6 +189,25 @@ enum ZenohBindingSupport {
         case .connectsToItself:
             option = "connectEndpoints"
             reason = "an endpoint leads to a listen endpoint of the same configuration"
+        case .encryptionNeedsSecurity:
+            option = "security"
+            reason = "a quic/ endpoint needs certificates"
+        case .unsupportedTransport:
+            option = "connectEndpoints and listenEndpoints"
+            reason = "tls/ is not supported; use quic/"
+        case .endpointSettingsNotAllowed:
+            option = "connectEndpoints and listenEndpoints"
+            reason = "a quic/ endpoint cannot have settings after #"
+        case .unencryptedPublicEndpoint:
+            option = "connectEndpoints and listenEndpoints"
+            reason = "an endpoint that other networks can reach needs quic/ and certificates"
+        case .invalidSecurityFile:
+            option = "security"
+            reason = "each path must contain 1...1024 bytes without control characters, quote and backslash"
+        case .invalidAllowedName:
+            option = "security.allowedNames"
+            reason = "must have 1...\(ZenohLinkSecurity.maximumAllowedNameCount) names of 1...64 printable ASCII "
+                + "bytes excluding quote, backslash and asterisk; use nil to allow every certificate"
         case .maximumProfileKeyBytesOutOfRange:
             option = "maximumProfileKeyBytes"
             reason = "must be in 1...256"

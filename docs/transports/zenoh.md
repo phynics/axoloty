@@ -392,8 +392,9 @@ let client = try ZenohBinding(
 
 Follow these rules:
 
-- **Use only networks that you trust.** There is no encryption and no check of who
-  connects.
+- **Use `tcp/` only in networks that you trust.** It has no encryption and no check of
+  who connects. For all others, see
+  [Connect over networks that you do not trust](#connect-over-networks-that-you-do-not-trust).
 - **Let one side of each pair connect.** If entry point B connects to A, then A
   must not have B in `connectEndpoints`. If both connect, a Zenoh bug can leave one
   direction silent (zenoh 2806). The binding refuses a configuration that connects
@@ -416,6 +417,95 @@ Each list holds up to four endpoints.
 [ADR 0022](../adr/0022-zenoh-without-a-central-router.md) has the measurements and
 the reasons.
 
+### Connect over networks that you do not trust
+
+Use `quic/` endpoints with certificates. The links are then encrypted, and both sides
+must show a certificate of your private authority.
+
+```swift
+let security = ZenohLinkSecurity(
+    authorityFile: "/etc/axoloty/ca.pem",
+    certificateFile: "/etc/axoloty/entry-a.pem",
+    privateKeyFile: "/etc/axoloty/entry-a.key"
+)
+let entryPoint = try ZenohBinding(
+    mode: .router,
+    listenEndpoints: ["quic/[::]:7447", "tcp/192.168.1.10:7447"],
+    security: security
+)
+```
+
+This entry point accepts hosts with a certificate from everywhere, and hosts without one
+at its address in the local network. With certificates, a `tcp/` endpoint must have
+`localhost` or a literal private address. Every other one is an error.
+
+A host outside connects with a certificate of its own:
+
+```swift
+let client = try ZenohBinding(
+    connectEndpoints: ["quic/entry-a.example:7447", "quic/entry-b.example:7447"],
+    security: ZenohLinkSecurity(
+        authorityFile: "/etc/axoloty/ca.pem",
+        certificateFile: "/etc/axoloty/laptop.pem",
+        privateKeyFile: "/etc/axoloty/laptop.key"
+    )
+)
+```
+
+**Create the certificates** with your own authority. `openssl` 3 can do it. Create the
+authority once, and keep `ca.key` away from the hosts:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -subj "/CN=my axoloty authority" -days 3650 -keyout ca.key -out ca.pem
+```
+
+Then create a certificate for each host:
+
+```sh
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -subj "/CN=entry-a" -keyout entry-a.key -out entry-a.csr
+printf 'basicConstraints=CA:FALSE\nsubjectAltName=DNS:entry-a.example\n' > entry-a.ext
+openssl x509 -req -in entry-a.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+  -days 90 -extfile entry-a.ext -out entry-a.pem
+```
+
+- `subjectAltName` must have the name or address that others use in `connectEndpoints`.
+  For an address, write `IP:192.0.2.10`. A host that nobody connects to needs none.
+- The name after `CN=` identifies the host in `allowedNames`.
+- Peers that find each other by multicast connect by address, so their certificates need
+  the IP addresses of the host.
+
+**Allow only some hosts** with `allowedNames`, for example
+`allowedNames: ["entry-b", "laptop"]`. An entry point must also list the other entry
+points. A host with another name can still connect, but no message passes, and it cannot
+see why. There is no list of revoked certificates. To shut out a host before its
+certificate expires, leave its name out and start the entry points again.
+
+**Replace a certificate** by replacing its files. The host needs no restart, because
+Zenoh reads them again for each new link. Do it before the old one expires. A link ends
+when the certificate of the other host expires, and a client then connects again with
+its current files. Messages in between can be lost, as with every lost connection.
+
+**Find out why a host is refused.** `start()` of a client fails and names the reason if
+Zenoh gives one. A peer or an entry point starts without a link. There, and on a host
+that accepts connections, read `ZenohBinding.certificateRefusals()`. It has the number of
+refusals in this process and the last reason. For this, Axoloty takes over the log of
+`zenoh-c` when the first binding with certificates starts.
+
+Know these limits:
+
+- **Zenoh also trusts the public certificate authorities when it connects** (zenoh 2711).
+  If one of them issued a certificate for the name of your entry point to somebody else,
+  that host could pose as the entry point. Use a name that exists only in your network,
+  or a private address, if this matters to you. For hosts that connect to you, only your
+  own authority counts.
+- **`tls/` is refused.** The pinned Zenoh can crash with it (zenoh 2910).
+- **A public address without encryption is refused** in `listenEndpoints`. Axoloty cannot
+  see this for a wildcard such as `0.0.0.0` or for a name. Check these yourself.
+
+[ADR 0025](../adr/0025-encrypted-zenoh-links.md) has the measurements and the reasons.
+
 ### Host qualification levels
 
 The experimental host adapter's qualified topology is client mode connected
@@ -437,7 +527,8 @@ three host bindings with local multicast scouting and no router, exchanges an
 external route, then verifies delivery after one peer stops. It also starts four peers
 and checks that one message from each reaches the other three. It also runs entry
 points in router mode: clients that move to a second one, two joined groups of
-peers, and five restarts. This only
+peers, and five restarts. For QUIC, it checks the exchange of messages, refused
+certificates, allowed names and a replaced certificate. This only
 qualifies that local host scenario. It does not qualify peer-mode router-loss
 recovery, networks outside the test host, embedded peer mode, or device
 behavior. Client-mode router detection and recovery claims do not apply to

@@ -28,6 +28,8 @@ public struct ZenohConfiguration {
     /// Endpoints that accept connections, at most four. Router mode needs one,
     /// and client mode refuses them.
     public var listenEndpoints: [String] = []
+    /// The certificates for `quic/` endpoints, or `nil` for none.
+    public var certificates: ZenohCertificates?
     #endif
     /// Whether Zenoh multicast scouting is enabled.
     public var multicastScoutingEnabled: Bool

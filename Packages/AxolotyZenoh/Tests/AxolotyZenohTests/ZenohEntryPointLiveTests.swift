@@ -82,7 +82,7 @@ extension ZenohPeerLiveIntegrationTests {
         for binding in clients + [entry] { await binding.stop() }
     }
 
-    private struct Host {
+    struct Host {
         let binding: ZenohBinding
         let route: String
         let recorder: LiveFrameRecorder
@@ -99,7 +99,7 @@ extension ZenohPeerLiveIntegrationTests {
     }
 
     /// Starts each binding with a subscription to a route of its own.
-    private func startHosts(_ bindings: [ZenohBinding]) async throws -> [Host] {
+    func startHosts(_ bindings: [ZenohBinding]) async throws -> [Host] {
         var hosts: [Host] = []
         for binding in bindings {
             let host = Host(
@@ -115,7 +115,7 @@ extension ZenohPeerLiveIntegrationTests {
     }
 
     /// Requires that a new message goes from each of the two hosts to the other.
-    private func exchange(_ hosts: [Host], marker: UInt8) async throws {
+    func exchange(_ hosts: [Host], marker: UInt8) async throws {
         for (sender, receiver) in [(hosts[0], hosts[1]), (hosts[1], hosts[0])] {
             try await publishUntil("message \(marker) to \(receiver.route)", receive: {
                 receiver.recorder.contains(route: receiver.route, payload: [marker])
