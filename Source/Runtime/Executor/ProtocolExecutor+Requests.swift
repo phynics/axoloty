@@ -22,7 +22,7 @@ extension ProtocolExecutor {
                 ))
             ))
         }
-        diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
+        diagnosticsSnapshotValue.pendingRequests = processor.stateInPlace().pendingCorrelations
     }
 
     func expire(nowMS: UInt32) -> Bool {
@@ -77,7 +77,7 @@ extension ProtocolExecutor {
         guard let correlationID = processor.cancelRequest(correlationID: correlationID) else { return false }
         let capability = pendingRequestCapabilities.removeValue(forKey: correlationID)
         diagnosticsSnapshotValue.cancelledRequests &+= 1
-        diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
+        diagnosticsSnapshotValue.pendingRequests = processor.stateInPlace().pendingCorrelations
         emit(RuntimeDiagnostic(
             kind: .requestCancelled,
             detail: "request cancelled",
@@ -95,7 +95,7 @@ extension ProtocolExecutor {
 
     private func pendingCorrelationIDs() -> [UUID16] {
         var projection = ProtocolFixedStateSnapshot<256>()
-        processor.copyState(into: &projection)
+        processor.copyStateInPlace(into: &projection)
         var identities: [UUID16] = []
         identities.reserveCapacity(projection.pendingCorrelationCount)
         for index in 0..<projection.pendingCorrelationCount {
@@ -189,7 +189,7 @@ extension ProtocolExecutor {
         // A request takes up to two slots. The processor frees slots only when
         // too few are left.
         let mayFreeRequests = isRequestCapability(operation.capability)
-            && processor.state.pendingCorrelations + 2 > definition.capacities.protocolMaximumPendingCorrelations
+            && processor.stateInPlace().pendingCorrelations + 2 > definition.capacities.protocolMaximumPendingCorrelations
         let overdue = mayFreeRequests
             ? pendingRequestCapabilities.keys.filter { processor.isOverdue(correlationID: $0, nowMS: nowMS) }
             : nil
@@ -309,7 +309,7 @@ extension ProtocolExecutor {
             if let overdue { recordFreedRequests(overdue: overdue) }
             pendingRequestCapabilities[correlationID] = operation.capability
             diagnosticsSnapshotValue.acceptedRequests &+= 1
-            diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
+            diagnosticsSnapshotValue.pendingRequests = processor.stateInPlace().pendingCorrelations
             emit(RuntimeDiagnostic(
                 kind: .requestAccepted,
                 detail: "request accepted",
@@ -336,7 +336,7 @@ extension ProtocolExecutor {
 
     private func recordResponseReceived(_ capability: ProtocolCapability, correlationID: UUID16) {
         diagnosticsSnapshotValue.responsesReceived &+= 1
-        diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
+        diagnosticsSnapshotValue.pendingRequests = processor.stateInPlace().pendingCorrelations
         emit(RuntimeDiagnostic(
             kind: .responseReceived,
             detail: "correlated response received",

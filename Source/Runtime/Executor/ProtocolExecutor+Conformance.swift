@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 import Foundation
 
@@ -69,7 +69,7 @@ extension ProtocolExecutor {
 
     func conformanceObservation() -> RuntimeConformanceObservation {
         var projection = ProtocolFixedStateSnapshot<256>()
-        processor.copyState(into: &projection)
+        processor.copyStateInPlace(into: &projection)
         var objects: [UUID16] = []
         var correlations: [UUID16] = []
         var associations: [UUID16] = []
@@ -86,7 +86,7 @@ extension ProtocolExecutor {
             activeObjectIDs: objects,
             pendingCorrelationIDs: correlations,
             associationSourceIDs: associations,
-            generation: processor.state.generation
+            generation: processor.stateInPlace().generation
         )
         let result = RuntimeConformanceObservation(actions: conformanceActions, state: state)
         conformanceActions.removeAll(keepingCapacity: true)

@@ -22,7 +22,7 @@ extension ProtocolExecutor {
         snapshot.sessionFailures = transport.sessionFailures
         snapshot.transportReconnects = transport.reconnects
         snapshot.activeExternalSubscriptions = transport.activeExternalSubscriptions
-        let processorState = processor.state
+        let processorState = processor.stateInPlace()
         snapshot.pendingRequests = processorState.pendingCorrelations
         snapshot.activeObjects = processorState.activeObjects
         if snapshot.lastPresence == nil {
