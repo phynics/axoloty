@@ -296,11 +296,14 @@ public struct ZenohSession: ~Copyable {
 
     /// Polls the oldest frame from one subscription into caller-owned storage.
     ///
+    /// This does not change the session, so it can run while another thread
+    /// publishes.
+    ///
     /// - Parameters:
     ///   - subscription: A live handle returned by ``subscribe(key:)``.
     ///   - storage: The reusable output storage.
     /// - Returns: A frame and its lengths, or the distinct polling result.
-    public mutating func poll(
+    public func poll(
         from subscription: ZenohSubscription,
         into storage: inout ZenohFrameStorage
     ) -> ZenohPollResult {
