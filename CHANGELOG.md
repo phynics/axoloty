@@ -49,6 +49,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
   missing. It now reports the loss before it delivers any later message.
 - A runtime on `axoloty/1` starts with an identity and 24 or more IO endpoints
   (#1300). An array on this profile could not hold more than 24 items.
+- `BoundedCBORObject` holds objects up to its `byteCapacity` (#1308). It refused
+  objects above 2,048 bytes as invalid, also with a larger capacity.
 
 ## [1.5.0] - 2026-12-24
 
