@@ -229,6 +229,34 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         associationState(matchingSource: nil, actor: id)
     }
 
+    // The compiler copies a large processor to the stack of the caller for each
+    // call that is not mutating: 105 KB for 256 rows, or 209 KB in a debug
+    // build. A mutating call works in place. The host runtime uses these ones.
+
+    /// Returns ``state`` without a copy of the processor.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func stateInPlace() -> ProtocolStateSnapshot { state }
+
+    /// Returns ``ioAssociationState(forSource:)`` without a copy of the processor.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func ioAssociationStateInPlace(forSource id: UUID16) -> IoAssociationState {
+        ioAssociationState(forSource: id)
+    }
+
+    /// Returns ``ioAssociationState(forActor:)`` without a copy of the processor.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func ioAssociationStateInPlace(forActor id: UUID16) -> IoAssociationState {
+        ioAssociationState(forActor: id)
+    }
+
+    /// Does ``copyState(into:)`` without a copy of the processor.
+    ///
+    /// - Parameter projection: Caller-owned storage to clear and fill.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func copyStateInPlace(into projection: inout ProtocolFixedStateSnapshot<capacity>) {
+        copyState(into: &projection)
+    }
+
     /// Checks whether the runtime still owns a record before sending a withdrawal.
     ///
     /// - Parameters:
@@ -236,7 +264,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ///   - objectID: Object named in the advertisement.
     /// - Returns: Whether an active local record matches both identifiers.
     @_spi(AxolotyRuntimeAdapter)
-    public borrowing func hasLocalObject(sourceID: UUID16, objectID: UUID16) -> Bool {
+    public mutating func hasLocalObject(sourceID: UUID16, objectID: UUID16) -> Bool {
         localObjectIndex(sourceID: sourceID, objectID: objectID) != nil
     }
 
@@ -399,7 +427,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ///   - nowMS: Monotonic time in milliseconds, truncated to 32 bits.
     /// - Returns: Whether an active request that no scoped call owns is past its deadline.
     @_spi(AxolotyRuntimeAdapter)
-    public borrowing func isOverdue(correlationID: UUID16, nowMS: UInt32) -> Bool {
+    public mutating func isOverdue(correlationID: UUID16, nowMS: UInt32) -> Bool {
         requests.isOverdue(correlationID: correlationID, nowMS: nowMS)
     }
 

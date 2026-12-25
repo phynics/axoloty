@@ -235,7 +235,7 @@ extension ProtocolExecutor {
         // Retires both wire IDs of a dual Update.
         _ = processor.cancelRequest(correlationID: correlationID)
         let capability = pendingRequestCapabilities.removeValue(forKey: correlationID)
-        diagnosticsSnapshotValue.pendingRequests = processor.state.pendingCorrelations
+        diagnosticsSnapshotValue.pendingRequests = processor.stateInPlace().pendingCorrelations
         guard let capability, end != .completed else { return }
         let expired = end == .deadlineExpired
         if expired {

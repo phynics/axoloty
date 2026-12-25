@@ -112,7 +112,7 @@ extension ProtocolExecutor {
         guard state == .running, typedIoState.isSource(at: slot) else { return }
         guard let pending = typedIoState.endpoints[slot].pending else { return }
         let registration = typedIoState.endpoints[slot].registration
-        let association = processor.ioAssociationState(forSource: registration.id.uuid)
+        let association = processor.ioAssociationStateInPlace(forSource: registration.id.uuid)
         guard association.hasAssociations else { typedIoState.clearEndpoint(at: slot); return }
         guard !typedIoState.endpoints[slot].inFlight,
               outboundQueued < definition.capacities.dispatch else {
@@ -183,7 +183,7 @@ extension ProtocolExecutor {
             return endpoint.registration.representation == representation
                 ? .notAssociated : .rejected(.malformedPayload)
         }
-        let association = processor.ioAssociationState(forSource: endpoint.registration.id.uuid)
+        let association = processor.ioAssociationStateInPlace(forSource: endpoint.registration.id.uuid)
         let plan = typedIoState.preparePublication(
             encoded, representation: representation, from: source, association: association,
             nowMS: nowMS, dispatchAvailable: outboundQueued < definition.capacities.dispatch
@@ -223,14 +223,14 @@ extension ProtocolExecutor {
         guard let slot = typedIoState.sourceSlot(source), let endpoint = typedIoState.endpoint(at: slot) else {
             throw ProtocolError(.invalidEndpoint)
         }
-        return processor.ioAssociationState(forSource: endpoint.registration.id.uuid)
+        return processor.ioAssociationStateInPlace(forSource: endpoint.registration.id.uuid)
     }
 
     func ioState<Value: IoEndpointValue>(of actor: IoActor<Value>) throws(ProtocolError) -> IoAssociationState {
         guard let slot = typedIoState.actorSlot(actor), let endpoint = typedIoState.endpoint(at: slot) else {
             throw ProtocolError(.invalidEndpoint)
         }
-        return processor.ioAssociationState(forActor: endpoint.registration.id.uuid)
+        return processor.ioAssociationStateInPlace(forActor: endpoint.registration.id.uuid)
     }
 
     func ioAssociations<Value: IoEndpointValue>(
@@ -240,7 +240,7 @@ extension ProtocolExecutor {
             throw ProtocolError(.invalidEndpoint)
         }
         let pair = AsyncStream<IoAssociationState>.makeStream(bufferingPolicy: runtimeIoBufferingPolicy(buffering))
-        let snapshot = processor.ioAssociationState(forSource: endpoint.registration.id.uuid)
+        let snapshot = processor.ioAssociationStateInPlace(forSource: endpoint.registration.id.uuid)
         let registered = try typedIoState.addObserver(
             sourceID: endpoint.registration.id, actorID: nil, snapshot: snapshot,
             buffering: buffering, continuation: pair.continuation
@@ -258,7 +258,7 @@ extension ProtocolExecutor {
             throw ProtocolError(.invalidEndpoint)
         }
         let pair = AsyncStream<IoAssociationState>.makeStream(bufferingPolicy: runtimeIoBufferingPolicy(buffering))
-        let snapshot = processor.ioAssociationState(forActor: endpoint.registration.id.uuid)
+        let snapshot = processor.ioAssociationStateInPlace(forActor: endpoint.registration.id.uuid)
         let registered = try typedIoState.addObserver(
             sourceID: nil, actorID: endpoint.registration.id, snapshot: snapshot,
             buffering: buffering, continuation: pair.continuation
@@ -274,8 +274,8 @@ extension ProtocolExecutor {
 
     func notifyIoObservers(sourceIDs: Set<ObjectID>, actorIDs: Set<ObjectID>) {
         typedIoState.notifyObservers(
-            sourceState: { id in self.processor.ioAssociationState(forSource: id.uuid) },
-            actorState: { id in self.processor.ioAssociationState(forActor: id.uuid) },
+            sourceState: { id in self.processor.ioAssociationStateInPlace(forSource: id.uuid) },
+            actorState: { id in self.processor.ioAssociationStateInPlace(forActor: id.uuid) },
             onStrictOverflow: { id in self.failIoObserver(id) },
             sourceIDs: sourceIDs,
             actorIDs: actorIDs
@@ -299,7 +299,7 @@ extension ProtocolExecutor {
               let routeKind = IoRouteKind(protocolClassification: delivery.routeClassification),
               let index = typedIoState.actorSlot(forID: ObjectID(uuid: actorID)),
               let handler = typedIoState.endpoints[index].registration.handler else { return }
-        let generation = processor.ioAssociationState(forActor: actorID).generation
+        let generation = processor.ioAssociationStateInPlace(forActor: actorID).generation
         let context = IoDeliveryContext(
             sourceUUID: delivery.routingKey.sourceID, actorUUID: actorID, receivedAtMS: nowMS,
             associationGeneration: generation, routeKind: routeKind

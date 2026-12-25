@@ -302,7 +302,7 @@ extension ProtocolExecutor {
             if case .dropped = result { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
         }
         if removed {
-            diagnosticsSnapshotValue.presenceGeneration = processor.state.generation
+            diagnosticsSnapshotValue.presenceGeneration = processor.stateInPlace().generation
         }
     }
 
@@ -338,14 +338,15 @@ extension ProtocolExecutor {
     func resetTransportPresence() {
         diagnosticsSnapshotValue.presenceUncertain = true
         diagnosticsSnapshotValue.presenceResets += 1
-        diagnosticsSnapshotValue.activeObjects = processor.state.activeObjects
-        diagnosticsSnapshotValue.presenceGeneration = processor.state.generation
+        let processorState = processor.stateInPlace()
+        diagnosticsSnapshotValue.activeObjects = processorState.activeObjects
+        diagnosticsSnapshotValue.presenceGeneration = processorState.generation
         let observation = RuntimePresenceObservation(
             sourceID: nil,
             objectID: nil,
             evidence: .transportReset,
-            activeObjects: processor.state.activeObjects,
-            generation: processor.state.generation
+            activeObjects: processorState.activeObjects,
+            generation: processorState.generation
         )
         diagnosticsSnapshotValue.lastPresence = observation
         emit(RuntimeDiagnostic(
@@ -393,7 +394,7 @@ extension ProtocolExecutor {
         evidence: RuntimePresenceEvidence
     ) {
         guard capability == .advertise || capability == .deadvertise else { return }
-        let processorState = processor.state
+        let processorState = processor.stateInPlace()
         let objectID = capability == .advertise ? advertisedObjectID(in: payload) : nil
         let observation = RuntimePresenceObservation(
             sourceID: sourceID,

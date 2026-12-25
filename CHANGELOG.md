@@ -9,6 +9,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Fixed
+
+- A running host runtime no longer copies its table of 256 objects to the stack
+  (#1342). In 1.6.0, one function used up to 1.2 MB of stack in a debug build and
+  209 KB in a release build. The threads that run Swift actors on macOS have
+  512 KB, so a debug build could crash there at the start or when the connection
+  was lost.
+
 ## [1.6.0] - 2026-12-25
 
 Read [Before you upgrade](docs/releases/1.6.0.md#before-you-upgrade) first.
