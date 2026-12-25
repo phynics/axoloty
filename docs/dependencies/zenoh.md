@@ -15,20 +15,26 @@ carried `coaty/3` JSON on Zenoh and do not interoperate with this binding.
 
 | Component | Version | Revision | Role |
 |---|---|---|---|
-| `eclipse-zenoh/zenoh` (`zenohd`) | `1.10.0` | release tag `1.10.0` | Router used by host and embedded integration tests |
-| `eclipse-zenoh/zenoh-c` | `1.10.0` | release tag `1.10.0` | Host backend for the Axoloty C façade |
-| `eclipse-zenoh/zenoh-pico` | `1.10.0` | `96006957fddef401c20c8c2d813c2a630b666974` | ESP-IDF backend for the Axoloty C façade |
+| `eclipse-zenoh/zenoh` (`zenohd`) | `1.10.2` | release tag `1.10.2` | Router used by host and embedded integration tests |
+| `eclipse-zenoh/zenoh-c` | `1.10.2` | release tag `1.10.2` | Host backend for the Axoloty C façade |
+| `eclipse-zenoh/zenoh-pico` | `1.10.2` | `6a881c21dad1f778d0529eb9f297bea339016526` | ESP-IDF backend for the Axoloty C façade |
 
-All three were published on 2026-08-14. Axoloty pins this release; later releases
+All three were published on 2026-10-28. Axoloty pins this release; later releases
 are not qualified. They must be bumped together: Zenoh publishes `zenoh`,
 `zenoh-c`, and `zenoh-pico` as one coordinated release train, and mixing
 versions across that train is unsupported.
+
+Axoloty releases up to 1.6.1 use 1.10.0. The owner approved this update on
+2026-12-25 for the encrypted links of
+[#1285](https://github.com/phynics/axoloty/issues/1285). Zenoh 1.10.0 trusts
+public certificate authorities whose keys are known (RUSTSEC-2026-0381), and a
+client can block its QUIC listener. Axoloty does not use either one yet.
 
 The repository owner decides each update of this pin. Check for a new Zenoh
 release once per minor release of Axoloty. An update changes all three
 components, so it also concerns `phynics/axoloty-embedded`.
 
-The `zenoh-pico` `1.10.0` tag is an annotated tag object, so the commit SHA
+The `zenoh-pico` `1.10.2` tag is an annotated tag object, so the commit SHA
 above — not the tag object's own SHA — is the revision to check out.
 
 ### Licenses
@@ -45,10 +51,10 @@ pins and supports two of them:
 
 | Platform | Asset | Support |
 |---|---|---|
-| Linux x86_64 | `zenoh-c-1.10.0-x86_64-unknown-linux-gnu-standalone.zip` | Supported (pinned container) |
-| macOS arm64 | `zenoh-c-1.10.0-aarch64-apple-darwin-standalone.zip` | Supported (native toolchain) |
-| Linux aarch64 | `zenoh-c-1.10.0-aarch64-unknown-linux-gnu-standalone.zip` | Unsupported |
-| macOS x86_64 | `zenoh-c-1.10.0-x86_64-apple-darwin-standalone.zip` | Unsupported |
+| Linux x86_64 | `zenoh-c-1.10.2-x86_64-unknown-linux-gnu-standalone.zip` | Supported (pinned container) |
+| macOS arm64 | `zenoh-c-1.10.2-aarch64-apple-darwin-standalone.zip` | Supported (native toolchain) |
+| Linux aarch64 | `zenoh-c-1.10.2-aarch64-unknown-linux-gnu-standalone.zip` | Unsupported |
+| macOS x86_64 | `zenoh-c-1.10.2-x86_64-apple-darwin-standalone.zip` | Unsupported |
 
 Each archive contains headers, both a static and a shared library, a CMake
 package configuration, and a pkg-config file:
@@ -84,10 +90,10 @@ Verified SHA-256 of the archives used for qualification. The Darwin digests
 match the digests GitHub publishes for the release assets:
 
 ```text
-1168b3dffa7f4f48ffabfd640a3878ec0527c0a612ce825aa6f93e2cd05762d1  zenoh-c-1.10.0-x86_64-unknown-linux-gnu-standalone.zip
-43de097382e3db4f95903cbadbbf472a21fbea53d6a3193606ae12b034a20881  zenoh-1.10.0-x86_64-unknown-linux-gnu-standalone.zip
-0f5aed4e9e618b13d37518c8c19fb03210050843ca0cf7b6105f367a6c32a97c  zenoh-c-1.10.0-aarch64-apple-darwin-standalone.zip
-00432b7efe7e84a230bad98b0995b5c2ab3757e8501c126f3b2d239fc0931610  zenoh-1.10.0-aarch64-apple-darwin-standalone.zip
+d2da2ac370381d553cb6619abe23549966b80207687ebea6de9c4a491fda5f67  zenoh-c-1.10.2-x86_64-unknown-linux-gnu-standalone.zip
+319a29fe9a5883103d2f96acc31643435a9453e95d2350f5f2572c56d85092a5  zenoh-1.10.2-x86_64-unknown-linux-gnu-standalone.zip
+633312653225a83093ce62b4440c96892bf735f29e1cf50355a43ab1c99e9964  zenoh-c-1.10.2-aarch64-apple-darwin-standalone.zip
+7de8b1467ced19bd157b43ca0e0d5b7e65f7f1dfd2365c6dae854cd8c24d52fe  zenoh-1.10.2-aarch64-apple-darwin-standalone.zip
 ```
 
 The tiers provision only these two hosts: Linux x86_64 in the pinned

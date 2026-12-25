@@ -49,16 +49,16 @@ enum AxolotyZenohHost: String, CaseIterable, Sendable {
     /// The SHA-256 of `routerArchive`.
     var routerChecksum: String {
         switch self {
-        case .linuxX86_64: "43de097382e3db4f95903cbadbbf472a21fbea53d6a3193606ae12b034a20881"
-        case .macOSARM64: "00432b7efe7e84a230bad98b0995b5c2ab3757e8501c126f3b2d239fc0931610"
+        case .linuxX86_64: "319a29fe9a5883103d2f96acc31643435a9453e95d2350f5f2572c56d85092a5"
+        case .macOSARM64: "7de8b1467ced19bd157b43ca0e0d5b7e65f7f1dfd2365c6dae854cd8c24d52fe"
         }
     }
 
     /// The SHA-256 of `cArchive`.
     var cChecksum: String {
         switch self {
-        case .linuxX86_64: "1168b3dffa7f4f48ffabfd640a3878ec0527c0a612ce825aa6f93e2cd05762d1"
-        case .macOSARM64: "0f5aed4e9e618b13d37518c8c19fb03210050843ca0cf7b6105f367a6c32a97c"
+        case .linuxX86_64: "d2da2ac370381d553cb6619abe23549966b80207687ebea6de9c4a491fda5f67"
+        case .macOSARM64: "633312653225a83093ce62b4440c96892bf735f29e1cf50355a43ab1c99e9964"
         }
     }
 
@@ -110,12 +110,12 @@ struct AxolotyZenohCInstallation: Sendable {
     }
 }
 
-/// Provisions the pinned Zenoh 1.10.0 release archives and runs the host
+/// Provisions the pinned Zenoh 1.10.2 release archives and runs the host
 /// commands that the Zenoh tiers share.
 struct AxolotyZenohToolchain {
-    static let version = "1.10.0"
-    private static let routerRelease = "https://github.com/eclipse-zenoh/zenoh/releases/download/1.10.0"
-    private static let cRelease = "https://github.com/eclipse-zenoh/zenoh-c/releases/download/1.10.0"
+    static let version = "1.10.2"
+    private static let routerRelease = "https://github.com/eclipse-zenoh/zenoh/releases/download/1.10.2"
+    private static let cRelease = "https://github.com/eclipse-zenoh/zenoh-c/releases/download/1.10.2"
 
     let environment: [String: String]
     /// The host whose pinned archives this toolchain provisions, or `nil` on
@@ -169,7 +169,7 @@ struct AxolotyZenohToolchain {
 
     /// Gives the Darwin shared library an rpath-relative install name.
     ///
-    /// The upstream `1.10.0` archive records its CI build path as the install
+    /// The upstream `1.10.2` archive records its CI build path as the install
     /// name, so products linked against it cannot load it. Rewriting the name
     /// invalidates the signature; an ad-hoc signature restores a loadable
     /// library on Apple silicon.

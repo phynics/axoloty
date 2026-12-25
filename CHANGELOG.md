@@ -25,6 +25,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   4.8 ms instead of 80 ms in JSON, and 1.0 ms instead of 4.1 ms in CBOR. For the
   default limit of 2 KiB, JSON takes 5 µs instead of 22 µs. Results and errors are
   the same.
+- Experimental Zenoh: the pinned `zenoh-c` is 1.10.2 instead of 1.10.0 (#1285).
+  Install the new archive on your build machines. The names and checksums are in
+  [Host artifacts](docs/dependencies/zenoh.md#host-artifacts).
 
 ## [1.6.1] - 2026-12-25
 
