@@ -175,9 +175,10 @@ commit. If you change anything after step 8, start again at step 5.
    where a program can break. Set the date and the compare links.
 3. Check the documentation claims. Compare examples, limits, and support levels
    with the source, and the roadmap with the state of its issues.
-4. Run `make api-baseline API_BASELINE_MODE=update` and review the diff. Remove
-   entries from `ACCEPTED` in `compare-core-api-release.py` that the last release
-   already contains.
+4. Run `make api-baseline API_BASELINE_MODE=update` and
+   `make axoloty-tool AXOLOTY_TOOL_ARGS="zenoh api-baseline update"`, and review the
+   diff. Remove entries from `ACCEPTED` and `ACCEPTED_REMOVALS` in
+   `compare-core-api-release.py` that the last release already contains.
 5. Commit, then run `make verify`.
 6. Run both allocation checks, which no CI job runs:
    `make benchmark-wire-allocation` and

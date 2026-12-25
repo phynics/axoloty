@@ -3,7 +3,7 @@
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
 @_spi(AxolotyRuntimeAdapter) import Axoloty
 import AxolotyWire
-import AxolotyZenohCore
+internal import AxolotyZenohCore
 
 struct ZenohReceiveDrain {
     let callback: (@Sendable (RuntimeInboundFrame) -> Void)?
@@ -102,8 +102,7 @@ extension ZenohBinding {
             ? [] : profileSubscriptions + externalSubscriptions.map(\.subscription)
         let routeState = ZenohInboundRouteState(
             activeNamespace: activeNamespace,
-            externalRoutes: externalSubscriptions.map(\.route),
-            maximumProfileKeyLength: configuration.maximumProfileKeyBytes
+            externalRoutes: externalSubscriptions.map(\.route)
         )
         var frames: [RuntimeInboundFrame] = []
         var storage = ZenohFrameStorage()
@@ -240,8 +239,8 @@ extension ZenohBinding {
     ) -> ZenohSubscriptionPollStep {
         switch session.poll(subscription, into: &storage) {
         case let .frame(frame):
-            guard frame.keyLength <= configuration.receiveKeyCapacity,
-                  frame.payloadLength <= configuration.receivePayloadCapacity else {
+            guard frame.keyLength <= ZenohFrameStorage.keyCapacity,
+                  frame.payloadLength <= configuration.maximumPayloadBytes else {
                 storage.release()
                 diagnostics?.recordOversizedSample()
                 return .continuePolling

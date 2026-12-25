@@ -197,6 +197,8 @@ public struct AxolotyCommandDispatcher: Sendable {
             return AxolotyZenohLiveIntegration(environment: environment).run()
         case .zenohOffline:
             return AxolotyZenohOfflineSuite(environment: environment).run()
+        case .zenohAPIBaseline(let mode):
+            return AxolotyZenohAPIBaseline(mode: mode, environment: environment).run()
         case .wireVerify:
             return wireCommands.run(.verifyFixtures)
         case .embeddedConsumerPrepare(let arguments):

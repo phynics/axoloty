@@ -30,6 +30,8 @@ enum AxolotyCommandHelp {
       wire capture         Run live MQTT captures with pinned reference agents.
       zenoh live           Run the opt-in pinned zenohd integration suite.
       zenoh offline        Run the router-free Zenoh package tests on pinned zenoh-c.
+      zenoh api-baseline check|update|released
+                           Inspect the public AxolotyZenoh symbols, or compare them with the last release.
       embedded consumer prepare  Prepare a consumer report; --profile selects one declared wire profile.
       release checkpoint   Run the release checkpoint validation (no hardware).
       repository validate    Validate version, documentation, and architecture authority.

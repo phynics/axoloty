@@ -86,6 +86,8 @@ func typedInvocationParserClassifiesReleaseCommandsAndEnvironmentFallbacks() {
     #expect(parser.parse(["release", "checkpoint"]) == .release(.checkpoint))
     #expect(parser.parse(["zenoh", "live"]) == .zenohLive)
     #expect(parser.parse(["zenoh", "offline"]) == .zenohOffline)
+    #expect(parser.parse(["zenoh", "api-baseline", "update"]) == .zenohAPIBaseline(.update))
+    #expect(parser.parse(["zenoh", "api-baseline", "delete"]) == .unsupported)
     #expect(parser.parse(["test-one"]) == .testOne(filter: "FallbackSuite", repetition: nil))
     #expect(parser.parse(["test-tier"]) == .testTier(name: "unit", ci: false, requested: nil))
     #expect(parser.parse(["test-tier", "ci", "--node", "build"]) == .testTier(

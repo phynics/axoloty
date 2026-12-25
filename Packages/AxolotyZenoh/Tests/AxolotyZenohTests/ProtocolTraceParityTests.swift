@@ -143,8 +143,7 @@ struct ProtocolTraceParityTests {
             nowMS: 0,
             routeState: ZenohInboundRouteState(
                 activeNamespace: "node",
-                externalRoutes: [[0xFF]],
-                maximumProfileKeyLength: ZenohFrameStorage.keyCapacity
+                externalRoutes: [[0xFF]]
             )
         )
         #expect(invalidUTF8Inbound == nil)

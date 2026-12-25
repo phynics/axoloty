@@ -676,7 +676,7 @@ test("the declared tiers are the whole taxonomy", () => {
   // The offline package node downloads the pinned zenoh-c release.
   assert.equal(document.tiers.find(tier => tier.id === "zenoh-offline").network, "external");
   assert.equal(document.nodes.find(node => node.id === "zenoh-offline-package").network, "external");
-  for (const id of ["zenoh-offline-package", "zenoh-core-embedded"]) {
+  for (const id of ["zenoh-offline-package", "zenoh-core-embedded", "zenoh-api-compatibility"]) {
     assert.ok(document.tiers.find(tier => tier.id === "release").nodes.includes(id), id);
     assert.ok(!document.tiers.find(tier => tier.id === "ci").nodes.includes(id), id);
   }
@@ -726,7 +726,7 @@ test("zenoh-live selects the declared SwiftPM suite and every router scenario", 
 test("zenoh-offline runs every router-free package test and the Embedded core gate without zenohd", () => {
   const document = JSON.parse(fs.readFileSync(path.join(root, "Tests/Support/test-tiers.json"), "utf8"));
   const tier = document.tiers.find(candidate => candidate.id === "zenoh-offline");
-  assert.deepEqual(tier.nodes, ["zenoh-offline-package", "zenoh-core-embedded"]);
+  assert.deepEqual(tier.nodes, ["zenoh-offline-package", "zenoh-core-embedded", "zenoh-api-compatibility"]);
   assert.equal(tier.hardware, "forbidden");
   assert.equal(tier.broker, "none");
   assert.ok(!tier.resources.includes("zenoh-live-router"));

@@ -18,7 +18,7 @@ extension ZenohPeerLiveIntegrationTests {
         let (first, second) = (try freeEndpoint(), try freeEndpoint())
         let firstEntry = try entryPoint(listen: first)
         let secondEntry = try entryPoint(listen: second, connect: [first])
-        let clients = try (0..<2).map { _ in try ZenohBinding(connectEndpoints: [first, second]) }
+        let clients = try (0..<2).map { _ in try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [first, second])) }
         try await withStoppedBindings(clients + [secondEntry, firstEntry]) {
             try await firstEntry.start { _ in }
             try await secondEntry.start { _ in }
@@ -34,9 +34,9 @@ extension ZenohPeerLiveIntegrationTests {
         let endpoint = try freeEndpoint()
         let entry = try entryPoint(listen: endpoint)
         let clients = [
-            try ZenohBinding(connectEndpoints: [endpoint]),
+            try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint])),
             // Nothing listens on the first address of this client.
-            try ZenohBinding(connectEndpoints: [try freeEndpoint(), endpoint]),
+            try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [try freeEndpoint(), endpoint])),
         ]
         try await withStoppedBindings(clients + [entry]) {
             try await entry.start { _ in }
@@ -50,7 +50,7 @@ extension ZenohPeerLiveIntegrationTests {
         let firstEntry = try entryPoint(listen: first)
         let secondEntry = try entryPoint(listen: second, connect: [first])
         let peers = try [first, second].map {
-            try ZenohBinding(mode: .peer, connectEndpoints: [$0], multicastScoutingEnabled: false)
+            try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer, connectEndpoints: [$0], multicastScoutingEnabled: false))
         }
         try await withStoppedBindings(peers + [secondEntry, firstEntry]) {
             try await firstEntry.start { _ in }
@@ -64,7 +64,7 @@ extension ZenohPeerLiveIntegrationTests {
     @Test("subscriptions work after each of five entry point restarts")
     func subscriptionsSurviveRestarts() async throws {
         let endpoint = try freeEndpoint()
-        let clients = try (0..<2).map { _ in try ZenohBinding(connectEndpoints: [endpoint]) }
+        let clients = try (0..<2).map { _ in try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint])) }
         var entry = try entryPoint(listen: endpoint)
         do {
             try await entry.start { _ in }
@@ -93,9 +93,9 @@ extension ZenohPeerLiveIntegrationTests {
     }
 
     func entryPoint(listen: String, connect: [String] = []) throws -> ZenohBinding {
-        try ZenohBinding(
+        try ZenohBinding(configuration: ZenohBindingConfiguration(
             mode: .router, connectEndpoints: connect, listenEndpoints: [listen], multicastScoutingEnabled: false
-        )
+        ))
     }
 
     /// Starts each binding with a subscription to a route of its own.

@@ -168,7 +168,7 @@ a few, such as `build`, are shared by several.
 | `wire` | `make test-tier TIER=wire` | Containers, a broker, the CoatyJS image | Live CoatyJS interoperability, with the host runtime bridge. |
 | `wire-cbor` | `make test-tier TIER=wire-cbor` | The pinned container; no broker or hardware | Offline `axoloty/1` CBOR coverage: the golden corpus and the host/static trace-parity replay. Every pull request. |
 | `embedded` | `make test-tier TIER=embedded` | The pinned container; no firmware or hardware | Core Embedded Swift compatibility: portable-module compilation, macro expansion, and RISC-V linkage. |
-| `zenoh-offline` | `make test-tier TIER=zenoh-offline` | The pinned container and network access for the pinned `zenoh-c` archive; no router | `AxolotyZenoh` package tests and the `AxolotyZenohCore` Embedded Swift compile gate. |
+| `zenoh-offline` | `make test-tier TIER=zenoh-offline` | The pinned container and network access for the pinned `zenoh-c` archive; no router | `AxolotyZenoh` package tests, the `AxolotyZenohCore` Embedded Swift compile gate, and the comparison of the public `AxolotyZenoh` symbols with the last release. |
 | `zenoh-live` | `make test-tier TIER=zenoh-live` | Network access and a pinned `zenohd` router, which the tier starts | Live host integration through the router. Opt-in. |
 | `release` | `make test-tier TIER=release` | Whatever the host has | The categories above except `wire` and `zenoh-live`, plus the Apple-host oracle and the release consumer checks. CI runs the two live categories, and the release checkpoint reports them as covered by CI. |
 
@@ -201,7 +201,7 @@ the category that owns it.
 | `wire` | Representative Axoloty/CoatyJS interoperability plus CoatyJS reference-wire protocol coverage | Containers, broker, CoatyJS image | 60 min | Protocol-facing PRs (enforced by the `Live CoatyJS compatibility gate`); full run before merge |
 | `wire-cbor` | `axoloty/1` CBOR golden-corpus round trips and host/static trace parity | Container only | 30 min | Every PR |
 | `embedded` | Core Embedded Swift compatibility on the pinned Linux container | Container only | 60 min | Every PR |
-| `zenoh-offline` | Router-free Zenoh package tests and the portable-core compile gate | Container, pinned `zenoh-c` archive | 60 min | PRs that match the `zenoh-offline.yml` path list |
+| `zenoh-offline` | Router-free Zenoh package tests, the portable-core compile gate and the public API comparison | Container, pinned `zenoh-c` archive | 60 min | PRs that match the `zenoh-offline.yml` path list |
 | `zenoh-live` | Live host integration through a pinned `zenohd` | Container, network, pinned `zenohd` | 60 min | PRs that match the `zenoh-live-main.yml` path list |
 | `release` | Everything above except `wire` and `zenoh-live`, plus the Apple-host oracle and release consumer checks | Whatever the host has | 300 min | Release candidates |
 

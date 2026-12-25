@@ -74,8 +74,7 @@ is identified by `contractVersion`.
 three low bits encode a subscriber slot in opaque generation-guarded handles.
 Two slots accommodate the profile-interest expressions
 `axoloty/1/<namespace>/*/*` and `axoloty/1/<namespace>/*/*/*`; six remain for exact
-external routes. The host configuration therefore caps
-`maximumExternalRoutes` at six instead of the former 64.
+external routes (`ZenohBindingConfiguration.maximumExternalRouteCapacity`).
 
 Each subscriber has its own queue of 1,024 frames in this implementation. A
 device implementation can use fewer, but at least four. Each frame holds a fixed 256-byte key array and a

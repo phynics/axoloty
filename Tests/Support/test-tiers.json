@@ -79,7 +79,8 @@
     {"id": "release-semver-consumer", "dependencies": [], "command": {"executable": "Tests/Support/checks/check-axoloty-semver-consumer.sh", "arguments": [], "environment": {}, "executionContext": "project"}, "filter": null, "timeoutSeconds": 3600, "expectedDurationSeconds": 2100, "cadence": "release-and-checkpoint", "required": false, "local": true, "ci": false, "network": "external", "broker": "none", "hardware": "forbidden", "resources": ["release-artifacts", "swiftpm-build"], "isolation": "exclusive", "lane": "release", "artifacts": ["manifest.json"]},
     {"id": "zenoh-live-integration", "dependencies": [], "command": {"executable": "swift", "arguments": ["run", "--package-path", "Tools", "--scratch-path", ".build/tooling", "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution", "axoloty-tool", "zenoh", "live"], "environment": {}, "executionContext": "project"}, "filter": null, "timeoutSeconds": 3300, "expectedDurationSeconds": 1800, "cadence": "pull-request", "required": false, "local": true, "ci": true, "network": "external", "broker": "none", "hardware": "forbidden", "resources": ["swiftpm-build", "swiftpm-cache", "zenoh-live-router"], "isolation": "exclusive", "lane": "zenoh-live", "artifacts": ["zenohd.log"], "platforms": ["linux", "macOS"]},
     {"id": "zenoh-offline-package", "dependencies": [], "command": {"executable": "swift", "arguments": ["run", "--package-path", "Tools", "--scratch-path", ".build/tooling", "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution", "axoloty-tool", "zenoh", "offline"], "environment": {}, "executionContext": "project"}, "filter": null, "timeoutSeconds": 3300, "expectedDurationSeconds": 1500, "cadence": "pull-request", "required": false, "local": true, "ci": true, "network": "external", "broker": "none", "hardware": "forbidden", "resources": ["swiftpm-build", "swiftpm-cache"], "isolation": "exclusive", "lane": "zenoh-offline", "artifacts": [], "platforms": ["linux", "macOS"]},
-    {"id": "zenoh-core-embedded", "dependencies": [], "command": {"executable": "Tests/Support/checks/check-embedded-swift-zenoh-core.sh", "arguments": [], "environment": {}, "executionContext": "project"}, "filter": null, "timeoutSeconds": 1800, "expectedDurationSeconds": 300, "cadence": "pull-request", "required": false, "local": true, "ci": true, "network": "none", "broker": "none", "hardware": "forbidden", "resources": ["source-tree", "swiftpm-cache", "swiftpm-build"], "isolation": "exclusive", "lane": null, "artifacts": [], "platforms": ["linux"]}
+    {"id": "zenoh-core-embedded", "dependencies": [], "command": {"executable": "Tests/Support/checks/check-embedded-swift-zenoh-core.sh", "arguments": [], "environment": {}, "executionContext": "project"}, "filter": null, "timeoutSeconds": 1800, "expectedDurationSeconds": 300, "cadence": "pull-request", "required": false, "local": true, "ci": true, "network": "none", "broker": "none", "hardware": "forbidden", "resources": ["source-tree", "swiftpm-cache", "swiftpm-build"], "isolation": "exclusive", "lane": null, "artifacts": [], "platforms": ["linux"]},
+    {"id": "zenoh-api-compatibility", "dependencies": [], "command": {"executable": "swift", "arguments": ["run", "--package-path", "Tools", "--scratch-path", ".build/tooling", "--cache-path", ".swiftpm-cache", "--disable-automatic-resolution", "axoloty-tool", "zenoh", "api-baseline", "released"], "environment": {}, "executionContext": "project"}, "filter": null, "timeoutSeconds": 1800, "expectedDurationSeconds": 60, "cadence": "pull-request", "required": false, "local": true, "ci": true, "network": "external", "broker": "none", "hardware": "forbidden", "resources": ["source-tree", "swiftpm-build", "swiftpm-cache"], "isolation": "exclusive", "lane": "zenoh-offline", "artifacts": [], "platforms": ["linux"]}
   ],
   "tiers": [
     {
@@ -329,7 +330,8 @@
         "support-repository-cutover-self-test",
         "zenoh-live-integration",
         "zenoh-offline-package",
-        "zenoh-core-embedded"
+        "zenoh-core-embedded",
+        "zenoh-api-compatibility"
       ]
     },
     {
@@ -356,7 +358,7 @@
     {
       "id": "zenoh-offline",
       "attested": false,
-      "purpose": "Router-free AxolotyZenoh package tests on the pinned, checksum-verified zenoh-c archive, plus the AxolotyZenohCore Embedded Swift compile gate. Never starts zenohd and stays out of ordinary verification.",
+      "purpose": "Router-free AxolotyZenoh package tests on the pinned, checksum-verified zenoh-c archive, plus the AxolotyZenohCore Embedded Swift compile gate and the comparison of the public AxolotyZenoh symbols with the last release. Never starts zenohd and stays out of ordinary verification.",
       "timeoutSeconds": 3600,
       "expectedDurationSeconds": 1800,
       "cadence": "pull-request",
@@ -371,7 +373,8 @@
       "artifacts": ["manifest.json"],
       "nodes": [
         "zenoh-offline-package",
-        "zenoh-core-embedded"
+        "zenoh-core-embedded",
+        "zenoh-api-compatibility"
       ],
       "workflow": ".github/workflows/zenoh-offline.yml"
     }

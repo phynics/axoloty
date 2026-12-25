@@ -59,6 +59,14 @@ lists the public symbols of the release. After a deliberate public API change,
 update it with `make api-baseline API_BASELINE_MODE=update` and update the
 migration and release notes. `make api-baseline` reports whether it is current.
 
+The `zenoh-api-compatibility` node of the `zenoh-offline` tier makes the same
+comparison for the experimental `AxolotyZenoh`, from 1.8.0 on
+([ADR 0026](./adr/0026-smaller-zenoh-api.md)). A minor release may break this API,
+but only on purpose: a removal goes into `ACCEPTED_REMOVALS` in the same script, and
+the release notes name it. The inventory is
+[`docs/api/zenoh-public-symbols.json`](./api/zenoh-public-symbols.json). Update it
+with `make axoloty-tool AXOLOTY_TOOL_ARGS="zenoh api-baseline update"`.
+
 Everything else is experimental for 1.0: `AxolotyZenoh`, `AxolotyZenohCore`,
 `AxolotyCoatyModels`, `AxolotyObjectMacros`, `AxolotyIoRouting`,
 `AxolotySensorThings*`, the `Tools/` harness, and the applications and debug

@@ -6,6 +6,9 @@ import Foundation
 /// archive, inside the pinned project container on Linux or with the native
 /// toolchain on macOS. It never starts `zenohd`.
 struct AxolotyZenohOfflineSuite {
+    /// Where the pinned zenoh-c archive is unpacked, relative to the repository.
+    static let zenohCDirectory = ".build/zenoh-offline/dependencies/zenoh-c"
+
     private let environment: [String: String]
     private let root: URL
     private let toolchain: AxolotyZenohToolchain
@@ -32,7 +35,7 @@ struct AxolotyZenohOfflineSuite {
     private func execute() throws(AxolotyZenohCommandError) {
         try toolchain.requireSupportedHost(for: "zenoh-offline")
         let zenohC = try toolchain.provisionZenohC(
-            in: root.appending(path: ".build/zenoh-offline/dependencies/zenoh-c")
+            in: root.appending(path: Self.zenohCDirectory)
         )
         FileHandle.standardError.write(Data("ZENOH_OFFLINE_C_READY version=\(AxolotyZenohToolchain.version)\n".utf8))
         // An inherited live endpoint would enable the router suite; this tier

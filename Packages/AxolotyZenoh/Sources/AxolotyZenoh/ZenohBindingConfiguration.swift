@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
-import AxolotyZenohCore
+import Axoloty
+internal import AxolotyZenohCore
 
 /// The connectivity mode supported by the host Zenoh binding.
 public enum ZenohBindingMode: Sendable, Equatable {
@@ -18,33 +19,6 @@ public enum ZenohBindingMode: Sendable, Equatable {
     ///
     /// The application needs no separate `zenohd`.
     case router
-}
-
-/// A specific validation failure in ``ZenohBindingConfiguration``.
-public enum ZenohBindingConfigurationError: Error, Sendable, Equatable {
-    /// A connect endpoint is empty, too long, or contains unsupported bytes, or
-    /// client mode has none.
-    case invalidConnectEndpoint
-    /// A listen endpoint is empty, too long, or contains unsupported bytes, or
-    /// router mode has none.
-    case invalidListenEndpoint
-    /// Client mode has listen endpoints, but a client accepts no connections.
-    case listenEndpointsInClientMode
-    /// There are more connect or listen endpoints than
-    /// ``ZenohBindingConfiguration/maximumEndpointCount``.
-    case tooManyEndpoints
-    /// A connect endpoint leads to a listen endpoint of the same configuration.
-    case connectsToItself
-    /// The profile-key limit is outside the supported range.
-    case maximumProfileKeyBytesOutOfRange
-    /// The external-route limit is outside the supported range.
-    case maximumExternalRoutesOutOfRange
-    /// The receive key capacity is outside the supported range.
-    case receiveKeyCapacityOutOfRange
-    /// The receive payload capacity is outside the supported range.
-    case receivePayloadCapacityOutOfRange
-    /// The binding maximum payload size is outside the supported public range.
-    case maximumPayloadBytesOutOfRange
 }
 
 /// Bounded host Zenoh runtime binding settings.
@@ -89,29 +63,21 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     /// Without it, peers find each other by multicast scouting or by configured
     /// endpoints only.
     public let gossipScoutingEnabled: Bool
-    /// The largest Coaty profile key accepted by the binding, in UTF-8 bytes.
-    public let maximumProfileKeyBytes: Int
-    /// The maximum number of exact external routes tracked at once, in addition
-    /// to two reserved profile-interest subscriptions.
-    public let maximumExternalRoutes: Int
-    /// The maximum key-expression size admitted from received frames, in bytes.
-    public let receiveKeyCapacity: Int
-    /// The maximum payload size admitted from received frames, in bytes.
-    public let receivePayloadCapacity: Int
-    /// The maximum payload size configured on the Zenoh session for both
-    /// outbound publications and inbound façade admission, in bytes.
+    /// The largest payload that the binding sends and receives, in bytes.
+    ///
+    /// The binding drops and counts a larger received payload.
     public let maximumPayloadBytes: Int
 
     /// The most connect endpoints, and the most listen endpoints.
     public static let maximumEndpointCount = 4
 
     /// The client-mode endpoint used when the caller omits one.
-    public static let defaultClientConnectEndpoint = "tcp/127.0.0.1:7447"
+    static let defaultClientConnectEndpoint = "tcp/127.0.0.1:7447"
 
     /// Creates validated host Zenoh binding settings.
     ///
-    /// When `connectEndpoints` is `nil`, client mode uses
-    /// ``defaultClientConnectEndpoint`` and the other modes use none. When
+    /// When `connectEndpoints` is `nil`, client mode uses `tcp/127.0.0.1:7447`,
+    /// a router on the same machine, and the other modes use none. When
     /// `multicastScoutingEnabled` is `nil`, client mode disables scouting and the
     /// other modes enable it.
     ///
@@ -128,42 +94,24 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
     ///   - gossipScoutingEnabled: Whether peers tell each other about further
     ///     peers. Off by default, because it can delay the first links by about
     ///     10 seconds.
-    ///   - maximumProfileKeyBytes: Largest Coaty profile key accepted. Must be
-    ///     in `1...256`.
-    ///   - maximumExternalRoutes: Maximum exact external routes tracked in
-    ///     addition to the two profile-interest subscriptions. Must be in
-    ///     `1...maximumExternalRouteCapacity`.
-    ///   - receiveKeyCapacity: Maximum admitted received key bytes. Must be in
-    ///     `1...256`.
-    ///   - receivePayloadCapacity: Maximum admitted received payload bytes.
-    ///     Defaults to `maximumPayloadBytes` and must be in
-    ///     `1...maximumPayloadBytes`.
     ///   - maximumPayloadBytes: Maximum session payload size in bytes.
     ///     Defaults to 2,048 bytes and must be in `1...8_388_608` (8 MiB).
-    /// - Throws: A ``ZenohBindingConfigurationError`` identifying the invalid
-    ///   setting.
+    /// - Throws: `AxolotyError.invalidConfiguration(option:reason:)`, where
+    ///   `option` is the name of the invalid setting.
     public init(
         mode: ZenohBindingMode = .client,
         connectEndpoints: [String]? = nil,
         listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
-        maximumProfileKeyBytes: Int = 256,
-        maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
-        receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
-        receivePayloadCapacity: Int? = nil,
         maximumPayloadBytes: Int = ZenohBindingConfiguration.defaultPayloadCapacity
-    ) throws(ZenohBindingConfigurationError) {
+    ) throws(AxolotyError) {
         try self.init(
             mode: mode,
             connectEndpoints: connectEndpoints,
             listenEndpoints: listenEndpoints,
             multicastScoutingEnabled: multicastScoutingEnabled,
             gossipScoutingEnabled: gossipScoutingEnabled,
-            maximumProfileKeyBytes: maximumProfileKeyBytes,
-            maximumExternalRoutes: maximumExternalRoutes,
-            receiveKeyCapacity: receiveKeyCapacity,
-            receivePayloadCapacity: receivePayloadCapacity,
             maximumPayloadBytes: maximumPayloadBytes,
             payloadUpperBound: Self.maximumHostedPayloadBytes
         )
@@ -175,22 +123,14 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         listenEndpoints: [String] = [],
         multicastScoutingEnabled: Bool? = nil,
         gossipScoutingEnabled: Bool = false,
-        maximumProfileKeyBytes: Int = 256,
-        maximumExternalRoutes: Int = ZenohBindingConfiguration.maximumExternalRouteCapacity,
-        receiveKeyCapacity: Int = ZenohFrameStorage.keyCapacity,
-        receivePayloadCapacity: Int? = nil,
         maximumPayloadBytes: Int = ZenohBindingConfiguration.qualificationReferencePayloadBytes
-    ) throws(ZenohBindingConfigurationError) -> Self {
+    ) throws(AxolotyError) -> Self {
         try Self(
             mode: mode,
             connectEndpoints: connectEndpoints,
             listenEndpoints: listenEndpoints,
             multicastScoutingEnabled: multicastScoutingEnabled,
             gossipScoutingEnabled: gossipScoutingEnabled,
-            maximumProfileKeyBytes: maximumProfileKeyBytes,
-            maximumExternalRoutes: maximumExternalRoutes,
-            receiveKeyCapacity: receiveKeyCapacity,
-            receivePayloadCapacity: receivePayloadCapacity,
             maximumPayloadBytes: maximumPayloadBytes,
             payloadUpperBound: Self.qualificationReferencePayloadBytes
         )
@@ -202,62 +142,56 @@ public struct ZenohBindingConfiguration: Sendable, Equatable {
         listenEndpoints: [String],
         multicastScoutingEnabled: Bool?,
         gossipScoutingEnabled: Bool,
-        maximumProfileKeyBytes: Int,
-        maximumExternalRoutes: Int,
-        receiveKeyCapacity: Int,
-        receivePayloadCapacity: Int?,
         maximumPayloadBytes: Int,
         payloadUpperBound: Int
-    ) throws(ZenohBindingConfigurationError) {
+    ) throws(AxolotyError) {
         let resolvedEndpoints = connectEndpoints ?? (mode == .client ? [Self.defaultClientConnectEndpoint] : [])
         let resolvedScouting = multicastScoutingEnabled ?? (mode != .client)
         try Self.validateEndpoints(mode: mode, connect: resolvedEndpoints, listen: listenEndpoints)
-        guard (1...ZenohFrameStorage.keyCapacity).contains(maximumProfileKeyBytes) else {
-            throw .maximumProfileKeyBytesOutOfRange
-        }
-        guard (1...Self.maximumExternalRouteCapacity).contains(maximumExternalRoutes) else {
-            throw .maximumExternalRoutesOutOfRange
-        }
-        guard (1...ZenohFrameStorage.keyCapacity).contains(receiveKeyCapacity) else {
-            throw .receiveKeyCapacityOutOfRange
-        }
         guard (1...payloadUpperBound).contains(maximumPayloadBytes) else {
-            throw .maximumPayloadBytesOutOfRange
-        }
-        let resolvedReceivePayloadCapacity = receivePayloadCapacity ?? maximumPayloadBytes
-        guard (1...maximumPayloadBytes).contains(resolvedReceivePayloadCapacity) else {
-            throw .receivePayloadCapacityOutOfRange
+            throw .invalidConfiguration(option: "maximumPayloadBytes", reason: "must be in 1...\(payloadUpperBound)")
         }
         self.mode = mode
         self.connectEndpoints = resolvedEndpoints
         self.listenEndpoints = listenEndpoints
         self.multicastScoutingEnabled = resolvedScouting
         self.gossipScoutingEnabled = gossipScoutingEnabled
-        self.maximumProfileKeyBytes = maximumProfileKeyBytes
-        self.maximumExternalRoutes = maximumExternalRoutes
-        self.receiveKeyCapacity = receiveKeyCapacity
-        self.receivePayloadCapacity = resolvedReceivePayloadCapacity
         self.maximumPayloadBytes = maximumPayloadBytes
     }
 
     private static func validateEndpoints(
         mode: ZenohBindingMode, connect: [String], listen: [String]
-    ) throws(ZenohBindingConfigurationError) {
-        guard connect.count <= maximumEndpointCount, listen.count <= maximumEndpointCount else {
-            throw .tooManyEndpoints
+    ) throws(AxolotyError) {
+        for (option, endpoints) in [("connectEndpoints", connect), ("listenEndpoints", listen)] {
+            guard endpoints.count <= maximumEndpointCount else {
+                throw .invalidConfiguration(option: option, reason: "can have at most \(maximumEndpointCount) endpoints")
+            }
+            guard endpoints.allSatisfy(ZenohEndpoint.isWellFormed) else {
+                throw .invalidConfiguration(
+                    option: option,
+                    reason: "each must contain 1...512 printable ASCII bytes excluding quote and backslash"
+                )
+            }
         }
-        guard connect.allSatisfy(ZenohEndpoint.isWellFormed), mode != .client || !connect.isEmpty else {
-            throw .invalidConnectEndpoint
+        guard mode != .client || !connect.isEmpty else {
+            throw .invalidConfiguration(option: "connectEndpoints", reason: "client mode needs at least one endpoint")
         }
-        guard mode != .client || listen.isEmpty else { throw .listenEndpointsInClientMode }
-        guard listen.allSatisfy(ZenohEndpoint.isWellFormed), mode != .router || !listen.isEmpty else {
-            throw .invalidListenEndpoint
+        guard mode != .client || listen.isEmpty else {
+            throw .invalidConfiguration(
+                option: "listenEndpoints", reason: "client mode accepts no connections; use peer or router mode"
+            )
+        }
+        guard mode != .router || !listen.isEmpty else {
+            throw .invalidConfiguration(option: "listenEndpoints", reason: "router mode needs at least one endpoint")
         }
         let listeners = listen.map(ZenohEndpoint.init)
         guard !connect.map(ZenohEndpoint.init).contains(where: { target in
             listeners.contains { $0.accepts(target) }
         }) else {
-            throw .connectsToItself
+            throw .invalidConfiguration(
+                option: "connectEndpoints",
+                reason: "an endpoint leads to a listen endpoint of the same configuration"
+            )
         }
     }
 }

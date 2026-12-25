@@ -3,7 +3,7 @@
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Axoloty
 import AxolotyWire
-import AxolotyZenohCore
+internal import AxolotyZenohCore
 
 struct ExternalSubscription {
     let route: [UInt8]

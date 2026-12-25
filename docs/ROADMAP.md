@@ -66,7 +66,8 @@ and faster detection of lost hosts in [1.7.0](./releases/1.7.0.md)
 ### 1.8.0: a smaller Zenoh API
 
 - The public API of the experimental Zenoh products is reduced to what applications
-  need ([#1278](https://github.com/phynics/axoloty/issues/1278)).
+  need ([#1278](https://github.com/phynics/axoloty/issues/1278),
+  [ADR 0026](./adr/0026-smaller-zenoh-api.md)).
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh

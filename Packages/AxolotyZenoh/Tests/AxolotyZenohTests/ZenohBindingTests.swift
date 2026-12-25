@@ -415,8 +415,7 @@ struct ZenohBindingTests {
 
         let routeState = ZenohInboundRouteState(
             activeNamespace: "common",
-            externalRoutes: [Array("external/common/sensor".utf8)],
-            maximumProfileKeyLength: 256
+            externalRoutes: [Array("external/common/sensor".utf8)]
         )
         #expect(ZenohBindingSupport.inboundFrame(
             routeBytes: Array("axoloty/1/hosted/CHN:large/10000000-0000-4000-8000-000000000002".utf8),
@@ -705,13 +704,6 @@ struct ZenohBindingTests {
         }
     }
 
-    @Test("maps typed binding configuration failures to AxolotyError")
-    func mapsConfigurationFailures() {
-        #expect(throws: AxolotyError.self) {
-            _ = try ZenohBinding(connectEndpoints: ["invalid endpoint"])
-        }
-    }
-
     @Test("blocked session open on one binding does not stall publish, subscription changes, or receive drain on another")
     func blockedOpenDoesNotStallOtherBinding() async throws {
         let blockedSession = BlockingOpenZenohSession()
@@ -825,7 +817,7 @@ struct ZenohBindingTests {
 
         let narrowSession = RecordingZenohSession()
         let narrowBinding = try makeBinding(
-            configuration: try ZenohBindingConfiguration(receivePayloadCapacity: 2_047),
+            configuration: try ZenohBindingConfiguration(maximumPayloadBytes: 2_047),
             session: narrowSession
         )
         #expect(narrowBinding.maximumPayloadBytes == 2_047)
@@ -858,7 +850,6 @@ struct ZenohBindingTests {
 
         let referenceConfig = try ZenohBindingConfiguration.qualificationReference()
         #expect(referenceConfig.maximumPayloadBytes == 64 * 1024 * 1024)
-        #expect(referenceConfig.receivePayloadCapacity == 64 * 1024 * 1024)
     }
 
     @Test("two real façade peer bindings open, publish, and close concurrently")

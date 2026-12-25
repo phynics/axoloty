@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "baselineVersion": "1.8.0",
+  "toolchain": "Swift 6.4",
+  "generator": "swift symbolgraph-extract",
+  "classification": "Every listed declaration is reviewed API of an experimental product. It can still change in a minor release.",
+  "products": [
+    {
+      "product": "AxolotyZenoh",
+      "ownership": "The host Zenoh transport adapter.",
+      "symbols": [
+        {
+          "identifier": "s:12AxolotyZenoh0B11BindingModeO",
+          "name": "ZenohBindingMode",
+          "kind": "swift.enum",
+          "declaration": "enum ZenohBindingMode",
+          "classification": "experimental-api",
+          "conformances": [
+            "Swift.Equatable",
+            "Swift.Hashable",
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B11BindingModeO4peeryA2CmF",
+          "name": "ZenohBindingMode.peer",
+          "kind": "swift.enum.case",
+          "declaration": "case peer",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B11BindingModeO6clientyA2CmF",
+          "name": "ZenohBindingMode.client",
+          "kind": "swift.enum.case",
+          "declaration": "case client",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B11BindingModeO6routeryA2CmF",
+          "name": "ZenohBindingMode.router",
+          "kind": "swift.enum.case",
+          "declaration": "case router",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV",
+          "name": "ZenohBindingConfiguration",
+          "kind": "swift.struct",
+          "declaration": "struct ZenohBindingConfiguration",
+          "classification": "experimental-api",
+          "conformances": [
+            "Swift.Equatable",
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV15listenEndpointsSaySSGvp",
+          "name": "listenEndpoints",
+          "kind": "swift.property",
+          "declaration": "let listenEndpoints: [String]",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV16connectEndpointsSaySSGvp",
+          "name": "connectEndpoints",
+          "kind": "swift.property",
+          "declaration": "let connectEndpoints: [String]",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "let maximumPayloadBytes: Int",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV20maximumEndpointCountSivpZ",
+          "name": "maximumEndpointCount",
+          "kind": "swift.type.property",
+          "declaration": "static let maximumEndpointCount: Int",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV21gossipScoutingEnabledSbvp",
+          "name": "gossipScoutingEnabled",
+          "kind": "swift.property",
+          "declaration": "let gossipScoutingEnabled: Bool",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV22defaultPayloadCapacitySivpZ",
+          "name": "defaultPayloadCapacity",
+          "kind": "swift.type.property",
+          "declaration": "static let defaultPayloadCapacity: Int",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV24multicastScoutingEnabledSbvp",
+          "name": "multicastScoutingEnabled",
+          "kind": "swift.property",
+          "declaration": "let multicastScoutingEnabled: Bool",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV25maximumHostedPayloadBytesSivpZ",
+          "name": "maximumHostedPayloadBytes",
+          "kind": "swift.type.property",
+          "declaration": "static let maximumHostedPayloadBytes: Int",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV28maximumExternalRouteCapacitySivpZ",
+          "name": "maximumExternalRouteCapacity",
+          "kind": "swift.type.property",
+          "declaration": "static let maximumExternalRouteCapacity: Int",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV4mode16connectEndpoints06listenG024multicastScoutingEnabled06gossipjK019maximumPayloadBytesAcA0bC4ModeO_SaySSGSgALSbSgSbSit0A00A5ErrorOYKcfc",
+          "name": "init(mode:connectEndpoints:listenEndpoints:multicastScoutingEnabled:gossipScoutingEnabled:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(mode: ZenohBindingMode = .client, connectEndpoints: [String]? = nil, listenEndpoints: [String] = [], multicastScoutingEnabled: Bool? = nil, gossipScoutingEnabled: Bool = false, maximumPayloadBytes: Int = ZenohBindingConfiguration.defaultPayloadCapacity) throws(AxolotyError)",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B20BindingConfigurationV4modeAA0bC4ModeOvp",
+          "name": "mode",
+          "kind": "swift.property",
+          "declaration": "let mode: ZenohBindingMode",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC",
+          "name": "ZenohBinding",
+          "kind": "swift.class",
+          "declaration": "final class ZenohBinding",
+          "classification": "experimental-api",
+          "conformances": [
+            "Axoloty.AxolotyRuntimeTransport",
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC11wireProfile0A4Wire0fE0Ovp",
+          "name": "wireProfile",
+          "kind": "swift.property",
+          "declaration": "var wireProfile: WireProfile { get }",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC12capabilities0A028RuntimeTransportCapabilitiesVvp",
+          "name": "capabilities",
+          "kind": "swift.property",
+          "declaration": "var capabilities: RuntimeTransportCapabilities { get }",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC13classifyRoutey0A8Protocol0fE14ClassificationO0A4Wire9ByteSliceVF",
+          "name": "classifyRoute(_:)",
+          "kind": "swift.method",
+          "declaration": "func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC13configurationAcA0bC13ConfigurationV_tcfc",
+          "name": "init(configuration:)",
+          "kind": "swift.init",
+          "declaration": "convenience init(configuration: ZenohBindingConfiguration)",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC14setDiagnosticsyy0A0016RuntimeTransportE0CYaF",
+          "name": "setDiagnostics(_:)",
+          "kind": "swift.method",
+          "declaration": "func setDiagnostics(_ diagnostics: RuntimeTransportDiagnostics) async",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC17setFailureHandleryyy0A0016RuntimeTransportE0VYbcYaF",
+          "name": "setFailureHandler(_:)",
+          "kind": "swift.method",
+          "declaration": "func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC18setRecoveryHandleryyyyYbcYaF",
+          "name": "setRecoveryHandler(_:)",
+          "kind": "swift.method",
+          "declaration": "func setRecoveryHandler(_ handler: @escaping @Sendable () -> Void) async",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "var maximumPayloadBytes: Int { get }",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC23activateProfileInterest9namespaceySS_tYa0A00A5ErrorOYKF",
+          "name": "activateProfileInterest(namespace:)",
+          "kind": "swift.method",
+          "declaration": "func activateProfileInterest(namespace: String) async throws(AxolotyError)",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC25deactivateProfileInterest9namespaceySS_tYa0A00A5ErrorOYKF",
+          "name": "deactivateProfileInterest(namespace:)",
+          "kind": "swift.method",
+          "declaration": "func deactivateProfileInterest(namespace: String) async throws(AxolotyError)",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC4stopyyYaF",
+          "name": "stop()",
+          "kind": "swift.method",
+          "declaration": "func stop() async",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC5start7receive8lastWillyy0A019RuntimeInboundFrameOYbc_AG0h13TransportLastG0VSgtYaAG0A5ErrorOYKF",
+          "name": "start(receive:lastWill:)",
+          "kind": "swift.method",
+          "declaration": "func start(receive: @escaping @Sendable (RuntimeInboundFrame) -> Void, lastWill: RuntimeTransportLastWill?) async throws(AxolotyError)",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:12AxolotyZenoh0B7BindingC7performyy0A022RuntimeTransportEffectOYaAE0A5ErrorOYKF",
+          "name": "perform(_:)",
+          "kind": "swift.method",
+          "declaration": "func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError)",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:12AxolotyZenoh0B11BindingModeO",
+          "name": "!=(_:_:)",
+          "kind": "swift.func.op",
+          "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
+          "classification": "experimental-api"
+        },
+        {
+          "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:12AxolotyZenoh0B20BindingConfigurationV",
+          "name": "!=(_:_:)",
+          "kind": "swift.func.op",
+          "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
+          "classification": "experimental-api"
+        }
+      ]
+    }
+  ]
+}

@@ -36,8 +36,8 @@ struct ZenohSoftRecoveryTests {
         _ = binding.drainReceiveQueues()
 
         // More recoveries than route slots: a leaked subscription per episode
-        // would exhaust `maximumExternalRoutes` before the loop finishes.
-        let cycles = configuration.maximumExternalRoutes + 2
+        // would exhaust the route table before the loop finishes.
+        let cycles = ZenohBindingConfiguration.maximumExternalRouteCapacity + 2
         for cycle in 0..<cycles {
             let route = "legacy/soft-recovery/\(cycle)"
             Self.associate(route: route, session: session)

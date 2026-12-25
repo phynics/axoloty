@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-"""Normalize symbol graphs into the reviewed Core API inventory."""
+"""Normalize symbol graphs into the reviewed inventory of a public API."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import pathlib
 import sys
 
 
-PRODUCTS = (
+CORE_PRODUCTS = (
     ("Axoloty", "Host runtime, bounded scheduling, transport ownership, and diagnostics."),
     ("AxolotyWire", "Profile-neutral wire syntax, codecs, validation, and wire values."),
     ("AxolotyProtocol", "Sealed profiles, routing keys, bounded state, and shared processor."),
@@ -17,13 +17,27 @@ PRODUCTS = (
     ("AxolotyStaticRuntime", "Fixed synchronous composition around the shared processor."),
     ("AxolotyMQTT", "The host MQTT transport adapter."),
 )
+INVENTORIES = {
+    "core": {
+        "baselineVersion": "1.0.0",
+        "symbolClassification": "intentional-stable-api",
+        "classification": "Every listed declaration is intentional stable API for the frozen Core 1.0 products in 1.0 and later releases.",
+        "products": CORE_PRODUCTS,
+    },
+    "zenoh": {
+        "baselineVersion": "1.8.0",
+        "symbolClassification": "experimental-api",
+        "classification": "Every listed declaration is reviewed API of an experimental product. It can still change in a minor release.",
+        "products": (("AxolotyZenoh", "The host Zenoh transport adapter."),),
+    },
+}
 
 
 # The compiler derives these. The symbol graph lists them for only some types.
 DERIVED_CONFORMANCES = {"Swift.Copyable", "Swift.Escapable", "Swift.SendableMetatype"}
 
 
-def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str) -> dict[str, object]:
+def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str, classification: str) -> dict[str, object]:
     if not graph_paths:
         raise SystemExit(f"No symbol graph emitted for {module}")
 
@@ -47,7 +61,7 @@ def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str) -
                 "name": symbol.get("names", {}).get("title", precise),
                 "kind": symbol.get("kind", {}).get("identifier", "unknown"),
                 "declaration": declaration,
-                "classification": "intentional-stable-api",
+                "classification": classification,
             }
         for relationship in graph.get("relationships", []):
             if relationship["kind"] == "conformsTo":
@@ -69,20 +83,24 @@ def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str) -
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: normalize-core-api-baseline.py <symbol-graph-root> <output>")
-    graph_root = pathlib.Path(sys.argv[1])
-    output = pathlib.Path(sys.argv[2])
+    if len(sys.argv) != 4 or sys.argv[1] not in INVENTORIES:
+        raise SystemExit("usage: normalize-core-api-baseline.py core|zenoh <symbol-graph-root> <output>")
+    inventory = INVENTORIES[sys.argv[1]]
+    graph_root = pathlib.Path(sys.argv[2])
+    output = pathlib.Path(sys.argv[3])
     graph_paths = sorted(graph_root.rglob("*.symbols.json"))
     if not graph_paths:
         raise SystemExit(f"No symbol graphs found under {graph_root}")
     document = {
         "schemaVersion": 1,
-        "baselineVersion": "1.0.0",
+        "baselineVersion": inventory["baselineVersion"],
         "toolchain": "Swift 6.4",
         "generator": "swift symbolgraph-extract",
-        "classification": "Every listed declaration is intentional stable API for the frozen Core 1.0 products in 1.0 and later releases.",
-        "products": [read_product(graph_paths, module, ownership) for module, ownership in PRODUCTS],
+        "classification": inventory["classification"],
+        "products": [
+            read_product(graph_paths, module, ownership, inventory["symbolClassification"])
+            for module, ownership in inventory["products"]
+        ],
     }
     output.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

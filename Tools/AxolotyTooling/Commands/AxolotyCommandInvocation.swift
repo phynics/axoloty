@@ -22,6 +22,7 @@ enum AxolotyCommandInvocation: Equatable, Sendable {
     case wireCapture
     case zenohLive
     case zenohOffline
+    case zenohAPIBaseline(AxolotyZenohAPIBaseline.Mode)
     case embeddedConsumerPrepare(arguments: [String])
     case release(ReleaseCommand)
 }
@@ -36,6 +37,10 @@ struct AxolotyCommandParser: Sendable {
         }
         if arguments == ["zenoh", "offline"] {
             return .zenohOffline
+        }
+        if arguments.count == 3, arguments[0] == "zenoh", arguments[1] == "api-baseline",
+           let mode = AxolotyZenohAPIBaseline.Mode(rawValue: arguments[2]) {
+            return .zenohAPIBaseline(mode)
         }
         if arguments.first == "repository", arguments.dropFirst().first == "validate" {
             return .repositoryValidation(arguments: Array(arguments.dropFirst(2)))

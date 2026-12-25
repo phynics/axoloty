@@ -18,11 +18,7 @@ extension ZenohBinding {
     /// - Returns: `.coaty`, `.external`, or `.unrelated` for this binding.
     public func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification {
         let namespace = stateLock.withLock { activeNamespace }
-        return ZenohBindingSupport.classify(
-            route,
-            activeNamespace: namespace,
-            maximumProfileKeyLength: configuration.maximumProfileKeyBytes
-        )
+        return ZenohBindingSupport.classify(route, activeNamespace: namespace)
     }
 }
 #endif

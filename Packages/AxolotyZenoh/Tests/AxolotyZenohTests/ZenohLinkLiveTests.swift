@@ -26,7 +26,7 @@ extension ZenohPeerLiveIntegrationTests {
             streams.append(try builder.events(
                 matching: .channel(identifier: ThermometerSchema.telemetryChannel), buffering: .fail(capacity: 16)
             ))
-            runtimes.append(AxolotyRuntime(definition: try builder.finish(), transport: try ZenohBinding(mode: .peer)))
+            runtimes.append(AxolotyRuntime(definition: try builder.finish(), transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))))
         }
         // Zenoh also gives a peer its own messages.
         let everyone = Set(try (0..<4).map(hostID))
@@ -59,12 +59,12 @@ extension ZenohPeerLiveIntegrationTests {
                     identity: try RuntimeIdentity(id: hostID(index), name: "owner-\(index)"),
                     namespace: namespace, presence: presence
                 ).finish(),
-                transport: try ZenohBinding(mode: .peer)
+                transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
             )
         }
         let joiner = AxolotyRuntime(
             definition: try RuntimeBuilder(sourceID: hostID(3), namespace: namespace, presence: presence).finish(),
-            transport: try ZenohBinding(mode: .peer)
+            transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
         )
         try await withStoppedRuntimes(owners + [joiner]) {
             for owner in owners { try await owner.start() }
@@ -97,7 +97,7 @@ extension ZenohPeerLiveIntegrationTests {
         ))
         let later = AxolotyRuntime(
             definition: try RuntimeBuilder(sourceID: hostID(1), namespace: namespace).finish(),
-            transport: try ZenohBinding(mode: .peer)
+            transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
         )
         try await withStoppedRuntimes([alone, later]) {
             try await alone.start()
@@ -120,13 +120,13 @@ extension ZenohPeerLiveIntegrationTests {
         )
         let requester = AxolotyRuntime(
             definition: try RuntimeBuilder(sourceID: hostID(0), namespace: namespace).finish(),
-            transport: try ZenohBinding(mode: .peer)
+            transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
         )
         let providers = try (1...2).map { index in
             let object = try record(index)
             var builder = try RuntimeBuilder(sourceID: hostID(index), namespace: namespace)
             try builder.respondToDiscovery(of: thermometers) { _ in object }
-            return AxolotyRuntime(definition: try builder.finish(), transport: try ZenohBinding(mode: .peer))
+            return AxolotyRuntime(definition: try builder.finish(), transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer)))
         }
         try await withStoppedRuntimes([requester] + providers) {
             try await providers[0].start()

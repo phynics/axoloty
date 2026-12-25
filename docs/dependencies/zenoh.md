@@ -131,7 +131,7 @@ touch its listed paths.
 ## Offline host verification
 
 The `zenoh-offline` tier proves the package without a router. It never starts
-`zenohd`. It has two nodes:
+`zenohd`. It has three nodes:
 
 - `zenoh-offline-package` provisions only the pinned `zenoh-c` archive through
   the same checksum-verified path as `zenoh-live`, under
@@ -146,13 +146,16 @@ The `zenoh-offline` tier proves the package without a router. It never starts
   self-contained façade header. The only unresolved symbols it allows are the
   `axoloty_zenoh_*` façade entry points, which firmware supplies, and the
   runtime symbols that the Core Embedded Swift gate also allows.
+- `zenoh-api-compatibility` compares the public symbols of `AxolotyZenoh` with those
+  of the last release. See
+  [versioning](../versioning.md#frozen-10-products).
 
 ```sh
 make test-tier TIER=zenoh-offline
 ```
 
 On macOS arm64, the native tier runs only `zenoh-offline-package`.
-`zenoh-core-embedded` stays Linux-only, like the Core Embedded Swift gate:
+The other two nodes stay Linux-only, like the Core gates:
 
 ```sh
 swift run --package-path Tools axoloty-tool test-tier zenoh-offline

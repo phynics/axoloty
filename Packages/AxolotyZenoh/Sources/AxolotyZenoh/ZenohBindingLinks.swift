@@ -2,7 +2,7 @@
 
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
 @_spi(AxolotyRuntimeAdapter) import Axoloty
-import AxolotyZenohCore
+internal import AxolotyZenohCore
 
 @_spi(AxolotyRuntimeAdapter)
 extension ZenohBinding: RuntimeLinkReportingTransport {
