@@ -236,7 +236,7 @@ extension RuntimeContractWire {
         _ values: [Value], using codec: RuntimeValueCodec<Value>, objectType: String, wire: WireCodec
     ) throws(RuntimeContractError) -> [UInt8] {
         let isJSON = wire.profile == .coaty3JSON
-        // The profile-neutral writer stops at 24 items in one CBOR array.
+        // Each object is encoded on its own, so the array is put together here.
         var array = isJSON ? [UInt8(ascii: "[")] : try cborArrayHead(values.count)
         for (index, value) in values.enumerated() {
             if isJSON, index > 0 { array.append(UInt8(ascii: ",")) }

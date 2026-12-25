@@ -477,7 +477,8 @@ actor ProtocolExecutor {
             if presencePolicy == .enabled {
                 startPresenceTimer(nowMS: presenceClock.nowMS())
             }
-            guard await startRuntimeModules() else {
+            // A stop changes the state before it stops the modules.
+            guard await startRuntimeModules(), ![.stopping, .stopped, .closed].contains(state) else {
                 return .runtime(code: .notStarted, reason: "runtime start was superseded while its modules started")
             }
             return nil

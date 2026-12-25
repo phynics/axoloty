@@ -621,10 +621,9 @@ extension WireWriter {
 extension WireWriter {
     /// Opens one CBOR container and reserves its head byte.
     ///
-    /// A container of at most ``WireBufferConfig/maxIndexedFields`` chunks
-    /// needs a single-byte head, so the head is reserved on open and patched
-    /// with the exact count on close. Only one container may be open at a
-    /// time; a nested container must be pre-encoded and spliced instead.
+    /// Most containers need a single-byte head, so one byte is reserved on open
+    /// and the exact count is written on close. Only one container may be open
+    /// at a time; a nested container must be pre-encoded and spliced instead.
     private mutating func cborBeginContainer(_ kind: CBORContainer) throws(WireEncodeError) {
         guard cborContainer == .none else { throw .invalidValue }
         try writeByte(kind == .map ? 0xA0 : 0x80)

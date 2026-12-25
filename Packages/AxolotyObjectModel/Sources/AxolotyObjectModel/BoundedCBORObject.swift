@@ -116,7 +116,6 @@ public struct BoundedCBORObject<let byteCapacity: Int, let fieldCapacity: Int>: 
 private func objectError(_ error: WireDecodeError) -> ObjectError {
     switch error.reason {
     case .fieldIndexOverflow: ObjectError(.fieldIndexOverflow, byteOffset: error.byteOffset)
-    case .payloadExceedsLimit: ObjectError(.capacityExceeded, byteOffset: error.byteOffset)
     default: ObjectError(.invalidObject, byteOffset: error.byteOffset)
     }
 }

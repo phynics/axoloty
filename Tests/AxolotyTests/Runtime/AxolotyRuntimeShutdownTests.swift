@@ -67,6 +67,30 @@ extension AxolotyRuntimeTests {
         #expect(await runtime.state() == .stopped)
     }
 
+    @Test("start throws when a stop begins before the last module has started")
+    func stopBeginsDuringModuleStart() async throws {
+        // The stop needs some steps until it reaches the modules. Repeat, so that
+        // the module start also ends before that.
+        for _ in 0..<20 {
+            let started = Mutex<AxolotyRuntime?>(nil)
+            var builder = try RuntimeBuilder(sourceID: .zero, namespace: "test")
+            try builder.registerRuntimeModule(RuntimeModuleRegistration(
+                start: { _ in
+                    guard let runtime = started.withLock({ $0 }) else { return }
+                    Task { await runtime.stop() }
+                    while await runtime.state() == .running { await Task.yield() }
+                },
+                run: { _ in }
+            ), key: "module")
+            let runtime = AxolotyRuntime(definition: try builder.finish(), transport: TestTransport())
+            started.withLock { $0 = runtime }
+
+            await #expect(throws: AxolotyError.self) { try await runtime.start() }
+            await runtime.stop()
+            #expect(await runtime.executor.runtimeModuleTasks.isEmpty)
+        }
+    }
+
     @Test("stop sends every accepted message before it closes the transport", arguments: ShutdownRuntime.allCases)
     func stopSendsAcceptedMessages(_ kind: ShutdownRuntime) async throws {
         let transport = StuckSendTransport { $0.route.contains("CHN:") }

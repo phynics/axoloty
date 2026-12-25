@@ -12,8 +12,7 @@ import Foundation
 ///
 /// An object holds at most `WireBufferConfig.maxIndexedFields` (24) top-level
 /// fields, for every contract value. A larger one is not encodable, and
-/// ``object(encode:decode:)`` cannot decode it. A CBOR writer also stops at 24
-/// items in one array.
+/// ``object(encode:decode:)`` cannot decode it.
 public struct RuntimeValueCodec<Value: Sendable>: Sendable {
     let encodeValue: @Sendable (Value, inout WireWriter) throws -> Void
     let decodeValue: @Sendable (ByteSlice, WireCodec) throws -> Value

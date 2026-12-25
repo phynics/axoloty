@@ -62,8 +62,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   missing afterwards. The registry also uses three event streams fewer.
 - A session that is lost and recovered again while the runtime still recovers from
   an earlier loss gets all announcements again (#1306). Peers could miss the
-  runtime until its next reconnect. If this happened while IO routing or
-  SensorThings started again, the runtime could stay in `.reconnecting`.
+  runtime until its next reconnect. With a custom transport for `coaty/3`, the
+  runtime could also stay in `.reconnecting` if this happened while IO routing or
+  SensorThings started again.
 - An object filter on a property name with a backslash, a quote or a control
   character matches (#1309). It never matched, and encoding it again changed the
   name.
