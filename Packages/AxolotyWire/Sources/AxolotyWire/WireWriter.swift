@@ -228,6 +228,11 @@ extension WireWriter {
         #endif
     }
 
+    /// Writes a JSON value that is already validated.
+    mutating func writeTrustedValue(_ value: ByteSlice) throws(WireEncodeError) {
+        try writeByteSlice(value)
+    }
+
     /// Writes one string value from encoded string-content bytes.
     ///
     /// The JSON engine treats the bytes as encoded JSON string content; the

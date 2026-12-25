@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-@_spi(AxolotyProtocol) @testable import AxolotyWire
+@_spi(AxolotyProtocol) @_spi(AxolotyRuntimeAdapter) @testable import AxolotyWire
 import Testing
 
 private let objectID = "33333333-3333-4333-8333-333333333333"
@@ -132,7 +132,7 @@ struct WireNestedObjectTests {
     private func write(
         _ value: [UInt8], _ profile: WireProfile, _ body: (inout WireWriter, ByteSlice) throws -> Void
     ) throws -> [UInt8] {
-        var output = [UInt8](repeating: 0, count: 2_048)
+        var output = [UInt8](repeating: 0, count: 8_192)
         let count = try output.withUnsafeMutableBufferPointer { buffer in
             try value.withUnsafeBufferPointer { input in
                 var writer = WireCodec(profile: profile).writer(buffer: buffer.baseAddress!, capacity: buffer.count)
@@ -264,10 +264,57 @@ struct WireNestedObjectTests {
         #expect(identity.objectType?.ownedBytes() == object.readString("objectType")?.ownedBytes())
     }
 
+    @Test("several fields are read in one walk", arguments: profiles)
+    func severalFields(profile: WireProfile) throws {
+        let list = profile == .coaty3JSON ? Array("[1, {\"objectId\":2}]".utf8) : [0x82, 0x01, 0x02]
+        let fields = [("list", list)] + properties(256, profile) + [("last", text("z", profile))]
+        let value = object(fields, profile)
+        try value.withUnsafeBufferPointer { buffer in
+            let nested = try #require(WireCodec(profile: profile, maximumPayloadBytes: value.count).nestedObject(
+                validating: ByteSlice(bytes: buffer.baseAddress!, length: buffer.count)
+            ))
+            let values = nested.readValues(["last", "missing", "objectId", "list"])
+            #expect(values[0]?.ownedBytes() == text("z", profile))
+            #expect(values[1] == nil)
+            #expect(values[2]?.ownedBytes() == text(objectID, profile))
+            #expect(values[3]?.ownedBytes() == list)
+        }
+    }
+
+    // MARK: - Typed values
+
+    @Test("a nested JSON value is written and counted at any size", arguments: [0, 1, 24, 25, 256, 300])
+    func nestedJSONValue(count: Int) throws {
+        let value = json((0..<count).map { "k\($0)" })
+        #expect(fieldCount(value) == count)
+        #expect(fieldCount([0x20, 0x0A] + value + [0x20]) == count)
+        let written = try write(value, .coaty3JSON) { writer, slice in try writer.writeNestedJSONValue(slice) }
+        #expect(written == value)
+        for refused in [Array(value.dropLast()), value + value, []] {
+            #expect(throws: WireEncodeError.invalidValue) {
+                try write(refused + [0x20], .coaty3JSON) { writer, slice in try writer.writeNestedJSONValue(slice) }
+            }
+        }
+    }
+
+    @Test("counting the fields of any bytes ends", arguments: [
+        "1", "[1,2]", "\"a\"", "{", "{\"", "{\"a", "{\"a\\", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":[", "{\"a\":\"\\",
+    ])
+    func malformedFieldCount(text: String) {
+        #expect(fieldCount(Array(text.utf8)) <= 1)
+    }
+
+    private func fieldCount(_ bytes: [UInt8]) -> Int {
+        bytes.withUnsafeBufferPointer {
+            WireReader.jsonFieldCount(ByteSlice(bytes: $0.baseAddress!, length: $0.count))
+        }
+    }
+
     // MARK: - Repeated keys among many
 
     @Test("a repeated key is found in every pass", arguments: [
-        (0, 1), (0, 999), (46, 47), (47, 48), (48, 49), (48, 999), (95, 96), (500, 999), (998, 999),
+        (0, 1), (0, 999), (23, 24), (24, 25), (47, 48), (48, 49), (85, 86), (86, 87), (86, 999),
+        (171, 172), (254, 255), (255, 256), (500, 999), (998, 999),
     ])
     func repeatedKeyInAnyPass(first: Int, second: Int) {
         var keys = (0..<1_000).map { "k\($0)" }
@@ -292,7 +339,7 @@ struct WireNestedObjectTests {
     func boundedPasses() {
         // Each pass reads the large value. Two passes after the first fit.
         let value = [UInt8](repeating: 0x61, count: 6 * 1_024 * 1_024)
-        for (count, isAccepted) in [(144, true), (145, false)] {
+        for (count, isAccepted) in [(258, true), (259, false)] {
             let keys = (0..<(count - 1)).map { "k\($0)" }
             var bytes = json(keys)
             bytes.removeLast()

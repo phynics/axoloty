@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import AxolotyWire
+@_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
 
 /// Encodes and decodes one complete value for a typed contract.
@@ -10,12 +10,15 @@ import Foundation
 /// behave differently per profile. They never run on the runtime's executor:
 /// they run on the caller's task or on the handler's task.
 ///
-/// An object holds at most `WireBufferConfig.maxIndexedFields` (24) top-level
-/// fields, for every contract value. A larger one is not encodable, and
-/// ``object(encode:decode:)`` cannot decode it.
+/// An object holds at most 256 top-level fields on `coaty/3` and 24 on
+/// `axoloty/1`. A codec from ``object(encode:decode:)`` holds at most 24 on both.
+/// A larger object is not encodable, and a typed observer, responder or request
+/// reports it as undecodable. A nested object has no such limit.
 public struct RuntimeValueCodec<Value: Sendable>: Sendable {
     let encodeValue: @Sendable (Value, inout WireWriter) throws -> Void
     let decodeValue: @Sendable (ByteSlice, WireCodec) throws -> Value
+    /// Whether the codec reads fields with the index of a `WireReader`.
+    private(set) var isIndexed = false
 
     /// Creates a codec.
     ///
@@ -41,6 +44,9 @@ public struct RuntimeValueCodec<Value: Sendable>: Sendable {
     /// Creates a codec for an object-shaped value.
     ///
     /// The value is validated as one object before `decode` reads its fields.
+    /// The object holds at most 24 top-level fields, in both directions and on
+    /// both profiles, because the reader keeps an index of that size. For a
+    /// larger object use ``json()`` or ``init(encode:decode:)``.
     ///
     /// - Parameters:
     ///   - encode: Writes `value` as one object.
@@ -51,7 +57,8 @@ public struct RuntimeValueCodec<Value: Sendable>: Sendable {
         encode: @escaping @Sendable (Value, inout WireWriter) throws -> Void,
         decode: @escaping @Sendable (WireReader, WireCodec) throws -> Value
     ) -> Self {
-        Self(encode: encode) { bytes, codec in
+        var valueCodec = Self(encode: encode) { bytes, codec in
+            try RuntimeContractWire.requireFieldLimit(bytes, wire: codec, isIndexed: true)
             let result: Result<Value, any Error> = bytes.withBytes { pointer, count in
                 Result {
                     let reader = codec.reader(
@@ -63,6 +70,8 @@ public struct RuntimeValueCodec<Value: Sendable>: Sendable {
             }
             return try result.get()
         }
+        valueCodec.isIndexed = true
+        return valueCodec
     }
 }
 
@@ -81,7 +90,11 @@ extension RuntimeValueCodec where Value == [UInt8] {
                         slice,
                         wire: WireCodec(profile: writer.profile, maximumPayloadBytes: writer.capacity)
                     )
-                    try writer.writeRawValue(slice)
+                    if writer.profile == .coaty3JSON {
+                        try writer.writeNestedJSONValue(slice)
+                    } else {
+                        try writer.writeRawValue(slice)
+                    }
                 }
             },
             decode: { bytes, _ in
@@ -112,7 +125,7 @@ extension RuntimeValueCodec where Value: Codable {
     ///   To change an object that another application owns, use ``encoded``.
     ///
     /// The value can be an object, an array, or a single number, string or
-    /// Boolean. The usual limits apply: 24 top-level fields and the payload
+    /// Boolean. The usual limits apply: 256 top-level fields and the payload
     /// size. A Coaty object needs `objectId`, `coreType`, `objectType` and
     /// `name` as properties.
     ///

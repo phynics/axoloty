@@ -82,7 +82,8 @@ extension AxolotyRuntime {
     ///
     /// No other `objectType` arrives. An object the codec refuses is delivered
     /// as ``RuntimeTypedEventFailure/undecodable(reason:)``, as is an object
-    /// with more than 24 top-level fields. Observe the raw events to read one.
+    /// with too many fields for ``RuntimeValueCodec``. Observe the raw events to
+    /// read one.
     ///
     /// **Advertise is not a state-update channel.** A repeated Advertise of one
     /// object by one source is delivered as follows:

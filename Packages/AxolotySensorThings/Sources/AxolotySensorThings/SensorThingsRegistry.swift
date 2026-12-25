@@ -4,7 +4,7 @@ import Axoloty
 import AxolotyObjectModel
 import AxolotySensorThingsModel
 import AxolotyProtocol
-import AxolotyWire
+@_spi(AxolotyProtocol) import AxolotyWire
 
 /// The bounded predicate representation accepted by the Thing-driven Sensor
 /// registry. The predicate is encoded into the query during configuration and
@@ -286,8 +286,11 @@ private actor SensorThingsRegistryCoordinator {
               let sensorUUID = UUID16(parsing: channel),
               let pair = catalogue.deliverableSensor(ObjectID(uuid: sensorUUID)),
               let objectBytes = wrappedObject(event.value, field: "object") else { return }
-        guard let observation = decodeSnapshot(Observation.self, bytes: objectBytes) else {
-            await diagnose(registryMalformed("Observation Channel payload"))
+        let observation: SensorThingsObjectSnapshot<Observation>
+        do throws(ObjectError) {
+            observation = try decodeSnapshot(Observation.self, bytes: objectBytes)
+        } catch {
+            await diagnose(registryRefusal("Observation Channel payload", error))
             return
         }
         guard observation.envelope.parentObjectID == pair.0.envelope.objectID else { return }
@@ -313,21 +316,19 @@ private actor SensorThingsRegistryCoordinator {
             return
         }
         let outcome: SensorThingsCatalogue.Outcome
-        switch type {
-        case "coaty.sensorThings.Thing":
-            guard let decoded = decodeSnapshot(Thing.self, bytes: objectBytes) else {
-                await diagnose(registryMalformed("Thing object"))
+        do throws(ObjectError) {
+            switch type {
+            case "coaty.sensorThings.Thing":
+                outcome = catalogue.apply(thing: try decodeSnapshot(Thing.self, bytes: objectBytes))
+            case "coaty.sensorThings.Sensor":
+                let decoded = try decodeSnapshot(Sensor.self, bytes: objectBytes)
+                guard matchesFilter(sensorBytes: objectBytes) else { return }
+                outcome = catalogue.apply(sensor: decoded)
+            default:
                 return
             }
-            outcome = catalogue.apply(thing: decoded)
-        case "coaty.sensorThings.Sensor":
-            guard let decoded = decodeSnapshot(Sensor.self, bytes: objectBytes) else {
-                await diagnose(registryMalformed("Sensor object"))
-                return
-            }
-            guard matchesFilter(sensorBytes: objectBytes) else { return }
-            outcome = catalogue.apply(sensor: decoded)
-        default:
+        } catch {
+            await diagnose(registryRefusal(type == "coaty.sensorThings.Thing" ? "Thing object" : "Sensor object", error))
             return
         }
         await publish(outcome, diagnose: diagnose)
@@ -409,6 +410,19 @@ private func registryMalformed(_ subject: String) -> RuntimeDiagnostic {
     RuntimeDiagnostic(kind: .malformedPayload, detail: "Thing-driven Sensor registry ignored malformed \(subject)")
 }
 
+/// A diagnostic that tells an object above the limits from a malformed one.
+private func registryRefusal(_ subject: String, _ error: ObjectError) -> RuntimeDiagnostic {
+    switch error.reason {
+    case .capacityExceeded, .fieldIndexOverflow:
+        RuntimeDiagnostic(
+            kind: .capacityExceeded,
+            detail: "Thing-driven Sensor registry ignored a \(subject) above 24 fields or 2,048 bytes"
+        )
+    default:
+        registryMalformed(subject)
+    }
+}
+
 private func reportRegistryReceipt(
     _ receipt: RuntimeReceipt,
     runtime: RuntimeModuleContext,
@@ -476,19 +490,29 @@ private func wrappedObject(_ payload: [UInt8], field: StaticString) -> [UInt8]? 
 }
 
 private func objectType(bytes: [UInt8]) -> String? {
-    withAdmittedPayload(bytes) { $0.readString("objectType")?.asString() }
+    // An object of any size has a type, so the walk uses no index of fields.
+    bytes.withUnsafeBufferPointer { buffer in
+        guard let base = buffer.baseAddress else { return nil }
+        return WireCodec(profile: .coaty3JSON, maximumPayloadBytes: buffer.count)
+            .nestedObject(validating: ByteSlice(bytes: base, length: buffer.count))?
+            .readString("objectType")?.asString()
+    }
 }
 
 private func decodeSnapshot<Schema: SensorThingsTopLevelSchema>(
     _ type: Schema.Type,
     bytes: [UInt8]
-) -> SensorThingsObjectSnapshot<Schema>? {
-    bytes.withUnsafeBufferPointer { buffer in
-        guard let base = buffer.baseAddress,
-              let object = try? Object<Schema>(decoding: ByteSlice(bytes: base, length: buffer.count))
-        else { return nil }
-        return try? SensorThingsObjectSnapshot(object: object)
+) throws(ObjectError) -> SensorThingsObjectSnapshot<Schema> {
+    let result: Result<SensorThingsObjectSnapshot<Schema>, ObjectError> = bytes.withUnsafeBufferPointer { buffer in
+        guard let base = buffer.baseAddress else { return .failure(ObjectError(.invalidObject)) }
+        do throws(ObjectError) {
+            let object = try Object<Schema>(decoding: ByteSlice(bytes: base, length: buffer.count))
+            return .success(try SensorThingsObjectSnapshot(object: object))
+        } catch {
+            return .failure(error)
+        }
     }
+    return try result.get()
 }
 
 private func decodeResponse(_ payload: [UInt8]) -> (object: [UInt8], related: [[UInt8]])? {
