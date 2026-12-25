@@ -17,6 +17,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   application sees it in `presenceExpiries()`, as before. All hosts need this
   release. For others the lease still decides. See
   [When a host is lost](docs/transports/zenoh.md#when-a-host-is-lost).
+- Experimental Zenoh: encrypted links with QUIC and certificates on both sides (#1285).
+  Set `security` on `ZenohBinding` and use `quic/` endpoints.
+  `ZenohBinding.certificateRefusals()` says how many certificates were refused, and why.
+  See [Connect over networks that you do not trust](docs/transports/zenoh.md#connect-over-networks-that-you-do-not-trust).
 
 ### Changed
 
@@ -28,6 +32,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - Experimental Zenoh: the pinned `zenoh-c` is 1.10.2 instead of 1.10.0 (#1285).
   Install the new archive on your build machines. The names and checksums are in
   [Host artifacts](docs/dependencies/zenoh.md#host-artifacts).
+- Experimental Zenoh: three kinds of endpoints are now a configuration error (#1285): a
+  literal public address in `listenEndpoints` without encryption, `quic/` without
+  `security`, and `tls/`, because the pinned Zenoh can crash with it.
 
 ## [1.6.1] - 2026-12-25
 

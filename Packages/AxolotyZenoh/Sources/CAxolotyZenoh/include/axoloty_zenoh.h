@@ -86,6 +86,16 @@ typedef enum {
 /// The most connect endpoints of one session, and the most listen endpoints.
 #define AXOLOTY_ZENOH_MAX_ENDPOINTS 4
 
+/// The largest file path in ``axoloty_zenoh_security_t``, in bytes.
+#define AXOLOTY_ZENOH_MAX_PATH_BYTES 1024
+
+/// The most names in ``axoloty_zenoh_security_t/allowed_names``.
+#define AXOLOTY_ZENOH_MAX_ALLOWED_NAMES 64
+
+/// The largest name in ``axoloty_zenoh_security_t/allowed_names``, in bytes. A
+/// certificate cannot have a longer common name.
+#define AXOLOTY_ZENOH_MAX_ALLOWED_NAME_BYTES 64
+
 /// The largest key expression the façade accepts, in bytes.
 #define AXOLOTY_ZENOH_MAX_KEY_BYTES 256
 
@@ -120,6 +130,69 @@ typedef struct axoloty_zenoh_endpoint_t {
     /// The number of valid bytes at ``bytes``.
     uint32_t length;
 } axoloty_zenoh_endpoint_t;
+
+/// One borrowed text without a terminating zero.
+typedef struct axoloty_zenoh_text_t {
+    /// Borrowed UTF-8 bytes.
+    const uint8_t *bytes;
+    /// The number of valid bytes at ``bytes``.
+    uint32_t length;
+} axoloty_zenoh_text_t;
+
+/// The certificates for QUIC links (since 2.7.0).
+///
+/// Each side of a link must show a certificate. The listening side accepts only those of
+/// the private authority. The connecting side checks that the certificate has the name or
+/// address of the endpoint, and also accepts public authorities, because Zenoh cannot
+/// turn them off yet. ``allowed_names`` with names that no public authority issues
+/// refuses these. No check can be turned off.
+///
+/// Zenoh reads the files again when it connects. A listening session keeps the files
+/// that it opened with. A path has at most ``AXOLOTY_ZENOH_MAX_PATH_BYTES`` bytes, and
+/// no control character or one of `"`, `\`, `;`, `?` and `#`.
+typedef struct axoloty_zenoh_security_t {
+    /// Path of the PEM file with the certificate of the private authority.
+    axoloty_zenoh_text_t authority_file;
+    /// Path of the PEM file with the certificate of this host.
+    axoloty_zenoh_text_t certificate_file;
+    /// Path of the PEM file with the private key of this host.
+    axoloty_zenoh_text_t private_key_file;
+    /// The common names of the certificates whose hosts may exchange messages with
+    /// this one, or `NULL` for every certificate of the authority. Each has 1 to
+    /// ``AXOLOTY_ZENOH_MAX_ALLOWED_NAME_BYTES`` printable ASCII bytes, and no `"`,
+    /// `\` or `*`. A host with another name can connect, but no message passes.
+    const axoloty_zenoh_text_t *allowed_names;
+    /// The number of elements at ``allowed_names``. At most
+    /// ``AXOLOTY_ZENOH_MAX_ALLOWED_NAMES``.
+    uint32_t allowed_name_count;
+} axoloty_zenoh_security_t;
+
+/// Why a host refused a certificate.
+typedef enum {
+    /// No certificate was refused.
+    AXOLOTY_ZENOH_CERTIFICATE_ACCEPTED = 0,
+    /// It does not come from the private authority. The other authority can have the
+    /// same name.
+    AXOLOTY_ZENOH_CERTIFICATE_UNKNOWN_AUTHORITY = 1,
+    /// It has expired.
+    AXOLOTY_ZENOH_CERTIFICATE_EXPIRED = 2,
+    /// It does not have the name or address of the endpoint.
+    AXOLOTY_ZENOH_CERTIFICATE_WRONG_NAME = 3,
+    /// Its common name is not in ``axoloty_zenoh_security_t/allowed_names``.
+    AXOLOTY_ZENOH_CERTIFICATE_NOT_ALLOWED = 4,
+    /// Another reason, such as a certificate that is not valid yet.
+    AXOLOTY_ZENOH_CERTIFICATE_INVALID = 5,
+} axoloty_zenoh_certificate_problem_t;
+
+/// The refused certificates of this process.
+typedef struct axoloty_zenoh_certificate_refusals_t {
+    /// How many times a certificate was refused. It wraps around.
+    uint32_t count;
+    /// Why the last one was refused.
+    axoloty_zenoh_certificate_problem_t problem;
+    /// Whether another host refused the certificate of this one.
+    bool is_own_certificate;
+} axoloty_zenoh_certificate_refusals_t;
 
 /// A bounded session configuration.
 ///
@@ -162,6 +235,15 @@ typedef struct axoloty_zenoh_config_t {
     /// The number of elements at ``listen_endpoints``. At most
     /// ``AXOLOTY_ZENOH_MAX_ENDPOINTS``.
     uint32_t listen_endpoint_count;
+    /// Borrowed certificates for QUIC links, or `NULL` for none (since 2.7.0).
+    ///
+    /// A `quic/` endpoint needs them. With them, every endpoint is `quic/` without
+    /// settings after `#`, or `tcp/`. A peer without a listen endpoint then accepts
+    /// QUIC links on a port that the system chooses. A peer that
+    /// looks for other hosts by multicast or gossip needs allowed names and has no
+    /// `tcp/` endpoint. An implementation without
+    /// certificates returns ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+    const axoloty_zenoh_security_t *security;
 } axoloty_zenoh_config_t;
 
 /// An open Axoloty Zenoh session.
@@ -492,6 +574,21 @@ typedef struct axoloty_zenoh_link_status_t {
 ///   ``AXOLOTY_ZENOH_TRANSPORT_ERROR``, or ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
 axoloty_zenoh_result_t axoloty_zenoh_link_status(const axoloty_zenoh_session_t *session,
                                                  axoloty_zenoh_link_status_t *out_status);
+
+/// Reads the refused certificates of this process (since 2.7.0). Host only.
+///
+/// Zenoh does not say to which session a refusal belongs. It reports refusals only
+/// in its log, so the first session with certificates takes over that log. If the
+/// application set up the log before, only refusals of names that are not allowed
+/// are counted.
+///
+/// - Parameters:
+///   - out_refusals: Receives all refusals. Must not be `NULL`.
+///   - out_connecting: Receives only the refusals on links that this process tried to
+///     open, or `NULL`.
+/// - Returns: ``AXOLOTY_ZENOH_OK``, or ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+axoloty_zenoh_result_t axoloty_zenoh_certificate_refusals(axoloty_zenoh_certificate_refusals_t *out_refusals,
+                                                          axoloty_zenoh_certificate_refusals_t *out_connecting);
 
 /// Declares that this host is alive (since 2.6.0). Host only.
 ///

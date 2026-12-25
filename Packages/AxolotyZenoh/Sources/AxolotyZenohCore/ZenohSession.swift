@@ -188,7 +188,14 @@ public struct ZenohSession: ~Copyable {
                 cConfiguration.further_connect_endpoint_count = UInt32(further.count)
                 cConfiguration.listen_endpoints = listen.baseAddress
                 cConfiguration.listen_endpoint_count = UInt32(listen.count)
-                return axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+                guard let certificates = configuration.certificates else {
+                    return axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+                }
+                return certificates.withCSecurity { security in
+                    cConfiguration.security = security
+                    defer { cConfiguration.security = nil }
+                    return axoloty_zenoh_open_with_payload_limit(&cConfiguration, payloadLimit, &cSession)
+                }
             }
         }
     }

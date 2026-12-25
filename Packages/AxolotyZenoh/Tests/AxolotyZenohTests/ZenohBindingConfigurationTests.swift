@@ -140,6 +140,7 @@ struct ZenohBindingConfigurationTests {
             "listenEndpoints",
             "multicastScoutingEnabled",
             "gossipScoutingEnabled",
+            "security",
             "maximumProfileKeyBytes",
             "maximumExternalRoutes",
             "receiveKeyCapacity",
@@ -208,25 +209,25 @@ struct ZenohBindingConfigurationTests {
 
     @Test("each endpoint list holds four entries")
     func endpointListsAreBounded() throws(ZenohBindingConfigurationError) {
-        let four = (1...4).map { "tcp/192.0.2.\($0):7447" }
+        let four = (1...4).map { "tcp/10.0.2.\($0):7447" }
         #expect(try ZenohBindingConfiguration(connectEndpoints: four).connectEndpoints == four)
         #expect(throws: ZenohBindingConfigurationError.tooManyEndpoints) {
-            try ZenohBindingConfiguration(connectEndpoints: four + ["tcp/192.0.2.5:7447"])
+            try ZenohBindingConfiguration(connectEndpoints: four + ["tcp/10.0.2.5:7447"])
         }
         #expect(throws: ZenohBindingConfigurationError.tooManyEndpoints) {
-            try ZenohBindingConfiguration(mode: .peer, listenEndpoints: four + ["tcp/192.0.2.5:7447"])
+            try ZenohBindingConfiguration(mode: .peer, listenEndpoints: four + ["tcp/10.0.2.5:7447"])
         }
     }
 
     @Test("a host does not connect to its own listen endpoint", arguments: [
-        ("tcp/192.0.2.1:7447", "tcp/192.0.2.1:7447", true),
+        ("tcp/10.0.2.1:7447", "tcp/10.0.2.1:7447", true),
         ("tcp/127.0.0.1:7447", "tcp/0.0.0.0:7447", true),
         ("tcp/localhost:7447", "tcp/[::]:7447#iface=eth0", true),
         ("tcp/[::1]:7447?prio=1", "tcp/[::]:7447", true),
         ("tcp/LOCALHOST:7447", "tcp/127.0.0.1:7447", true),
         ("tcp/127.0.0.1:7448", "tcp/0.0.0.0:7447", false),
         ("udp/127.0.0.1:7447", "tcp/0.0.0.0:7447", false),
-        ("tcp/192.0.2.2:7447", "tcp/0.0.0.0:7447", false),
+        ("tcp/10.0.2.2:7447", "tcp/0.0.0.0:7447", false),
         ("tcp/127.0.0.1:0", "tcp/127.0.0.1:0", false),
     ])
     func refusesOwnListenEndpoint(connect: String, listen: String, isRefused: Bool) {
@@ -247,6 +248,159 @@ struct ZenohBindingConfigurationTests {
         }
         #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
             try ZenohBindingConfiguration(mode: .peer, connectEndpoints: [String(repeating: "x", count: 513)])
+        }
+    }
+
+    private static let security = ZenohLinkSecurity(
+        authorityFile: "/certificates/ca.pem", certificateFile: "/certificates/host.pem",
+        privateKeyFile: "/certificates/host.key", allowedNames: ["entry-a"]
+    )
+
+    @Test("without certificates, a host does not listen on a literal public address", arguments: [
+        ("tcp/203.0.113.7:7447", true),
+        ("tcp/[2001:db8::7]:7447", true),
+        ("tcp/[::ffff:203.0.113.7]:7447", true),
+        ("udp/203.0.113.7:7447", true),
+        ("tcp/172.32.0.1:7447", true),
+        ("tcp/172.31.0.1:7447", false),
+        ("tcp/192.168.1.10:7447", false),
+        ("tcp/169.254.1.1:7447", false),
+        ("tcp/[fe80::1%eth0]:7447", false),
+        ("tcp/[fd00::1]:7447", false),
+        ("tcp/[::1]:7447", false),
+        ("tcp/100.64.0.1:7447", false),
+        ("udp/224.0.0.225:7447", false),
+        ("udp/[ff02::1]:7447", false),
+        ("tcp/0.0.0.0:7447", false),
+        ("tcp/[::]:7447", false),
+        ("tcp/entry.example:7447", false),
+    ])
+    func refusesUnencryptedPublicListener(endpoint: String, isRefused: Bool) throws(ZenohBindingConfigurationError) {
+        if isRefused {
+            #expect(throws: ZenohBindingConfigurationError.unencryptedPublicEndpoint) {
+                try ZenohBindingConfiguration(mode: .router, listenEndpoints: [endpoint])
+            }
+        } else {
+            _ = try ZenohBindingConfiguration(mode: .router, listenEndpoints: [endpoint])
+        }
+        // A connection to such an address opens nothing on this host.
+        _ = try ZenohBindingConfiguration(connectEndpoints: [endpoint])
+    }
+
+    @Test("with certificates, TCP needs a literal private address", arguments: [
+        ("quic/203.0.113.7:7447", nil),
+        ("quic/entry.example:7447?prio=1", nil),
+        ("tcp/192.168.1.10:7447", nil),
+        ("tcp/localhost:7447", nil),
+        ("tcp/0.0.0.0:7447", .unencryptedPublicEndpoint),
+        ("tcp/100.64.0.1:7447", .unencryptedPublicEndpoint),
+        ("tcp/entry.example:7447", .unencryptedPublicEndpoint),
+        ("tcp/203.0.113.7:7447", .unencryptedPublicEndpoint),
+        ("udp/192.168.1.10:7447", .unencryptedPublicEndpoint),
+        ("udp/224.0.0.225:7447", .unencryptedPublicEndpoint),
+        ("tls/entry.example:7447", .unsupportedTransport),
+        ("quic/entry.example:7447#verify_name_on_connect=false", .endpointSettingsNotAllowed),
+    ] as [(String, ZenohBindingConfigurationError?)])
+    func endpointsWithCertificates(endpoint: String, error: ZenohBindingConfigurationError?) {
+        for connects in [true, false] {
+            let open = {
+                try ZenohBindingConfiguration(
+                    mode: .peer, connectEndpoints: connects ? [endpoint] : [],
+                    listenEndpoints: connects ? [] : [endpoint], multicastScoutingEnabled: false,
+                    security: Self.security
+                )
+            }
+            if let error {
+                #expect(throws: error) { try open() }
+            } else {
+                #expect(throws: Never.self) { try open() }
+            }
+        }
+    }
+
+    @Test("a peer with certificates and TCP does not look for hosts, because it would connect to all of them")
+    func discoveryWithCertificates() throws(ZenohBindingConfigurationError) {
+        let open = { (mode: ZenohBindingMode, endpoint: String, multicast: Bool, gossip: Bool)
+            throws(ZenohBindingConfigurationError) in
+            try ZenohBindingConfiguration(
+                mode: mode, listenEndpoints: [endpoint], multicastScoutingEnabled: multicast,
+                gossipScoutingEnabled: gossip, security: Self.security
+            )
+        }
+        for (multicast, gossip) in [(true, false), (false, true)] {
+            #expect(throws: ZenohBindingConfigurationError.unencryptedEndpointWithDiscovery) {
+                try open(.peer, "tcp/192.168.1.10:7447", multicast, gossip)
+            }
+            _ = try open(.peer, "quic/[::]:7447", multicast, gossip)
+            _ = try open(.router, "tcp/192.168.1.10:7447", multicast, gossip)
+        }
+        _ = try open(.peer, "tcp/192.168.1.10:7447", false, false)
+    }
+
+    @Test("a peer that looks for hosts needs their names, because Zenoh also accepts public certificates")
+    func discoveryNeedsNames() throws(ZenohBindingConfigurationError) {
+        let security = ZenohLinkSecurity(authorityFile: "ca", certificateFile: "host", privateKeyFile: "key")
+        #expect(throws: ZenohBindingConfigurationError.discoveryNeedsAllowedNames) {
+            try ZenohBindingConfiguration(mode: .peer, security: security)
+        }
+        #expect(throws: ZenohBindingConfigurationError.discoveryNeedsAllowedNames) {
+            try ZenohBindingConfiguration(
+                mode: .peer, multicastScoutingEnabled: false, gossipScoutingEnabled: true, security: security
+            )
+        }
+        _ = try ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: false, security: security)
+        _ = try ZenohBindingConfiguration(mode: .router, listenEndpoints: ["quic/[::]:7447"], security: security)
+        _ = try ZenohBindingConfiguration(mode: .peer, security: Self.security)
+    }
+
+    @Test("a QUIC connection needs a name or an IPv4 address")
+    func literalIPv6() throws(ZenohBindingConfigurationError) {
+        #expect(throws: ZenohBindingConfigurationError.unsupportedIPv6Endpoint) {
+            try ZenohBindingConfiguration(connectEndpoints: ["quic/[2001:db8::7]:7447"], security: Self.security)
+        }
+        _ = try ZenohBindingConfiguration(
+            mode: .router, listenEndpoints: ["quic/[2001:db8::7]:7447"], security: Self.security
+        )
+    }
+
+    @Test("QUIC needs certificates, and TLS is not supported")
+    func encryptedTransports() {
+        #expect(throws: ZenohBindingConfigurationError.encryptionNeedsSecurity) {
+            try ZenohBindingConfiguration(connectEndpoints: ["quic/entry.example:7447"])
+        }
+        #expect(throws: ZenohBindingConfigurationError.unsupportedTransport) {
+            try ZenohBindingConfiguration(connectEndpoints: ["tls/entry.example:7447"])
+        }
+    }
+
+    @Test("paths of certificates are plain text", arguments: ["", "a\"b", "a\\b", "a\nb", "a;b", "a?b", "a#b", String(repeating: "x", count: 1_025)])
+    func refusesPath(path: String) {
+        for index in 0..<3 {
+            var paths = ["ca", "host", "key"]
+            paths[index] = path
+            let security = ZenohLinkSecurity(
+                authorityFile: paths[0], certificateFile: paths[1], privateKeyFile: paths[2]
+            )
+            #expect(throws: ZenohBindingConfigurationError.invalidSecurityFile) {
+                try ZenohBindingConfiguration(security: security)
+            }
+        }
+    }
+
+    @Test("an empty list of names is an error, because it could mean everybody or nobody")
+    func allowedNames() throws(ZenohBindingConfigurationError) {
+        let configuration = { (names: [String]?) throws(ZenohBindingConfigurationError) in
+            try ZenohBindingConfiguration(security: ZenohLinkSecurity(
+                authorityFile: "/Certificates of Zoë/ca", certificateFile: "host", privateKeyFile: "key",
+                allowedNames: names
+            ))
+        }
+        #expect(try configuration(nil).security?.allowedNames == nil)
+        #expect(try configuration(["host-a", "Host B"]).security?.allowedNames == ["host-a", "Host B"])
+        _ = try configuration((1...64).map { "host-\($0)" })
+        for names in [[], [""], ["*"], ["ho\"st"], ["Zoë"], [String(repeating: "x", count: 65)],
+                      (1...65).map { "host-\($0)" }] {
+            #expect(throws: ZenohBindingConfigurationError.invalidAllowedName) { try configuration(names) }
         }
     }
 }

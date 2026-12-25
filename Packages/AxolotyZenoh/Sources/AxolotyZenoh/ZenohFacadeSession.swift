@@ -72,6 +72,7 @@ final class ZenohFacadeSession: ZenohBindingSession {
             )
             settings.furtherConnectEndpoints = Array(configuration.connectEndpoints.dropFirst())
             settings.listenEndpoints = configuration.listenEndpoints
+            settings.certificates = configuration.security?.coreCertificates
             return session.open(configuration: settings)
         }
     }

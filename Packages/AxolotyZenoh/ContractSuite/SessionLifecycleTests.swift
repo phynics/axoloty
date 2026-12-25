@@ -43,7 +43,7 @@ struct CAxolotyZenohSessionLifecycleTests {
 
     private func contractVectors() throws(ZenohFacadeContract.FixtureError) -> ZenohFacadeContract.Vectors {
         let document = try ZenohFacadeContract.load()
-        #expect(document.contractVersion == "2.6.0")
+        #expect(document.contractVersion == "2.7.0")
         return document.vectors
     }
 
@@ -189,6 +189,15 @@ struct CAxolotyZenohSessionLifecycleTests {
             oversize.connect_endpoint = buffer.baseAddress
             oversize.connect_endpoint_length = UInt32(AXOLOTY_ZENOH_MAX_ENDPOINT_BYTES + 1)
             #expect(axoloty_zenoh_open(&oversize, &session) == AXOLOTY_ZENOH_INVALID_ARGUMENT)
+        }
+        #expect(session == nil)
+
+        // An implementation without certificates refuses this one too.
+        var emptySecurity = axoloty_zenoh_security_t()
+        withUnsafePointer(to: &emptySecurity) { security in
+            var secured = config
+            secured.security = security
+            #expect(axoloty_zenoh_open(&secured, &session) == AXOLOTY_ZENOH_INVALID_ARGUMENT)
         }
         #expect(session == nil)
 
