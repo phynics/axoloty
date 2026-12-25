@@ -53,8 +53,7 @@ public struct WireNestedObject: ~Sendable {
         var fields = WireJSONFieldCursor(bytes: UnsafeBufferPointer(start: bytes, count: length))
         while let field = fields.next() {
             guard wireFieldKeyEquals(bytes: bytes, range: field.key, key: key, decodesEscapes: true) else { continue }
-            guard field.value.count >= 2, bytes[field.value.lowerBound] == 0x22 else { return nil }
-            return ByteSlice(bytes: bytes.advanced(by: field.value.lowerBound + 1), length: field.value.count - 2)
+            return jsonString(field.value)
         }
         return nil
     }
@@ -69,6 +68,57 @@ public struct WireNestedObject: ~Sendable {
             return try? value.readUUID()
         }
         return readString(key).flatMap(UUID16.init(parsing:))
+    }
+
+    /// The fields that identify a Coaty object.
+    ///
+    /// The strings borrow the frame and are encoded as in ``readString(_:)``.
+    @_spi(AxolotyProtocol)
+    public struct Identity: ~Sendable {
+        /// The `objectId`, or `nil` when it is absent or not a UUID.
+        public fileprivate(set) var objectID: UUID16?
+        /// The `coreType`, or `nil` when it is absent or not a string.
+        public fileprivate(set) var coreType: ByteSlice?
+        /// The `objectType`, or `nil` when it is absent or not a string.
+        public fileprivate(set) var objectType: ByteSlice?
+    }
+
+    /// Reads the identifying fields in one walk.
+    ///
+    /// Call ``hasValidKeys()`` first. If a key repeats, the result is not defined.
+    public func readIdentity() -> Identity {
+        var identity = Identity()
+        if isCBOR {
+            _ = try? forEachCBORField { range, value in
+                var value = value
+                if wireFieldKeyEquals(bytes: bytes, range: range, key: "objectId", decodesEscapes: false) {
+                    identity.objectID = try? value.readUUID()
+                } else if wireFieldKeyEquals(bytes: bytes, range: range, key: "coreType", decodesEscapes: false) {
+                    identity.coreType = try? value.readTextString()
+                } else if wireFieldKeyEquals(bytes: bytes, range: range, key: "objectType", decodesEscapes: false) {
+                    identity.objectType = try? value.readTextString()
+                }
+                return true
+            }
+            return identity
+        }
+        var fields = WireJSONFieldCursor(bytes: UnsafeBufferPointer(start: bytes, count: length))
+        while let field = fields.next() {
+            if wireFieldKeyEquals(bytes: bytes, range: field.key, key: "objectId", decodesEscapes: true) {
+                identity.objectID = jsonString(field.value).flatMap(UUID16.init(parsing:))
+            } else if wireFieldKeyEquals(bytes: bytes, range: field.key, key: "coreType", decodesEscapes: true) {
+                identity.coreType = jsonString(field.value)
+            } else if wireFieldKeyEquals(bytes: bytes, range: field.key, key: "objectType", decodesEscapes: true) {
+                identity.objectType = jsonString(field.value)
+            }
+        }
+        return identity
+    }
+
+    /// The content of a JSON string value, without quotes.
+    private func jsonString(_ value: Range<Int>) -> ByteSlice? {
+        guard value.count >= 2, bytes[value.lowerBound] == 0x22 else { return nil }
+        return ByteSlice(bytes: bytes.advanced(by: value.lowerBound + 1), length: value.count - 2)
     }
 
     /// A reader at the value of `key`.
