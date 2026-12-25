@@ -88,6 +88,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
   the application got it twice. Otherwise `events()` reported the second one as
   `duplicate`, or as `accepted` with presence. It now reports `ignored`, as on
   `coaty/3`.
+- An Advertise is accepted when its object has more than 24 properties (#1307).
+  It was refused as `malformedPayload`. `ownedEvent()`, the owned event types and
+  `WireWriter.writeRawField` accept such an object too. Typed contracts, IO
+  routing and SensorThings still read at most 24 fields. A typed observer now
+  gets `undecodable` for such an object, and no longer nothing. A repeated
+  property is still refused. Very large objects with many properties are refused
+  too. See
+  [Reader structure limits](docs/wire-compatibility.md#reader-structure-limits).
 
 ## [1.5.0] - 2026-12-24
 

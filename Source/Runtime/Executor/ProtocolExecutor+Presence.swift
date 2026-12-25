@@ -24,7 +24,8 @@ extension ProtocolExecutor {
         }
         let encodedID = object.withUnsafeBufferPointer { buffer -> UUID16? in
             guard let base = buffer.baseAddress else { return nil }
-            return frameCodec.reader(bytes: base, length: buffer.count).readUUID("objectId")
+            let object = ByteSlice(bytes: base, length: buffer.count)
+            return frameCodec.nestedObject(validating: object)?.readUUID("objectId")
         }
         guard encodedID == objectID else { return .rejected(.malformedPayload) }
         guard definition.identity?.id != objectID,
@@ -420,15 +421,12 @@ extension ProtocolExecutor {
         let codec = frameCodec
         return payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return nil }
-            return advertisedObjectID(in: codec.reader(bytes: base, length: buffer.count), codec: codec)
+            return advertisedObjectID(in: codec.reader(bytes: base, length: buffer.count))
         }
     }
 
-    func advertisedObjectID(in reader: WireReader, codec: WireCodec) -> UUID16? {
-        guard let object = reader.readField("object") else { return nil }
-        return object.withBytes { objectPointer, objectLength in
-            let objectReader = codec.reader(bytes: objectPointer.assumingMemoryBound(to: UInt8.self), length: objectLength)
-            return objectReader.readUUID("objectId")
-        }
+    func advertisedObjectID(in reader: WireReader) -> UUID16? {
+        guard let object = reader.nestedObject("object"), object.hasValidKeys() else { return nil }
+        return object.readUUID("objectId")
     }
 }

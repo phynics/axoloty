@@ -34,13 +34,14 @@ public struct WireDecodeError: Error, Sendable {
         /// The topic length exceeded ``WireBufferConfig.maxTopicLength``.
         case topicExceedsLimit
         /// The payload length exceeded the active frame bound, or the
-        /// duplicate-key check of an unsorted CBOR map exceeded its work limit.
+        /// duplicate-key check of an unsorted CBOR map or of a nested JSON
+        /// object exceeded its work limit.
         case payloadExceedsLimit
         /// The caller-provided parser workspace is too small for the container stack.
         case workspaceExceedsLimit
         /// The bounded top-level field index could not accept another field.
         case fieldIndexOverflow
-        /// A top-level key occurred more than once.
+        /// A top-level key, or a key of a nested JSON object, occurred more than once.
         case duplicateField
         /// A JSON number did not follow the required grammar.
         case invalidNumber

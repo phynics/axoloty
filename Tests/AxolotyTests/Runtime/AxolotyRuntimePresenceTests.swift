@@ -383,6 +383,31 @@ extension AxolotyRuntimeTests {
         ])
     }
 
+    @Test("a leased object can have more than 24 properties")
+    func hostLeasedObjectWithManyProperties() async throws {
+        let transport = TestTransport(wireProfile: .axoloty1CBOR)
+        let runtime = AxolotyRuntime(
+            definition: try presenceBuilder().finish(), transport: transport,
+            presence: RuntimePresenceEnvironment(clock: PresenceTestClock().clock)
+        )
+        defer { await runtime.stop() }
+        try await runtime.start()
+        let peer = Self.presencePeer
+        // The object has 4 fields. Append 96 others and correct the map head.
+        var object = try presenceObject(peer)
+        try #require(object[0] == 0xA4)
+        object.replaceSubrange(0..<1, with: [0xB8, 100])
+        for index in 10..<100 { object += [0x63, 0x70] + Array("\(index)".utf8) + [0] }
+        for index in 0..<6 { object += [0x62, 0x71] + Array("\(index)".utf8) + [0] }
+
+        #expect(await runtime.advertise(objectID: Self.secondPresencePeer, object: object, leaseMS: 1_000)
+                == .rejected(.malformedPayload))
+        #expect(await runtime.advertise(objectID: peer, object: object, leaseMS: 1_000) == .accepted)
+        // The runtime still finds the managed object behind the publication.
+        let unleased = try RuntimeWirePayload.advertiseEnvelope(object: object, profile: .axoloty1CBOR)
+        #expect(await runtime.publish(.advertise(unleased)) == .rejected(.protocol(.duplicate)))
+    }
+
     @Test("identical declarations keep their phase and changed declarations reject atomically")
     func hostLeasedAdvertiseDeduplicatesAndRejectsAtomically() async throws {
         let capacities = try RuntimeCapacities(protocolMaximumObjects: 1)

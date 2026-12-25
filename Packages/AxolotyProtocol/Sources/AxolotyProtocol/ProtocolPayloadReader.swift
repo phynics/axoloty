@@ -59,6 +59,12 @@ struct ProtocolPayloadReader: Sendable {
         ))
     }
 
+    /// Returns the key that selects the handlers of an inbound frame.
+    ///
+    /// `@inline(never)` is load-bearing: inlining this into
+    /// `ProtocolProcessor.processProfileInbound` adds the reader of an Associate,
+    /// about 1.5 KB, to the stack slot of every inbound frame.
+    @inline(never)
     func deliveryKey(for frame: BorrowedProtocolFrame) -> BorrowedProtocolDeliveryKey {
         switch frame.routingKey.capability {
         case .advertise:
@@ -115,27 +121,25 @@ struct ProtocolPayloadReader: Sendable {
     }
 
     private func advertisedObjectType(_ payload: ByteSlice) -> ByteSlice? {
-        advertisedObjectField("objectType", payload: payload)
+        embeddedObject(in: payload)?.readString("objectType")
     }
 
+    /// Reads the role of an object that ``advertisedObjectIdentity(_:)`` accepted.
     func advertisedObjectRole(_ payload: ByteSlice) -> ObjectRole {
-        guard let coreType = advertisedObjectField("coreType", payload: payload) else { return .other }
+        guard let coreType = embeddedObject(in: payload)?.readString("coreType") else { return .other }
         if coreType.equals("IoSource") { return .ioSource }
         if coreType.equals("IoActor") { return .ioActor }
         return .other
     }
 
-    private func advertisedObjectField(_ field: StaticString, payload: ByteSlice) -> ByteSlice? {
+    /// Borrows the `object` field of a payload. Its keys are not checked yet.
+    ///
+    /// `@inline(never)` is load-bearing: the index of the frame leaves the
+    /// stack before the caller checks the keys of the object.
+    @inline(never)
+    private func embeddedObject(in payload: ByteSlice) -> WireNestedObject? {
         payload.withBytes { pointer, length in
-            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            guard let object = reader.readField("object") else { return nil }
-            return object.withBytes { objectPointer, objectLength in
-                let objectReader = codec.reader(
-                    bytes: objectPointer.assumingMemoryBound(to: UInt8.self),
-                    length: objectLength
-                )
-                return objectReader.readString(field)
-            }
+            codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length).nestedObject("object")
         }
     }
 
@@ -147,11 +151,13 @@ struct ProtocolPayloadReader: Sendable {
     func outboundEventTypeFilters(for operation: ProtocolLocalOperation) -> PublicationFilters {
         switch operation.capability {
         case .advertise, .update:
-            guard let coreType = advertisedObjectField("coreType", payload: operation.payload) else {
+            // An Update has no identity check, so the keys are checked here.
+            guard let object = embeddedObject(in: operation.payload), object.hasValidKeys(),
+                  let coreType = object.readString("coreType") else {
                 return (nil, nil)
             }
             let decodesJSON = codec.profile == .coaty3JSON
-            guard let objectType = advertisedObjectType(operation.payload),
+            guard let objectType = object.readString("objectType"),
                   !Self.isCanonicalObjectType(objectType, for: coreType, decodesJSON: decodesJSON) else {
                 return ((coreType, .direct), nil)
             }
@@ -205,8 +211,8 @@ struct ProtocolPayloadReader: Sendable {
     enum AdvertiseObjectIdentity {
         /// The embedded object map carries a UUID `objectId`.
         case identified(UUID16)
-        /// The embedded object is not a map, or its `objectId` is missing,
-        /// of the wrong kind, or not a UUID.
+        /// The embedded object is not a map, repeats a key, exceeds the work
+        /// limit of that check, or has no `objectId` that is a UUID.
         case malformed
     }
 
@@ -218,27 +224,13 @@ struct ProtocolPayloadReader: Sendable {
     /// `objectId` are malformed rather than being keyed by the source ID.
     ///
     /// `@inline(never)` is load-bearing: inlining this into
-    /// `ProtocolProcessor.processProfileInbound` adds about 1.5 KB to the
+    /// `ProtocolProcessor.processProfileInbound` adds its temporaries to the
     /// stack slot of every inbound frame.
     @inline(never)
     func advertisedObjectIdentity(_ payload: ByteSlice) -> AdvertiseObjectIdentity {
-        payload.withBytes { pointer, length in
-            let reader = codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)
-            guard let object = reader.readField("object") else { return .malformed }
-            return object.withBytes { objectPointer, objectLength in
-                let objectReader = codec.reader(
-                    bytes: objectPointer.assumingMemoryBound(to: UInt8.self),
-                    length: objectLength
-                )
-                do throws(WireDecodeError) {
-                    try objectReader.validate()
-                } catch {
-                    return .malformed
-                }
-                guard let objectID = objectReader.readUUID("objectId") else { return .malformed }
-                return .identified(objectID)
-            }
-        }
+        guard let object = embeddedObject(in: payload), object.hasValidKeys(),
+              let objectID = object.readUUID("objectId") else { return .malformed }
+        return .identified(objectID)
     }
 
     func validatePayload(_ payload: ByteSlice, for capability: ProtocolCapability) -> Bool {

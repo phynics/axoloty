@@ -209,19 +209,22 @@ emission lives in separate helpers. In #1061 the split reduced the frame of
 `processProfileInbound` from 9,208 to 1,672 bytes in a release build and from
 34,968 to 5,768 bytes in a debug build. The three helpers are
 `@inline(never)`; inlining them restores the merged frame. The same applies to
-`ProtocolPayloadReader.advertisedObjectIdentity`, which adds about 1.5 KB when
-it is inlined.
+`advertisedObjectIdentity` and `deliveryKey` of `ProtocolPayloadReader`, which
+each added about 1.5 KB when they were inlined. Since #1307 the first one holds no
+field index. The index of the frame and the key table of the object are in two
+functions that never run at the same time. The table below does not contain
+these functions.
 
 `make measure-receive-stack` prints the current frames. Add
 `STACK_CONFIGURATION=debug` for the debug build. These are the values for the
-protocol sources after #1220:
+protocol sources after #1307:
 
 | Function | Release frame | Debug frame |
 |----------|--------------:|------------:|
-| `processProfileInbound` | 1,416 B | 5,016 B |
+| `processProfileInbound` | 1,336 B | 5,016 B |
 | `emitDeliveryAndReleases` | 952 B | 1,280 B |
 | `emitIoValueDeliveries` | 952 B | 1,432 B |
-| `emitAssociationChange` | 3,112 B | 5,400 B |
+| `emitAssociationChange` | 3,032 B | 5,320 B |
 
 The target builds `WireAllocation` and reads the first `sub $…,%rsp` of each
 function with `objdump`. It does not count saved registers, stack space of
@@ -299,8 +302,9 @@ Component `MemoryLayout.size` breakdown for `8,056`-byte frames and `512`-byte I
 | `InlineOwnedActionStorage<capacity, 8056, capacity, 1>` (actions + routes + 8,056 B payload arena) | 12,072 | 23,496 |
 | `StaticIoEndpointRegistry<capacity, 512>` (endpoint snapshots + pending IO slots) | 2,256 | 18,048 |
 
-JSON parsing uses 32 bytes of stack container scratch (`InlineWireParserWorkspace<32>`)
-and CBOR uses fixed container/key stacks independent of `frameCapacity`. Endpoint
+JSON parsing uses 32 bytes of stack container scratch (`InlineWireParserWorkspace<32>`).
+The check of a nested JSON object uses a table of 48 keys instead of a field index.
+CBOR uses fixed container/key stacks independent of `frameCapacity`. Endpoint
 advertisement assembly uses `2 * ioValueCapacity` stack scratch (1,024 bytes at
 `512`). Reproduce these layout checks with `make test-one FILTER=storageFootprintAndDimensionAccounting`.
 The test `storageSizesMatchRecordedValues` compares the `StaticRuntime`,

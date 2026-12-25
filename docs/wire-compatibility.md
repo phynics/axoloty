@@ -72,12 +72,29 @@ root index limit. Axoloty deliberately bounds both to keep parser storage
 finite ([decision #1106](https://github.com/phynics/axoloty/issues/1106)).
 Both profiles count the root as level 1, include empty containers and
 exclude scalars. Each CBOR tag adds one level. Nested maps and objects
-have no separate key count limit within the frame.
+have no separate key count limit within the frame. This includes the
+advertised object, the fields of an owned event and a raw field of the
+writer ([#1307](https://github.com/phynics/axoloty/issues/1307)). Typed
+contracts and object models still read at most 24 fields of an object.
+
+In `coaty/3`, Axoloty refuses a repeated key in the object of an Advertise, in
+an object-valued field of an owned event and in a raw field of the writer. It
+checks the direct keys of that object only. In `axoloty/1`, the frame reader
+checks every map.
+
+With fixed storage, this check takes time that grows with the square of the key
+count, so both profiles limit its work to 16,777,216 units. For JSON, a unit is
+one byte that is read again. An object of up to 64 KiB, or with up to 144 keys
+in 8 MiB, does not reach the limit, unless a peer picks keys that collide in the
+check. Evenly filled objects reach it at about 1,580 keys in 1 MiB and 240 keys
+in 8 MiB. An Advertise above the limit is rejected as `malformedPayload`, and
+`ownedEvent()` throws `payloadExceedsLimit`. A sorted CBOR map has no such limit.
 
 The JSON reader now accepts levels 9 through 32. The CBOR reader rejects
 level 33 even for an empty container and accepts more than 24 nested keys
-while still rejecting duplicates. `NestingDepthTests` covers both
-limits. `WireCBORTraceParityTests` checks host and static Channel delivery
+while still rejecting duplicates. `NestingDepthTests` covers both limits.
+`WireNestedObjectTests` and `ProtocolNestedPropertyTests` cover 24, 25 and 100
+nested keys. `WireCBORTraceParityTests` checks host and static Channel delivery
 at level 32 and rejection at 33.
 
 ### Event DTO field-kind validation
@@ -87,10 +104,12 @@ the owned event shape. This closes a state-corruption path where a wrong-kind
 Associate route was interpreted as an omitted route and removed a live row.
 Optional `privateData`, `error`, filter, parameter, and collection fields are
 validated before delivery, so an accepted borrowed event also passes
-`ownedEvent()` for the same profile. Explicit `null` remains absent for the
-data fields whose existing contract treats null as absent; Associate's
-optional route, external-route flag, and update rate reject null because
-CoatyJS rejects it.
+`ownedEvent()` for the same profile. The exception is the
+[check for repeated keys](#reader-structure-limits) in `coaty/3`: a Channel
+object with a repeated key is delivered, but `ownedEvent()` refuses it.
+Explicit `null` remains absent for the data fields whose existing contract
+treats null as absent; Associate's optional route, external-route flag, and
+update rate reject null because CoatyJS rejects it.
 
 Advertise requires a map-valued `object` with a usable UUID `objectId` on both
 profiles and on both presence paths. A non-UUID string is deliberately rejected
