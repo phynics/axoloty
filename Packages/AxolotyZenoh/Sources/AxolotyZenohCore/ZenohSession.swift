@@ -52,6 +52,14 @@ public struct ZenohLinkStatus: Equatable, Sendable {
     }
 }
 
+/// The next change of a liveliness token.
+public enum ZenohLivelinessPollResult: Equatable {
+    /// A token appeared or went away.
+    case change(key: [UInt8], isAlive: Bool)
+    /// No change waits, or changes were lost, or the poll failed.
+    case result(ZenohResult)
+}
+
 /// Per-session ready-sample queue and process-wide C allocation statistics.
 public struct ZenohSessionMemoryStats: Equatable, Sendable {
     /// Frames currently queued in the session's receive rings.
@@ -365,6 +373,55 @@ public struct ZenohSession: ~Copyable {
         var status = axoloty_zenoh_link_status_t()
         guard axoloty_zenoh_link_status(handle, &status) == AXOLOTY_ZENOH_OK else { return nil }
         return ZenohLinkStatus(count: status.count, opened: status.opened, lost: status.lost)
+    }
+
+    /// Declares that this host is alive, until the session closes.
+    ///
+    /// - Parameter key: The key of the token, without wildcards.
+    /// - Returns: A structured result. A session has one token.
+    public func declareLiveliness(key: ByteSlice) -> ZenohResult {
+        withLivelinessKey(key, axoloty_zenoh_declare_liveliness)
+    }
+
+    /// Starts to watch the tokens of all hosts, until the session closes.
+    ///
+    /// ``pollLiveliness()`` first returns the tokens that exist already.
+    ///
+    /// - Parameter key: The key expression of the tokens.
+    /// - Returns: A structured result. A session has one watch.
+    public func watchLiveliness(key: ByteSlice) -> ZenohResult {
+        withLivelinessKey(key, axoloty_zenoh_watch_liveliness)
+    }
+
+    private func withLivelinessKey(
+        _ key: ByteSlice,
+        _ call: (OpaquePointer?, UnsafePointer<UInt8>?, UInt32) -> axoloty_zenoh_result_t
+    ) -> ZenohResult {
+        guard let handle else { return .notOpen }
+        guard key.length > 0, key.length <= ZenohFrameStorage.keyCapacity,
+              let keyLength = UInt32(exactly: key.length) else { return .invalidArgument }
+        return key.withBytes { bytes, _ in
+            ZenohResult(cResult: call(handle, bytes.assumingMemoryBound(to: UInt8.self), keyLength))
+        }
+    }
+
+    /// Takes the oldest waiting change of a token.
+    ///
+    /// - Returns: The change, or `.queueEmpty`. After `.queueFull` changes were
+    ///   lost, so a token that went away can exist again.
+    public func pollLiveliness() -> ZenohLivelinessPollResult {
+        guard let handle else { return .result(.notOpen) }
+        var length: UInt32 = 0
+        var isAlive = false
+        var result = AXOLOTY_ZENOH_OK
+        let key = [UInt8](unsafeUninitializedCapacity: ZenohFrameStorage.keyCapacity) { buffer, count in
+            result = axoloty_zenoh_poll_liveliness(
+                handle, buffer.baseAddress, UInt32(buffer.count), &length, &isAlive
+            )
+            count = Int(length)
+        }
+        guard result == AXOLOTY_ZENOH_OK else { return .result(ZenohResult(cResult: result)) }
+        return .change(key: key, isAlive: isAlive)
     }
 
     /// Reads ready-sample queue and process-wide allocation statistics for this session.

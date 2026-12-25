@@ -271,6 +271,55 @@ public protocol RuntimeLinkReportingTransport: AxolotyRuntimeTransport {
     func setLinkHandler(_ handler: @escaping @Sendable (RuntimeTransportLinks) -> Void) async
 }
 
+/// One start of a host. A host that starts again has another epoch.
+@_spi(AxolotyRuntimeAdapter)
+public struct RuntimeHostStart: Sendable, Hashable {
+    /// The source identity of the host.
+    public let sourceID: UUID16
+    /// The owner epoch in the presence leases of this start.
+    public let ownerEpoch: UInt32
+
+    /// Creates the identity of one start.
+    ///
+    /// - Parameters:
+    ///   - sourceID: The source identity of the host.
+    ///   - ownerEpoch: The owner epoch in its presence leases.
+    public init(sourceID: UUID16, ownerEpoch: UInt32) {
+        self.sourceID = sourceID
+        self.ownerEpoch = ownerEpoch
+    }
+}
+
+/// What a transport learned about other hosts that declare that they are alive.
+@_spi(AxolotyRuntimeAdapter)
+public enum RuntimeLivelinessChange: Sendable, Equatable {
+    /// The host is alive.
+    case appeared(RuntimeHostStart)
+    /// The host is gone, or a connection to it was replaced.
+    case disappeared(RuntimeHostStart)
+    /// Changes were lost. A host that disappeared can be alive again.
+    case unknown
+}
+
+/// A transport that can declare that this host is alive, and that notices when
+/// another one is gone (ADR 0024).
+@_spi(AxolotyRuntimeAdapter)
+public protocol RuntimeLivelinessReportingTransport: AxolotyRuntimeTransport {
+    /// Installs what the transport declares and who takes the changes. Called
+    /// before the start, and only by a runtime with presence.
+    ///
+    /// The transport declares it in each session, at the latest when
+    /// `activateProfileInterest(namespace:)` returns.
+    ///
+    /// - Parameters:
+    ///   - host: The start of this host.
+    ///   - handler: Takes a change, also one of this host. It is synchronous,
+    ///     returns at once and is safe to call from any thread.
+    func setLiveliness(
+        of host: RuntimeHostStart, handler: @escaping @Sendable (RuntimeLivelinessChange) -> Void
+    ) async
+}
+
 /// A transport that cannot stop reading, but can wait for a short time before it
 /// passes on a frame. MQTT is one.
 ///

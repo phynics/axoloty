@@ -136,6 +136,7 @@ extension ZenohBinding {
 
     private func subscribeAgainLocked() throws(AxolotyError) {
         if let namespace = activeNamespace {
+            try declareLivelinessLocked(namespace: namespace)
             profileSubscriptions = []
             var installed: [Int] = []
             for route in ZenohBindingSupport.profileInterestRoutes(namespace: namespace) {

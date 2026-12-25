@@ -209,6 +209,30 @@ static int32_t axoloty_zenoh_test_publisher_put_with_encoding(
     return result;
 }
 
+int32_t axoloty_zenoh_test_publisher_toggle_liveliness(void *handle,
+                                                       const uint8_t *key,
+                                                       size_t key_length,
+                                                       size_t count) {
+    struct axoloty_zenoh_test_publisher *publisher = handle;
+    z_owned_keyexpr_t key_expr;
+    z_result_t result = z_keyexpr_from_substr(&key_expr, (const char *)key, key_length);
+    if (result != Z_OK) {
+        return result;
+    }
+    for (size_t index = 0; index < count && result == Z_OK; index++) {
+        z_liveliness_token_options_t options;
+        z_liveliness_token_options_default(&options);
+        z_owned_liveliness_token_t token;
+        result = z_liveliness_declare_token(z_session_loan(&publisher->session), &token,
+                                            z_keyexpr_loan(&key_expr), &options);
+        if (result == Z_OK) {
+            z_liveliness_token_drop(z_liveliness_token_move(&token));
+        }
+    }
+    z_keyexpr_drop(z_keyexpr_move(&key_expr));
+    return result;
+}
+
 void axoloty_zenoh_test_publisher_close(void *handle) {
     struct axoloty_zenoh_test_publisher *publisher = handle;
     if (publisher == NULL) {

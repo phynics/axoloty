@@ -92,6 +92,27 @@ A receiver does this:
 The checksum finds accidents. It does not protect against a peer that changes
 messages on purpose. MQTT carries no `axoloty/1` checksum.
 
+## Liveliness on Zenoh
+
+A host with presence declares one Zenoh liveliness token in each session, before its
+first Advertise. The key is:
+
+```text
+axoloty/1-live/<namespace>/<sourceId>/<ownerEpoch>
+```
+
+`<sourceId>` is the source UUID in lowercase. `<ownerEpoch>` is the `ownerEpoch` of
+its leases, as a decimal number. The token carries no data. No event route matches
+this key, because its second part is `1-live` and not `1`.
+
+A host that watches the tokens does this:
+
+- When a token goes away and does not come back within 2.5 seconds, it ends all
+  leases with this source and epoch, as if they had expired.
+- It ignores a token with another epoch than the leases, and a key with another form.
+- It never concludes from a missing token that a host is gone. A host does not have
+  to declare one, and MQTT has none.
+
 ## Deterministic encoding
 
 Writers emit RFC 8949 §4.2.1 core deterministic encoding:

@@ -944,10 +944,13 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         case publish([UInt8], [UInt8])
         case subscribe([UInt8], id: Int)
         case unsubscribe(Int)
+        case declareLiveliness(String)
+        case watchLiveliness(String)
     }
 
     private let lock = NSLock()
     private var _operations: [Operation] = []
+    private var _livelinessPolls: [ZenohLivelinessPollResult] = []
     private var nextID = 0
     private var queuedPolls: [Int: [PollEntry]] = [:]
     private var _pollCount = 0
@@ -1007,6 +1010,22 @@ final class RecordingZenohSession: ZenohBindingSession, @unchecked Sendable {
         set { lock.withLock { _links = newValue } }
     }
     func linkStatus() -> ZenohLinkStatus? { links }
+    /// The results of the next polls. Later ones find nothing.
+    var livelinessPolls: [ZenohLivelinessPollResult] {
+        get { lock.withLock { _livelinessPolls } }
+        set { lock.withLock { _livelinessPolls = newValue } }
+    }
+    func declareLiveliness(key: [UInt8]) -> ZenohResult {
+        lock.withLock { _operations.append(.declareLiveliness(String(decoding: key, as: UTF8.self))) }
+        return .success
+    }
+    func watchLiveliness(key: [UInt8]) -> ZenohResult {
+        lock.withLock { _operations.append(.watchLiveliness(String(decoding: key, as: UTF8.self))) }
+        return .success
+    }
+    func pollLiveliness() -> ZenohLivelinessPollResult {
+        lock.withLock { _livelinessPolls.isEmpty ? .result(.queueEmpty) : _livelinessPolls.removeFirst() }
+    }
     var unsubscribeResult: ZenohResult {
         get { lock.withLock { _unsubscribeResult } }
         set { lock.withLock { _unsubscribeResult = newValue } }

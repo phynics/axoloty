@@ -24,12 +24,20 @@ protocol ZenohBindingSession: AnyObject {
     /// The connections to other hosts, or `nil` if they cannot be read now.
     func linkStatus() -> ZenohLinkStatus?
     func memoryStats() -> ZenohSessionMemoryStats?
+    /// Declares that this host is alive, until `close`.
+    func declareLiveliness(key: [UInt8]) -> ZenohResult
+    /// Watches which hosts are alive, until `close`.
+    func watchLiveliness(key: [UInt8]) -> ZenohResult
+    func pollLiveliness() -> ZenohLivelinessPollResult
 }
 
 extension ZenohBindingSession {
     func lostRouterCount() -> UInt32 { 0 }
     func linkStatus() -> ZenohLinkStatus? { nil }
     func memoryStats() -> ZenohSessionMemoryStats? { nil }
+    func declareLiveliness(key: [UInt8]) -> ZenohResult { .success }
+    func watchLiveliness(key: [UInt8]) -> ZenohResult { .success }
+    func pollLiveliness() -> ZenohLivelinessPollResult { .result(.queueEmpty) }
 }
 
 extension ZenohBindingMode {
@@ -122,6 +130,16 @@ final class ZenohFacadeSession: ZenohBindingSession {
     func memoryStats() -> ZenohSessionMemoryStats? {
         session.memoryStats()
     }
+
+    func declareLiveliness(key: [UInt8]) -> ZenohResult {
+        withSlice(key) { session.declareLiveliness(key: $0) }
+    }
+
+    func watchLiveliness(key: [UInt8]) -> ZenohResult {
+        withSlice(key) { session.watchLiveliness(key: $0) }
+    }
+
+    func pollLiveliness() -> ZenohLivelinessPollResult { session.pollLiveliness() }
 
     private func withSlice<R>(_ bytes: [UInt8], _ body: (ByteSlice) -> R) -> R {
         bytes.withUnsafeBufferPointer { buffer in

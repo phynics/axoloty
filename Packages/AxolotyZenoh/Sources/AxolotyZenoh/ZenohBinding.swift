@@ -85,6 +85,9 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// there is no limit.
     var receiveRoom: (@Sendable () -> Int)?
     var linkHandler: (@Sendable (RuntimeTransportLinks) -> Void)?
+    var liveliness: Liveliness?
+    /// Whether the open session has the token and the watch.
+    var hasDeclaredLiveliness = false
     /// The links at the last poll.
     var links = ZenohLinkStatus()
     /// The number of links that the runtime knows.
@@ -478,6 +481,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         try ZenohBindingSupport.requireSuccess(
             session.open(configuration: configuration), operation: "Zenoh session open"
         )
+        hasDeclaredLiveliness = false
         if hasOpenedSession { diagnostics?.recordReconnect() }
         hasOpenedSession = true
         diagnostics?.recordSessionOpen()
@@ -589,6 +593,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
         try ZenohBindingSupport.validateNamespace(namespace)
 
+        // The others must see the token before the first object of this host.
+        if !isWithoutSession { try declareLivelinessLocked(namespace: namespace) }
         // Without a session, the next one subscribes to the active namespace.
         let installed = try isWithoutSession ? [] : installProfileSubscriptions(namespace: namespace)
         profileSubscriptions = installed

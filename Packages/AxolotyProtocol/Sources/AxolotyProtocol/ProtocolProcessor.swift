@@ -353,6 +353,31 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return nil
     }
 
+    /// Removes the first leased peer object of one start of a source.
+    ///
+    /// A transport that knows that a host is gone uses it to end the leases of
+    /// this host early. Objects of a later start stay, because the host is back.
+    /// As in ``expirePresence(nowMS:)``, only the object record is removed, and
+    /// the caller loops until it returns `nil`.
+    ///
+    /// - Parameters:
+    ///   - sourceID: The source that is gone.
+    ///   - ownerEpoch: The epoch in the leases of the start that is gone.
+    /// - Returns: The identity of the removed object, or `nil`.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func endPresence(sourceID: UUID16, ownerEpoch: UInt32) -> UUID16? {
+        guard presenceState == .active else { return nil }
+        for index in 0..<capacity {
+            guard objects[index].active, !objects[index].local, objects[index].leaseMS > 0,
+                  objects[index].sourceID == sourceID, objects[index].ownerEpoch == ownerEpoch else { continue }
+            let objectID = objects[index].id
+            objects[index] = ObjectRecord()
+            generation &+= 1
+            return objectID
+        }
+        return nil
+    }
+
     /// Suspends peer expiry for an interrupted transport.
     ///
     /// Leased peer entries and local replayable entries survive; unleased peer

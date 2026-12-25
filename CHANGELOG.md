@@ -9,6 +9,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- On Zenoh, a runtime with presence notices after about 3 seconds that a host
+  crashed or was stopped by force, instead of after 35 to 45 seconds (#1284). A host
+  that loses its power or its network is noticed after about 13 seconds. The
+  application sees it in `presenceExpiries()`, as before. All hosts need this
+  release. For others the lease still decides. See
+  [When a host is lost](docs/transports/zenoh.md#when-a-host-is-lost).
+
 ### Changed
 
 - The protocol core reads the payload of an Advertise once instead of 7 to 10 times

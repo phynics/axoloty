@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import Testing
-import AxolotyProtocol
+@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
 
 /// Soft-state presence is an `axoloty/1` processor policy. These tests pin the
@@ -272,6 +272,33 @@ extension ProtocolProcessorTests {
         #expect(processor.state.activeObjects == 1)
         #expect(processor.state.activeAssociations == 1)
         #expect(processor.expirePresence(nowMS: 1_100) == nil)
+    }
+
+    @Test("a host that is gone loses the leased objects of that start only")
+    func presenceEndsForOneStart() throws {
+        var processor = try Self.makePresenceProcessor()
+        let source = try #require(UUID16(parsing: Self.peer))
+        let object = "00000000-0000-4000-8000-000000000261"
+        for id in [Self.peer, object] {
+            let leased = try Self.advertisePayload(objectID: id, leaseMS: 1_000, ownerEpoch: 2)
+            #expect(try Self.advertise(leased, from: Self.peer, into: &processor, nowMS: 100).0 == .accepted)
+        }
+        let foreign = try Self.advertisePayload(objectID: Self.other, leaseMS: 1_000, ownerEpoch: 2)
+        #expect(try Self.advertise(foreign, from: Self.other, into: &processor, nowMS: 100).0 == .accepted)
+
+        // An earlier start of the same host.
+        #expect(processor.endPresence(sourceID: source, ownerEpoch: 1) == nil)
+        processor.suspendPresence()
+        #expect(processor.endPresence(sourceID: source, ownerEpoch: 2) == nil)
+        processor.resumePresence(nowMS: 200)
+        #expect(processor.state.activeObjects == 3)
+
+        let generation = processor.state.generation
+        #expect(processor.endPresence(sourceID: source, ownerEpoch: 2) == source)
+        #expect(processor.endPresence(sourceID: source, ownerEpoch: 2) == UUID16(parsing: object))
+        #expect(processor.endPresence(sourceID: source, ownerEpoch: 2) == nil)
+        #expect(processor.state.generation == generation + 2)
+        #expect(processor.state.activeObjects == 1)
     }
 
     @Test("suspend keeps leased peers, drops unleased peers, and resume re-bases")

@@ -248,7 +248,7 @@ extension ProtocolExecutor {
     private func presenceTick(epoch: UInt64) -> UInt64? {
         guard !Task.isCancelled, state == .running, transportEpoch == epoch else { return nil }
         let nowMS = presenceClock.nowMS()
-        expirePeerPresence(nowMS: UInt32(truncatingIfNeeded: nowMS))
+        removePeerPresence(nowMS: nowMS)
         publishDuePresence(nowMS: nowMS)
         return nowMS
     }
@@ -289,21 +289,31 @@ extension ProtocolExecutor {
         publishDuePresence(nowMS: nowMS)
     }
 
-    private func expirePeerPresence(nowMS: UInt32) {
+    /// Removes the objects whose lease ended and those of hosts that are gone.
+    private func removePeerPresence(nowMS: UInt64) {
+        let atMS = UInt32(truncatingIfNeeded: nowMS)
         var removed = false
         for _ in 0..<definition.capacities.protocolMaximumObjects {
-            guard let expired = processor.expirePresence(nowMS: nowMS) else { break }
+            guard let expired = processor.expirePresence(nowMS: atMS) else { break }
             removed = true
-            let result = presenceExpiryContinuation.yield(RuntimePresenceExpiry(
-                sourceID: expired.sourceID,
-                objectID: expired.objectID,
-                atMS: nowMS
-            ))
-            if case .dropped = result { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
+            reportPresenceExpiry(sourceID: expired.sourceID, objectID: expired.objectID, atMS: atMS)
+        }
+        for host in takeLostHosts(nowMS: nowMS) {
+            while let objectID = processor.endPresence(sourceID: host.sourceID, ownerEpoch: host.ownerEpoch) {
+                removed = true
+                reportPresenceExpiry(sourceID: host.sourceID, objectID: objectID, atMS: atMS)
+            }
         }
         if removed {
             diagnosticsSnapshotValue.presenceGeneration = processor.stateInPlace().generation
         }
+    }
+
+    private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt32) {
+        let result = presenceExpiryContinuation.yield(
+            RuntimePresenceExpiry(sourceID: sourceID, objectID: objectID, atMS: atMS)
+        )
+        if case .dropped = result { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
     }
 
     func resumePresence(nowMS: UInt64) {

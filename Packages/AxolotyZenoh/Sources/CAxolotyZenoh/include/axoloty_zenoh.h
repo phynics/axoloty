@@ -103,6 +103,10 @@ typedef enum {
 /// the payloads. Must be a power of two, because positions wrap around.
 #define AXOLOTY_ZENOH_RECEIVE_QUEUE_CAPACITY 1024
 
+/// Changes of liveliness tokens that can wait for ``axoloty_zenoh_poll_liveliness``.
+/// A runtime tracks 256 objects, so it knows at most as many hosts.
+#define AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY 512
+
 /// The largest sum of payload bytes that one session holds in its receive
 /// queues (128 MiB). A frame that would exceed it is dropped as if its queue
 /// were full.
@@ -488,6 +492,61 @@ typedef struct axoloty_zenoh_link_status_t {
 ///   ``AXOLOTY_ZENOH_TRANSPORT_ERROR``, or ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
 axoloty_zenoh_result_t axoloty_zenoh_link_status(const axoloty_zenoh_session_t *session,
                                                  axoloty_zenoh_link_status_t *out_status);
+
+/// Declares that this host is alive (since 2.6.0). Host only.
+///
+/// Other hosts that watch a matching key learn that it exists. They learn that it
+/// is gone when this session closes, when the process ends, or when no connection
+/// to it is left. A connection that is replaced can also look like this for a
+/// short time. A session has one token, until it closes.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - key: The key of the token, without wildcards.
+///   - key_length: The number of bytes in ``key``.
+/// - Returns: ``AXOLOTY_ZENOH_OK``, ``AXOLOTY_ZENOH_NOT_OPEN``,
+///   ``AXOLOTY_ZENOH_CAPACITY_EXCEEDED`` if the session has a token,
+///   ``AXOLOTY_ZENOH_TRANSPORT_ERROR``, or ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+axoloty_zenoh_result_t axoloty_zenoh_declare_liveliness(axoloty_zenoh_session_t *session,
+                                                        const uint8_t *key,
+                                                        uint32_t key_length);
+
+/// Starts to watch which hosts are alive (since 2.6.0). Host only.
+///
+/// ``axoloty_zenoh_poll_liveliness`` first returns the tokens that exist, and
+/// then each change. A session has one watch, until it closes. It does not use a
+/// subscriber slot.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - key: The key expression of the tokens.
+///   - key_length: The number of bytes in ``key``.
+/// - Returns: The same results as ``axoloty_zenoh_declare_liveliness``.
+axoloty_zenoh_result_t axoloty_zenoh_watch_liveliness(axoloty_zenoh_session_t *session,
+                                                      const uint8_t *key,
+                                                      uint32_t key_length);
+
+/// Takes the next change of a token (since 2.6.0). Host only.
+///
+/// If more than ``AXOLOTY_ZENOH_LIVELINESS_QUEUE_CAPACITY`` changes wait, some
+/// are lost. The call then discards the waiting ones and returns
+/// ``AXOLOTY_ZENOH_QUEUE_FULL``. The caller must forget which tokens it saw going
+/// away, because they can exist again.
+///
+/// - Parameters:
+///   - session: An open session.
+///   - key: Receives the key of the token.
+///   - key_capacity: At least ``AXOLOTY_ZENOH_MAX_KEY_BYTES``.
+///   - out_key_length: Receives the number of bytes in ``key``.
+///   - out_alive: Receives whether the token exists now.
+/// - Returns: ``AXOLOTY_ZENOH_OK``, ``AXOLOTY_ZENOH_QUEUE_EMPTY``,
+///   ``AXOLOTY_ZENOH_QUEUE_FULL``, ``AXOLOTY_ZENOH_NOT_OPEN``, or
+///   ``AXOLOTY_ZENOH_INVALID_ARGUMENT``.
+axoloty_zenoh_result_t axoloty_zenoh_poll_liveliness(axoloty_zenoh_session_t *session,
+                                                     uint8_t *key,
+                                                     uint32_t key_capacity,
+                                                     uint32_t *out_key_length,
+                                                     bool *out_alive);
 
 /// Reads ready-sample queue accounting for ``session`` and process-wide
 /// allocation totals.

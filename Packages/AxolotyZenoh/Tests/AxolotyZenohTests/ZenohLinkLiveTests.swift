@@ -143,9 +143,9 @@ extension ZenohPeerLiveIntegrationTests {
         }
     }
 
-    private func uniqueNamespace() -> String { "links-\(UUID().uuidString.lowercased())" }
+    func uniqueNamespace() -> String { "links-\(UUID().uuidString.lowercased())" }
 
-    private func hostID(_ index: Int) throws -> UUID16 {
+    func hostID(_ index: Int) throws -> UUID16 {
         try #require(UUID16(parsing: "10000000-0000-4000-8000-00000000010\(index)"))
     }
 
@@ -156,7 +156,7 @@ extension ZenohPeerLiveIntegrationTests {
         )
     }
 
-    private func waitForLinks(_ count: Int, on runtime: AxolotyRuntime) async throws {
+    func waitForLinks(_ count: Int, on runtime: AxolotyRuntime) async throws {
         try await eventually("\(count) links", within: .seconds(10)) {
             await runtime.diagnosticsSnapshot().linkCount ?? 0 >= count
         }
@@ -179,7 +179,7 @@ extension ZenohPeerLiveIntegrationTests {
         return received.withLock { $0 }
     }
 
-    private func eventually(
+    func eventually(
         _ description: String, within limit: Duration, _ condition: () async -> Bool
     ) async throws {
         let deadline = ContinuousClock.now + limit
@@ -190,7 +190,7 @@ extension ZenohPeerLiveIntegrationTests {
         throw ZenohLiveTestFailure.timeout(description)
     }
 
-    private func withStoppedRuntimes(
+    func withStoppedRuntimes(
         _ runtimes: [AxolotyRuntime], operation: () async throws -> Void
     ) async throws {
         do {
