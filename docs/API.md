@@ -3,7 +3,7 @@
 This document describes the current host and portable APIs. The exact public
 declarations of the frozen Core products are recorded in the generated
 [symbol baseline](./api/core-1.0-public-symbols.json). `VERSION` remains the
-release authority. The current released API is Axoloty 1.6.0.
+release authority. The current released API is Axoloty 1.6.1.
 
 ## Core 1.0 surface
 
@@ -1001,7 +1001,7 @@ A portable codec setting alone leaves all runtime and transport limits intact.
 Limits below are for the complete encoded frame, including its protocol
 envelope but excluding the route and transport packet overhead.
 
-| Composition | 1.2.0 | 1.3.0 to 1.6.0 |
+| Composition | 1.2.0 | 1.3.0 to 1.6.1 |
 | --- | --- | --- |
 | Common runtime and default MQTT or experimental host Zenoh binding | 2,048 bytes | Unchanged |
 | Hosted runtime with explicitly configured MQTT or experimental host Zenoh | No hosted opt-in | Up to 8 MiB, with matching runtime and binding limits |

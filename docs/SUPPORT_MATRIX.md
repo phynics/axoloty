@@ -1,7 +1,7 @@
-# Axoloty 1.6.0 support matrix
+# Axoloty 1.6.1 support matrix
 
 This matrix records the support level for the current implementation, backed
-by behavioral test evidence. [`VERSION`](../VERSION) is `1.6.0`. Typed IO
+by behavioral test evidence. [`VERSION`](../VERSION) is `1.6.1`. Typed IO
 endpoint ergonomics and the optional SensorThings products are part of the
 product surface. Support levels use a consistent vocabulary:
 
