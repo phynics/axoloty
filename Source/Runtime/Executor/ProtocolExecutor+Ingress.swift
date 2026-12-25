@@ -229,7 +229,8 @@ extension ProtocolExecutor {
         nowMS: UInt32,
         payload: [UInt8],
         lease: RuntimeFrameLease?,
-        presence: (token: RuntimePresencePublicationToken, isAnnouncement: Bool)? = nil
+        presence: (token: RuntimePresencePublicationToken, isAnnouncement: Bool)? = nil,
+        usesReplyRoom: Bool = false
     ) {
         var effects: [RuntimeQueuedTransportEffect] = []
         effects.reserveCapacity(actionSink.count)
@@ -278,7 +279,7 @@ extension ProtocolExecutor {
                         pendingTypedIoToken = nil
                     } else {
                         retainForNewLinks(ownedPublication)
-                        effects.append(.publish(ownedPublication))
+                        effects.append(usesReplyRoom ? .reservedReply(ownedPublication) : .publish(ownedPublication))
                     }
                 }
             case .externalRouteActivated(let transition):

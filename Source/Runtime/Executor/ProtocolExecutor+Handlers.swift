@@ -20,7 +20,10 @@ extension ProtocolExecutor {
         _ registrationIndex: Int, for action: OwnedProtocolAction, operation: String?, lease: RuntimeFrameLease?
     ) {
         let registration = definition.registrations.handlers[registrationIndex]
-        guard activeHandlers < definition.capacities.handlersInFlight else {
+        // A reply that waits in the room for replies still holds its place. A
+        // handler that could not reply must not run.
+        let waitingReplies = isRequestCapability(action.capability) ? pendingReservedReplies : 0
+        guard activeHandlers + waitingReplies < definition.capacities.handlersInFlight else {
             diagnosticsSnapshotValue.handlerSaturation += 1
             emitAdmission(
                 .handlers,
@@ -145,9 +148,9 @@ extension ProtocolExecutor {
                 correlationID: correlation,
                 payload: payload
             ),
-            nowMS: monotonicNowMS(), reservation: held.lease
+            nowMS: monotonicNowMS(), reservation: held.lease, isHandlerReply: true
         )
-        // A full dispatch queue or retention budget has already reported itself.
+        // A full retention budget has already reported itself.
         if case .rejected(let rejection) = receipt, rejection != .capacityExceeded {
             emit(.init(kind: .handlerFailed, detail: "handler response was rejected: \(rejection)"))
         }

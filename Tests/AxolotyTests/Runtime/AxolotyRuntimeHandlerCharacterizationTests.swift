@@ -419,9 +419,61 @@ extension AxolotyRuntimeTests {
         await runtime.close()
     }
 
-    @Test("response publication failure on full dispatch queue emits dispatch capacityExceeded without handlerFailed")
-    func responseDispatchQueueSaturationCharacterization() async throws {
-        let capacities = try RuntimeCapacities(dispatch: 1)
+    @Test("a handler's reply is sent although the dispatch queue is full")
+    func replyWithFullDispatchQueue() async throws {
+        let capacities = try RuntimeCapacities(dispatch: 1, handlersInFlight: 2)
+        var builder = try RuntimeBuilder(sourceID: .zero, namespace: "pub-sat", capacities: capacities)
+        let gate = HandlerGate()
+        _ = try builder.respond(to: .call(operation: "op.reply"), maximumConcurrentInvocations: 2) { _ in
+            await gate.wait()
+            return .response(Array(#"{"result":7}"#.utf8))
+        }
+        let transport = TestTransport()
+        let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+        try await runtime.start()
+
+        // Both handlers run before the queue is full.
+        for correlation in 1...2 as ClosedRange<UInt8> {
+            try #require(await runtime.receive(
+                callFrame(namespace: "pub-sat", operation: "op.reply", correlation: correlation)
+            ) == .accepted)
+        }
+        try await gate.waitUntilEntered(count: 2)
+        // A publication that the transport does not finish holds the only place.
+        let blocker = RuntimeOneWayOperation.channel(identifier: "blocker", payload: Array(#"{"privateData":{}}"#.utf8))
+        await transport.blockNextPublication()
+        try #require(await runtime.publish(blocker) == .accepted)
+        try await waitUntil("dispatch slot occupied") { await transport.waitingForPublication() }
+
+        await gate.releaseAll()
+        try await waitUntil("both handlers ended") { await runtime.executor.activeHandlers == 0 }
+        #expect(await runtime.diagnosticsSnapshot().dispatchSaturation == 0)
+
+        // The queue stays bounded: no other publication, and no handler that
+        // could not reply.
+        #expect(await runtime.publish(blocker) == .rejected(.capacityExceeded))
+        try #require(await runtime.receive(
+            callFrame(namespace: "pub-sat", operation: "op.reply", correlation: 3)
+        ) == .accepted)
+        #expect(await runtime.diagnosticsSnapshot().handlerSaturation == 1)
+        #expect(await runtime.executor.pendingOutboundEffects.count == 3)
+
+        await transport.releasePublication()
+        try await waitUntil("the blocker and both replies are sent") { await transport.publications().count == 3 }
+        #expect(await transport.publications().map { routeEventType($0.route) } == ["CHN", "RTN", "RTN"])
+
+        // The places are free again.
+        try #require(await runtime.receive(
+            callFrame(namespace: "pub-sat", operation: "op.reply", correlation: 4)
+        ) == .accepted)
+        try await waitUntil("a later reply is sent") { await transport.sentCount() == 4 }
+        #expect(await runtime.diagnosticsSnapshot().dispatchSaturation == 1)
+        await runtime.close()
+    }
+
+    @Test("replies that wait in the room for replies are dropped at a reconnect")
+    func reservedRepliesEndAtReconnect() async throws {
+        let capacities = try RuntimeCapacities(dispatch: 1, handlersInFlight: 1)
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: "pub-sat", capacities: capacities)
         let gate = HandlerGate()
         _ = try builder.respond(to: .call(operation: "op.reply")) { _ in
@@ -431,35 +483,29 @@ extension AxolotyRuntimeTests {
         let transport = TestTransport()
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
         try await runtime.start()
-        var diagnostics = await runtime.diagnostics().makeAsyncIterator()
-
-        // Admit the inbound Call while the dispatch queue is free, then let the
-        // handler suspend before it tries to publish its response.
         try #require(await runtime.receive(callFrame(namespace: "pub-sat", operation: "op.reply", correlation: 1)) == .accepted)
         try await gate.waitUntilEntered(count: 1)
-
-        // Park one transport publication in its send call so the single
-        // dispatch slot remains occupied when the handler resumes.
         await transport.blockNextPublication()
-        try #require(await runtime.publish(.channel(identifier: "blocker", payload: Array(#"{"privateData":{}}"#.utf8))) == .accepted)
+        try #require(await runtime.publish(
+            .channel(identifier: "blocker", payload: Array(#"{"privateData":{}}"#.utf8))
+        ) == .accepted)
         try await waitUntil("dispatch slot occupied") { await transport.waitingForPublication() }
-
         await gate.releaseAll()
-        let diagnostic = try await nextValue(&diagnostics)
-        #expect(diagnostic.kind == .capacityExceeded)
-        #expect(diagnostic.detail == "outbound dispatch queue is full")
-        #expect(diagnostic.observation == .admission(RuntimeAdmissionObservation(
-            resource: .dispatch,
-            outcome: .rejected,
-            capacity: 1
-        )))
-        let snapshot = await runtime.diagnosticsSnapshot()
-        #expect(snapshot.dispatchSaturation == 1)
-        #expect(snapshot.handlerSaturation == 0)
+        try await waitUntil("the reply waits") { await runtime.executor.pendingReservedReplies == 1 }
 
+        await transport.failNextPublication()
         await transport.releasePublication()
-        try await waitUntil("only the blocker was published") { await transport.sentCount() == 1 }
-        #expect(await transport.deliveredMessages().count == 1)
+        try await waitUntil("the send failed") { await runtime.executor.state == .reconnecting }
+        await runtime.reconnect()
+        try await waitUntil("the runtime runs again") { await runtime.executor.state == .running }
+        #expect(await runtime.executor.pendingReservedReplies == 0)
+
+        // A request after the reconnect gets its handler and its reply.
+        let before = await transport.publications().filter { routeEventType($0.route) == "RTN" }.count
+        try #require(await runtime.receive(callFrame(namespace: "pub-sat", operation: "op.reply", correlation: 2)) == .accepted)
+        try await waitUntil("the later reply is sent") {
+            await transport.publications().filter { routeEventType($0.route) == "RTN" }.count == before + 1
+        }
         await runtime.close()
     }
 
