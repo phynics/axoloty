@@ -71,6 +71,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
   name.
 - A typed object with many empty optional fields can be created (#1310). It failed
   with `capacityExceeded` because each empty field took one of the 24 places.
+- A runtime that sends an `Associate` for one of its own endpoints now acts on it
+  (#1302). Before, its association streams did not report the change, and it did
+  not subscribe to an external route. With `basicIoRouting`, an actor thus got no
+  values from an external source in the same runtime. Applications see more
+  changes on the association streams. Handlers for `Associate` on the static
+  runtime now also run for one that the runtime sends. Such an `Associate` takes
+  up to three places in the dispatch queue instead of one. See
+  [Typed IO endpoints](docs/API.md#typed-io-endpoints).
 
 ## [1.5.0] - 2026-12-24
 

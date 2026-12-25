@@ -293,7 +293,7 @@ public struct BorrowedIoAssociationTransition: ~Sendable {
     ///
     /// This is the Associate frame for an establishment, update, or
     /// disassociation. A release carries the triggering Deadvertise or
-    /// presence Advertise. A local withdrawal has no inbound topic.
+    /// presence Advertise. A local Associate or withdrawal has no topic.
     public let delivery: BorrowedProtocolDelivery
     /// The source endpoint identity.
     public let sourceID: UUID16
@@ -338,7 +338,7 @@ public struct BorrowedIoAssociationTransition: ~Sendable {
 
 /// An owned association transition.
 public struct OwnedIoAssociationTransition: Sendable, Equatable {
-    /// The copied delivery context for the triggering frame or local withdrawal.
+    /// The copied delivery context for the triggering frame or local operation.
     public let delivery: OwnedProtocolDelivery
     /// The source endpoint identity.
     public let sourceID: UUID16

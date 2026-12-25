@@ -259,10 +259,12 @@ struct StaticRuntimeCore<
                 case .associationChanged(let transition):
                     // A Deadvertise that removes an association endpoint also
                     // reports the released slots, but its delivery is that
-                    // Deadvertise frame. Only a wire Associate frame is an
-                    // Association event; dispatch the synthesized release to
-                    // the source-state cleanup below, never a second time to
-                    // Deadvertise subscribers.
+                    // Deadvertise frame. Only an Associate is an Association
+                    // event; dispatch the synthesized release to the
+                    // source-state cleanup below, never a second time to
+                    // Deadvertise subscribers. An Associate that this runtime
+                    // sends is dispatched here only: subscribers never see
+                    // publications, and the echo of a broker is ignored.
                     if transition.delivery.routingKey.capability == .associate {
                         _ = subscriptions.dispatch(action)
                     }

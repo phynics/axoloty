@@ -124,6 +124,79 @@ extension ProtocolProcessorTests {
         #expect(processor.state.generation == before.generation + 1)
     }
 
+    @Test("a local Associate has the effects of a peer Associate, and its echo has none", arguments: associateEffectCases)
+    func localAssociateHasPeerEffects(_ testCase: AssociateEffectCase) throws {
+        var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(AssociateSample.localSource, coreType: "IoSource", into: &processor)
+        advertiseLocalEndpoint(AssociateSample.localActor, into: &processor)
+        for sample in testCase.earlier {
+            let accepted = try Self.receive(sample, sinkCapacity: 3, by: &processor)
+            #expect(accepted.outcome == .accepted)
+        }
+        let before = processor.state
+        let isForeign = testCase.actions == ["deliver"]
+        let expected = ["publish"] + (isForeign ? [] : testCase.actions)
+
+        let rejected = try Self.publish(testCase.sample, sinkCapacity: expected.count - 1, by: &processor)
+        #expect(rejected.outcome == .rejected(.capacityExceeded))
+        #expect(rejected.rejectedActionCount == expected.count)
+        #expect(rejected.actions.isEmpty)
+        #expect(processor.state == before)
+
+        let accepted = try Self.publish(testCase.sample, sinkCapacity: expected.count, by: &processor)
+        #expect(accepted.outcome == .accepted)
+        #expect(accepted.actions == expected)
+        let after = processor.state
+        #expect(after.generation == before.generation + 1)
+
+        guard !isForeign else { return }
+        let echo = try Self.receive(testCase.sample, sinkCapacity: 3, by: &processor)
+        #expect(echo.outcome == .ignored)
+        #expect(echo.actions.isEmpty)
+        #expect(processor.state == after)
+    }
+
+    @Test("a local Associate activates its external route once, and its removal deactivates it once")
+    func localAssociateActivatesExternalRouteOnce() throws {
+        var processor = ProtocolProcessor<2>()
+        advertiseLocalEndpoint(AssociateSample.localActor, into: &processor)
+        let establish = AssociateSample(route: "external/io-a")
+        let remove = AssociateSample()
+
+        let established = try Self.publish(establish, sinkCapacity: 4, by: &processor)
+        #expect(established.actions == ["publish", "established external/io-a", "activate external/io-a"])
+        #expect(try Self.publish(establish, sinkCapacity: 4, by: &processor).outcome == .ignored)
+        #expect(processor.state.activeAssociations == 1)
+
+        let removed = try Self.publish(remove, sinkCapacity: 4, by: &processor)
+        #expect(removed.actions == ["publish", "deactivate external/io-a", "removed external/io-a"])
+        #expect(try Self.publish(remove, sinkCapacity: 4, by: &processor).outcome == .ignored)
+        #expect(processor.state.activeAssociations == 0)
+    }
+
+    private static func publish(
+        _ sample: AssociateSample,
+        sinkCapacity: Int,
+        by processor: inout ProtocolProcessor<2>
+    ) throws -> (outcome: ProtocolProcessOutcome, actions: [String], rejectedActionCount: Int?) {
+        try withBorrowedBytes(sample.payload) { payload in
+            var sink = ReusableProtocolActionSink(capacity: sinkCapacity)
+            let outcome = processor.processOutbound(
+                .associate(sourceID: source, payload: payload, contextName: protocolSlice("test-context")),
+                classifier: MultiExternalRouteClassifier(), sink: &sink
+            )
+            var actions: [String] = []
+            for index in 0..<sink.count {
+                actions.append(summary(of: sink[index], for: sample))
+                guard case .associationChanged(let transition)? = sink[index] else { continue }
+                // Runtimes tell a local Associate from a received one by its topic.
+                #expect(transition.delivery.topic == nil)
+                #expect(transition.delivery.routingKey.sourceID == source)
+            }
+            return (outcome, actions, sink.rejectedActionCount)
+        }
+    }
+
     private static func receive(
         _ sample: AssociateSample,
         sinkCapacity: Int,
@@ -159,7 +232,11 @@ extension ProtocolProcessorTests {
             return "activate \(route(of: transition, for: sample))"
         case .externalRouteDeactivated(let transition):
             return "deactivate \(route(of: transition, for: sample))"
-        case .publish, nil:
+        case .publish(let publication):
+            #expect(publication.routingKey.capability == .associate)
+            #expect(publication.isApplicationDelivery)
+            return "publish"
+        case nil:
             return "unexpected"
         }
     }

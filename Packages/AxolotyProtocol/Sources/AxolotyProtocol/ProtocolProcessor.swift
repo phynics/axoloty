@@ -66,6 +66,11 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case remove(Int)
         case upsert(Int, Association)
 
+        var isNone: Bool {
+            if case .none = self { return true }
+            return false
+        }
+
         var isRemoval: Bool {
             if case .remove = self { return true }
             return false
@@ -594,8 +599,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             if let rejection = emitAssociationChange(
                 plan: plan,
                 routeEffects: routeEffects,
-                frame: frame,
-                frameDeliveryKey: frameDeliveryKey,
+                routingKey: frame.routingKey,
+                topic: frame.topic,
+                payload: frame.payload,
                 routeClassification: routeClassification,
                 sink: &sink
             ) {
@@ -685,21 +691,23 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return nil
     }
 
-    /// Emits the association lifecycle actions for one accepted Associate
-    /// frame.
+    /// Emits the association lifecycle actions for one accepted Associate of a
+    /// peer or of this runtime.
     ///
     /// This is a separate function so its fixed route and association
     /// temporaries do not inflate the generic inbound frame's stack slot.
     /// `@inline(never)` is load-bearing: inlining this back into
     /// `processProfileInbound` restores the merged frame this split removes.
     ///
+    /// - Parameter topic: The received topic, or `nil` for a local Associate.
     /// - Returns: `nil` on success, or the rejection to propagate.
     @inline(never)
     private func emitAssociationChange<S: ~Copyable & ProtocolActionSink>(
         plan: borrowing AssociationPlan,
         routeEffects: AssociationRouteEffects,
-        frame: borrowing BorrowedProtocolFrame,
-        frameDeliveryKey: BorrowedProtocolDeliveryKey,
+        routingKey: ProtocolRoutingKey,
+        topic: ByteSlice?,
+        payload: ByteSlice,
         routeClassification: ProtocolRouteClassification,
         sink: inout S
     ) -> ProtocolProcessOutcome? {
@@ -719,17 +727,17 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         case .none:
             // A foreign pair is observable without a local transition or subscription.
             let delivery = BorrowedProtocolDelivery(
-                routingKey: frame.routingKey, deliveryKey: .capability(.associate),
-                routeClassification: routeClassification, topic: frame.topic, payload: frame.payload
+                routingKey: routingKey, deliveryKey: .capability(.associate),
+                routeClassification: routeClassification, topic: topic, payload: payload
             )
             return sink.append(.deliver(delivery)) ? nil : .rejected(.capacityExceeded)
         }
         let delivery = BorrowedProtocolDelivery(
-            routingKey: frame.routingKey,
-            deliveryKey: frameDeliveryKey,
+            routingKey: routingKey,
+            deliveryKey: .ioActor(association.actorID),
             routeClassification: association.routeKind.classification,
-            topic: frame.topic,
-            payload: frame.payload
+            topic: topic,
+            payload: payload
         )
         let route = associationRouteSnapshot(association)
         // The commit follows the emission, so the row still holds the old route.
@@ -1058,12 +1066,15 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ///
     /// Used by the legacy outbound path and the opt-in presence path so both
     /// keep the same filter order and preflight count.
+    ///
+    /// - Parameter followingActionCount: Actions of the same operation that the
+    ///   caller appends after the publications.
     private func emitProfilePublications<S: ~Copyable & ProtocolActionSink>(
         _ operation: ProtocolLocalOperation,
         key: ProtocolRoutingKey,
         filters: ProtocolPayloadReader.PublicationFilters,
         secondaryKey: ProtocolRoutingKey? = nil,
-        releaseActionCount: Int = 0,
+        followingActionCount: Int = 0,
         sink: inout S
     ) -> ProtocolError.Code? {
         let decodesJSON = codec.profile == .coaty3JSON
@@ -1076,7 +1087,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
            let code = payloadReader.validatePublicationFilter(
                secondary.value, kind: secondary.kind, eventType: eventType, decodesJSON: decodesJSON
            ) { return code }
-        let actionCount = (filters.secondary == nil ? 1 : 2) + releaseActionCount
+        let actionCount = (filters.secondary == nil ? 1 : 2) + followingActionCount
         guard sink.preflight(actionCount: actionCount) else { return .capacityExceeded }
         guard sink.append(.publish(BorrowedProtocolPublication(
             routingKey: key,
@@ -1344,6 +1355,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         let releases = operation.capability == .deadvertise
             ? planAssociationReleases(removing: deadvertiseMask)
             : AssociationReleasePlan()
+        // The runtime acts on its own Associate here, because the echo of a
+        // broker finds the association already in place.
+        let routeEffects = associationRouteEffects(for: plan)
+        let associationActionCount = plan.isNone ? 0 : 1 + routeEffects.count
         if operation.capability == .ioValue {
             var routeIndices = InlineArray<capacity, Int>(repeating: -1)
             var routeCount = 0
@@ -1390,9 +1405,20 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         } else {
             if let rejection = emitProfilePublications(
                 operation, key: key, filters: filters, secondaryKey: secondKey,
-                releaseActionCount: releases.actionCount, sink: &sink
+                followingActionCount: releases.actionCount + associationActionCount, sink: &sink
             ) {
                 return .rejected(rejection)
+            }
+            if associationActionCount > 0, let rejection = emitAssociationChange(
+                plan: plan,
+                routeEffects: routeEffects,
+                routingKey: key,
+                topic: nil,
+                payload: operation.payload,
+                routeClassification: .coaty,
+                sink: &sink
+            ) {
+                return rejection
             }
             if releases.actionCount > 0 {
                 let delivery = BorrowedProtocolDelivery(routingKey: key, payload: operation.payload)

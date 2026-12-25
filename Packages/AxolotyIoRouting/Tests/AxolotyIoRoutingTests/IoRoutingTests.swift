@@ -91,6 +91,46 @@ func basicRoutingMatchesScopedEndpoints() async throws {
     await runtime.stop()
 }
 
+@Test("routing connects a local source to a local actor over an external route")
+func routingConnectsLocalEndpointsOverExternalRoute() async throws {
+    let identity = try RuntimeIdentity(id: objectID("00000000-0000-4000-8000-000000000161").uuid, name: "routing-local")
+    var builder = try RuntimeBuilder(identity: identity, namespace: "routing-local")
+    let context = try Object<IoContext>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000162\",\"objectType\":\"coaty.IoContext\",\"name\":\"context\",\"coreType\":\"IoContext\"}"))
+    let source = try builder.ioSource(
+        metadata: Object<IoSourceMetadata>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000163\",\"objectType\":\"coaty.IoSource\",\"name\":\"source\",\"coreType\":\"IoSource\",\"parentObjectId\":\"00000000-0000-4000-8000-000000000162\",\"valueType\":\"com.example.Bool\",\"externalRoute\":\"plant/local\"}")),
+        as: Bool.self,
+        externalRoute: ExternalIoRoute("plant/local")
+    )
+    let (values, received) = AsyncStream<Bool>.makeStream()
+    let actor = try builder.ioActor(
+        metadata: Object<IoActorMetadata>(decoding: slice("{\"objectId\":\"00000000-0000-4000-8000-000000000164\",\"objectType\":\"coaty.IoActor\",\"name\":\"actor\",\"coreType\":\"IoActor\",\"parentObjectId\":\"00000000-0000-4000-8000-000000000162\",\"valueType\":\"com.example.Bool\"}")),
+        as: Bool.self
+    ) { value, _ in received.yield(value) }
+    let events = try builder.events(matching: .family(.associate), buffering: .dropOldest(capacity: 8))
+    try builder.basicIoRouting(context: context)
+    let transport = RoutingLoopbackTransport()
+    let runtime = AxolotyRuntime(definition: try builder.finish(), transport: transport)
+    var associations = try await runtime.io.associations(
+        of: actor, buffering: .dropOldest(capacity: 8)
+    ).makeAsyncIterator()
+
+    try await runtime.start()
+    while try await nextValue(&associations).hasAssociations == false {}
+    #expect(try await runtime.io.publish(true, from: source) == .published)
+    // The broker returned the Associate before this value.
+    var iterator = values.makeAsyncIterator()
+    #expect(try await nextValue(&iterator))
+    #expect(try await runtime.io.state(of: actor).associationCount == 1)
+    await runtime.close()
+
+    #expect(await transport.routeChanges == ["activate plant/local", "deactivate plant/local"])
+    var associates: [RuntimeEventValue] = []
+    for await event in events { associates.append(event) }
+    let established = associates.filter { String(decoding: $0.value, as: UTF8.self).contains("associatingRoute") }
+    #expect(established.count == 1)
+    #expect(established.first?.context.provenance == .local)
+}
+
 /// Sources with different value types belong to different routing groups, but
 /// the association limit covers the whole policy.
 @Test("the association limit holds across value types and every association is released")
@@ -298,6 +338,46 @@ private func slice(_ value: StaticString) -> ByteSlice {
 
 private func objectID(_ value: StaticString) -> ObjectID {
     ObjectID(bytes: ByteSlice(bytes: value.utf8Start, length: value.utf8CodeUnitCount))!
+}
+
+/// Returns every publication that the runtime receives from a broker: each
+/// profile event, and each value on a subscribed external route.
+private actor RoutingLoopbackTransport: AxolotyRuntimeTransport {
+    nonisolated var capabilities: RuntimeTransportCapabilities { [.externalRouteSubscriptions] }
+    private var receive: (@Sendable (RuntimeInboundFrame) -> Void)?
+    private var subscriptions: Set<String> = []
+    private(set) var routeChanges: [String] = []
+
+    func start(
+        receive: @escaping @Sendable (RuntimeInboundFrame) -> Void,
+        lastWill: RuntimeTransportLastWill?
+    ) async throws(AxolotyError) {
+        _ = lastWill
+        self.receive = receive
+    }
+    func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) async { _ = handler }
+    func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
+        switch effect {
+        case .publish(let message):
+            if message.route.hasPrefix("coaty/") {
+                receive?(.profile(route: message.route, payload: message.payload, nowMS: 1))
+            } else if subscriptions.contains(message.route) {
+                receive?(.externalIo(route: message.route, payload: message.payload, nowMS: 1))
+            }
+        case .externalRouteActivated(let transition):
+            let route = String(decoding: transition.route, as: UTF8.self)
+            subscriptions.insert(route)
+            routeChanges.append("activate \(route)")
+        case .externalRouteDeactivated(let transition):
+            let route = String(decoding: transition.route, as: UTF8.self)
+            subscriptions.remove(route)
+            routeChanges.append("deactivate \(route)")
+        }
+    }
+    func stop() async { receive = nil }
+    nonisolated func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification {
+        route.byte(at: 0) == UInt8(ascii: "c") ? .coaty : .external
+    }
 }
 
 private actor RoutingRecordingTransport: AxolotyRuntimeTransport {
