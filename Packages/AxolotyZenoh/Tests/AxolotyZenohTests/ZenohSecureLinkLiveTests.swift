@@ -76,6 +76,25 @@ extension ZenohPeerLiveIntegrationTests {
         }
     }
 
+    /// An entry point also announces its `quic/` endpoint to the hosts of its own network.
+    @Test("a peer without a certificate finds an entry point and does not try its QUIC endpoint")
+    func plainPeerFindsSecureEntryPoint() async throws {
+        let certificates = try ZenohTestCertificates()
+        defer { certificates.remove() }
+        let entry = try ZenohBinding(
+            mode: .router, listenEndpoints: [try secureEndpoint(), try freeEndpoint()],
+            multicastScoutingEnabled: true, security: try certificates.issue("entry")
+        )
+        let peer = try ZenohBinding(mode: .peer)
+        try await withStoppedBindings([peer, entry]) {
+            let before = ZenohBinding.certificateRefusals()
+            try await exchange(try await startHosts([entry, peer]), marker: 1)
+            // The peer tries the endpoints one after the other, also when it has a link.
+            try await Task.sleep(for: .seconds(1))
+            #expect(ZenohBinding.certificateRefusals() == before)
+        }
+    }
+
     enum RefusedHost: CaseIterable {
         case otherAuthority, authorityWithSameName, expired, entryPointWithWrongName
     }

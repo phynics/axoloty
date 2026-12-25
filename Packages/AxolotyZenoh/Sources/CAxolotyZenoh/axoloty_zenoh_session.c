@@ -798,6 +798,13 @@ static z_result_t axoloty_zenoh_open_zenoh_session(struct axoloty_zenoh_session 
     if (result == Z_OK && config->security != NULL) {
         axoloty_zenoh_start_reading_log();
         result = axoloty_zenoh_insert_security(&zenoh_config, config);
+    } else if (result == Z_OK) {
+        // Zenoh tries each endpoint that a found host announces. Without certificates,
+        // a QUIC link always fails, and the other host counts a refused certificate.
+        result = zc_config_insert_json5(
+            z_config_loan_mut(&zenoh_config), "transport/link/protocols",
+            "[\"tcp\",\"udp\",\"ws\",\"unixsock-stream\",\"serial\",\"unixpipe\",\"vsock\"]"
+        );
     }
     if (result != Z_OK) {
         z_config_drop(z_config_move(&zenoh_config));
