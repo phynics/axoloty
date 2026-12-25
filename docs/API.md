@@ -163,8 +163,8 @@ func keepConnected(_ runtime: AxolotyRuntime) async throws {
 
 `stop()`, `close()` and the end of `withRunning` also end an attempt that is
 still connecting. They can wait for the carrier to give up its connect. Over
-MQTT this takes at most `connectionTimeoutMS` plus `operationTimeoutMS` of
-`MQTTBindingConfiguration`, 10 seconds each by default.
+MQTT this takes at most about `connectionTimeoutMS` of `MQTTBindingConfiguration`,
+10 seconds by default. That happens only if the TCP connection itself gets no answer.
 
 ### Links to other hosts
 
