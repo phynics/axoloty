@@ -13,6 +13,8 @@ struct RuntimePresencePublicationToken: Sendable, Equatable {
 
 enum RuntimeQueuedTransportEffect: Sendable {
     case publish(OwnedProtocolPublication)
+    /// A handler's reply in the room for replies, because the queue was full.
+    case reservedReply(OwnedProtocolPublication)
     case typedIoPublication(OwnedProtocolPublication, token: RuntimeTypedIoPublicationToken)
     case presencePublication(OwnedProtocolPublication, token: RuntimePresencePublicationToken, completesBatch: Bool)
     case externalRouteActivated(OwnedExternalRouteTransition)
@@ -23,6 +25,11 @@ enum RuntimeQueuedTransportEffect: Sendable {
         return false
     }
 
+    var isReservedReply: Bool {
+        if case .reservedReply = self { return true }
+        return false
+    }
+
     var isReplayable: Bool {
         switch self {
         case .publish(let publication): return publication.routingKey.capability.isOneWay
@@ -30,12 +37,14 @@ enum RuntimeQueuedTransportEffect: Sendable {
         // The processor discarded these associations at reset. Soft recovery
         // releases only references that actually reached the old transport.
         case .presencePublication, .externalRouteActivated, .externalRouteDeactivated: return false
+        // A reply answers one request, which the reset forgot.
+        case .reservedReply: return false
         }
     }
 
     var isPublication: Bool {
         switch self {
-        case .publish, .typedIoPublication, .presencePublication: return true
+        case .publish, .reservedReply, .typedIoPublication, .presencePublication: return true
         case .externalRouteActivated, .externalRouteDeactivated: return false
         }
     }
@@ -46,7 +55,8 @@ enum RuntimeQueuedTransportEffect: Sendable {
     /// route is synthesized here so every transport receives finished bytes.
     func transportEffect(namespace: String, profile: WireProfile, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize) throws(AxolotyError) -> RuntimeTransportEffect {
         switch self {
-        case let .publish(publication), let .typedIoPublication(publication, _), let .presencePublication(publication, _, _):
+        case let .publish(publication), let .reservedReply(publication),
+             let .typedIoPublication(publication, _), let .presencePublication(publication, _, _):
             return .publish(try RuntimeOutboundMessage(publication, namespace: namespace, profile: profile, maximumPayloadBytes: maximumPayloadBytes))
         case let .externalRouteActivated(transition): return .externalRouteActivated(transition)
         case let .externalRouteDeactivated(transition, _): return .externalRouteDeactivated(transition)

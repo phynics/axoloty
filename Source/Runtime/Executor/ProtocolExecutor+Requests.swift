@@ -108,7 +108,7 @@ extension ProtocolExecutor {
 
     func publish(
         _ operation: RuntimeOperation, nowMS: UInt32, duringModuleShutdown: Bool = false,
-        reservation: RuntimeFrameLease? = nil
+        reservation: RuntimeFrameLease? = nil, isHandlerReply: Bool = false
     ) -> RuntimeReceipt {
         if operation.capability == .channel, operation.operationName == nil {
             return rejectRequest(operation, .invalidOperationName)
@@ -160,7 +160,8 @@ extension ProtocolExecutor {
         guard admitsLocalWork(duringModuleShutdown: duringModuleShutdown) else {
             return rejectRequest(operation, .notRunning(state))
         }
-        guard remainingOutboundCapacity > 0 else {
+        let usesReplyRoom = isHandlerReply && remainingOutboundCapacity <= 0 && remainingReplyCapacity > 0
+        guard remainingOutboundCapacity > 0 || usesReplyRoom else {
             diagnosticsSnapshotValue.dispatchSaturation += 1
             emitAdmission(
                 .dispatch,
@@ -181,7 +182,7 @@ extension ProtocolExecutor {
             return rejectRequest(operation, .capacityExceeded)
         }
         let maximumActionCount = maximumOutboundActions(
-            of: operation.capability, queueSpace: remainingOutboundCapacity
+            of: operation.capability, queueSpace: usesReplyRoom ? 1 : remainingOutboundCapacity
         )
         let processorNowMS = presencePolicy == .enabled && operation.capability == .advertise
             ? UInt32(truncatingIfNeeded: presenceClock.nowMS())
@@ -204,7 +205,7 @@ extension ProtocolExecutor {
                     $0.sourceID == operation.sourceID && withdrawals.contains($0.objectID)
                 }
             }
-            dispatchActions(nowMS: nowMS, payload: held.value.payload, lease: held.lease)
+            dispatchActions(nowMS: nowMS, payload: held.value.payload, lease: held.lease, usesReplyRoom: usesReplyRoom)
         }
         let receipt = receipt(for: outcome)
         recordRequestReceipt(operation, receipt: receipt, overdue: overdue)
@@ -271,7 +272,7 @@ extension ProtocolExecutor {
         return .rejected(rejection)
     }
 
-    private func isRequestCapability(_ capability: ProtocolCapability) -> Bool {
+    func isRequestCapability(_ capability: ProtocolCapability) -> Bool {
         switch capability {
         case .discover, .query, .update, .call: return true
         default: return false

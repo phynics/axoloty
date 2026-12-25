@@ -260,8 +260,21 @@ actor ProtocolExecutor {
     var remainingReleaseCapacity: Int {
         RuntimeActionSink.releaseCapacity - pendingReleases
     }
+    /// Handler replies that wait beyond the dispatch capacity.
+    ///
+    /// Each handler of a request that runs holds one of `handlersInFlight` places
+    /// for its reply, so ordinary publications cannot take it. A reply uses the
+    /// place only when the dispatch queue is full.
+    var pendingReservedReplies = 0
+    var remainingReplyCapacity: Int {
+        definition.capacities.handlersInFlight - pendingReservedReplies
+    }
     var remainingOutboundCapacity: Int {
-        definition.capacities.dispatch - (pendingOutboundEffects.count - pendingReleases)
+        definition.capacities.dispatch - (pendingOutboundEffects.count - pendingReleases - pendingReservedReplies)
+    }
+    /// Whether the dispatch queue takes another IO value.
+    var hasRoomForIoPublication: Bool {
+        outboundQueued - pendingReservedReplies < definition.capacities.dispatch
     }
     /// Exact external route references that the transport holds.
     ///
@@ -570,6 +583,7 @@ actor ProtocolExecutor {
         pendingOutboundEffects.removeAll()
         outboundQueued = 0
         pendingReleases = 0
+        pendingReservedReplies = 0
         localPresence.removeAll()
         if definition.capacities.hosted != nil {
             for registration in eventRegistrations { registration.continuation.finish() }

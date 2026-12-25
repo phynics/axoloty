@@ -36,6 +36,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
+- The reply of a handler is no longer discarded when the queue for outgoing messages
+  is full (#1351). The requester then waited for its deadline. Each handler that runs
+  now keeps a place for its reply, in addition to `dispatch`. See
+  [Replies when the queue is full](docs/API.md#replies-when-the-queue-is-full).
 - The SensorThings registry reports an object above 24 fields or 2,048 bytes as
   `capacityExceeded`, not as `malformedPayload`. It no longer reports large objects
   that are not SensorThings objects (#1340).

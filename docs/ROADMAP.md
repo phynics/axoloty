@@ -70,6 +70,8 @@ under load in [1.5.0](./releases/1.5.0.md), and Zenoh without a central router i
 - Typed values on `coaty/3` hosts can have 256 fields instead of 24
   ([#1340](https://github.com/phynics/axoloty/issues/1340),
   [ADR 0023](./adr/0023-field-limits-by-role.md)).
+- A full outbound queue no longer drops the replies of running handlers
+  ([#1351](https://github.com/phynics/axoloty/issues/1351)).
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh

@@ -12,8 +12,9 @@ extension ProtocolExecutor {
         pendingOutboundEffects.removeFirst()
         if queuedEffect.isPublication { outboundQueued -= 1 }
         if queuedEffect.isRelease { pendingReleases -= 1 }
+        if queuedEffect.isReservedReply { pendingReservedReplies -= 1 }
         switch queuedEffect {
-        case .publish:
+        case .publish, .reservedReply:
             break
         case let .typedIoPublication(_, token: typedToken):
             if typedIoState.completeTransportPublication(typedToken) {
@@ -38,7 +39,10 @@ extension ProtocolExecutor {
 
     func installOutboundPump() {
         let outboundPipe = AsyncStream<Int>.makeStream(
-            bufferingPolicy: .bufferingOldest(definition.capacities.dispatch + RuntimeActionSink.releaseCapacity)
+            bufferingPolicy: .bufferingOldest(
+                definition.capacities.dispatch + definition.capacities.handlersInFlight
+                    + RuntimeActionSink.releaseCapacity
+            )
         )
         outboundContinuation = outboundPipe.continuation
         let epoch = transportEpoch
@@ -68,7 +72,7 @@ extension ProtocolExecutor {
         case .externalRouteDeactivated(let transition, _):
             await sendExternalRouteEffect(effect, for: transition, activates: false, epoch: epoch)
             return true
-        case .publish, .typedIoPublication, .presencePublication:
+        case .publish, .reservedReply, .typedIoPublication, .presencePublication:
             break
         }
         do {
@@ -163,6 +167,7 @@ extension ProtocolExecutor {
             // Never let an uncertain request consume capacity until reconnect.
             pendingOutboundEffects.removeAll { !$0.value.isReplayable }
             pendingReleases = 0
+            pendingReservedReplies = 0
             outboundQueued = pendingOutboundEffects.count(where: \.value.isPublication)
         }
     }
@@ -170,8 +175,10 @@ extension ProtocolExecutor {
     func enqueueTransportEffects(_ effects: [RuntimeHeld<RuntimeQueuedTransportEffect>]) {
         guard !effects.isEmpty else { return }
         let releases = effects.count(where: \.value.isRelease)
+        let replies = effects.count(where: \.value.isReservedReply)
         guard releases <= remainingReleaseCapacity,
-              effects.count - releases <= remainingOutboundCapacity,
+              replies <= remainingReplyCapacity,
+              effects.count - releases - replies <= remainingOutboundCapacity,
               case .enqueued? = outboundContinuation?.yield(effects.count) else {
             // A preflighted action batch fits both the retained queue and the
             // pump. Fail if a caller violates that admission contract.
@@ -190,6 +197,7 @@ extension ProtocolExecutor {
         }
         pendingOutboundEffects.append(contentsOf: effects)
         pendingReleases += releases
+        pendingReservedReplies += replies
         outboundQueued += effects.count(where: \.value.isPublication)
     }
 
@@ -209,6 +217,7 @@ extension ProtocolExecutor {
         pendingOutboundEffects.removeAll(keepingCapacity: true)
         outboundQueued = 0
         pendingReleases = 0
+        pendingReservedReplies = 0
         enqueueTransportEffects(effects)
     }
 }

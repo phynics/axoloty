@@ -386,9 +386,9 @@ make a queue smaller.
 | Queue | When it is full |
 |---|---|
 | Received messages (`ingress`) | The runtime fails with `capacityExceeded` and cannot be used again. `run()` and `withRunning` throw. |
-| Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. |
+| Messages to send (`dispatch`) | The new publication or request is refused with `capacityExceeded`. The [reply of a handler](#replies-when-the-queue-is-full) is still sent. |
 | Open requests (`protocolMaximumPendingCorrelations`) | See [request delivery](#request-delivery-and-migration). |
-| Handlers that run (`handlersInFlight`, 16 by default) | The new message gets no handler. A `handlerSaturation` is counted. |
+| Handlers that run (`handlersInFlight`, 16 by default) | The new message gets no handler. Replies that wait beyond `dispatch` count here for new requests. A `handlerSaturation` is counted. |
 | A stream registered on the builder | Its buffering policy decides. The default, `failAfterDrop`, fails the runtime. In a hosted runtime, unread events also share a [byte budget](#memory-held-by-a-hosted-runtime). |
 | A scoped observation | Its overflow policy decides. The runtime continues. |
 
@@ -711,7 +711,21 @@ let read = try RuntimeCallContract(
 
 A raw handler reply that is empty, above the payload limit, malformed or refused
 is not sent. It raises one `handlerFailed` diagnostic with or without hosted
-limits. A full dispatch queue raises `capacityExceeded` instead.
+limits.
+
+#### Replies when the queue is full
+
+A handler that answers a Discover, Query, Update or Call keeps a place for its
+reply while it runs. Other publications cannot use the place, so the reply is
+sent also when the `dispatch` queue is full. These places are in addition to
+`dispatch`. Their number is `handlersInFlight`.
+
+A new request starts no handler while the handlers that run and the replies that
+wait in these places hold all of them. The runtime then counts a
+`handlerSaturation`, and the requester waits for its deadline.
+
+A reply can still get lost when the connection is lost, or when the
+[byte budget](#memory-held-by-a-hosted-runtime) of a hosted runtime is used up.
 
 #### Object requests
 

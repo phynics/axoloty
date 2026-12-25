@@ -115,7 +115,7 @@ extension ProtocolExecutor {
         let association = processor.ioAssociationStateInPlace(forSource: registration.id.uuid)
         guard association.hasAssociations else { typedIoState.clearEndpoint(at: slot); return }
         guard !typedIoState.endpoints[slot].inFlight,
-              outboundQueued < definition.capacities.dispatch else {
+              hasRoomForIoPublication else {
             if let request = typedIoState.flushRequest(at: slot, association: association) {
                 scheduleIoFlush(request)
             }
@@ -186,7 +186,7 @@ extension ProtocolExecutor {
         let association = processor.ioAssociationStateInPlace(forSource: endpoint.registration.id.uuid)
         let plan = typedIoState.preparePublication(
             encoded, representation: representation, from: source, association: association,
-            nowMS: nowMS, dispatchAvailable: outboundQueued < definition.capacities.dispatch
+            nowMS: nowMS, dispatchAvailable: hasRoomForIoPublication
         )
         switch plan {
         case let .receipt(receipt):
