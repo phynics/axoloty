@@ -191,7 +191,7 @@ A link says nothing about the hosts behind an entry point or a router. A client
 has one link, no matter how many other hosts use the same router.
 
 A new host missed everything that was sent before its link. When a link appears,
-the runtime therefore sends these messages again:
+the runtimes on both sides of it therefore send these messages again:
 
 - the objects that it announces with [presence](#soft-state-presence), or its
   identity and IO endpoints if it has no presence
@@ -200,6 +200,10 @@ the runtime therefore sends these messages again:
 It waits 100 milliseconds first, so that links that appear together cause one
 repetition, and repeats at most once per second. Other messages are not
 repeated. That includes an Advertise that you publish yourself without presence.
+
+Only hosts with a direct link repeat. When a client joins an entry point, the
+other clients of that entry point get no new link. The new client learns their
+objects with its own Discover, or from the next announcement if they use presence.
 
 A host that was already connected gets a repeated Discover too, and its responder
 can run twice. The requester still gets each object once per host, for up to 256

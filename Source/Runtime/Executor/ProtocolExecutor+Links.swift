@@ -64,6 +64,11 @@ struct RuntimeOpenDiscover {
 
 /// What the executor knows about the links of its transport.
 struct RuntimeLinkState {
+    enum Repetition {
+        case announcement(OwnedProtocolPublication)
+        case discover(UUID16)
+    }
+
     /// Links that appear within this time cause one repetition.
     static let settleMS: UInt64 = 100
     /// The least time between two repetitions.
@@ -73,6 +78,9 @@ struct RuntimeLinkState {
     var lastStreamID: UInt64 = 0
     /// A new link appeared, and nothing was repeated for it yet.
     var isRepetitionDue = false
+    /// What the current repetition still has to send. The outbound queue may not
+    /// have room for everything at once.
+    var unsentRepetitions: [Repetition] = []
     var repetitionTask: Task<Void, Never>?
     var lastRepetitionMS: UInt64?
     var openDiscovers: [UUID16: RuntimeOpenDiscover] = [:]
@@ -142,10 +150,13 @@ extension ProtocolExecutor {
 
     /// Repeats after a short wait, or as soon as the runtime is running.
     func scheduleLinkRepetition() {
-        guard links.isRepetitionDue, links.repetitionTask == nil, state == .running else { return }
+        let isUnfinished = !links.unsentRepetitions.isEmpty
+        guard links.isRepetitionDue || isUnfinished, links.repetitionTask == nil, state == .running else { return }
         let nowMS = presenceClock.nowMS()
         let earliestMS = links.lastRepetitionMS.map { $0 + RuntimeLinkState.minimumIntervalMS } ?? 0
-        let dueMS = max(nowMS + RuntimeLinkState.settleMS, earliestMS)
+        let dueMS = isUnfinished
+            ? nowMS + Self.presenceTickMS
+            : max(nowMS + RuntimeLinkState.settleMS, earliestMS)
         links.repetitionTask = Task { [weak self, clock = presenceClock] in
             await clock.sleepUntilMS(dueMS)
             guard !Task.isCancelled else { return }
@@ -156,26 +167,44 @@ extension ProtocolExecutor {
     /// Announces the local objects and sends the open Discover requests again.
     ///
     /// The peers behind a new link missed both. Other messages are not repeated.
+    /// A link that appears before everything is sent causes one more repetition.
     private func repeatForNewLinks() {
         links.repetitionTask = nil
-        guard links.isRepetitionDue, state == .running else { return }
-        let nowMS = presenceClock.nowMS()
-        links.lastRepetitionMS = nowMS
-        links.isRepetitionDue = false
-        repeatPresence(nowMS: nowMS)
-        for publication in links.announcements where !enqueueRepetition(publication) {
-            links.isRepetitionDue = true
+        guard state == .running else { return }
+        if links.unsentRepetitions.isEmpty, links.isRepetitionDue {
+            let nowMS = presenceClock.nowMS()
+            links.lastRepetitionMS = nowMS
+            links.isRepetitionDue = false
+            repeatPresence(nowMS: nowMS)
+            links.unsentRepetitions = links.announcements.map { .announcement($0) }
+                + links.openDiscovers.keys.map { .discover($0) }
         }
-        forgetClosedDiscovers()
-        for (correlationID, discover) in links.openDiscovers {
-            if enqueueRepetition(discover.publication) {
-                links.openDiscovers[correlationID]?.isRepeated = true
-            } else {
-                links.isRepetitionDue = true
-            }
-        }
-        // A full queue leaves the rest for the next repetition.
+        sendRepetitions()
         scheduleLinkRepetition()
+    }
+
+    /// Sends the rest of a repetition, but leaves half of the queue to the application.
+    private func sendRepetitions() {
+        forgetClosedDiscovers()
+        while let next = links.unsentRepetitions.first {
+            guard remainingOutboundCapacity > definition.capacities.dispatch / 2 else { return }
+            switch next {
+            case .announcement(let publication):
+                guard !isAnnounced(publication) || enqueueRepetition(publication) else { return }
+            case .discover(let correlationID):
+                if let discover = links.openDiscovers[correlationID] {
+                    guard enqueueRepetition(discover.publication) else { return }
+                    links.openDiscovers[correlationID]?.isRepeated = true
+                }
+            }
+            links.unsentRepetitions.removeFirst()
+        }
+    }
+
+    /// Whether the application has not withdrawn the object of an announcement.
+    private func isAnnounced(_ publication: OwnedProtocolPublication) -> Bool {
+        guard let objectID = advertisedObjectID(in: publication.payload) else { return false }
+        return processor.hasLocalObject(sourceID: publication.routingKey.sourceID, objectID: objectID)
     }
 
     /// Sends a message again without the processor, which would see a duplicate.
@@ -193,7 +222,16 @@ extension ProtocolExecutor {
 
     /// Keeps what a new link may need. Called for each message that is sent.
     func retainForNewLinks(_ publication: OwnedProtocolPublication) {
-        guard reportsLinks, publication.routingKey.capability == .discover,
+        guard reportsLinks else { return }
+        if publication.routingKey.capability == .deadvertise {
+            // The application may advertise another object with the same ID later.
+            links.announcements.removeAll { !isAnnounced($0) }
+            links.unsentRepetitions.removeAll { repetition in
+                guard case .announcement(let publication) = repetition else { return false }
+                return !isAnnounced(publication)
+            }
+        }
+        guard publication.routingKey.capability == .discover,
               let correlationID = publication.routingKey.correlationID,
               publication.payload.count <= RuntimeOpenDiscover.maximumPayloadBytes else { return }
         forgetClosedDiscovers()

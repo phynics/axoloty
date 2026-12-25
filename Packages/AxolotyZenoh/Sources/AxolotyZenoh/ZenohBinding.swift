@@ -71,6 +71,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     let monotonicNowNanoseconds: @Sendable () -> UInt64
     let routerLossDebounceNanoseconds: UInt64
     let receivePumpIntervalNanoseconds: UInt64
+    let aloneLimitNanoseconds: UInt64
     var started = false
     var stopping = false
     var activeNamespace: String?
@@ -88,9 +89,10 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     var links = ZenohLinkStatus()
     /// The number of links that the runtime knows.
     var reportedLinkCount: UInt32 = 0
-    /// When a poll last saw a new link, or `nil` when all links are settled.
-    var newestLinkNanoseconds: UInt64?
-    var hasUnreportedNewLink = false
+    /// New links that do not count yet, the oldest first.
+    var unsettledLinks: [UnsettledLinks] = []
+    /// A host without links closed its session, and the next one did not open yet.
+    var isWithoutSession = false
     /// When the session last had no link, or `nil` while it has one.
     var aloneSinceNanoseconds: UInt64?
     /// A client lost its router, but the runtime was not told, because another
@@ -189,7 +191,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         clock: @escaping @Sendable () -> UInt32 = ZenohBindingSupport.monotonicNowMS,
         receivePumpIntervalNanoseconds: UInt64 = ZenohBindingSupport.receivePumpIntervalNanoseconds,
         monotonicNowNanoseconds: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
-        routerLossDebounceNanoseconds: UInt64 = ZenohBinding.routerLossDebounceNanoseconds
+        routerLossDebounceNanoseconds: UInt64 = ZenohBinding.routerLossDebounceNanoseconds,
+        aloneLimitNanoseconds: UInt64 = ZenohBinding.defaultAloneLimitNanoseconds
     ) {
         self.configuration = configuration
         self.session = session
@@ -197,6 +200,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         self.receivePumpIntervalNanoseconds = receivePumpIntervalNanoseconds
         self.monotonicNowNanoseconds = monotonicNowNanoseconds
         self.routerLossDebounceNanoseconds = routerLossDebounceNanoseconds
+        self.aloneLimitNanoseconds = aloneLimitNanoseconds
     }
 
     /// Opens the Zenoh session and starts its bounded receive pump.
@@ -341,6 +345,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             externalSubscriptions.removeAll(keepingCapacity: true)
             diagnostics?.setActiveExternalSubscriptions(0)
             receive = nil
+            // The receive pump ended before this, so a loss can still be unseen.
+            if configuration.mode != .client { pollLinksLocked() }
             // The router can be gone, but not long enough for a failure report.
             countLostRoutersLocked()
             if routerLossBeganAtNanoseconds != nil { recordPossibleLossLocked() }
@@ -350,7 +356,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             nextSubscriptionCursor = 0
             pollBatchFrames = 0
             pollBatchBytes = 0
-            _ = session.close()
+            if !isWithoutSession { _ = session.close() }
+            isWithoutSession = false
             forgetLinksLocked()
             stopping = false
         }
@@ -416,7 +423,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         guard externalSubscriptions.count < configuration.maximumExternalRoutes else {
             throw AxolotyError.runtime(code: .capacityExceeded, reason: "Zenoh external-route table is full")
         }
-        let subscription = try session.subscribe(route: route)
+        // Without a session, the next one subscribes to all recorded routes.
+        let subscription = try isWithoutSession ? 0 : session.subscribe(route: route)
         externalSubscriptions.append(ExternalSubscription(
             route: route,
             subscription: subscription,
@@ -435,6 +443,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         // longer live, so the record is of no use after a failure either.
         let removed = externalSubscriptions.remove(at: index)
         diagnostics?.setActiveExternalSubscriptions(UInt64(externalSubscriptions.count))
+        guard !isWithoutSession else { return }
         let result = session.unsubscribe(removed.subscription)
         try ZenohBindingSupport.requireSuccess(result, operation: "Zenoh external-route unsubscription")
     }
@@ -498,10 +507,14 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 reason: "must not exceed \(configuration.maximumPayloadBytes) bytes"
             )
         }
-        try ZenohBindingSupport.requireSuccess(
-            session.publish(route: Array(message.route.utf8), payload: message.payload),
-            operation: "Zenoh publication"
-        )
+        // Without a session nobody is linked, so the message reaches nobody, as
+        // with a session that has no links.
+        if !stateLock.withLock({ isWithoutSession }) {
+            try ZenohBindingSupport.requireSuccess(
+                session.publish(route: Array(message.route.utf8), payload: message.payload),
+                operation: "Zenoh publication"
+            )
+        }
         stateLock.withLock {
             diagnostics?.recordPublishedFrame()
             recordRecentPublicationLocked(lossesBefore: lossesBefore)
@@ -522,7 +535,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   connection that was lost since then may have taken it, also when the
     ///   router is back.
     private func recordRecentPublicationLocked(lossesBefore: UInt64) {
-        guard configuration.mode == .client || links.count > 0 else { return }
+        guard configuration.mode == .client || links.count > 0 || recordedLosses != lossesBefore else { return }
         if isRouterAway || recordedLosses != lossesBefore {
             diagnostics?.recordPossibleLoss(1)
         } else {
@@ -560,7 +573,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             throw AxolotyError.runtime(code: .notStarted, reason: "Zenoh binding is not started")
         }
         if activeNamespace == namespace {
-            guard profileSubscriptions.count == 2 else {
+            guard isWithoutSession || profileSubscriptions.count == 2 else {
                 throw AxolotyError.runtime(
                     code: .subscriptionFailed,
                     reason: "Zenoh profile interest has incomplete subscription state"
@@ -576,7 +589,8 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         }
         try ZenohBindingSupport.validateNamespace(namespace)
 
-        let installed = try installProfileSubscriptions(namespace: namespace)
+        // Without a session, the next one subscribes to the active namespace.
+        let installed = try isWithoutSession ? [] : installProfileSubscriptions(namespace: namespace)
         profileSubscriptions = installed
         activeNamespace = namespace
     }
@@ -624,7 +638,7 @@ public final class ZenohBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
         var firstError: AxolotyError?
         var remaining: [Int] = []
-        for subscription in profileSubscriptions {
+        for subscription in isWithoutSession ? [] : profileSubscriptions {
             let result = session.unsubscribe(subscription)
             if result == .success { continue }
             if firstError == nil {

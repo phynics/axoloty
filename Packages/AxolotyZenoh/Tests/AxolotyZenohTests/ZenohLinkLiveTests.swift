@@ -79,6 +79,39 @@ extension ZenohPeerLiveIntegrationTests {
         }
     }
 
+    @Test("a peer that was alone receives with its new session")
+    func newSessionReceives() async throws {
+        let namespace = uniqueNamespace()
+        let telemetry = try RuntimeChannelContract(
+            identifier: ThermometerSchema.telemetryChannel,
+            object: ThermometerSchema.objectCodec,
+            privateData: ThermometerSchema.integerCodec("preciseCounter")
+        )
+        var builder = try RuntimeBuilder(sourceID: hostID(0), namespace: namespace)
+        let stream = try builder.events(
+            matching: .channel(identifier: ThermometerSchema.telemetryChannel), buffering: .fail(capacity: 16)
+        )
+        let alone = AxolotyRuntime(definition: try builder.finish(), transport: ZenohBinding(
+            configuration: try ZenohBindingConfiguration(mode: .peer), session: ZenohFacadeSession(),
+            aloneLimitNanoseconds: 2_000_000_000
+        ))
+        let later = AxolotyRuntime(
+            definition: try RuntimeBuilder(sourceID: hostID(1), namespace: namespace).finish(),
+            transport: try ZenohBinding(mode: .peer)
+        )
+        try await withStoppedRuntimes([alone, later]) {
+            try await alone.start()
+            try await eventually("a new session", within: .seconds(10)) {
+                await alone.diagnosticsSnapshot().transportReconnects > 0
+            }
+            #expect(await alone.state() == .running)
+            try await later.start()
+            try await waitForLinks(1, on: later)
+            try await later.publish(try telemetry.publication(record(1), privateData: 1))
+            #expect(try await sources(of: stream, count: 1) == [try hostID(1)])
+        }
+    }
+
     @Test("an open Discover reaches a host that joins later, and each object arrives once")
     func openDiscoverReachesLateHost() async throws {
         let namespace = uniqueNamespace()

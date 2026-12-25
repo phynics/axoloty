@@ -124,6 +124,50 @@ struct AxolotyRuntimeLinkTests {
         await runtime.stop()
     }
 
+    @Test("a repetition that does not fit the outbound queue ends after each message was sent once")
+    func smallQueue() async throws {
+        let runtime = try makeRuntime(capacities: try RuntimeCapacities(dispatch: 2))
+        try await runtime.start()
+        for index in 1...3 {
+            let id = try #require(UUID16(parsing: "00000000-0000-4000-8000-0000000000e\(index)"))
+            #expect(await runtime.request(
+                .discover(correlationID: id, payload: Array("{}".utf8), timeoutMS: nil)
+            ) == .accepted)
+            try await runtime.expectPublications(1 + index, on: base)
+        }
+        let routes = await base.publications().map(\.route)
+
+        transport.report(1, hasNewLink: true)
+        try await clock.waitForSleeper()
+        try await withTimeout("the end of the repetition", timeout: .seconds(5)) { [base, clock] in
+            while await base.publications().count < 8 || clock.sleeperCount > 0 {
+                try Task.checkCancellation()
+                clock.advance(by: 100)
+                await Task.yield()
+            }
+        }
+        #expect(await base.publications().dropFirst(4).map(\.route).sorted() == routes.sorted())
+        #expect(await runtime.state() == .running)
+        await runtime.stop()
+    }
+
+    @Test("a withdrawn identity is not announced again")
+    func withdrawnIdentity() async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        #expect(await runtime.request(discover()) == .accepted)
+        #expect(await runtime.publish(
+            .deadvertise(try RuntimeWirePayload.deadvertise(uuid: .zero, profile: .coaty3JSON))
+        ) == .accepted)
+        try await runtime.expectPublications(3, on: base)
+        transport.report(1, hasNewLink: true)
+        try await clock.waitForSleeper()
+        clock.advance(by: 100)
+        try await runtime.expectPublications(4, on: base)
+        #expect(await base.publications().last?.route.contains("/DSC/") == true)
+        await runtime.stop()
+    }
+
     @Test("the requester gets each object of a repeated Discover once from each host")
     func deliversObjectsOnce() async throws {
         let runtime = try makeRuntime()
@@ -188,9 +232,10 @@ struct AxolotyRuntimeLinkTests {
         await runtime.stop()
     }
 
-    private func makeRuntime() throws -> AxolotyRuntime {
+    private func makeRuntime(capacities: RuntimeCapacities? = nil) throws -> AxolotyRuntime {
         let builder = try RuntimeBuilder(
-            identity: try RuntimeIdentity(id: .zero, name: "linked"), namespace: "links"
+            identity: try RuntimeIdentity(id: .zero, name: "linked"), namespace: "links",
+            capacities: try capacities ?? RuntimeCapacities()
         )
         return AxolotyRuntime(
             definition: try builder.finish(), transport: transport,
