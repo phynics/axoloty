@@ -57,6 +57,9 @@ fork, through CoatySwift 2.4.0, remain documented in the
   one needs 768 bytes more stack.
 - `stop()` during `start()` no longer leaves a task of IO routing or SensorThings
   running (#1305). `start()` then throws, as it does when it is stopped earlier.
+- The SensorThings registry handles messages in the order in which they arrive
+  (#1303). A sensor that was withdrawn and advertised again at once could be
+  missing afterwards. The registry also uses three event streams fewer.
 
 ## [1.5.0] - 2026-12-24
 
