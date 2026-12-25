@@ -34,6 +34,8 @@ interval of the source's publication policy, and the recommended rate of the
 association. The policy decides what happens to a value that comes too early:
 
 - `.latest` keeps it until `flushIo(nowMS:)` sends it. A newer value replaces it.
+  One call sends the value of one source. Drain the actions and call it again until
+  it returns 0.
 - `.immediate` and `.throttle` drop it, and the receipt says `throttled`.
 
 A raw `send(.ioValue(...))` has no rate limit. The application must limit it.

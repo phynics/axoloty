@@ -371,6 +371,58 @@ struct StaticTypedIoTests {
         #expect(payload == Array("true".utf8))
     }
 
+    @Test("each flush sends the pending value of one source")
+    func flushSendsOneValuePerCall() throws {
+        var runtime = try StaticRuntimeESP32C6(
+            registryID: typedIoID("00000000-0000-4000-8000-000000000060")
+        )
+        let first = try runtime.registerIoSource(
+            metadata: typedSourceMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000061","objectType":"coaty.IoSource","coreType":"IoSource","name":"first","valueType":"com.example.bool"}"#),
+            as: Bool.self,
+            publication: .latest(atMostEveryMS: 50)
+        )
+        _ = runtime.drain { _ in }
+        let second = try runtime.registerIoSource(
+            metadata: typedSourceMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000063","objectType":"coaty.IoSource","coreType":"IoSource","name":"second","valueType":"com.example.bool"}"#),
+            as: Bool.self,
+            publication: .latest(atMostEveryMS: 50)
+        )
+        _ = runtime.drain { _ in }
+        _ = try runtime.registerIoActor(
+            metadata: typedActorMetadata(#"{"objectId":"00000000-0000-4000-8000-000000000062","objectType":"coaty.IoActor","coreType":"IoActor","name":"latest-actor","valueType":"com.example.bool"}"#),
+            handler: StaticIoHandler(TypedBoolHandler.self, context: 23)
+        )
+        _ = runtime.drain { _ in }
+        for source in ["61", "63"] {
+            let id = "00000000-0000-4000-8000-0000000000\(source)"
+            #expect(withStaticInbound(
+                topic: "coaty/3/test/ASC:test-context/\(id)",
+                payload: #"{"ioSourceId":"\#(id)","ioActorId":"00000000-0000-4000-8000-000000000062","associatingRoute":"coaty/io-\#(source)"}"#
+            ) { topic, payload in
+                runtime.receive(topic: topic, payload: payload, nowMS: 1)
+            } == .accepted)
+            _ = runtime.drain { _ in }
+        }
+        for source in [first, second] {
+            #expect(runtime.publishIoValue(true, from: source, nowMS: 100) == .published)
+            _ = runtime.drain { _ in }
+            #expect(runtime.publishIoValue(false, from: source, nowMS: 110) == .queuedLatest)
+        }
+
+        var sent: [UUID16] = []
+        #expect(runtime.flushIo(nowMS: 150) == 1)
+        // The first value is not drained yet, so the second one has to wait.
+        #expect(runtime.flushIo(nowMS: 150) == 0)
+        for expected in [1, 0] {
+            _ = runtime.drain { action in
+                guard case .publish(let publication) = action.owned() else { return }
+                sent.append(publication.routingKey.sourceID)
+            }
+            #expect(runtime.flushIo(nowMS: 150) == expected)
+        }
+        #expect(sent == [first.id.uuid, second.id.uuid])
+    }
+
     @Test("dynamic registration fixes representation before publication")
     func dynamicRepresentationMismatch() throws {
         var runtime = try StaticRuntimeESP32C6(

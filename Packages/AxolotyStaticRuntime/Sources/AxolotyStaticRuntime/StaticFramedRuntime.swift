@@ -476,10 +476,13 @@ import AxolotyWire
         try core.visitIoAssociationState(of: actor, after: generation, body)
     }
 
-    /// Flushes pending latest values in stable source-slot order.
+    /// Sends the pending latest value of the first source that is due.
+    ///
+    /// One call sends at most one value, and only if all actions were drained. To
+    /// send all values that are due, drain and call again until the result is 0.
     ///
     /// - Parameter nowMS: Wrapping monotonic time in milliseconds.
-    /// - Returns: The number of source values accepted for publication.
+    /// - Returns: 1 if a value was accepted for publication, and 0 otherwise.
     @discardableResult
     public mutating func flushIo(nowMS: UInt32) -> Int {
         core.flushIo(nowMS: nowMS)
