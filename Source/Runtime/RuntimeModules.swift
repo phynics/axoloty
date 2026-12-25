@@ -205,23 +205,38 @@ extension ProtocolExecutor {
         )
     }
 
-    func startRuntimeModules(restarting: Bool = false) async {
+    /// Starts the modules in their registration order.
+    ///
+    /// - Parameter restarting: Whether the modules run already and only their
+    ///   `start` is due again after a reconnect.
+    /// - Returns: Whether all modules started. `false` means that the runtime was
+    ///   stopped meanwhile. The remaining modules are then left alone.
+    @discardableResult
+    func startRuntimeModules(restarting: Bool = false) async -> Bool {
         let context = runtimeModuleContext()
         if !restarting {
             runtimeModuleTasks.reserveCapacity(definition.registrations.modules.count)
         }
         for registration in definition.registrations.modules {
+            guard !runtimeModulesStopped else { return false }
             await registration.start(context)
+            guard !runtimeModulesStopped else {
+                // The shutdown stopped this module before its start ended.
+                await registration.stop(context)
+                return false
+            }
             guard !restarting else { continue }
             let task = Task { await registration.run(context) }
             runtimeModuleTasks.append(task)
         }
+        return true
     }
 
     func stopRuntimeModules(allowPublications: Bool) async {
         // A module's stop callback can withdraw its publications after the
         // runtime stops accepting work from applications.
         let context = runtimeModuleContext(duringShutdown: allowPublications)
+        runtimeModulesStopped = true
         let tasks = runtimeModuleTasks
         for task in tasks { task.cancel() }
         runtimeModuleTasks.removeAll(keepingCapacity: true)
