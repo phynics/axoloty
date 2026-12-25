@@ -65,8 +65,10 @@ under load in [1.5.0](./releases/1.5.0.md), and Zenoh without a central router i
 
 - The runtime reports a lost host sooner than the presence lease does
   ([#1284](https://github.com/phynics/axoloty/issues/1284)).
-- Links use QUIC with encryption and certificates
-  ([#1285](https://github.com/phynics/axoloty/issues/1285)).
+- Links are encrypted, and hosts show who they are
+  ([#1285](https://github.com/phynics/axoloty/issues/1285)). This waits for a
+  solution that includes devices
+  ([ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md)).
 - The layouts are qualified on two real networks
   ([#1286](https://github.com/phynics/axoloty/issues/1286)).
 
