@@ -39,7 +39,7 @@ public struct BoundedCBORObject<let byteCapacity: Int, let fieldCapacity: Int>: 
             }
 
             withUnsafeBytes(of: nextStorage) { buffer in
-                let codec = WireCodec(profile: .axoloty1CBOR)
+                let codec = WireCodec(profile: .axoloty1CBOR, maximumPayloadBytes: byteCapacity)
                 let reader = codec.reader(
                     bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self),
                     length: count
@@ -93,7 +93,7 @@ public struct BoundedCBORObject<let byteCapacity: Int, let fieldCapacity: Int>: 
         _ body: (borrowing ByteSlice) -> Void
     ) -> Bool {
         withStorageBytes { pointer in
-            let codec = WireCodec(profile: .axoloty1CBOR)
+            let codec = WireCodec(profile: .axoloty1CBOR, maximumPayloadBytes: byteCapacity)
             let reader = codec.reader(
                 bytes: pointer.assumingMemoryBound(to: UInt8.self),
                 length: length
@@ -114,8 +114,9 @@ public struct BoundedCBORObject<let byteCapacity: Int, let fieldCapacity: Int>: 
 }
 
 private func objectError(_ error: WireDecodeError) -> ObjectError {
-    if case .fieldIndexOverflow = error.reason {
-        return ObjectError(.fieldIndexOverflow, byteOffset: error.byteOffset)
+    switch error.reason {
+    case .fieldIndexOverflow: ObjectError(.fieldIndexOverflow, byteOffset: error.byteOffset)
+    case .payloadExceedsLimit: ObjectError(.capacityExceeded, byteOffset: error.byteOffset)
+    default: ObjectError(.invalidObject, byteOffset: error.byteOffset)
     }
-    return ObjectError(.invalidObject, byteOffset: error.byteOffset)
 }

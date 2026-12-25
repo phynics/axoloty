@@ -31,6 +31,27 @@ struct BoundedCBORObjectTests {
         #expect(raw == [0x00])
     }
 
+    @Test("CBOR object uses a capacity above the default frame size")
+    func holdsLargeObject() throws {
+        // {"a": h'…', "b": 7} with 3,000 bytes in "a".
+        let large = [UInt8](repeating: 0xAB, count: 3_000)
+        let bytes: [UInt8] = [0xA2, 0x61, 0x61, 0x59, 0x0B, 0xB8] + large + [0x61, 0x62, 0x07]
+        let object: BoundedCBORObject<3_009, 24> = try decode(bytes)
+        #expect(object.count == 2)
+        var field: [UInt8] = []
+        #expect(object.withValue(for: "a") { field = $0.ownedBytes() })
+        #expect(field == [0x59, 0x0B, 0xB8] + large)
+        #expect(object.withValue(for: "b") { field = $0.ownedBytes() })
+        #expect(field == [0x07])
+
+        do {
+            let _: BoundedCBORObject<3_008, 24> = try decode(bytes)
+            Issue.record("an object above the capacity was accepted")
+        } catch {
+            #expect(error.reason == .capacityExceeded)
+        }
+    }
+
     @Test("CBOR object rejects malformed maps and capacity overflow")
     func rejectsInvalidAndOversizedObjects() {
         do {
