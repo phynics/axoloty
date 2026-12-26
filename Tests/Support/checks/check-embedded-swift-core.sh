@@ -492,6 +492,27 @@ fi
 cbor_core_linked_size=$(wc -c < "$workdir/embedded-cbor-core-linked.o")
 echo "  CBOR-only Core consumer link: ${cbor_core_linked_size} bytes"
 
+echo "Checking the stack of the static runtime entry points..."
+swiftc \
+    -target riscv32-none-none-eabi \
+    -swift-version 6 \
+    -enable-experimental-feature Embedded \
+    -enable-experimental-feature Lifetimes \
+    -parse-as-library -Osize -wmo \
+    -module-name EmbeddedStackProbe \
+    -I "$cbor_core_dir" \
+    -c "$source_root/Tests/Support/fixtures/embedded-stack-probe.swift" \
+    -o "$cbor_core_dir/EmbeddedStackProbe.o"
+"$riscv_linker" -r \
+    -o "$workdir/embedded-stack-linked.o" \
+    "$cbor_core_dir/EmbeddedStackProbe.o" \
+    "$cbor_core_dir/AxolotyStaticRuntime.o" \
+    "$cbor_core_dir/AxolotyCoatyModels.o" \
+    "$cbor_core_dir/AxolotyProtocol.o" \
+    "$cbor_core_dir/AxolotyObjectModel.o" \
+    "$cbor_core_dir/AxolotyWire.o"
+node "$source_root/Tests/Support/checks/check-embedded-stack.mjs" "$workdir/embedded-stack-linked.o"
+
 echo "Running Embedded Swift parser behavior probe..."
 host_target=$(swiftc -print-target-info | node -e 'let data=""; process.stdin.on("data", chunk => data += chunk); process.stdin.on("end", () => process.stdout.write(JSON.parse(data).target.triple));')
 swift_resource_dir=$(swiftc -print-target-info | node -e 'let data=""; process.stdin.on("data", chunk => data += chunk); process.stdin.on("end", () => process.stdout.write(JSON.parse(data).paths.runtimeResourcePath));')

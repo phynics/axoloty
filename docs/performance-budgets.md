@@ -236,6 +236,25 @@ the embedded toolchain before you claim a device budget.
 `processProfileInbound` (`StaticRuntime.receive` and its callers) add to the
 end-to-end peak.
 
+The check `embedded-core-consumer` sets limits for the embedded target. It builds
+`StaticRuntime<2, 512>` for RISC-V without the JSON parser and adds the fixed frames
+along the deepest chain of direct calls (#1359). Indirect calls and library functions
+are not included, so compare these values only with each other:
+
+| Entry point | 1.0.1 | 1.7.0 | After #1359 | Limit |
+|-------------|------:|------:|------------:|------:|
+| `receive` | 28,240 B | 42,704 B | 25,984 B | 26,500 B |
+| `send` of an Associate | 19,360 B | 42,432 B | 27,504 B | 28,000 B |
+| `drain` | 25,344 B | 28,384 B | 18,880 B | 19,300 B |
+
+Embedded Swift copies the complete action storage to the stack when a method reads an
+element of one of its inline arrays as a value. In 1.7.0 the frame of `retainRoute` had
+four such copies, 17,776 bytes in total. The mutating methods of
+`InlineOwnedActionStorage` now use a pointer to one field. The public `visit(at:_:)` is
+borrowing and can still copy the storage, so the static runtime calls
+`visitInPlace(at:_:)`. The deepest chains of `receive` and `send` now end in
+`WireCodec.copyDecodedString`, whose frame is 11,888 bytes.
+
 The quoted 3x difference between CBOR and JSON `State` initialization is not
 visible in this receive path. The processor layout is profile-independent;
 `wireCodec` selects the reader and writer but adds no per-profile state.
