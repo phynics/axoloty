@@ -160,6 +160,21 @@ func repositoryAuthorityAcceptsEmbeddedContractCBOROnlyWithoutJSONCore() throws 
     #expect(findings.isEmpty, "\(findings)")
 }
 
+@Test(arguments: ["", "private ", "fileprivate ", "@preconcurrency ", "@_spi(Testing) internal "])
+func embeddedContractSeesEveryFormOfWireImport(modifiers: String) throws {
+    let fixture = try makeEmbeddedContractFixture()
+    defer { try? FileManager.default.removeItem(at: fixture) }
+
+    try Data("\(modifiers)import Foundation\n".utf8).write(
+        to: fixture.appendingPathComponent("Packages/AxolotyWire/Sources/AxolotyWire/Extra.swift")
+    )
+
+    let findings = AxolotyEmbeddedConsumerContractValidator(root: fixture).validate()
+    #expect(findings.contains {
+        $0.rule == "embedded-contract.wire.import" && $0.message.contains("Foundation")
+    })
+}
+
 @Test
 func repositoryAuthorityRejectsEmbeddedZenohPathAndTargetDrift() throws {
     let fixture = try makeEmbeddedContractFixture()
