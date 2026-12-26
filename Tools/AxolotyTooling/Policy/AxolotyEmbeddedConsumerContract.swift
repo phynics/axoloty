@@ -936,7 +936,9 @@ internal struct AxolotyEmbeddedConsumerContractValidator {
         var imports = Set<String>()
         for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" && isWithinRepository(fileURL) {
             guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
-            for capture in allCaptures(#"^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)"#, in: text, options: [.anchorsMatchLines]) {
+            // An import can have attributes and an access level.
+            let pattern = #"^\s*(?:(?:@\w+(?:\([^)\n]*\))?|public|package|internal|fileprivate|private)\s+)*import\s+([A-Za-z_][A-Za-z0-9_]*)"#
+            for capture in allCaptures(pattern, in: text, options: [.anchorsMatchLines]) {
                 imports.insert(capture)
             }
         }

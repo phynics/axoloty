@@ -265,6 +265,13 @@ public struct BorrowedProtocolRouteSnapshot {
         return bytes[index]
     }
 
+    /// Runs `body` with the route bytes, which expire on return.
+    func withBytes<Result>(_ body: (ByteSlice) -> Result) -> Result {
+        withUnsafeBytes(of: bytes) { storage in
+            body(ByteSlice(bytes: storage.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length))
+        }
+    }
+
     /// Copies the snapshot into an owned route.
     public borrowing func owned() -> [UInt8] {
         var result: [UInt8] = []

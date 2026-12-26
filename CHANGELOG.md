@@ -31,6 +31,13 @@ fork, through CoatySwift 2.4.0, remain documented in the
   `release()`, `storedKeyLength`, `storedPayloadLength` and
   `hostedReferencePayloadCapacity`. The C façade does not change.
 
+### Fixed
+
+- The static runtime needs less stack on embedded targets (#1359). In 1.7.0 the
+  receive path copied the storage for pending actions to the stack several times. For
+  `StaticRuntime<2, 512>` on RISC-V, the deepest receive path decreases from 42,704 to
+  25,984 bytes, and it was 28,240 bytes in 1.0.1. The behavior does not change.
+
 ## [1.7.0] - 2026-12-25
 
 Read [Before you upgrade](docs/releases/1.7.0.md#before-you-upgrade) first.

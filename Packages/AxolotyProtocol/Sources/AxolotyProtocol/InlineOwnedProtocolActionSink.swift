@@ -55,6 +55,10 @@ public struct InlineOwnedProtocolActionSink<let capacity: Int, let payloadCapaci
 /// Backing storage shared with the static runtime. Swift value generics
 /// require separate inline banks for the trigger and the extra lifecycle
 /// actions. The standalone sink specializes both additional banks to zero.
+///
+/// Embedded Swift copies the complete storage to the stack when a method reads
+/// an element of an inline array as a value. The mutating methods therefore
+/// use a pointer to one field, which stays inside one synchronous call.
 @_spi(AxolotyRuntimeAdapter)
 public struct InlineOwnedActionStorage<
     let capacity: Int, let payloadCapacity: Int, let extra: Int, let trigger: Int
@@ -65,15 +69,29 @@ public struct InlineOwnedActionStorage<
     private var slotCount: Int { capacity + extra + trigger }
 
     private subscript(index: Int) -> InlineOwnedProtocolActionSlot? {
-        get {
-            if index < capacity { return slots[index] }
-            if index < capacity + extra { return additional[index - capacity] }
-            return triggerSlots[index - capacity - extra]
-        }
-        set {
-            if index < capacity { slots[index] = newValue }
-            else if index < capacity + extra { additional[index - capacity] = newValue }
-            else { triggerSlots[index - capacity - extra] = newValue }
+        if index < capacity { return slots[index] }
+        if index < capacity + extra { return additional[index - capacity] }
+        return triggerSlots[index - capacity - extra]
+    }
+
+    /// Runs `body` with a pointer to one slot. The pointer expires on return.
+    private mutating func withSlot<Result>(
+        at index: Int,
+        _ body: (UnsafeMutablePointer<InlineOwnedProtocolActionSlot?>) -> Result
+    ) -> Result {
+        if index < capacity { return Self.withElement(of: &slots, at: index, body) }
+        if index < capacity + extra { return Self.withElement(of: &additional, at: index - capacity, body) }
+        return Self.withElement(of: &triggerSlots, at: index - capacity - extra, body)
+    }
+
+    private static func withElement<let size: Int, Result>(
+        of bank: inout InlineArray<size, InlineOwnedProtocolActionSlot?>,
+        at index: Int,
+        _ body: (UnsafeMutablePointer<InlineOwnedProtocolActionSlot?>) -> Result
+    ) -> Result {
+        precondition(index >= 0 && index < size)
+        return withUnsafeMutableBytes(of: &bank) { bytes in
+            body(bytes.baseAddress!.assumingMemoryBound(to: InlineOwnedProtocolActionSlot?.self) + index)
         }
     }
 
@@ -204,14 +222,14 @@ public struct InlineOwnedActionStorage<
             }
             slot.setQuaternary(offset: retained.offset, length: retained.length)
         }
-        self[used] = slot
+        withSlot(at: used) { $0.pointee = slot }
         used += 1
         reserved -= 1
         return true
     }
 
     private mutating func rollbackBatch() {
-        for index in batchStartUsed..<used { self[index] = nil }
+        for index in batchStartUsed..<used { withSlot(at: index) { $0.pointee = nil } }
         used = batchStartUsed
         payloadBytesUsed = batchPayloadBytesUsed
         routeBytesUsed = batchRouteBytesUsed
@@ -242,9 +260,38 @@ public struct InlineOwnedActionStorage<
         return true
     }
 
+    /// Visits one retained action like ``visit(at:_:)``, but reads the storage
+    /// in place. A borrowing visit copies it to the stack in Embedded Swift.
+    ///
+    /// - Parameters:
+    ///   - index: Zero-based retained action index.
+    ///   - body: Nonescaping visitor. All views expire when it returns.
+    /// - Returns: `true` when `index` identified a retained action.
+    public mutating func visitInPlace(
+        at index: Int,
+        _ body: (BorrowedProtocolAction) -> Void
+    ) -> Bool {
+        guard index >= 0, index < used, let slot = withSlot(at: index, { $0.pointee }) else {
+            return false
+        }
+        withUnsafeMutableBytes(of: &payloads) { payloadBytes in
+            withUnsafeMutableBytes(of: &routes) { routeBytes in
+                withUnsafeMutableBytes(of: &releaseRoutes) { releaseBytes in
+                    slot.visit(
+                        primaryBytes: UnsafeRawBufferPointer(payloadBytes),
+                        routeBytes: UnsafeRawBufferPointer(routeBytes),
+                        releaseBytes: UnsafeRawBufferPointer(releaseBytes),
+                        body
+                    )
+                }
+            }
+        }
+        return true
+    }
+
     /// Removes all retained actions and outstanding reservations.
     public mutating func removeAll() {
-        for index in 0..<used { self[index] = nil }
+        for index in 0..<used { withSlot(at: index) { $0.pointee = nil } }
         used = 0
         reserved = 0
         payloadBytesUsed = 0
@@ -259,47 +306,16 @@ public struct InlineOwnedActionStorage<
         if bytes.length == 0 { return (0, 0) }
 
         for index in 0..<used {
-            guard let slot = self[index], slot.primaryLength == bytes.length else { continue }
-            var equal = true
-            for byteIndex in 0..<bytes.length where
-                payloads[slot.primaryOffset + byteIndex] != bytes.byte(at: byteIndex) {
-                equal = false
-                break
+            let offset = withSlot(at: index) { slot in
+                slot.pointee?.primaryLength == bytes.length ? slot.pointee?.primaryOffset : nil
             }
-            if equal { return (slot.primaryOffset, slot.primaryLength) }
+            if let offset, Self.equal(bytes, in: &payloads, at: offset) { return (offset, bytes.length) }
         }
 
         guard bytes.length <= payloadCapacity - payloadBytesUsed else { return nil }
         let offset = payloadBytesUsed
-        for index in 0..<bytes.length {
-            payloads[offset + index] = bytes.byte(at: index) ?? 0
-        }
+        Self.copy(bytes, to: &payloads, at: offset)
         payloadBytesUsed += bytes.length
-        return (offset, bytes.length)
-    }
-
-    private mutating func retainRoute(_ bytes: ByteSlice) -> (offset: Int, length: Int)? {
-        guard bytes.length > 0,
-              bytes.length <= ProtocolBufferConfig.maxRouteBytes else { return nil }
-
-        for index in 0..<used {
-            guard let slot = self[index] else { continue }
-            if routeEquals(bytes, offset: slot.secondaryOffset, length: slot.secondaryLength) {
-                return (slot.secondaryOffset, slot.secondaryLength)
-            }
-            if routeEquals(bytes, offset: slot.quaternaryOffset, length: slot.quaternaryLength) {
-                return (slot.quaternaryOffset, slot.quaternaryLength)
-            }
-        }
-
-        guard bytes.length <= ProtocolBufferConfig.maxRetainedRouteBytes - routeBytesUsed else {
-            return nil
-        }
-        let offset = routeBytesUsed
-        for index in 0..<bytes.length {
-            routes[offset + index] = bytes.byte(at: index) ?? 0
-        }
-        routeBytesUsed += bytes.length
         return (offset, bytes.length)
     }
 
@@ -307,68 +323,73 @@ public struct InlineOwnedActionStorage<
         _ snapshot: BorrowedProtocolRouteSnapshot,
         lifecycle: Bool = false
     ) -> (offset: Int, length: Int)? {
-        guard snapshot.length > 0,
-              snapshot.length <= ProtocolBufferConfig.maxRouteBytes else { return nil }
+        snapshot.withBytes { retainRoute($0, reusesReleaseRoutes: true, lifecycle: lifecycle) }
+    }
+
+    /// Finds or copies one route.
+    ///
+    /// - Parameters:
+    ///   - reusesReleaseRoutes: Whether an equal route in `releaseRoutes` counts.
+    ///   - lifecycle: Whether the route can use `releaseRoutes` when the
+    ///     ordinary route bytes are full.
+    private mutating func retainRoute(
+        _ bytes: ByteSlice,
+        reusesReleaseRoutes: Bool = false,
+        lifecycle: Bool = false
+    ) -> (offset: Int, length: Int)? {
+        guard bytes.length > 0,
+              bytes.length <= ProtocolBufferConfig.maxRouteBytes else { return nil }
+        let limit = ProtocolBufferConfig.maxRetainedRouteBytes
+
         for index in 0..<used {
-            guard let slot = self[index] else { continue }
-            if routeEquals(snapshot, offset: slot.secondaryOffset, length: slot.secondaryLength) {
-                return (slot.secondaryOffset, slot.secondaryLength)
+            let (secondary, quaternary) = withSlot(at: index) { slot in
+                (
+                    slot.pointee?.secondaryLength == bytes.length ? slot.pointee?.secondaryOffset : nil,
+                    slot.pointee?.quaternaryLength == bytes.length ? slot.pointee?.quaternaryOffset : nil
+                )
             }
-            if routeEquals(snapshot, offset: slot.quaternaryOffset, length: slot.quaternaryLength) {
-                return (slot.quaternaryOffset, slot.quaternaryLength)
+            if let secondary, routeEquals(bytes, at: secondary, reusesReleaseRoutes: reusesReleaseRoutes) {
+                return (secondary, bytes.length)
+            }
+            if let quaternary, routeEquals(bytes, at: quaternary, reusesReleaseRoutes: reusesReleaseRoutes) {
+                return (quaternary, bytes.length)
             }
         }
-        let limit = ProtocolBufferConfig.maxRetainedRouteBytes
-        if snapshot.length > limit - routeBytesUsed {
+
+        if bytes.length > limit - routeBytesUsed {
             // Keep each snapshot contiguous. A release has at most one unique
             // route per row. Its deactivation and report share the same bytes.
             let offset = max(routeBytesUsed, limit) - limit
-            guard lifecycle, snapshot.length <= extra * ProtocolBufferConfig.maxRouteBytes - offset else {
+            guard lifecycle, bytes.length <= extra * ProtocolBufferConfig.maxRouteBytes - offset else {
                 return nil
             }
-            withUnsafeMutableBytes(of: &releaseRoutes) { bytes in
-                for index in 0..<snapshot.length { bytes[offset + index] = snapshot.byte(at: index) ?? 0 }
-            }
-            routeBytesUsed = limit + offset + snapshot.length
-            return (limit + offset, snapshot.length)
+            Self.copy(bytes, to: &releaseRoutes, at: offset)
+            routeBytesUsed = limit + offset + bytes.length
+            return (limit + offset, bytes.length)
         }
         let offset = routeBytesUsed
-        for index in 0..<snapshot.length {
-            routes[offset + index] = snapshot.byte(at: index) ?? 0
-        }
-        routeBytesUsed += snapshot.length
-        return (offset, snapshot.length)
+        Self.copy(bytes, to: &routes, at: offset)
+        routeBytesUsed += bytes.length
+        return (offset, bytes.length)
     }
 
-    private borrowing func routeEquals(
-        _ bytes: ByteSlice,
-        offset: Int,
-        length: Int
-    ) -> Bool {
-        guard length == bytes.length, offset < ProtocolBufferConfig.maxRetainedRouteBytes else { return false }
-        for index in 0..<length where routes[offset + index] != bytes.byte(at: index) {
-            return false
-        }
-        return true
+    private mutating func routeEquals(_ bytes: ByteSlice, at offset: Int, reusesReleaseRoutes: Bool) -> Bool {
+        let limit = ProtocolBufferConfig.maxRetainedRouteBytes
+        if offset < limit { return Self.equal(bytes, in: &routes, at: offset) }
+        return reusesReleaseRoutes && Self.equal(bytes, in: &releaseRoutes, at: offset - limit)
     }
 
-    private borrowing func routeEquals(
-        _ snapshot: BorrowedProtocolRouteSnapshot,
-        offset: Int,
-        length: Int
-    ) -> Bool {
-        guard length == snapshot.length else { return false }
-        if offset >= ProtocolBufferConfig.maxRetainedRouteBytes {
-            let start = offset - ProtocolBufferConfig.maxRetainedRouteBytes
-            return withUnsafeBytes(of: releaseRoutes) { bytes in
-                for index in 0..<length where bytes[start + index] != snapshot.byte(at: index) { return false }
-                return true
-            }
+    private static func equal<Storage>(_ bytes: ByteSlice, in storage: inout Storage, at offset: Int) -> Bool {
+        withUnsafeMutableBytes(of: &storage) { stored in
+            for index in 0..<bytes.length where stored[offset + index] != bytes.byte(at: index) { return false }
+            return true
         }
-        for index in 0..<length where routes[offset + index] != snapshot.byte(at: index) {
-            return false
+    }
+
+    private static func copy<Storage>(_ bytes: ByteSlice, to storage: inout Storage, at offset: Int) {
+        withUnsafeMutableBytes(of: &storage) { stored in
+            for index in 0..<bytes.length { stored[offset + index] = bytes.byte(at: index) ?? 0 }
         }
-        return true
     }
 
     private static func payload(of action: BorrowedProtocolAction) -> ByteSlice? {

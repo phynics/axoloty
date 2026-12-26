@@ -246,7 +246,7 @@ struct StaticRuntimeCore<
         let count = sink.count
         var cleanupSources = InlineArray<capacity, Bool>(repeating: false)
         for index in 0..<count {
-            _ = sink.visit(at: index) { action in
+            _ = sink.visitInPlace(at: index) { action in
                 body(action)
                 switch action {
                 case .deliver(let delivery):
