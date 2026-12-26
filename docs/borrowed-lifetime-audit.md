@@ -359,3 +359,48 @@ The test-only fakes are intentionally not promoted into production helpers. Each
 production unchecked conformance should have a one-line reason beside its
 declaration; the three open entries above do not. Removing one requires replacing
 its non-Sendable owner or framework boundary, not changing only the declaration.
+
+## Zenoh receive storage experiment (#1366)
+
+**Keep the 1.8.0 accessors.** The firmware visitor calls Core from another
+module. Only a mutating prototype eliminated the copies, and neither the
+external visitor nor the existing borrowing accessors can call that internal
+method. Shipping it unused would leave delivery unchanged.
+
+The probe polled into caller-owned storage, then nested `withKeyBytes` and
+`withPayloadBytes` around a synchronous `StaticRuntime<2, 512>.receive` and
+returned a Boolean. Swift 6.4.4 compiled the CBOR-only modules for
+`riscv32-none-none-eabi` with `-Osize -wmo` and Embedded and Lifetimes enabled.
+The table gives bytes for successful delivery. Text is the GNU `size` text
+column of the relocatable link, including the consumer and Core dependencies.
+
+| Probe | Copy lengths | Caller frame | Deepest direct chain | Text |
+|---|---:|---:|---:|---:|
+| 1.8.0 (`5af91d0b`) | 256 + 2,048 | 2,368 | 23,104 | 254,677 |
+| Read each inline array's span and extract its prefix | 2,304 + 2,308 | 4,688 | 25,424 | 254,735 |
+| Wrap each array in a noncopyable value | 256 + 2,048 | 2,368 | 23,104 | 254,677 |
+| Public caller with testable Core | 256 + 2,048 | 2,368 | 23,104 | 254,693 |
+| Internal mutating visitor with testable Core | 0 | 32 | 20,768 | 254,565 |
+
+The last two probes used the same Core object built with `-enable-testing`.
+The prototype nested `withUnsafeMutableBytes` on the two fields, passed only
+the initialized prefixes as read-only `RawSpan` values, and converted them
+to slices inside the synchronous call. The disassembly passes the storage
+base and base plus 256 directly to receive. In all builds the entry thunk
+used 16 bytes and `poll` used 48 bytes. Poll returns before receive. The
+deepest chain followed presence processing through reannouncement, association
+release and action append. Count only instructions within each ELF symbol's
+size when summing fixed frames. A partial link can leave anonymous code
+between symbols. These figures exclude indirect calls, the firmware façade,
+interrupts and hardware measurements.
+
+Swift rejected returning either span as the generic result and rejected
+overlapping writes or polling into the same storage during the existing
+callbacks. The generic public callbacks still allow `withKeyBytes { $0 }`
+to compile. A nonescaping closure alone cannot enforce the lifetime of a
+`ByteSlice`. Keep both slices inside the visit. The host receive pump copies
+the key and takes an owned payload before asynchronous delivery.
+
+Revisit the API boundary separately before adopting a mutating visitor.
+After a Core release, qualify a separate firmware lock update with burst
+stack and cycles per frame on the device.
