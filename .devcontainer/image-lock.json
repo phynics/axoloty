@@ -1,9 +1,9 @@
 {
   "$comment": "Reviewed lock for the development container image. Update only as a deliberate repository change, using the digest and build-input hash reported by the Development Container Image workflow summary.",
   "image": "ghcr.io/phynics/axoloty-dev",
-  "tag": "swift-6.3-2bb230979e0505c2a5545b47109c43abf8f745f0d9f20b5d675b2fa8a44098dc",
-  "digest": "sha256:8c2bf539a230fbd52f49ba1caebe5f0ad00a20893a63f555cc332be03a2c7b1e",
+  "tag": "swift-6.4-4df092d3ac2fac1590fcf81818a405de4c5e113b45ede8ba587a868a06de6d66",
+  "digest": "sha256:2960a78fb46b70a32f848e8ecdf577f49859d4ba0649ab60ca6125f82d81898d",
   "swiftVersion": "6.3",
-  "buildInputsSha256": "2bb230979e0505c2a5545b47109c43abf8f745f0d9f20b5d675b2fa8a44098dc",
-  "publishedRun": "https://github.com/phynics/axoloty/actions/runs/31779969490"
+  "buildInputsSha256": "4df092d3ac2fac1590fcf81818a405de4c5e113b45ede8ba587a868a06de6d66",
+  "publishedRun": "https://github.com/phynics/axoloty/actions/runs/51932502801"
 }
