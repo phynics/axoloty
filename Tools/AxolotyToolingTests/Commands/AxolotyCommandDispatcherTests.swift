@@ -2,6 +2,7 @@
 
 @testable import AxolotyTooling
 import Foundation
+import Synchronization
 import Testing
 
 private let projectEnvironment = ["AXOLOTY_DEVCONTAINER": "1"]
@@ -423,6 +424,17 @@ func verifyPlanIncludesStaticSupportWithoutRecursiveGates() throws {
     #expect(ordinary.nodes.contains { $0.name == "no-escaping-borrows" })
     #expect(!ordinary.nodes.contains { $0.name == "integration-tests" })
     #expect(!ordinary.nodes.contains { $0.name == "logging-global" })
+}
+
+@Test
+func recordingSequenceRunnerKeepsEveryConcurrentCommand() {
+    let runner = RecordingSequenceRunner()
+    let names = (0..<256).map { "command-\($0)" }
+    DispatchQueue.concurrentPerform(iterations: names.count) { index in
+        _ = runner.run(AxolotyCommandPlan(executable: names[index]))
+    }
+
+    #expect(runner.commands.map(\.executable).sorted() == names.sorted())
 }
 
 @Test
@@ -950,16 +962,25 @@ private struct StubIntegrationRunner: AxolotyIntegrationRunning {
     func run() -> AxolotyCheckCommandResult { result }
 }
 
-private final class RecordingSequenceRunner: AxolotyCheckCommandRunning, @unchecked Sendable {
-    var commands: [AxolotyCommandPlan] = []
-    private(set) var maxConcurrent = 0
-    private var currentConcurrent = 0
+private final class RecordingSequenceRunner: AxolotyCheckCommandRunning, Sendable {
+    private struct State {
+        var commands: [AxolotyCommandPlan] = []
+        var maxConcurrent = 0
+        var currentConcurrent = 0
+    }
+
+    private let state = Mutex(State())
+    var commands: [AxolotyCommandPlan] { state.withLock { $0.commands } }
+    var maxConcurrent: Int { state.withLock { $0.maxConcurrent } }
 
     func run(_ command: AxolotyCommandPlan) -> AxolotyCheckCommandResult {
-        currentConcurrent += 1
-        maxConcurrent = max(maxConcurrent, currentConcurrent)
-        commands.append(command)
-        currentConcurrent -= 1
+        state.withLock { state in
+            state.currentConcurrent += 1
+            state.maxConcurrent = max(state.maxConcurrent, state.currentConcurrent)
+            state.commands.append(command)
+        }
+        // Release the lock between entry and exit so overlapping calls remain observable.
+        defer { state.withLock { $0.currentConcurrent -= 1 } }
         return AxolotyCheckCommandResult(exitCode: 0)
     }
 }
