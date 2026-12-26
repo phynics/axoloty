@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.7.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.8.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -57,17 +57,13 @@ and explicit resource limits. The owner accepted this direction on
 ## Next releases
 
 The owner accepted this plan on 2026-12-24. The versions show the order and are
-not dates. The owner approves each release. Three steps are done: safe behavior
+not dates. The owner approves each release. Four steps are done: safe behavior
 under load in [1.5.0](./releases/1.5.0.md), Zenoh without a central router in
 [1.6.0](./releases/1.6.0.md) ([ADR 0022](./adr/0022-zenoh-without-a-central-router.md)),
-and faster detection of lost hosts in [1.7.0](./releases/1.7.0.md)
-([ADR 0024](./adr/0024-zenoh-liveliness.md)).
-
-### 1.8.0: a smaller Zenoh API
-
-- The public API of the experimental Zenoh products is reduced to what applications
-  need ([#1278](https://github.com/phynics/axoloty/issues/1278),
-  [ADR 0026](./adr/0026-smaller-zenoh-api.md)).
+faster detection of lost hosts in [1.7.0](./releases/1.7.0.md)
+([ADR 0024](./adr/0024-zenoh-liveliness.md)), and a smaller Zenoh API in
+[1.8.0](./releases/1.8.0.md) ([ADR 0026](./adr/0026-smaller-zenoh-api.md)). No later
+version is planned yet.
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh
@@ -94,7 +90,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.7.0.md`](./releases/1.7.0.md),
+are [`docs/releases/1.8.0.md`](./releases/1.8.0.md),
+[`docs/releases/1.7.0.md`](./releases/1.7.0.md),
 [`docs/releases/1.6.1.md`](./releases/1.6.1.md),
 [`docs/releases/1.6.0.md`](./releases/1.6.0.md),
 [`docs/releases/1.5.0.md`](./releases/1.5.0.md),

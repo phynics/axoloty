@@ -9,15 +9,15 @@ version](https://img.shields.io/badge/swift-6.4-%23F05138?logo=swift)](https://d
 [![License:
 MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-> **Core 1.7.** [`VERSION`](./VERSION) identifies the current release
-> (`1.7.0`). The six Core products `Axoloty`, `AxolotyWire`, `AxolotyProtocol`,
+> **Core 1.8.** [`VERSION`](./VERSION) identifies the current release
+> (`1.8.0`). The six Core products `Axoloty`, `AxolotyWire`, `AxolotyProtocol`,
 > `AxolotyObjectModel`, `AxolotyStaticRuntime`, and `AxolotyMQTT` follow the
 > [versioning and deprecation policy](./docs/versioning.md). Everything else,
 > including Zenoh, is experimental. Linux is the validated host. The
 > embedded device profiles are qualified per Core release in
 > `phynics/axoloty-embedded`. Their current certificates are in
 > [`v1.0.1-embedded.1`](https://github.com/phynics/axoloty-embedded/releases/tag/v1.0.1-embedded.1)
-> on Core v1.0.1. See the Core [1.7.0](./docs/releases/1.7.0.md) release notes.
+> on Core v1.0.1. See the Core [1.8.0](./docs/releases/1.8.0.md) release notes.
 
 ## About Axoloty
 
@@ -106,7 +106,7 @@ let package = Package(
     name: "MyAgent",
     platforms: [.macOS("26.0")],
     dependencies: [
-        .package(url: "https://github.com/phynics/axoloty", from: "1.7.0"),
+        .package(url: "https://github.com/phynics/axoloty", from: "1.8.0"),
     ],
     targets: [
         .executableTarget(
