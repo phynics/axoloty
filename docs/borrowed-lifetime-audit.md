@@ -367,6 +367,13 @@ module. Only a mutating prototype eliminated the copies, and neither the
 external visitor nor the existing borrowing accessors can call that internal
 method. Shipping it unused would leave delivery unchanged.
 
+A public mutating visitor is possible, because `AxolotyZenohCore` is experimental, but the
+stack saving in the table would not reach the current firmware. `ZenohCarrier` in
+`axoloty-embedded` copies the frame into its own buffers and returns before the runtime
+processes it. The copies are therefore not on the stack below `receive`, as they are in
+this probe. A new visitor would save one copy of the frame for each message, which needs
+a cycle measurement on a device.
+
 The probe polled into caller-owned storage, then nested `withKeyBytes` and
 `withPayloadBytes` around a synchronous `StaticRuntime<2, 512>.receive` and
 returned a Boolean. Swift 6.4.4 compiled the CBOR-only modules for
