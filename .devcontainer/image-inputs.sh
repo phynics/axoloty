@@ -3,6 +3,10 @@
 
 set -euo pipefail
 
+# The hash of this output identifies the image, so the order of the lines must
+# not depend on the locale of the host.
+export LC_ALL=C
+
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root_dir"
 

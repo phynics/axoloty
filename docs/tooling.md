@@ -85,6 +85,11 @@ repository's Node-based validation tools. Firmware and the ESP32-C6 toolchain
 live in `phynics/axoloty-embedded`; the hardware-free Core Embedded Swift gate
 uses only the Swift toolchain already in the image.
 
+`SWIFT_VERSION` in `.devcontainer/Dockerfile` is an exact release, because the
+tag `swift:6.4-jammy` moves to each new patch release. To use a newer Swift,
+change that value and run `make verify`. CI then publishes an image for the new
+build inputs.
+
 SwiftPM downloads use `SPM_CACHE_DIR`. Mutable build artifacts default to a
 per-worktree `BUILD_DIR` and are guarded by a process-aware `flock` unless isolated CI sets
 `BUILD_LOCK=0`. CI always uses workspace-local mutable directories. Generated
