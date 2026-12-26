@@ -30,14 +30,14 @@ public enum ZenohRouterCountResult: Equatable {
 
 #if !hasFeature(Embedded)
 /// The connections of a session to other hosts.
-public struct ZenohLinkStatus: Equatable, Sendable {
+package struct ZenohLinkStatus: Equatable, Sendable {
     /// Connections that are open now.
-    public let count: UInt32
+    package let count: UInt32
     /// Connections opened since the session opened. A connection that already
     /// existed when the open returned can be missing here.
-    public let opened: UInt32
+    package let opened: UInt32
     /// Connections lost since the session opened.
-    public let lost: UInt32
+    package let lost: UInt32
 
     /// Creates a status.
     ///
@@ -45,7 +45,7 @@ public struct ZenohLinkStatus: Equatable, Sendable {
     ///   - count: Connections that are open now.
     ///   - opened: Connections opened since the session opened.
     ///   - lost: Connections lost since the session opened.
-    public init(count: UInt32 = 0, opened: UInt32 = 0, lost: UInt32 = 0) {
+    package init(count: UInt32 = 0, opened: UInt32 = 0, lost: UInt32 = 0) {
         self.count = count
         self.opened = opened
         self.lost = lost
@@ -53,7 +53,7 @@ public struct ZenohLinkStatus: Equatable, Sendable {
 }
 
 /// The next change of a liveliness token.
-public enum ZenohLivelinessPollResult: Equatable {
+package enum ZenohLivelinessPollResult: Equatable {
     /// A token appeared or went away.
     case change(key: [UInt8], isAlive: Bool)
     /// No change waits, or changes were lost, or the poll failed.
@@ -61,35 +61,35 @@ public enum ZenohLivelinessPollResult: Equatable {
 }
 
 /// Per-session ready-sample queue and process-wide C allocation statistics.
-public struct ZenohSessionMemoryStats: Equatable, Sendable {
+package struct ZenohSessionMemoryStats: Equatable, Sendable {
     /// Frames currently queued in the session's receive rings.
-    public let readySampleCount: Int
+    package let readySampleCount: Int
     /// Peak frames simultaneously queued in the session's receive rings.
-    public let peakReadySampleCount: Int
+    package let peakReadySampleCount: Int
     /// Payload bytes currently queued in the session's receive rings.
-    public let readySampleBytes: Int
+    package let readySampleBytes: Int
     /// Peak payload bytes simultaneously queued in the session's receive rings.
-    public let peakReadySampleBytes: Int
+    package let peakReadySampleBytes: Int
     /// Live C façade payload allocations across the process.
-    public let activeAllocations: UInt64
+    package let activeAllocations: UInt64
     /// Live C façade payload bytes across the process.
-    public let activeAllocatedBytes: UInt64
+    package let activeAllocatedBytes: UInt64
     /// Cumulative C façade payload allocations performed across the process.
-    public let totalAllocations: UInt64
+    package let totalAllocations: UInt64
     /// Cumulative C façade payload releases performed across the process.
-    public let totalReleases: UInt64
+    package let totalReleases: UInt64
 }
 
 /// Process-wide C façade allocation counters, readable even after close.
-public struct ZenohProcessAllocationStats: Equatable, Sendable {
+package struct ZenohProcessAllocationStats: Equatable, Sendable {
     /// Live C façade payload allocations across the process.
-    public let activeAllocations: UInt64
+    package let activeAllocations: UInt64
     /// Live C façade payload bytes across the process.
-    public let activeAllocatedBytes: UInt64
+    package let activeAllocatedBytes: UInt64
     /// Cumulative C façade payload allocations performed across the process.
-    public let totalAllocations: UInt64
+    package let totalAllocations: UInt64
     /// Cumulative C façade payload releases performed across the process.
-    public let totalReleases: UInt64
+    package let totalReleases: UInt64
 }
 #endif
 
@@ -98,8 +98,10 @@ public struct ZenohProcessAllocationStats: Equatable, Sendable {
 /// Session lifecycle, subscription, and polling calls must be serialized. The
 /// façade registry is fixed and intentionally does not provide locks.
 public struct ZenohSession: ~Copyable {
+    #if !hasFeature(Embedded)
     /// The façade's fixed number of subscriber slots per session.
-    public static let maximumSubscriberCount = Int(AXOLOTY_ZENOH_MAX_SUBSCRIBERS)
+    package static let maximumSubscriberCount = Int(AXOLOTY_ZENOH_MAX_SUBSCRIBERS)
+    #endif
 
     private var handle: OpaquePointer?
     private var maximumPayloadBytes: Int
@@ -357,7 +359,7 @@ public struct ZenohSession: ~Copyable {
     /// ``connectedRouterCount()`` cannot show.
     ///
     /// - Returns: The number since the session opened, or zero when it is closed.
-    public func lostRouterCount() -> UInt32 {
+    package func lostRouterCount() -> UInt32 {
         guard let handle else { return 0 }
         var count: UInt32 = 0
         _ = axoloty_zenoh_lost_router_count(handle, &count)
@@ -368,7 +370,7 @@ public struct ZenohSession: ~Copyable {
     ///
     /// - Returns: The status, or `nil` when the session is closed or Zenoh
     ///   refuses the query.
-    public func linkStatus() -> ZenohLinkStatus? {
+    package func linkStatus() -> ZenohLinkStatus? {
         guard let handle else { return nil }
         var status = axoloty_zenoh_link_status_t()
         guard axoloty_zenoh_link_status(handle, &status) == AXOLOTY_ZENOH_OK else { return nil }
@@ -379,7 +381,7 @@ public struct ZenohSession: ~Copyable {
     ///
     /// - Parameter key: The key of the token, without wildcards.
     /// - Returns: A structured result. A session has one token.
-    public func declareLiveliness(key: ByteSlice) -> ZenohResult {
+    package func declareLiveliness(key: ByteSlice) -> ZenohResult {
         withLivelinessKey(key, axoloty_zenoh_declare_liveliness)
     }
 
@@ -389,7 +391,7 @@ public struct ZenohSession: ~Copyable {
     ///
     /// - Parameter key: The key expression of the tokens.
     /// - Returns: A structured result. A session has one watch.
-    public func watchLiveliness(key: ByteSlice) -> ZenohResult {
+    package func watchLiveliness(key: ByteSlice) -> ZenohResult {
         withLivelinessKey(key, axoloty_zenoh_watch_liveliness)
     }
 
@@ -409,7 +411,7 @@ public struct ZenohSession: ~Copyable {
     ///
     /// - Returns: The change, or `.queueEmpty`. After `.queueFull` changes were
     ///   lost, so a token that went away can exist again.
-    public func pollLiveliness() -> ZenohLivelinessPollResult {
+    package func pollLiveliness() -> ZenohLivelinessPollResult {
         guard let handle else { return .result(.notOpen) }
         var length: UInt32 = 0
         var isAlive = false
@@ -425,7 +427,7 @@ public struct ZenohSession: ~Copyable {
     }
 
     /// Reads ready-sample queue and process-wide allocation statistics for this session.
-    public func memoryStats() -> ZenohSessionMemoryStats? {
+    package func memoryStats() -> ZenohSessionMemoryStats? {
         guard let handle else { return nil }
         var stats = axoloty_zenoh_memory_stats_t()
         guard axoloty_zenoh_memory_stats(handle, &stats) == AXOLOTY_ZENOH_OK else {
@@ -444,7 +446,7 @@ public struct ZenohSession: ~Copyable {
     }
 
     /// Reads process-wide C façade allocation counters.
-    public static func processAllocationStats() -> ZenohProcessAllocationStats {
+    package static func processAllocationStats() -> ZenohProcessAllocationStats {
         var activeAllocations: UInt64 = 0
         var activeBytes: UInt64 = 0
         var totalAllocations: UInt64 = 0

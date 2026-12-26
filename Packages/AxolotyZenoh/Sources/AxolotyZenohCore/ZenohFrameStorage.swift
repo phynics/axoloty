@@ -32,12 +32,6 @@ public struct ZenohFrameStorage: ~Copyable {
         payloadLength = 0
     }
 
-    /// The number of key bytes in the last successfully polled frame.
-    public var storedKeyLength: Int { keyLength }
-
-    /// The number of payload bytes in the last successfully polled frame.
-    public var storedPayloadLength: Int { payloadLength }
-
     /// Borrows the last polled key bytes for a synchronous operation.
     ///
     /// - Parameter body: A closure that reads the borrowed key bytes.
@@ -58,14 +52,6 @@ public struct ZenohFrameStorage: ~Copyable {
             let pointer = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
             return body(ByteSlice(bytes: pointer, length: payloadLength))
         }
-    }
-
-    /// Copies the stored payload into an owned array and resets the storage.
-    public mutating func takePayloadBytes() -> [UInt8] {
-        let bytes = withPayloadBytes { $0.ownedBytes() }
-        keyLength = 0
-        payloadLength = 0
-        return bytes
     }
 
     mutating func withMutableBuffers<R>(
@@ -98,15 +84,14 @@ public struct ZenohFrameStorage: ~Copyable {
 ///
 /// An empty `ZenohFrameStorage` owns no payload allocation. On a successful
 /// `ZenohSession.poll(from:into:)`, it takes ownership of the façade's
-/// actual-length payload allocation and releases it automatically on the next
-/// poll, explicit release, `takePayloadBytes()`, or `deinit`.
+/// actual-length payload allocation and releases it on the next poll or `deinit`.
 public struct ZenohFrameStorage: ~Copyable {
     /// Maximum key-expression length supported by the façade, in bytes.
     public static let keyCapacity = Int(AXOLOTY_ZENOH_MAX_KEY_BYTES)
     /// Default common publication payload length supported by the façade, in bytes.
     public static let payloadCapacity = Int(AXOLOTY_ZENOH_MAX_PAYLOAD_BYTES)
     /// Maximum hosted reference payload length accepted by the host C façade, in bytes.
-    public static let hostedReferencePayloadCapacity = Int(AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES)
+    package static let hostedReferencePayloadCapacity = Int(AXOLOTY_ZENOH_MAX_HOSTED_PAYLOAD_BYTES)
 
     private var keyStorage: ZenohKeyBytes
     private var ownedSample: axoloty_zenoh_sample_t
@@ -133,13 +118,13 @@ public struct ZenohFrameStorage: ~Copyable {
     }
 
     /// The number of key bytes in the last successfully polled frame.
-    public var storedKeyLength: Int { keyLength }
+    package var storedKeyLength: Int { keyLength }
 
     /// The number of payload bytes in the last successfully polled frame.
-    public var storedPayloadLength: Int { payloadLength }
+    package var storedPayloadLength: Int { payloadLength }
 
     /// Releases any owned C or mock payload storage and resets lengths to zero.
-    public mutating func release() {
+    package mutating func release() {
         if hasOwnedSample {
             axoloty_zenoh_sample_release(&ownedSample)
             hasOwnedSample = false
@@ -188,7 +173,7 @@ public struct ZenohFrameStorage: ~Copyable {
 
     /// Copies the polled payload into an exact-length array and immediately
     /// releases the C façade's owned allocation.
-    public mutating func takePayloadBytes() -> [UInt8] {
+    package mutating func takePayloadBytes() -> [UInt8] {
         let bytes = withPayloadBytes { $0.ownedBytes() }
         release()
         return bytes

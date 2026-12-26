@@ -24,10 +24,10 @@ public struct ZenohConfiguration {
     public var connectEndpoint: ByteSlice?
     #if !hasFeature(Embedded)
     /// Connect endpoints after ``connectEndpoint``, at most three.
-    public var furtherConnectEndpoints: [String] = []
+    package var furtherConnectEndpoints: [String] = []
     /// Endpoints that accept connections, at most four. Router mode needs one,
     /// and client mode refuses them.
-    public var listenEndpoints: [String] = []
+    package var listenEndpoints: [String] = []
     #endif
     /// Whether Zenoh multicast scouting is enabled.
     public var multicastScoutingEnabled: Bool

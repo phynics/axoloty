@@ -511,18 +511,18 @@ public struct AxolotyRepositoryAuthorityValidator: Sendable {
 
     /// The module names one source imports.
     ///
-    /// An import may carry any number of leading attributes and may name a
-    /// declaration rather than a module. Both forms appear in this repository
-    /// -- `@preconcurrency import MQTTNIO` and
-    /// `@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol` -- so neither can
-    /// be treated as an unattributed `import Module` line.
+    /// An import may carry any number of leading attributes, may have an access
+    /// level, and may name a declaration rather than a module. This repository
+    /// has `@preconcurrency import MQTTNIO`,
+    /// `@_spi(AxolotyRuntimeAdapter) import AxolotyProtocol`, and
+    /// `internal import AxolotyZenohCore`, so an import line does not always
+    /// start with `import`.
     private func importedModules(in source: URL) -> Set<String> {
         guard let text = try? String(contentsOf: source, encoding: .utf8) else { return [] }
         var modules = Set<String>()
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
             var line = rawLine.trimmingCharacters(in: .whitespaces)
-            while line.hasPrefix("@") {
-                guard let cut = attributeEnd(of: line) else { break }
+            while let cut = importModifierEnd(of: line) {
                 line = String(line[cut...]).trimmingCharacters(in: .whitespaces)
             }
             guard line.hasPrefix("import ") else { continue }
@@ -535,6 +535,16 @@ public struct AxolotyRepositoryAuthorityValidator: Sendable {
             if !module.isEmpty { modules.insert(String(module)) }
         }
         return modules
+    }
+
+    /// The index just past one leading attribute or access level, or `nil` when
+    /// the line starts with neither.
+    private func importModifierEnd(of line: String) -> String.Index? {
+        if line.hasPrefix("@") { return attributeEnd(of: line) }
+        for level in ["public ", "package ", "internal ", "fileprivate ", "private "] where line.hasPrefix(level) {
+            return line.index(line.startIndex, offsetBy: level.count)
+        }
+        return nil
     }
 
     /// The index just past one leading attribute, including any argument list.

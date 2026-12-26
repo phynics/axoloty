@@ -104,13 +104,10 @@ struct ZenohBindingReceivePumpTests {
         await binding.stop()
     }
 
-    @Test("drops and counts frames above configured receive key and payload limits")
-    func dropsFramesAboveConfiguredReceiveLimits() async throws {
+    @Test("drops and counts frames above the key and payload limits")
+    func dropsFramesAboveReceiveLimits() async throws {
         let session = RecordingZenohSession()
-        let configuration = try ZenohBindingConfiguration(
-            receiveKeyCapacity: 1,
-            receivePayloadCapacity: 1
-        )
+        let configuration = try ZenohBindingConfiguration(maximumPayloadBytes: 1)
         let binding = ZenohBinding(
             configuration: configuration,
             session: session,
@@ -122,7 +119,7 @@ struct ZenohBindingReceivePumpTests {
         let recorder = FrameRecorder()
         try await binding.start { recorder.append($0) }
         try await binding.perform(.externalRouteActivated(transition("x")))
-        session.enqueue(.frame(PollFrameSource(key: Array("xx".utf8), payload: [1])), for: 1)
+        session.enqueue(.frame(PollFrameSource(key: Array(repeating: 0x78, count: 257), payload: [1])), for: 1)
         session.enqueue(.frame(PollFrameSource(key: Array("x".utf8), payload: [1, 2])), for: 1)
 
         binding.drainReceiveQueues()

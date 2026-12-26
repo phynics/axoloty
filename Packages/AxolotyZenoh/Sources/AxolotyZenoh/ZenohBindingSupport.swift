@@ -4,7 +4,7 @@
 import Axoloty
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyWire
-import AxolotyZenohCore
+internal import AxolotyZenohCore
 import Foundation
 
 enum ZenohBindingSupport {
@@ -42,19 +42,18 @@ enum ZenohBindingSupport {
 
     static func classify(
         _ route: ByteSlice,
-        activeNamespace: String?,
-        maximumProfileKeyLength: Int
+        activeNamespace: String?
     ) -> ProtocolRouteClassification {
         let bytes = (0..<route.length).compactMap { route.byte(at: $0) }
         guard bytes.starts(with: "axoloty/1/".utf8) else {
             return (try? validateExternalRoute(bytes)) == nil ? .unrelated : .external
         }
-        guard route.length <= maximumProfileKeyLength, let activeNamespace else { return .unrelated }
+        guard route.length <= ZenohFrameStorage.keyCapacity, let activeNamespace else { return .unrelated }
         return bytes.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return .unrelated }
             let topic = TopicView(topicBytes: base, length: buffer.count)
             guard (try? topic.validate(
-                maximumTopicLength: maximumProfileKeyLength,
+                maximumTopicLength: ZenohFrameStorage.keyCapacity,
                 profile: .axoloty1CBOR
             )) != nil,
                   topic.namespaceLevel.map({ equals($0, activeNamespace) }) == true,
@@ -99,12 +98,8 @@ enum ZenohBindingSupport {
         }
         guard let route = String(bytes: routeBytes, encoding: .utf8) else { return nil }
         if let activeNamespace = routeState.activeNamespace,
-           routeBytes.count <= routeState.maximumProfileKeyLength,
-           isActiveProfile(
-               routeBytes,
-               namespace: activeNamespace,
-               maximumKeyLength: routeState.maximumProfileKeyLength
-           ) {
+           routeBytes.count <= ZenohFrameStorage.keyCapacity,
+           isActiveProfile(routeBytes, namespace: activeNamespace) {
             return .profile(route: route, payload: payload, nowMS: nowMS)
         }
         guard routeState.externalRoutes.contains(routeBytes) else { return nil }
@@ -113,14 +108,13 @@ enum ZenohBindingSupport {
 
     private static func isActiveProfile(
         _ routeBytes: [UInt8],
-        namespace: String,
-        maximumKeyLength: Int
+        namespace: String
     ) -> Bool {
         routeBytes.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return false }
             let topic = TopicView(topicBytes: base, length: buffer.count)
             guard (try? topic.validate(
-                maximumTopicLength: maximumKeyLength,
+                maximumTopicLength: ZenohFrameStorage.keyCapacity,
                 profile: .axoloty1CBOR
             )) != nil,
                   let actualNamespace = topic.namespaceLevel else { return false }
@@ -168,46 +162,6 @@ enum ZenohBindingSupport {
         return RuntimeTransportFailure(code: code, detail: error.userFriendlyMessage)
     }
 
-    static func runtimeError(for error: ZenohBindingConfigurationError) -> AxolotyError {
-        let option: String
-        let reason: String
-        switch error {
-        case .invalidConnectEndpoint:
-            option = "connectEndpoints"
-            reason = "each must contain 1...512 printable ASCII bytes excluding quote and backslash, "
-                + "and client mode needs one"
-        case .invalidListenEndpoint:
-            option = "listenEndpoints"
-            reason = "each must contain 1...512 printable ASCII bytes excluding quote and backslash, "
-                + "and router mode needs one"
-        case .listenEndpointsInClientMode:
-            option = "listenEndpoints"
-            reason = "client mode accepts no connections; use peer or router mode"
-        case .tooManyEndpoints:
-            option = "connectEndpoints and listenEndpoints"
-            reason = "each list can have at most \(ZenohBindingConfiguration.maximumEndpointCount) endpoints"
-        case .connectsToItself:
-            option = "connectEndpoints"
-            reason = "an endpoint leads to a listen endpoint of the same configuration"
-        case .maximumProfileKeyBytesOutOfRange:
-            option = "maximumProfileKeyBytes"
-            reason = "must be in 1...256"
-        case .maximumExternalRoutesOutOfRange:
-            option = "maximumExternalRoutes"
-            reason = "must be in 1...\(ZenohBindingConfiguration.maximumExternalRouteCapacity)"
-        case .receiveKeyCapacityOutOfRange:
-            option = "receiveKeyCapacity"
-            reason = "must be in 1...\(ZenohFrameStorage.keyCapacity)"
-        case .receivePayloadCapacityOutOfRange:
-            option = "receivePayloadCapacity"
-            reason = "must be in 1...maximumPayloadBytes"
-        case .maximumPayloadBytesOutOfRange:
-            option = "maximumPayloadBytes"
-            reason = "must be in 1...\(ZenohBindingConfiguration.maximumHostedPayloadBytes)"
-        }
-        return .invalidConfiguration(option: option, reason: reason)
-    }
-
     private static func staticStringEquals(_ value: StaticString, _ literal: StaticString) -> Bool {
         guard value.utf8CodeUnitCount == literal.utf8CodeUnitCount else { return false }
         for index in 0..<value.utf8CodeUnitCount where value.utf8Start[index] != literal.utf8Start[index] {
@@ -227,6 +181,5 @@ enum ZenohBindingSupport {
 struct ZenohInboundRouteState {
     let activeNamespace: String?
     let externalRoutes: [[UInt8]]
-    let maximumProfileKeyLength: Int
 }
 #endif

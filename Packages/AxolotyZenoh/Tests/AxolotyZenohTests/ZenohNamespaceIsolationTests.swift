@@ -56,9 +56,9 @@ extension ZenohLiveIntegrationTests {
         let hostedNamespace = "hosted"
         let presence = try RuntimePresenceConfiguration(leaseMS: 2_000)
 
-        let commonBinding = try ZenohBinding(connectEndpoints: [dedicatedEndpoint])
-        let hostedBinding = try ZenohBinding(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB)
-        let hostedPeerBinding = try ZenohBinding(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB)
+        let commonBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [dedicatedEndpoint]))
+        let hostedBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB))
+        let hostedPeerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB))
 
         let hostedLimits = try RuntimeHostedLimits(maximumPayloadBytes: eightMiB)
         let hostedCapacities = RuntimeCapacities(hosted: hostedLimits, base: try RuntimeCapacities())

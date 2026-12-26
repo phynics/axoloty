@@ -365,6 +365,27 @@ func modulePolicySeesAttributedImports() throws {
     #expect(report.findings.contains { $0.rule == "modules.forbidden" && $0.message.contains("Foundation") })
 }
 
+/// An access level on an import must not hide it. `internal import
+/// AxolotyZenohCore` appears in this repository, and a forbidden module stays
+/// forbidden when its import is private.
+@Test(arguments: ["public", "package", "internal", "fileprivate", "private"])
+func modulePolicySeesImportsWithAnAccessLevel(level: String) throws {
+    let fixture = try makeAuthorityFixture(sources: [
+        "Packages/FixtureWire/Sources/Wire.swift": """
+        \(level) import AllowedModule
+        \(level) import Foundation
+        @preconcurrency \(level) import SomethingNew
+        """,
+    ])
+    defer { try? FileManager.default.removeItem(at: fixture) }
+
+    let report = AxolotyRepositoryAuthorityValidator(root: fixture).validate()
+
+    #expect(!report.findings.contains { $0.message.contains("AllowedModule") })
+    #expect(report.findings.contains { $0.rule == "modules.forbidden" && $0.message.contains("Foundation") })
+    #expect(report.findings.contains { $0.rule == "modules.undeclared" && $0.message.contains("SomethingNew") })
+}
+
 /// Nested sources are covered. The host runtime keeps Executor, IO, and
 /// Transport subdirectories, so a non-recursive scan would miss the transport.
 @Test

@@ -9,6 +9,28 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for the experimental Zenoh products.** `AxolotyZenoh` and
+  `AxolotyZenohCore` publish only what applications and firmware need (#1278). The
+  behavior with the default settings does not change. See
+  [ADR 0026](docs/adr/0026-smaller-zenoh-api.md).
+
+  | Removed from `AxolotyZenoh` | Use instead |
+  |---|---|
+  | `ZenohBinding(mode:connectEndpoints:...)` | `ZenohBinding(configuration: try ZenohBindingConfiguration(mode:connectEndpoints:...))` |
+  | `ZenohBindingConfigurationError` | `AxolotyError.invalidConfiguration(option:reason:)`, which `ZenohBindingConfiguration` now throws |
+  | The setting `receivePayloadCapacity` | `maximumPayloadBytes`, which limits both directions |
+  | The settings `maximumProfileKeyBytes`, `receiveKeyCapacity` and `maximumExternalRoutes` | Nothing. The binding always uses the maximum of 256 bytes, 256 bytes and six routes. |
+  | `retentionSnapshot()` and `ZenohBindingRetentionSnapshot` | Nothing |
+  | `ZenohBindingConfiguration.defaultClientConnectEndpoint` | `"tcp/127.0.0.1:7447"`, which is still the default in client mode |
+
+  `AxolotyZenohCore` no longer publishes the link status, the liveliness functions, the
+  allocation statistics, `lostRouterCount()`, `maximumSubscriberCount`, the lists of
+  further endpoints, and these members of `ZenohFrameStorage`: `takePayloadBytes()`,
+  `release()`, `storedKeyLength`, `storedPayloadLength` and
+  `hostedReferencePayloadCapacity`. The C façade does not change.
+
 ## [1.7.0] - 2026-12-25
 
 Read [Before you upgrade](docs/releases/1.7.0.md#before-you-upgrade) first.

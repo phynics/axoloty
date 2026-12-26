@@ -3,133 +3,58 @@
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
 import Testing
 
+import Axoloty
 import AxolotyZenoh
-import AxolotyZenohCore
 
 @Suite("Zenoh binding configuration")
 struct ZenohBindingConfigurationTests {
-    @Test("accepts the client configuration fields and supported boundaries")
-    func acceptsConfigurationAndBoundaries() throws(ZenohBindingConfigurationError) {
-        let configuration = try ZenohBindingConfiguration(
-            mode: .client,
-            connectEndpoints: [String(repeating: "x", count: 512)],
-            maximumProfileKeyBytes: 256,
-            maximumExternalRoutes: ZenohBindingConfiguration.maximumExternalRouteCapacity,
-            receiveKeyCapacity: 256,
-            receivePayloadCapacity: 2048
-        )
-
-        #expect(configuration.mode == .client)
-        #expect(configuration.connectEndpoints.first?.utf8.count == 512)
-        #expect(configuration.maximumProfileKeyBytes == 256)
-        #expect(configuration.maximumExternalRoutes == ZenohBindingConfiguration.maximumExternalRouteCapacity)
-        #expect(configuration.receiveKeyCapacity == 256)
-        #expect(configuration.receivePayloadCapacity == 2048)
-
-        let minimums = try ZenohBindingConfiguration(
-            connectEndpoints: ["x"],
-            maximumProfileKeyBytes: 1,
-            maximumExternalRoutes: 1,
-            receiveKeyCapacity: 1,
-            receivePayloadCapacity: 1
-        )
-        #expect(minimums.connectEndpoints == ["x"])
-        #expect(minimums.maximumProfileKeyBytes == 1)
-        #expect(minimums.maximumExternalRoutes == 1)
-        #expect(minimums.receiveKeyCapacity == 1)
-        #expect(minimums.receivePayloadCapacity == 1)
+    @Test("accepts an endpoint of 1 to 512 bytes")
+    func acceptsEndpointBoundaries() throws {
+        for length in [1, 512] {
+            let endpoint = String(repeating: "x", count: length)
+            #expect(try ZenohBindingConfiguration(connectEndpoints: [endpoint]).connectEndpoints == [endpoint])
+        }
     }
 
-    @Test("defaults only to client router settings and bounded receive capacities")
-    func defaultsStayWithinMVP() throws(ZenohBindingConfigurationError) {
-        let configuration = try ZenohBindingConfiguration()
-
-        #expect(configuration.mode == .client)
-        #expect(configuration.connectEndpoints == ["tcp/127.0.0.1:7447"])
-        #expect(configuration.maximumProfileKeyBytes == 256)
-        #expect(configuration.maximumExternalRoutes == ZenohBindingConfiguration.maximumExternalRouteCapacity)
-        #expect(configuration.receiveKeyCapacity == ZenohFrameStorage.keyCapacity)
-        #expect(configuration.receivePayloadCapacity == ZenohFrameStorage.payloadCapacity)
-        #expect(configuration.maximumPayloadBytes == ZenohBindingConfiguration.defaultPayloadCapacity)
-    }
-
-    @Test("accepts hosted payload limits up to 8 MiB publicly and rejects values above it")
-    func hostedPayloadBounds() throws(ZenohBindingConfigurationError) {
-        let hosted = try ZenohBindingConfiguration(maximumPayloadBytes: ZenohBindingConfiguration.maximumHostedPayloadBytes)
-        #expect(hosted.maximumPayloadBytes == 8 * 1024 * 1024)
-        #expect(hosted.receivePayloadCapacity == 8 * 1024 * 1024)
-
-        let narrowedReceive = try ZenohBindingConfiguration(
-            receivePayloadCapacity: 4_096,
-            maximumPayloadBytes: 8 * 1024 * 1024
-        )
-        #expect(narrowedReceive.maximumPayloadBytes == 8 * 1024 * 1024)
-        #expect(narrowedReceive.receivePayloadCapacity == 4_096)
-
+    @Test("the payload limit defaults to 2,048 bytes and goes up to 8 MiB")
+    func hostedPayloadBounds() throws {
+        #expect(try ZenohBindingConfiguration().maximumPayloadBytes == ZenohBindingConfiguration.defaultPayloadCapacity)
+        #expect(ZenohBindingConfiguration.defaultPayloadCapacity == 2_048)
+        #expect(ZenohBindingConfiguration.maximumHostedPayloadBytes == 8 * 1024 * 1024)
+        for valid in [1, 8 * 1024 * 1024] {
+            #expect(try ZenohBindingConfiguration(maximumPayloadBytes: valid).maximumPayloadBytes == valid)
+        }
         for invalid in [0, 8 * 1024 * 1024 + 1, 64 * 1024 * 1024] {
-            #expect(throws: ZenohBindingConfigurationError.maximumPayloadBytesOutOfRange) {
+            expectInvalid("maximumPayloadBytes", "1...8388608") {
                 try ZenohBindingConfiguration(maximumPayloadBytes: invalid)
             }
-        }
-        #expect(throws: ZenohBindingConfigurationError.receivePayloadCapacityOutOfRange) {
-            try ZenohBindingConfiguration(receivePayloadCapacity: 4_097, maximumPayloadBytes: 4_096)
         }
     }
 
     @Test("rejects invalid endpoint bytes and endpoint length")
     func rejectsInvalidEndpoints() {
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(connectEndpoints: [""])
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(connectEndpoints: [String(repeating: "x", count: 513)])
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(connectEndpoints: ["tcp/router\n"])
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(connectEndpoints: ["tcp/127.0.0.1 :7447"])
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(connectEndpoints: ["tcp/\"router\""])
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(connectEndpoints: ["tcp/router\\path"])
         }
     }
 
-    @Test("reports each invalid capacity with its typed error")
-    func reportsSpecificCapacityErrors() {
-        #expect(throws: ZenohBindingConfigurationError.maximumProfileKeyBytesOutOfRange) {
-            try ZenohBindingConfiguration(maximumProfileKeyBytes: 0)
-        }
-        #expect(throws: ZenohBindingConfigurationError.maximumProfileKeyBytesOutOfRange) {
-            try ZenohBindingConfiguration(maximumProfileKeyBytes: 257)
-        }
-        #expect(throws: ZenohBindingConfigurationError.maximumExternalRoutesOutOfRange) {
-            try ZenohBindingConfiguration(maximumExternalRoutes: 0)
-        }
-        #expect(throws: ZenohBindingConfigurationError.maximumExternalRoutesOutOfRange) {
-            try ZenohBindingConfiguration(
-                maximumExternalRoutes: ZenohBindingConfiguration.maximumExternalRouteCapacity + 1
-            )
-        }
-        #expect(throws: ZenohBindingConfigurationError.receiveKeyCapacityOutOfRange) {
-            try ZenohBindingConfiguration(receiveKeyCapacity: 0)
-        }
-        #expect(throws: ZenohBindingConfigurationError.receiveKeyCapacityOutOfRange) {
-            try ZenohBindingConfiguration(receiveKeyCapacity: 257)
-        }
-        #expect(throws: ZenohBindingConfigurationError.receivePayloadCapacityOutOfRange) {
-            try ZenohBindingConfiguration(receivePayloadCapacity: 0)
-        }
-        #expect(throws: ZenohBindingConfigurationError.receivePayloadCapacityOutOfRange) {
-            try ZenohBindingConfiguration(receivePayloadCapacity: 2049)
-        }
-    }
-
-    @Test("the public configuration exposes only the MVP fields")
-    func configurationHasNoGeneralEscapeHatch() throws(ZenohBindingConfigurationError) {
+    @Test("the public configuration has no other fields")
+    func configurationHasNoGeneralEscapeHatch() throws {
         let configuration = try ZenohBindingConfiguration()
         let mirror = Mirror(reflecting: configuration)
         let labels = Set(mirror.children.compactMap(\.label))
@@ -140,16 +65,12 @@ struct ZenohBindingConfigurationTests {
             "listenEndpoints",
             "multicastScoutingEnabled",
             "gossipScoutingEnabled",
-            "maximumProfileKeyBytes",
-            "maximumExternalRoutes",
-            "receiveKeyCapacity",
-            "receivePayloadCapacity",
             "maximumPayloadBytes",
         ])
     }
 
     @Test("peer mode defaults to scouting discovery and an empty endpoint")
-    func peerDefaultsToScouting() throws(ZenohBindingConfigurationError) {
+    func peerDefaultsToScouting() throws {
         let configuration = try ZenohBindingConfiguration(mode: .peer)
 
         #expect(configuration.mode == .peer)
@@ -158,7 +79,7 @@ struct ZenohBindingConfigurationTests {
     }
 
     @Test("client mode defaults to a router endpoint with scouting disabled")
-    func clientDefaultsToRouter() throws(ZenohBindingConfigurationError) {
+    func clientDefaultsToRouter() throws {
         let configuration = try ZenohBindingConfiguration()
 
         #expect(configuration.mode == .client)
@@ -167,7 +88,7 @@ struct ZenohBindingConfigurationTests {
     }
 
     @Test("peer mode accepts an explicit endpoint and scouting choice")
-    func peerAcceptsExplicitSettings() throws(ZenohBindingConfigurationError) {
+    func peerAcceptsExplicitSettings() throws {
         let configuration = try ZenohBindingConfiguration(
             mode: .peer,
             connectEndpoints: ["tcp/127.0.0.1:7447"],
@@ -180,7 +101,7 @@ struct ZenohBindingConfigurationTests {
     }
 
     @Test("router mode needs a listen endpoint and scouts by default")
-    func routerNeedsListenEndpoint() throws(ZenohBindingConfigurationError) {
+    func routerNeedsListenEndpoint() throws {
         let configuration = try ZenohBindingConfiguration(
             mode: .router, connectEndpoints: ["tcp/192.0.2.1:7447"], listenEndpoints: ["tcp/0.0.0.0:7447"]
         )
@@ -188,32 +109,32 @@ struct ZenohBindingConfigurationTests {
         #expect(configuration.connectEndpoints == ["tcp/192.0.2.1:7447"])
         #expect(configuration.listenEndpoints == ["tcp/0.0.0.0:7447"])
         #expect(configuration.multicastScoutingEnabled)
-        #expect(throws: ZenohBindingConfigurationError.invalidListenEndpoint) {
+        expectInvalid("listenEndpoints", "router mode needs") {
             try ZenohBindingConfiguration(mode: .router)
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidListenEndpoint) {
+        expectInvalid("listenEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(mode: .peer, listenEndpoints: [""])
         }
     }
 
     @Test("client mode needs a connect endpoint and refuses listen endpoints")
     func clientEndpointRules() {
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "client mode needs") {
             try ZenohBindingConfiguration(connectEndpoints: [])
         }
-        #expect(throws: ZenohBindingConfigurationError.listenEndpointsInClientMode) {
+        expectInvalid("listenEndpoints", "client mode accepts no connections") {
             try ZenohBindingConfiguration(listenEndpoints: ["tcp/0.0.0.0:7448"])
         }
     }
 
     @Test("each endpoint list holds four entries")
-    func endpointListsAreBounded() throws(ZenohBindingConfigurationError) {
+    func endpointListsAreBounded() throws {
         let four = (1...4).map { "tcp/192.0.2.\($0):7447" }
         #expect(try ZenohBindingConfiguration(connectEndpoints: four).connectEndpoints == four)
-        #expect(throws: ZenohBindingConfigurationError.tooManyEndpoints) {
+        expectInvalid("connectEndpoints", "at most 4") {
             try ZenohBindingConfiguration(connectEndpoints: four + ["tcp/192.0.2.5:7447"])
         }
-        #expect(throws: ZenohBindingConfigurationError.tooManyEndpoints) {
+        expectInvalid("listenEndpoints", "at most 4") {
             try ZenohBindingConfiguration(mode: .peer, listenEndpoints: four + ["tcp/192.0.2.5:7447"])
         }
     }
@@ -234,7 +155,7 @@ struct ZenohBindingConfigurationTests {
             try ZenohBindingConfiguration(mode: .router, connectEndpoints: [connect], listenEndpoints: [listen])
         }
         if isRefused {
-            #expect(throws: ZenohBindingConfigurationError.connectsToItself) { try open() }
+            expectInvalid("connectEndpoints", "same configuration") { try open() }
         } else {
             #expect(throws: Never.self) { try open() }
         }
@@ -242,11 +163,27 @@ struct ZenohBindingConfigurationTests {
 
     @Test("peer mode still rejects malformed endpoint bytes")
     func peerRejectsInvalidEndpointBytes() {
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(mode: .peer, connectEndpoints: ["tcp/router\n"])
         }
-        #expect(throws: ZenohBindingConfigurationError.invalidConnectEndpoint) {
+        expectInvalid("connectEndpoints", "printable ASCII") {
             try ZenohBindingConfiguration(mode: .peer, connectEndpoints: [String(repeating: "x", count: 513)])
+        }
+    }
+
+    /// Expects an error that names the setting and says what is wrong with it.
+    private func expectInvalid(
+        _ option: String, _ reason: String, sourceLocation: SourceLocation = #_sourceLocation,
+        _ body: () throws -> ZenohBindingConfiguration
+    ) {
+        do {
+            _ = try body()
+            Issue.record("the configuration was accepted", sourceLocation: sourceLocation)
+        } catch AxolotyError.invalidConfiguration(let actualOption, let actualReason) {
+            #expect(actualOption == option, sourceLocation: sourceLocation)
+            #expect(actualReason.contains(reason), sourceLocation: sourceLocation)
+        } catch {
+            Issue.record("unexpected error \(error)", sourceLocation: sourceLocation)
         }
     }
 }

@@ -100,21 +100,14 @@ with an internal 64 MiB qualification reference ceiling from
   `Z_CONGESTION_CONTROL_BLOCK`. A full TX queue makes the sender wait. The Zenoh
   default drops the message and reports success.
 - **Pre-startup capacity enforcement**: `AxolotyRuntime.start()` rejects a composition
-  whose protocol limit exceeds `ZenohBindingConfiguration.maximumPayloadBytes` or
-  `receivePayloadCapacity` before connecting.
-- **Independent storage accounting and fairness**: Ready-sample queues inside the
-  C façade (`peakReadySampleFrames` / `peakReadySampleBytes`) and in-flight
-  receive-pump batches (`pollBatchFrames` / `pollBatchBytes`, bounded
-  independently of `RuntimeFrameBudget`) are tracked via
-  `ZenohBinding.retentionSnapshot()`. The receive pump drains active
-  subscriptions round-robin and yields after hitting its batch byte limit so
-  small control traffic makes progress alongside large transfers.
+  whose protocol limit exceeds `ZenohBindingConfiguration.maximumPayloadBytes`
+  before connecting.
+- **Fair receiving**: The receive pump drains active subscriptions round-robin and
+  yields after hitting its batch byte limit, so small control traffic makes
+  progress alongside large transfers.
 
-Configuration can lower `receiveKeyCapacity` (1 to 256 bytes) and
-`receivePayloadCapacity` (1 byte to `maximumPayloadBytes`). The C façade drops a
-frame above 256 key bytes or above `maximumPayloadBytes` before it allocates a
-sample buffer. The binding drops a frame above a lower receive limit after the
-façade copied it. Both cases count in `oversizedSamples`. To limit the memory
+The C façade drops a frame above 256 key bytes or above `maximumPayloadBytes`
+before it allocates a sample buffer, and counts it in `oversizedSamples`. To limit the memory
 that one sample can allocate, lower `maximumPayloadBytes`. Zenoh `Encoding` is advisory, so a sample whose label is not
 `application/cbor` is still admitted and decoded by route; the binding does not
 count the label divergence and never treats it as a drop. External routes admit
@@ -306,11 +299,10 @@ flowchart LR
 Use peer mode when a router is not available:
 
 ```swift
-let binding = try ZenohBinding(mode: .peer)
+let binding = ZenohBinding(configuration: try ZenohBindingConfiguration(mode: .peer))
 ```
 
-`ZenohBinding(mode: .peer)` has no connect endpoint and enables multicast
-scouting. To connect to known hosts, also pass `connectEndpoints`, for example
+This configuration has no connect endpoint and enables multicast scouting. To connect to known hosts, also pass `connectEndpoints`, for example
 `["tcp/192.168.1.10:7447"]`. Set `multicastScoutingEnabled` to `false` when
 scouting is not wanted. With `listenEndpoints`, a peer accepts connections on a
 fixed address.
@@ -380,14 +372,14 @@ flowchart LR
 | cannot be reached, such as behind NAT | `.client` | `connectEndpoints` with all entry points |
 
 ```swift
-let entryPoint = try ZenohBinding(
+let entryPoint = ZenohBinding(configuration: try ZenohBindingConfiguration(
     mode: .router,
     connectEndpoints: ["tcp/entry-a.example:7447"],
     listenEndpoints: ["tcp/0.0.0.0:7447"]
-)
-let client = try ZenohBinding(
+))
+let client = ZenohBinding(configuration: try ZenohBindingConfiguration(
     connectEndpoints: ["tcp/entry-a.example:7447", "tcp/entry-b.example:7447"]
-)
+))
 ```
 
 Follow these rules:
@@ -638,12 +630,12 @@ router rejected or lost a connection.
 | Symptom | Inspect |
 |---|---|
 | Router is not reachable | Check that `zenohd` is running and that its listener matches the binding endpoint. Inspect `sessionOpens` and `sessionFailures`, but do not treat a successful session open as proof of a router connection. Check router logs and network reachability. After an established connection drops, inspect `transportFailures` and `reconnects`. |
-| An endpoint is refused | `ZenohBindingConfiguration` throws a `ZenohBindingConfigurationError`, and `ZenohBinding` maps it to `AxolotyError.invalidConfiguration`. An endpoint must not be empty or longer than 512 bytes, and must not contain whitespace, quotes, backslashes or non-ASCII bytes. Client mode needs a connect endpoint and refuses listen endpoints. Router mode needs a listen endpoint. |
+| An endpoint is refused | `ZenohBindingConfiguration` throws `AxolotyError.invalidConfiguration`. Its `option` names the setting. An endpoint must not be empty or longer than 512 bytes, and must not contain whitespace, quotes, backslashes or non-ASCII bytes. Client mode needs a connect endpoint and refuses listen endpoints. Router mode needs a listen endpoint. |
 | An entry point does not start | Another process may use the port of `listenEndpoints`. |
 | Peers do not discover each other | Peer mode listens on an ephemeral port, so a fixed connect endpoint is not a discovery address. Confirm that multicast scouting is enabled, or pass the peer's actual reachable endpoint. Check that the network forwards multicast traffic. |
 | A host runs, but nobody gets its messages | `linkCount` in `diagnosticsSnapshot()` is 0 while no other host is connected. |
 | Peers need about 10 seconds until messages arrive | `gossipScoutingEnabled` is on together with multicast scouting. Leave it off, or wait before the first message. |
-| Oversized frames | Inspect `oversizedSamples` for keys or payloads above configured limits. `receivedFrames` counts frames admitted to the runtime callback. |
+| Oversized frames | Inspect `oversizedSamples` for keys above 256 bytes or payloads above `maximumPayloadBytes`. `receivedFrames` counts frames admitted to the runtime callback. |
 | The runtime goes to `.reconnecting` with `capacityExceeded` and `receiveDrops` increases | A receive queue was full and messages were lost. See [Bursts and full queues](#bursts-and-full-queues). |
 | `receiveDrops` increases and the runtime stays `.running` | A message was dropped because its checksum did not match, or because its route was not valid. See [Damaged messages](#damaged-messages). |
 | External route subscription is rejected | The host binding accepts at most six exact external routes per session. Routes containing `*` are not exact Zenoh key expressions. Exact external routes are not namespace-scoped: use distinct route names per namespace to isolate external IO. See the [documented MQTT and Zenoh route difference](../../Packages/AxolotyZenoh/CONFORMANCE.md#mqtt-and-zenoh-protocol-trace-parity-811). |

@@ -31,8 +31,8 @@ struct ZenohLiveIntegrationTests {
         let namespace = "live-\(UUID().uuidString.lowercased())"
         let route = "axoloty/1/\(namespace)/IOV/11111111-1111-4111-8111-111111111111"
         let receiver = LiveFrameRecorder()
-        let first = try ZenohBinding(connectEndpoints: [endpoint])
-        let second = try ZenohBinding(connectEndpoints: [endpoint])
+        let first = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
+        let second = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await withStoppedBindings([first, second]) {
             try await first.start { _ in }
             try await second.start { frame in receiver.append(frame) }
@@ -54,8 +54,8 @@ struct ZenohLiveIntegrationTests {
     func externalIORoute() async throws {
         let route = "external/live/\(UUID().uuidString.lowercased())"
         let receiver = LiveFrameRecorder()
-        let publisher = try ZenohBinding(connectEndpoints: [endpoint])
-        let subscriber = try ZenohBinding(connectEndpoints: [endpoint])
+        let publisher = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
+        let subscriber = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await withStoppedBindings([publisher, subscriber]) {
             try await publisher.start { _ in }
             try await subscriber.start { frame in receiver.append(frame) }
@@ -77,7 +77,7 @@ struct ZenohLiveIntegrationTests {
     func routerQueueSaturationAndOversizedFrame() async throws {
         let route = "external/live/bounds/\(UUID().uuidString.lowercased())"
         let blockedReceiver = BlockingFrameReceiver()
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await withStoppedBindings([binding]) {
             let counters = RuntimeTransportDiagnostics()
             await binding.setDiagnostics(counters)
@@ -119,7 +119,7 @@ struct ZenohLiveIntegrationTests {
         }
 
         let oversizedRoute = "external/live/oversized/\(UUID().uuidString.lowercased())"
-        let oversizedBinding = try ZenohBinding(connectEndpoints: [endpoint])
+        let oversizedBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         let oversizedCounters = RuntimeTransportDiagnostics()
         await oversizedBinding.setDiagnostics(oversizedCounters)
         try await withStoppedBindings([oversizedBinding]) {
@@ -151,7 +151,7 @@ struct ZenohLiveIntegrationTests {
         let route = "external/live/burst/\(UUID().uuidString.lowercased())"
         let receiver = LiveFrameRecorder()
         let counters = RuntimeTransportDiagnostics()
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await withStoppedBindings([binding]) {
             await binding.setDiagnostics(counters)
             try await binding.start { frame in receiver.append(frame) }
@@ -174,7 +174,7 @@ struct ZenohLiveIntegrationTests {
         let routes = (1...3).map {
             "axoloty/1/\(namespace)/CHN:burst/00000000-0000-4000-8000-00000000000\($0)"
         }
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         var builder = try RuntimeBuilder(sourceID: .zero, namespace: namespace)
         // The runtime does not wait for the reader of a stream. Without
         // `dropOldest` a slow test machine could end the runtime.
@@ -216,7 +216,7 @@ struct ZenohLiveIntegrationTests {
     func hostedRuntimeSurvivesUnreadBurst() async throws {
         let namespace = "burst-\(UUID().uuidString.lowercased())"
         let route = "axoloty/1/\(namespace)/CHN:burst/00000000-0000-4000-8000-000000000001"
-        let binding = try ZenohBinding(connectEndpoints: [endpoint], maximumPayloadBytes: 65_536)
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint], maximumPayloadBytes: 65_536))
         let capacities = RuntimeCapacities(
             hosted: try RuntimeHostedLimits(maximumPayloadBytes: 65_536), base: try RuntimeCapacities()
         )
@@ -267,8 +267,8 @@ struct ZenohLiveIntegrationTests {
     func typedContractsThroughRouter() async throws {
         try await CarrierSwitchingProofTests().runContractWorkflow(
             namespace: "live-contracts-\(UUID().uuidString.lowercased())",
-            reader: try ZenohBinding(connectEndpoints: [endpoint]),
-            provider: try ZenohBinding(connectEndpoints: [endpoint]),
+            reader: try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint])),
+            provider: try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint])),
             callAttempts: 10
         )
     }
@@ -277,7 +277,7 @@ struct ZenohLiveIntegrationTests {
     func cClientToAxoloty() async throws {
         let route = "external/c-peer/\(UUID().uuidString.lowercased())"
         let receiver = LiveFrameRecorder()
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await withStoppedBindings([binding]) {
             try await binding.start { frame in receiver.append(frame) }
             try await binding.perform(.externalRouteActivated(OwnedExternalRouteTransition(
@@ -320,7 +320,7 @@ struct ZenohLiveIntegrationTests {
         }
         try await waitFor("independent C subscriber readiness") { output.text.contains("READY") }
 
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await withStoppedBindings([binding]) {
             try await binding.start { _ in }
             try await waitFor("Axoloty client connection") { bindingRouterCount(binding) > 0 }
@@ -338,7 +338,7 @@ struct ZenohLiveIntegrationTests {
 
     @Test("graceful shutdown closes the router session")
     func gracefulShutdown() async throws {
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         try await binding.start { _ in }
         try await waitFor("client connection before graceful stop") { bindingRouterCount(binding) > 0 }
         await binding.stop()
@@ -353,8 +353,8 @@ struct ZenohLiveIntegrationTests {
         let leaseMS: UInt32 = 2_000
         let presence = try RuntimePresenceConfiguration(leaseMS: leaseMS)
 
-        let ownerBinding = try ZenohBinding(connectEndpoints: [endpoint])
-        let observerBinding = try ZenohBinding(connectEndpoints: [endpoint])
+        let ownerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
+        let observerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         let owner = AxolotyRuntime(
             definition: try RuntimeBuilder(
                 identity: try RuntimeIdentity(id: ownerID, name: "live-owner"),
@@ -431,8 +431,8 @@ struct ZenohLiveIntegrationTests {
         let namespace = "live-restart-8m-\(UUID().uuidString.lowercased())"
         let limits = try RuntimeHostedLimits(maximumPayloadBytes: eightMiB)
         let capacities = RuntimeCapacities(hosted: limits, base: try RuntimeCapacities())
-        let senderBinding = try ZenohBinding(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB)
-        let receiverBinding = try ZenohBinding(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB)
+        let senderBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB))
+        let receiverBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [dedicatedEndpoint], maximumPayloadBytes: eightMiB))
 
         let sender = AxolotyRuntime(
             definition: try RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: capacities).finish(),
@@ -493,8 +493,8 @@ struct ZenohLiveIntegrationTests {
     func routerRestartRecovery() async throws {
         let namespace = "restart-\(UUID().uuidString.lowercased())"
         let receiver = LiveFrameRecorder()
-        let binding = try ZenohBinding(connectEndpoints: [endpoint])
-        let subscriber = try ZenohBinding(connectEndpoints: [endpoint])
+        let binding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
+        let subscriber = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         let builder = try RuntimeBuilder(sourceID: .zero, namespace: namespace)
         let runtime = AxolotyRuntime(definition: try builder.finish(), transport: binding)
         try await withStoppedRuntime(runtime, otherBindings: [subscriber]) {
@@ -1040,9 +1040,9 @@ struct ZenohPeerLiveIntegrationTests {
         let route = "external/peer/\(UUID().uuidString.lowercased())"
         let firstReceiver = LiveFrameRecorder()
         let secondReceiver = LiveFrameRecorder()
-        let hub = try ZenohBinding(mode: .peer, multicastScoutingEnabled: true)
-        let first = try ZenohBinding(mode: .peer, multicastScoutingEnabled: true)
-        let second = try ZenohBinding(mode: .peer, multicastScoutingEnabled: true)
+        let hub = try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: true))
+        let first = try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: true))
+        let second = try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer, multicastScoutingEnabled: true))
         try await withStoppedBindings([hub, first, second]) {
             try await hub.start { _ in }
             try await first.start { frame in firstReceiver.append(frame) }
@@ -1072,7 +1072,7 @@ struct ZenohPeerLiveIntegrationTests {
     func fourPeersLinkSoon() async throws {
         let route = "external/peer/\(UUID().uuidString.lowercased())"
         let recorders = (0..<4).map { _ in LiveFrameRecorder() }
-        let bindings = try (0..<4).map { _ in try ZenohBinding(mode: .peer) }
+        let bindings = try (0..<4).map { _ in try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer)) }
         try await withStoppedBindings(bindings) {
             for (binding, recorder) in zip(bindings, recorders) {
                 try await binding.start { frame in recorder.append(frame) }

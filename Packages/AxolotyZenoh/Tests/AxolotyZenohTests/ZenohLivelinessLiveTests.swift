@@ -24,19 +24,19 @@ extension ZenohPeerLiveIntegrationTests {
         let observerBinding: ZenohBinding
         switch kind {
         case .peer:
-            ownerBinding = try ZenohBinding(mode: .peer)
-            observerBinding = try ZenohBinding(mode: .peer)
+            ownerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
+            observerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
         case .client:
             let endpoint = try freeEndpoint()
             entries = [try entryPoint(listen: endpoint)]
-            ownerBinding = try ZenohBinding(connectEndpoints: [endpoint])
-            observerBinding = try ZenohBinding(connectEndpoints: [endpoint])
+            ownerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
+            observerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [endpoint]))
         case .entryPoint:
             let endpoint = try freeEndpoint()
             ownerBinding = try entryPoint(listen: endpoint)
-            observerBinding = try ZenohBinding(
+            observerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(
                 mode: .peer, connectEndpoints: [endpoint], multicastScoutingEnabled: false
-            )
+            ))
         }
         try await withStoppedBindings(entries) {
             for entry in entries { try await entry.start { _ in } }
@@ -75,11 +75,11 @@ extension ZenohPeerLiveIntegrationTests {
             try await secondEntry.start { _ in }
             let namespace = uniqueNamespace()
             let owner = try presenceRuntime(
-                0, namespace: namespace, transport: try ZenohBinding(connectEndpoints: [first, second])
+                0, namespace: namespace, transport: try ZenohBinding(configuration: ZenohBindingConfiguration(connectEndpoints: [first, second]))
             )
-            let observer = try presenceRuntime(1, namespace: namespace, transport: try ZenohBinding(
+            let observer = try presenceRuntime(1, namespace: namespace, transport: try ZenohBinding(configuration: ZenohBindingConfiguration(
                 mode: .peer, connectEndpoints: [second], multicastScoutingEnabled: false
-            ))
+            )))
             try await withStoppedRuntimes([observer, owner]) {
                 try await owner.start()
                 try await observer.start()
@@ -99,11 +99,11 @@ extension ZenohPeerLiveIntegrationTests {
     @Test("a peer without a token loses its presence when its lease ends")
     func hostWithoutToken() async throws {
         let namespace = uniqueNamespace()
-        let ownerBinding = try ZenohBinding(mode: .peer)
+        let ownerBinding = try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer))
         let owner = try presenceRuntime(
             0, namespace: namespace, transport: TokenlessTransport(ownerBinding), leaseMS: 5_000
         )
-        let observer = try presenceRuntime(1, namespace: namespace, transport: try ZenohBinding(mode: .peer))
+        let observer = try presenceRuntime(1, namespace: namespace, transport: try ZenohBinding(configuration: ZenohBindingConfiguration(mode: .peer)))
         try await withStoppedRuntimes([observer, owner]) {
             try await owner.start()
             try await observer.start()

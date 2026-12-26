@@ -3,7 +3,7 @@
 #if Zenoh || !AXOLOTY_ROOT_PACKAGE
 @_spi(AxolotyRuntimeAdapter) import Axoloty
 import AxolotyWire
-import AxolotyZenohCore
+internal import AxolotyZenohCore
 import Foundation
 
 @_spi(AxolotyRuntimeAdapter)
