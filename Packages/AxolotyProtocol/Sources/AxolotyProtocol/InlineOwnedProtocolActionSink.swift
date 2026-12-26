@@ -158,73 +158,69 @@ public struct InlineOwnedActionStorage<
     public mutating func append(_ action: BorrowedProtocolAction) -> Bool {
         guard reserved > 0 else { return false }
         guard used < slotCount,
-              var slot = InlineOwnedProtocolActionSlot(copying: action) else {
+              var slot = InlineOwnedProtocolActionSlot(copying: action),
+              retainBytes(of: action, in: &slot) else {
             rollbackBatch()
             return false
-        }
-        // Lifecycle headroom does not expand ordinary publication fan-out.
-        if case .publish = action, used - batchStartUsed >= capacity {
-            rollbackBatch()
-            return false
-        }
-        if let payload = Self.payload(of: action) {
-            guard let retained = retainPayload(payload) else {
-                rollbackBatch()
-                return false
-            }
-            slot.setPrimary(offset: retained.offset, length: retained.length)
-        }
-        if let secondary = Self.secondaryBytes(of: action) {
-            guard let retained = retainRoute(secondary) else {
-                rollbackBatch()
-                return false
-            }
-            slot.setSecondary(offset: retained.offset, length: retained.length)
-        }
-        switch action {
-        case .externalRouteActivated(let transition), .externalRouteDeactivated(let transition):
-            guard let retained = retainRoute(transition.route, lifecycle: true) else {
-                rollbackBatch()
-                return false
-            }
-            slot.setSecondary(offset: retained.offset, length: retained.length)
-        case .publish(let publication):
-            switch publication.target {
-            case .profile(let filter, _):
-                if filter != nil {
-                    let retained = publication.withDecodedFilter { $0.flatMap { retainRoute($0) } }
-                    guard let retained else {
-                        rollbackBatch()
-                        return false
-                    }
-                    slot.setSecondary(offset: retained.offset, length: retained.length)
-                }
-            case .associationRoute(let route, _):
-                guard let retained = retainRoute(route) else {
-                    rollbackBatch()
-                    return false
-                }
-                slot.setSecondary(offset: retained.offset, length: retained.length)
-            }
-        case .deliver, .associationChanged:
-            break
-        }
-        if case .associationChanged(let transition) = action, let route = transition.route {
-            let retained: (offset: Int, length: Int)?
-            if let secondary = Self.secondaryBytes(of: action), Self.equal(secondary, route) {
-                retained = (slot.secondaryOffset, slot.secondaryLength)
-            } else {
-                retained = retainRoute(route, lifecycle: true)
-            }
-            guard let retained else {
-                rollbackBatch()
-                return false
-            }
-            slot.setQuaternary(offset: retained.offset, length: retained.length)
         }
         withSlot(at: used) { $0.pointee = slot }
         used += 1
         reserved -= 1
+        return true
+    }
+
+    // Match the action once so Embedded Swift does not copy the route
+    // snapshot separately for every byte field.
+    private mutating func retainBytes(
+        of action: BorrowedProtocolAction,
+        in slot: inout InlineOwnedProtocolActionSlot
+    ) -> Bool {
+        switch action {
+        case .deliver(let delivery):
+            return retainDelivery(delivery, in: &slot)
+        case .associationChanged(let transition):
+            guard retainDelivery(transition.delivery, in: &slot) else { return false }
+            if let route = transition.route {
+                if let topic = transition.delivery.topic, Self.equal(topic, route) {
+                    slot.setQuaternary(offset: slot.secondaryOffset, length: slot.secondaryLength)
+                } else {
+                    guard let retained = retainRoute(route, lifecycle: true) else { return false }
+                    slot.setQuaternary(offset: retained.offset, length: retained.length)
+                }
+            }
+        case .externalRouteActivated(let transition), .externalRouteDeactivated(let transition):
+            guard let retained = retainRoute(transition.route, lifecycle: true) else { return false }
+            slot.setSecondary(offset: retained.offset, length: retained.length)
+        case .publish(let publication):
+            // Lifecycle headroom does not expand ordinary publication fan-out.
+            guard used - batchStartUsed < capacity,
+                  let payload = retainPayload(publication.payload) else { return false }
+            slot.setPrimary(offset: payload.offset, length: payload.length)
+            let retained: (offset: Int, length: Int)?
+            switch publication.target {
+            case .profile(let filter, _):
+                guard filter != nil else { return true }
+                retained = publication.withDecodedFilter { $0.flatMap { retainRoute($0) } }
+            case .associationRoute(let route, _):
+                retained = retainRoute(route)
+            }
+            guard let retained else { return false }
+            slot.setSecondary(offset: retained.offset, length: retained.length)
+        }
+        return true
+    }
+
+    @inline(never)
+    private mutating func retainDelivery(
+        _ delivery: BorrowedProtocolDelivery,
+        in slot: inout InlineOwnedProtocolActionSlot
+    ) -> Bool {
+        guard let payload = retainPayload(delivery.payload) else { return false }
+        slot.setPrimary(offset: payload.offset, length: payload.length)
+        if let topic = delivery.topic {
+            guard let retained = retainRoute(topic) else { return false }
+            slot.setSecondary(offset: retained.offset, length: retained.length)
+        }
         return true
     }
 
@@ -389,24 +385,6 @@ public struct InlineOwnedActionStorage<
     private static func copy<Storage>(_ bytes: ByteSlice, to storage: inout Storage, at offset: Int) {
         withUnsafeMutableBytes(of: &storage) { stored in
             for index in 0..<bytes.length { stored[offset + index] = bytes.byte(at: index) ?? 0 }
-        }
-    }
-
-    private static func payload(of action: BorrowedProtocolAction) -> ByteSlice? {
-        switch action {
-        case .deliver(let delivery): delivery.payload
-        case .publish(let publication): publication.payload
-        case .associationChanged(let transition): transition.delivery.payload
-        case .externalRouteActivated, .externalRouteDeactivated: nil
-        }
-    }
-
-    private static func secondaryBytes(of action: BorrowedProtocolAction) -> ByteSlice? {
-        switch action {
-        case .deliver(let delivery): return delivery.topic
-        case .publish: return nil
-        case .associationChanged(let transition): return transition.delivery.topic
-        case .externalRouteActivated, .externalRouteDeactivated: return nil
         }
     }
 

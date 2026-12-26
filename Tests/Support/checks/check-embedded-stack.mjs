@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 export const limits = {
   axoloty_stack_probe_receive: 26_500,
   axoloty_stack_probe_send: 28_000,
-  axoloty_stack_probe_drain: 19_300,
+  axoloty_stack_probe_drain: 16_950,
 };
 
 /** Reads frame sizes and direct calls from `llvm-objdump -dr` output. */

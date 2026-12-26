@@ -277,6 +277,13 @@ struct StaticRuntimeCore<
                 }
             }
         }
+        finishDrain(cleanupSources)
+        return count
+    }
+
+    // Keep the endpoint cleanup temporaries off the stack during dispatch.
+    @inline(never)
+    private mutating func finishDrain(_ cleanupSources: borrowing InlineArray<capacity, Bool>) {
         for slot in 0..<capacity where cleanupSources[slot] {
             guard let record = ioRegistry.endpoint(at: slot),
                   !processor.ioAssociationState(forSource: record.id.uuid).hasAssociations else {
@@ -287,7 +294,6 @@ struct StaticRuntimeCore<
         sink.removeAll()
         ioRegistry.clearInFlight()
         receiveContext = nil
-        return count
     }
 
     // MARK: - Typed IO
