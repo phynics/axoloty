@@ -89,6 +89,23 @@ function imageInputHash() {
   return crypto.createHash("sha256").update(result.stdout).digest("hex");
 }
 
+test("the image pins an exact Swift release", () => {
+  assert.match(dockerfile, /^ARG SWIFT_VERSION=\d+\.\d+\.\d+$/m);
+  assert.match(dockerfile, /^FROM swift:\$\{SWIFT_VERSION\}-jammy$/m);
+});
+
+test("the image input list has the same order in every locale", () => {
+  // This locale can be missing on the host, so the last check reads the script.
+  const result = spawnSync("bash", [".devcontainer/image-inputs.sh"], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "en_US.UTF-8" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const paths = result.stdout.trimEnd().split("\n").map((line) => line.split(/\s+/)[1]);
+  assert.deepEqual(paths, [...paths].sort());
+  assert.match(inputs, /^export LC_ALL=C$/m);
+});
+
 function installJQFixture(tempRoot) {
   const jq = path.join(tempRoot, "jq");
   fs.writeFileSync(jq, `#!/usr/bin/env node

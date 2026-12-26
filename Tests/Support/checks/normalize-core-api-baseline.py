@@ -37,6 +37,25 @@ INVENTORIES = {
 DERIVED_CONFORMANCES = {"Swift.Copyable", "Swift.Escapable", "Swift.SendableMetatype"}
 
 
+# Attributes that describe the ABI. They do not change how source code uses the
+# declaration, and the standard library adds them in patch releases.
+ABI_ATTRIBUTES = ("@abi(", "@export(")
+
+
+def source_declaration(declaration: str) -> str:
+    """Return the declaration without its leading ABI attributes."""
+    while declaration.startswith(ABI_ATTRIBUTES):
+        depth = 0
+        for index, character in enumerate(declaration):
+            depth += (character == "(") - (character == ")")
+            if character == ")" and depth == 0:
+                declaration = declaration[index + 1 :].lstrip()
+                break
+        else:
+            raise SystemExit(f"Unbalanced attribute in {declaration}")
+    return declaration
+
+
 def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str, classification: str) -> dict[str, object]:
     if not graph_paths:
         raise SystemExit(f"No symbol graph emitted for {module}")
@@ -55,7 +74,7 @@ def read_product(graph_paths: list[pathlib.Path], module: str, ownership: str, c
             if not precise:
                 raise SystemExit(f"Public symbol in {graph_path} has no precise identifier")
             fragments = symbol.get("declarationFragments", [])
-            declaration = "".join(fragment.get("spelling", "") for fragment in fragments)
+            declaration = source_declaration("".join(fragment.get("spelling", "") for fragment in fragments))
             symbols[precise] = {
                 "identifier": precise,
                 "name": symbol.get("names", {}).get("title", precise),
