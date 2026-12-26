@@ -241,8 +241,8 @@ The check `embedded-core-consumer` sets limits for the embedded target. It build
 along the deepest chain of direct calls (#1359). Indirect calls and library functions
 are not included, so compare these values only with each other:
 
-| Entry point | 1.0.1 | 1.7.0 | After #1359 | Limit |
-|-------------|------:|------:|------------:|------:|
+| Entry point | 1.0.1 | 1.7.0 | 1.8.0 | Limit |
+|-------------|------:|------:|------:|------:|
 | `receive` | 28,240 B | 42,704 B | 25,984 B | 26,500 B |
 | `send` of an Associate | 19,360 B | 42,432 B | 27,504 B | 28,000 B |
 | `drain` | 25,344 B | 28,384 B | 18,880 B | 19,300 B |
