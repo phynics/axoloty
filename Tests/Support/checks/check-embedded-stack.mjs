@@ -15,8 +15,8 @@ import { pathToFileURL } from "node:url";
 // Measured with Swift 6.4.4 for StaticRuntime<2, 512>, plus about 2 %. The
 // values of each release are in docs/performance-budgets.md.
 export const limits = {
-  axoloty_stack_probe_receive: 17_600,
-  axoloty_stack_probe_send: 18_000,
+  axoloty_stack_probe_receive: 11_600,
+  axoloty_stack_probe_send: 13_700,
   axoloty_stack_probe_drain: 14_000,
 };
 
