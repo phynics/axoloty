@@ -520,6 +520,14 @@ What changes for an object that is not tracked:
   Deadvertise, the application is not told. A normal withdrawal still arrives.
 - When a slot is free, the next Advertise of the object is tracked again.
 
+Each Advertise of a peer says in `RuntimeEventContext.isTracked` if the runtime tracks
+the object. The value is `nil` for other events and for the runtime's own Advertise.
+Give an object with `isTracked == false` a deadline of your own, and extend it with each
+refresh. When the object is tracked again, its next Advertise has `isTracked == true`, and
+`presenceExpiries()` reports its end. If an object of the runtime replaces a tracked peer
+object, the application sees the change only with the peer's next refresh. If the peer is
+lost before that, nothing reports it. Without presence there is no refresh and no expiry.
+
 To see that the limit is reached, compare `activeObjects` with
 `capabilities.maximumObjects` in `diagnosticsSnapshot()`. Peers cannot see it.
 

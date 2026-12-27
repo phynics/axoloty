@@ -9,6 +9,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- `RuntimeEventContext.isTracked` says if the runtime tracks the peer object of an
+  Advertise (#1371). It is `false` when the object table is full. The runtime then cannot
+  report that the object expired, see [Object limits](docs/API.md#object-limits).
+
 ### Changed
 
 - The static runtime needs less stack on embedded targets (#1367, #1370). For

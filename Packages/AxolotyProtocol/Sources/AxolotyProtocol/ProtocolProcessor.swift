@@ -220,6 +220,24 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         )
     }
 
+    /// Whether the object table holds a record for this object of a peer.
+    ///
+    /// It is `mutating` like ``stateInPlace()``, so that an actor that owns the
+    /// processor does not copy it.
+    ///
+    /// - Parameters:
+    ///   - objectID: The advertised object.
+    ///   - sourceID: The peer that advertised it.
+    /// - Returns: `false` for an object that the full table could not take, and
+    ///   for a local object.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func tracksPeerObject(_ objectID: UUID16, of sourceID: UUID16) -> Bool {
+        for index in 0..<capacity where objects[index].active && !objects[index].local {
+            if objects[index].id == objectID, objects[index].sourceID == sourceID { return true }
+        }
+        return false
+    }
+
     /// Returns the complete association projection for a local or remote source.
     public borrowing func ioAssociationState(forSource id: UUID16) -> IoAssociationState {
         associationState(matchingSource: id, actor: nil)

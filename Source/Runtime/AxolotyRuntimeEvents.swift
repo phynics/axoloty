@@ -40,6 +40,18 @@ public struct RuntimeEventContext: Sendable, Equatable {
     public let receiptTimeMS: UInt32
     /// Whether the event came from transport, a local operation, or replay.
     public let provenance: RuntimeEventProvenance
+    /// Whether the runtime tracks the peer object of this Advertise. `nil` for
+    /// every other event, also for an Advertise of this runtime.
+    ///
+    /// `false` means that the object table is full. The runtime then cannot
+    /// report the end of the object's presence lease in
+    /// ``AxolotyRuntime/presenceExpiries()``. With presence, the peer's next
+    /// refresh delivers the object again with the current value.
+    ///
+    /// An object of this runtime can replace a tracked peer object. The
+    /// application learns this only from the next refresh. If the peer is lost
+    /// before that, neither an event nor an expiry reports it.
+    public internal(set) var isTracked: Bool?
 
     /// Creates event context from boundary-owned values.
     public init(
