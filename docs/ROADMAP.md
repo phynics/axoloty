@@ -78,8 +78,9 @@ The owner accepted the scope of 1.9.0 on 2026-12-27. It has no breaking changes:
 - Evidence and a draft ADR for a stable `AxolotyZenoh`
   ([#1278](https://github.com/phynics/axoloty/issues/1278)). The promotion is a
   separate decision.
-- The Zenoh layouts are qualified on two real networks
-  ([#1286](https://github.com/phynics/axoloty/issues/1286)).
+- Two Zenoh entry points are tested between two Linux networks
+  ([#1286](https://github.com/phynics/axoloty/issues/1286)). The runs with macOS and with
+  hosts that move between networks come later.
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh

@@ -220,6 +220,50 @@ test transport. Neither Zenoh tier runs it. These runs cover one Linux host.
 They give no macOS, device or multi-network evidence for
 [#1278](https://github.com/phynics/axoloty/issues/1278).
 
+### Two networks for 1286
+
+On 2026-12-27 we ran Axoloty 1.8.0 with `zenoh-c` 1.10.2 on two Linux x86_64
+machines in different networks. The release build used Swift 6.4.4. It ran for 790 s.
+
+- **Network A:** entry point `ma`, peers `a1` and `a2`. **Network B:** entry point
+  `ce`, which connects to `ma`, peers `b1` and `b2`, and client `b3`, which knows both
+  entry points.
+- Peers and entry points used multicast scouting without gossip. All processes had
+  `ZENOH_RUNTIME="(rx: (worker_threads: 8))"`.
+- Each host sent 10 numbered messages with a checksum per second on its own Channel and
+  read all others. `a1` and `b1` sent 30 KB, the others 200 bytes.
+- `iptables` dropped both directions of the connection between the machines.
+  `SIGKILL` and `SIGSTOP` stopped the hosts.
+
+The hosts received 180,995 messages. None was damaged or on the wrong Channel, no host
+failed, and all seven were connected at the end.
+
+| Fault | Longest interruption between networks | Inside a network |
+|---|---:|---|
+| Drop 3 s | 3.4 s, no loss | 1.2 s, no loss |
+| Drop 12 s | 14.9 s; `a2` 20.7 s | Up to 10.5 s late. `a2` and `ma` lost 171 and 106 messages of each other |
+| Drop 60 s | 61.4 s | Up to 12.5 s late. `a2` and `ma` lost 197 and 110 |
+| `ce` killed for 20 s | 23.9 s | `b1` and `b2` stayed connected to each other. `b3` used `ma` and was separate from them |
+| `ma` killed for 20 s | 28.6 s | `a1` and `a2` stayed connected to each other |
+| `a2` stopped for 12 s | 10.0 s | `ma` to `a1` 10.0 s late, 36 lost |
+| `b2` stopped for 12 s | 5.1 s | `b1` 5.1 s late, no loss between healthy hosts |
+| 50 restarts, one every 5 s | 8.2 s | 8.2 s |
+
+The rows for a killed or stopped host leave out the messages of that host. While an
+entry point could not send, its runtime refused messages with `capacityExceeded`
+("outbound dispatch queue is full").
+
+Limits of this run:
+
+- The hosts of one network were containers on one machine, so scouting ran on a virtual
+  network. No physical network was tested.
+- The machines reached each other over Tailscale, through a TCP relay in front of `ma`.
+- It was one run. Other builds were active on the second machine at the start.
+- macOS, a client outside both networks and a laptop that changes networks are not
+  tested. [#1286](https://github.com/phynics/axoloty/issues/1286) stays open for them.
+- The counters were read only at the end, so loss without a report was not measured for
+  each fault.
+
 ### Host (Linux x86_64, Swift 6.3, `axoloty-dev` container)
 
 A scratch SwiftPM package consuming `zenoh-c` through a `.systemLibrary`

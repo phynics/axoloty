@@ -408,6 +408,41 @@ Each list holds up to four endpoints.
 [ADR 0022](../adr/0022-zenoh-without-a-central-router.md) has the measurements and
 the reasons.
 
+#### What happens when a link or a host fails
+
+We ran this layout for 13 minutes on two Linux machines in different networks: an
+entry point and two peers on each side, and a client that knows both entry points.
+The hosts found each other within one second and always recovered without a
+restart. No message arrived damaged or on the wrong key.
+
+| Fault | Result |
+|---|---|
+| The link between the networks drops packets for 3 s | Nothing is lost. Messages arrive up to 3.4 s late. |
+| The same for 12 s or 60 s | Messages between the networks are lost. They flow again 1 to 3 s after the packets do. One peer needed 8 s. |
+| An entry point is killed for 20 s | Its client moves to the other entry point in 0.2 s. Its network is separate until it returns, then takes up to 8 s more. |
+| A peer is killed and restarted, 25 times | The others hear it again after 0.5 s, or as soon as they are connected themselves. |
+| An entry point is killed and restarted, 25 times | The other network and the client hear it again after 0.9 s. Its own peers need 1 to 8 s. |
+| A peer stops for 12 s while others send 30 KB messages | Healthy hosts get messages up to 10 s late, and some are lost. The peer is connected again 8 s after it continues. |
+
+**A silent link also disturbs healthy hosts.** An entry point that cannot send to
+the other network waits for it. During the 12 s and 60 s faults, messages
+*inside* each network came up to 12 seconds late. One healthy peer lost the
+connection to its own entry point for about 7 seconds, and up to 200 messages with
+it. Other hosts then reported it as expired. Zenoh detects the silent link after
+about 10 seconds, and the disturbance ends about 10 seconds later. More receive
+threads did not prevent this; the run used eight.
+
+- Do not send local traffic that must arrive in time through an entry point.
+- Do not treat one expired host as proof that it stopped.
+- Send large messages rarely over a link that can go silent.
+
+A sender does not learn that a message was lost behind an entry point.
+`possiblyLostFrames` counts only for its own links. Use a Call if you need an
+answer.
+
+[The evidence](../dependencies/zenoh.md#two-networks-for-1286) names the limits of
+this run.
+
 ### Host qualification levels
 
 The experimental host adapter's qualified topology is client mode connected
@@ -430,9 +465,10 @@ external route, then verifies delivery after one peer stops. It also starts four
 and checks that one message from each reaches the other three. It also runs entry
 points in router mode: clients that move to a second one, two joined groups of
 peers, and five restarts. This only
-qualifies that local host scenario. It does not qualify peer-mode router-loss
-recovery, networks outside the test host, embedded peer mode, or device
-behavior. Client-mode router detection and recovery claims do not apply to
+qualifies that local host scenario. One run on
+[two real networks](#what-happens-when-a-link-or-a-host-fails) adds evidence for
+two entry points on Linux. Neither qualifies peer-mode router-loss recovery,
+macOS in this layout, embedded peer mode, or device behavior. Client-mode router detection and recovery claims do not apply to
 peer mode.
 
 Both remain experimental qualification levels under the Zenoh products,
