@@ -241,10 +241,10 @@ The check `embedded-core-consumer` sets limits for the embedded target. It build
 along the deepest chain of direct calls (#1359). Indirect calls and library functions
 are not included, so compare these values only with each other:
 
-| Entry point | 1.0.1 | 1.7.0 | 1.8.0 | After #1367 | Limit |
+| Entry point | 1.0.1 | 1.7.0 | 1.8.0 | After #1370 | Limit |
 |-------------|------:|------:|------:|------------:|------:|
-| `receive` | 28,000 B | 41,840 B | 20,816 B | 17,216 B | 17,600 B |
-| `send` of an Associate | 19,344 B | 42,000 B | 20,976 B | 17,616 B | 18,000 B |
+| `receive` | 28,000 B | 41,840 B | 20,816 B | 11,312 B | 11,600 B |
+| `send` of an Associate | 19,344 B | 42,000 B | 20,976 B | 13,392 B | 13,700 B |
 | `drain` | 22,160 B | 25,504 B | 16,000 B | 13,696 B | 14,000 B |
 
 These values replace the ones in the 1.8.0 release notes (25,984 bytes for `receive`).
@@ -262,10 +262,15 @@ borrowing and can still copy the storage, so the static runtime calls
 
 #1367 reduced the frame of `InlineOwnedActionStorage.append` from 4,736 to 784 bytes and
 the frame of `drain` from 8,896 to 6,592 bytes. `append` was on the deepest chain of
-`receive` and `send`. The deepest chain of `receive` still goes through it. The largest
-frames on these chains are now `processOutbound` (8,832 bytes) and `processProfileInbound`
-(5,776 bytes). `retainDelivery` and `finishDrain` are `@inline(never)`; inlining them can
-restore the larger frames.
+`receive` and `send`. `retainDelivery` and `finishDrain` are `@inline(never)`; inlining
+them can restore the larger frames.
+
+#1370 reduced the frame of `processOutbound` from 8,832 to 4,608 bytes and the frame of
+`processProfileInbound` from 5,776 to 1,568 bytes. The compiler copied the complete
+`ProtocolProcessor` for each call of a nonmutating helper. The planning and emission
+helpers are now `mutating`, which gives access in place, or `static`. A planning helper
+still leaves the state unchanged until the commit. `associateData(from:)` is
+`@inline(never)`, so that its wire reader stays out of the frame of `processOutbound`.
 
 The quoted 3x difference between CBOR and JSON `State` initialization is not
 visible in this receive path. The processor layout is profile-independent;
