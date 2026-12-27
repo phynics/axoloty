@@ -9,6 +9,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27
+
 ### Added
 
 - `RuntimeEventContext.isTracked` says if the runtime tracks the peer object of an
@@ -1331,7 +1333,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/phynics/axoloty/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/phynics/axoloty/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/phynics/axoloty/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/phynics/axoloty/compare/v1.6.0...v1.6.1
