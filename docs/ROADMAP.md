@@ -7,7 +7,7 @@ record; this document summarizes the active strategy.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.8.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.9.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
 
 Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
 
@@ -64,23 +64,17 @@ faster detection of lost hosts in [1.7.0](./releases/1.7.0.md)
 ([ADR 0024](./adr/0024-zenoh-liveliness.md)), and a smaller Zenoh API in
 [1.8.0](./releases/1.8.0.md) ([ADR 0026](./adr/0026-smaller-zenoh-api.md)).
 
-The owner accepted the scope of 1.9.0 on 2026-12-27. It has no breaking changes:
+[1.9.0](./releases/1.9.0.md) lowers the stack of the static runtime and tells an
+application if the runtime tracks a peer object. It also records Zenoh evidence, which
+leaves this work open. No later version is planned yet:
 
-- Less memory on embedded targets
-  ([#1366](https://github.com/phynics/axoloty/issues/1366),
-  [#1367](https://github.com/phynics/axoloty/issues/1367),
-  [#1368](https://github.com/phynics/axoloty/issues/1368),
-  [#1369](https://github.com/phynics/axoloty/issues/1369), and
-  [#1370](https://github.com/phynics/axoloty/issues/1370)).
-  These are experiments, and each can end without a code change.
-- The application learns when a peer object is not tracked
-  ([#1371](https://github.com/phynics/axoloty/issues/1371)).
-- Evidence and a draft ADR for a stable `AxolotyZenoh`
-  ([#1278](https://github.com/phynics/axoloty/issues/1278)). The promotion is a
-  separate decision.
-- Two Zenoh entry points are tested between two Linux networks
-  ([#1286](https://github.com/phynics/axoloty/issues/1286)). The runs with macOS and with
-  hosts that move between networks come later.
+- The decision on a stable `AxolotyZenoh`
+  ([#1278](https://github.com/phynics/axoloty/issues/1278),
+  proposed [ADR 0027](./adr/0027-stable-zenoh-host-product.md)).
+- Entry points with macOS, and with hosts that move between networks
+  ([#1286](https://github.com/phynics/axoloty/issues/1286)).
+- Smaller firmware with only one wire format
+  ([#1368](https://github.com/phynics/axoloty/issues/1368)).
 
 Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
 ([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh
@@ -104,7 +98,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.8.0.md`](./releases/1.8.0.md),
+are [`docs/releases/1.9.0.md`](./releases/1.9.0.md),
+[`docs/releases/1.8.0.md`](./releases/1.8.0.md),
 [`docs/releases/1.7.0.md`](./releases/1.7.0.md),
 [`docs/releases/1.6.1.md`](./releases/1.6.1.md),
 [`docs/releases/1.6.0.md`](./releases/1.6.0.md),
