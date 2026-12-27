@@ -1,94 +1,105 @@
 # Axoloty roadmap
 
-Axoloty is a bounded, Embedded-Swift-capable distributed object runtime with
-Coaty wire semantics. `coaty/3` JSON preserves Coaty compatibility, and
-`axoloty/1` CBOR is the native profile. GitHub Issues are the complete planning
-record; this document summarizes the active strategy.
+Axoloty shares one bounded protocol implementation between hosts and
+devices. The next goal is to let their applications recover from a lost
+connection with less code. The owner adopted the [v2 specification](./proposals/axoloty-v2.md)
+on 27 December 2026. [Epic #1381](https://github.com/phynics/axoloty/issues/1381)
+tracks progress and decisions.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.9.0`). The six Core products listed under [1.0 scope](#10-scope) are frozen and follow the [versioning and deprecation policy](./versioning.md). Everything else remains experimental and may change in any release.
+[`VERSION`](../VERSION) identifies the current released version (`1.9.0`).
+[This release](./releases/1.9.0.md) lowers the static runtime’s stack use,
+reports whether a peer Advertise was tracked and records the first Zenoh
+run on two networks. The [six Core products](#10-scope) remain frozen.
+Zenoh remains experimental. Each device image needs its own evidence.
 
-Historical release outcomes are preserved in [`docs/releases/`](./releases/) and [`CHANGELOG.md`](../CHANGELOG.md). They do not define current strategy.
+**V2 sets the goals.** No date, Core 2.0 release or successor wire profile
+has been chosen. Use compatible 1.x improvements first. The
+[1.x assessment](./proposals/v1-assessment.md) explains why shared protocol
+tests alone cannot tell a dashboard whether a reading is fresh or a
+catalogue whether a provider is still there.
 
-## Active post-1.0 direction
+## What v2 must prove
 
-Keep one production protocol implementation for constrained and hosted
-participants. Build on the six stable Core products. Axoloty continues to own
-generic discovery, routing and observation, with application-owned authority
-and explicit resource limits. The owner accepted this direction on
-2026-12-19 in [#1125](https://github.com/phynics/axoloty/issues/1125).
+| Outcome | Pass condition |
+| --- | --- |
+| The original dashboard recovers and a new observer can join | Run 100 consecutive router outages on one ESP32-C6 boot with the same dashboard watch. Both observers must independently rediscover the sensor and receive three fresh readings before the same 90-second deadline. Repeat for Wi-Fi loss and a reboot. Keep the 512-byte sensor and meet the [timing and resource limits](./proposals/v2-sensor-trial.md#evidence-and-verdict). |
+| Applications can remove recovery code | The dashboard uses one reader. Gnostic removes a lost provider from the active catalogue within 55 seconds of loss and keeps a healthy one visible throughout the connected trial. Demonstrate the [reduction in application code](./proposals/v2-plan.md#e2-prove-the-reduction-in-application-code) without duplicate edits, incomplete results presented as complete, or replayed commands. |
 
-- Resolve protocol and wire defects first. Keep `coaty/3` sealed and
-  resolve parity questions against pinned CoatyJS evidence. The five decisions
-  in [#1119](https://github.com/phynics/axoloty/issues/1119) ship in 1.3.0. Use
-  `axoloty/1` for native evolution with host/static parity.
-- Qualify bounded common and hosted compositions using
-  [ADR 0017](./adr/0017-configurable-payload-limits.md),
-  [ADR 0019](./adr/0019-small-payload-limit-api.md) and
-  [ADR 0020](./adr/0020-hosted-frames-stay-at-8-mib.md).
-  Opt-in hosted frames up to 8 MiB ship in 1.3.0, and 8 MiB stays the limit.
-  Device evidence remains
-  ([axoloty-embedded#154](https://github.com/phynics/axoloty-embedded/issues/154)).
-  Keep frame admission and semantic value storage independent. Test
-  transport deployment and device limits before claiming compatibility.
-- Improve soft-state presence, recovery and operation outcome reporting.
-  Keep existing authority boundaries. Reconnect does not authorize replay of
-  accepted requests. Report unknown execution outcomes after transport loss. Preserve MQTT compatibility and
-  qualify Zenoh on its own evidence. Both transports were tested with the load
-  of a real application after 1.4.0
-  ([#1260](https://github.com/phynics/axoloty/issues/1260)). The runtime now
-  [reports messages that a lost connection may have lost](./API.md#messages-lost-with-the-connection).
-  Zenoh remains experimental.
-- The hosted application API ships in 1.3.0: scoped requests, typed contracts, and
-  typed observation for host runtimes
-  ([#1128](https://github.com/phynics/axoloty/issues/1128)). 1.4.0 adds a typed
-  withdrawal, departure observation, typed Discover and Query responders, and a
-  `Codable` JSON codec for `coaty/3`. The effect of this API in a real
-  consumer is measured in
-  [phynics/Gnostic#784](https://github.com/phynics/Gnostic/issues/784).
-- Use [Gnostic](https://github.com/phynics/Gnostic), which makes Zenoh its main
-  transport, as one source of hosted
-  consumer evidence and axoloty-embedded for device evidence. Evaluate
-  optional observable-object workflows through real consumers under
-  [#1044](https://github.com/phynics/axoloty/issues/1044). Keep the optional
-  workflow and Gnostic outside the Core dependency closure.
+These deadlines apply to the specified trials. Neither is a general network
+guarantee. A run can recover and still lose messages. Count both.
+
+## Delivery order
+
+A, B and E1 can start together. C can reproduce failures now. Use the
+results of B and E1 to decide what C still needs. D and E2 can finish
+independently. The [delivery plan](./proposals/v2-plan.md) names the
+owners and stop conditions. The [40 conformance cases](./proposals/v2-conformance.md)
+define the expected observations.
+
+| Step | Work and owner | What unlocks the next step |
+| --- | --- | --- |
+| A | Core [#1379](https://github.com/phynics/axoloty/issues/1379) and [#1380](https://github.com/phynics/axoloty/issues/1380) with Embedded [#200](https://github.com/phynics/axoloty-embedded/issues/200) and [#201](https://github.com/phynics/axoloty-embedded/issues/201) | P1–P7 and B1–B4. Match the whole type list and validate every generated route and envelope before committing a send. Preserve raw dispatch and device budgets. |
+| B | Core [#1371](https://github.com/phynics/axoloty/issues/1371) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) | S1–S7. Replay the same inputs with 1.8.0 sampling, 1.9.0’s flag and the experimental read. Measure what each can tell the consumer. |
+| E1 | Gnostic [#784](https://github.com/phynics/Gnostic/issues/784#issuecomment-7951100499) | Try scoped Discover, Query and Call on 1.8.0. Count manual correlations, waiters, cancellation and payload work before and after. Report each unported path. |
+| C | Core [#1382](https://github.com/phynics/axoloty/issues/1382) with [the persistent dashboard](https://github.com/phynics/axoloty-embedded/issues/202) and Gnostic | W1–W8 and L1–L5. Test a paused reader across reconnect and a full queue followed by silence first. Reuse existing scopes. Record any fact the consumer cannot observe. |
+| D | Embedded [#203](https://github.com/phynics/axoloty-embedded/issues/203) and [#204](https://github.com/phynics/axoloty-embedded/issues/204) after A and C | Prove the verdict rejects injected faults before running the [paired observers](./proposals/v2-sensor-trial.md). Report each observer’s worst cycle. Complete loss accounting needs [#183](https://github.com/phynics/axoloty-embedded/issues/183) and queue peaks need [#186](https://github.com/phynics/axoloty-embedded/issues/186). |
+| E2 | Core [#1384](https://github.com/phynics/axoloty/issues/1384) and [#1383](https://github.com/phynics/axoloty/issues/1383) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) and [#933](https://github.com/phynics/Gnostic/issues/933) after B, C and E1 | G1–G9 and the command tests. Compare catalogue decisions and actual provider effects under identical faults. Count application code across every helper. Stop on a false eviction, hidden loss or replay. |
+| F | [Product owners](https://github.com/phynics/axoloty/issues/1381) after D and E2 | Review both reports, mixed-version compatibility, migration and rollback. Publish only the claims the evidence supports. Each release still needs approval. |
+
+### Why tracking stays open
+
+`RuntimeEventContext.isTracked` answers whether a delivered peer Advertise
+had a slot. A local object can take that slot later without another
+notification. In [case G8](./proposals/v2-conformance.md#a-deadline-that-snapshots-alone-cannot-guarantee),
+a lost peer and a healthy one produce identical tracking reads until after
+the removal deadline. Keep Gnostic’s fallback while measuring the gap.
+A public read, extra freshness information and a displacement notification
+each need a separate decision. The optional observation product
+[#1044](https://github.com/phynics/axoloty/issues/1044) also waits for
+[consumer evidence](https://github.com/phynics/Gnostic/issues/707).
 
 ## Next releases
 
-The owner accepted this plan on 2026-12-24. The versions show the order and are
-not dates. The owner approves each release. Four steps are done: safe behavior
-under load in [1.5.0](./releases/1.5.0.md), Zenoh without a central router in
-[1.6.0](./releases/1.6.0.md) ([ADR 0022](./adr/0022-zenoh-without-a-central-router.md)),
-faster detection of lost hosts in [1.7.0](./releases/1.7.0.md)
-([ADR 0024](./adr/0024-zenoh-liveliness.md)), and a smaller Zenoh API in
-[1.8.0](./releases/1.8.0.md) ([ADR 0026](./adr/0026-smaller-zenoh-api.md)).
+Keep the [existing authority boundaries](https://github.com/phynics/axoloty/issues/1125).
+Applications own durable state, identities, permissions and reconciliation.
+Keep `coaty/3` sealed and test it against pinned CoatyJS. Preserve host and
+static behavior on `axoloty/1`. Reconnection never gives permission to
+repeat an admitted command. A missing answer can leave the outcome unknown.
 
-[1.9.0](./releases/1.9.0.md) lowers the stack of the static runtime and tells an
-application if the runtime tracks a peer object. It also records Zenoh evidence, which
-leaves this work open. No later version is planned yet:
+An independently useful change can ship under the [versioning policy](./versioning.md)
+when its own tests and review pass. A Core major needs a demonstrated
+incompatibility. A new wire profile needs a separate [migration decision](./proposals/v2-plan.md#version-and-scope-decisions).
+Neither follows from adopting v2.
 
-- The decision on a stable `AxolotyZenoh`
-  ([#1278](https://github.com/phynics/axoloty/issues/1278),
-  proposed [ADR 0027](./adr/0027-stable-zenoh-host-product.md)).
-- Entry points with macOS, and with hosts that move between networks
-  ([#1286](https://github.com/phynics/axoloty/issues/1286)).
-- Smaller firmware with only one wire format
-  ([#1368](https://github.com/phynics/axoloty/issues/1368)).
+### Work with separate acceptance criteria
 
-Gnostic needs [epic #1281](https://github.com/phynics/axoloty/issues/1281) before its 1.0
-([phynics/Gnostic#892](https://github.com/phynics/Gnostic/issues/892)). Open Zenoh
-bugs that affect this plan are tracked in
-[#1292](https://github.com/phynics/axoloty/issues/1292). Zenoh stays experimental
-until the conditions in [#1278](https://github.com/phynics/axoloty/issues/1278)
-hold.
-
-### Later
-
-- Zenoh links are encrypted, and hosts show who they are
-  ([#1285](https://github.com/phynics/axoloty/issues/1285)). This waits for a
-  solution that includes devices
-  ([ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md)).
+- **Protocol coverage.** Verify the Associate range on actual 32-bit and
+  64-bit targets in [#1385](https://github.com/phynics/axoloty/issues/1385).
+  Test whether an independent implementer can recover from the written
+  protocol alone in [#1386](https://github.com/phynics/axoloty/issues/1386).
+- **Zenoh.** [#1281](https://github.com/phynics/axoloty/issues/1281) supports
+  [Gnostic’s discovery work](https://github.com/phynics/Gnostic/issues/892).
+  [#1286](https://github.com/phynics/axoloty/issues/1286) still needs macOS,
+  mobility and per-fault evidence of local and remote timeliness. Account
+  for [upstream bugs](https://github.com/phynics/axoloty/issues/1292).
+  Promotion [#1278](https://github.com/phynics/axoloty/issues/1278) needs
+  a long application run and a decision on [proposed ADR 0027](./adr/0027-stable-zenoh-host-product.md).
+  [Encryption and identity](https://github.com/phynics/axoloty/issues/1285)
+  wait for a design that includes devices under [ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md).
+- **Timeline composition.** Test [iOS foreground, lock and resume](https://github.com/phynics/axoloty/issues/1372),
+  [silent MQTT loss](https://github.com/phynics/axoloty/issues/1373) and
+  [two isolated runtimes in one process](https://github.com/phynics/axoloty/issues/1374).
+  The dashboard trial cannot qualify these deployments.
+- **Firmware and capacity.** Follow [Embedded’s release order](https://github.com/phynics/axoloty-embedded/issues/162).
+  [Single-format builds](https://github.com/phynics/axoloty/issues/1368)
+  wait for a format selection decision, a fresh live CoatyJS run and device
+  measurements. Keep the [2,048-byte sensor](https://github.com/phynics/axoloty-embedded/issues/155)
+  separate from the 512-byte trial. Hosted frames remain opt-in up to
+  [8 MiB](./adr/0020-hosted-frames-stay-at-8-mib.md). Require the
+  [binding and deployment evidence](./adr/0017-configurable-payload-limits.md)
+  before claiming a particular capacity or isolation.
 
 ## Completed: Core 1.0 and embedded v1
 
@@ -115,17 +126,21 @@ are [`docs/releases/1.9.0.md`](./releases/1.9.0.md),
 ownership contracts are in
 [ADR 0012](./adr/0012-approved-product-and-ownership-contracts.md).
 
-Device evidence follows the Core tag. `esp32c6-zenoh` and `esp32c6-mqtt` are
-certified in `phynics/axoloty-embedded` at
-[`1.0.1-embedded.1`](https://github.com/phynics/axoloty-embedded/releases/tag/v1.0.1-embedded.1)
-on Core v1.0.1. That release closed
-[phynics/axoloty-embedded#73](https://github.com/phynics/axoloty-embedded/issues/73).
-Core 1.1.0 added soft-state presence. The
-ESP32-C6 refresh loop, power-loss expiry, `DROP` loss, queue drops, and memory
-budgets are tracked in
-[phynics/axoloty-embedded#156](https://github.com/phynics/axoloty-embedded/issues/156).
-The `sensor-node` reference profiles keep their evidence and budgets and are not
-certified. The Embedded v1 epic,
+Embedded [superseded the original ESP32-C6 certificates](https://github.com/phynics/axoloty-embedded/tree/main/releases/revocations)
+for Core 1.0.1. They document the [earlier milestone](https://github.com/phynics/axoloty-embedded/issues/73).
+For current qualification, check the [firmware lock](https://github.com/phynics/axoloty-embedded/blob/main/axoloty-core.lock.json)
+and [release-image evidence](https://github.com/phynics/axoloty-embedded/issues/167).
+
+On Core 1.8.0 and firmware `11869a8`, both ESP32-C6 roles passed the
+[presence check](https://github.com/phynics/axoloty-embedded/issues/156#issuecomment-8116624725)
+with one leased peer and an unleased control. Seven-agent capacity remains
+unproven. Both sensor images passed the [runtime, largest-frame and recovery checks](https://github.com/phynics/axoloty-embedded/issues/167#issuecomment-8118814431).
+The [firmware handoff](https://github.com/phynics/axoloty-embedded/issues/162#issuecomment-8118884512)
+recorded validated certificates for the two Zenoh profiles, pending
+publication. The existing recovery test starts fresh observers. Step D
+also requires the original dashboard to recover.
+
+The Embedded v1 epic,
 [phynics/axoloty-embedded#61](https://github.com/phynics/axoloty-embedded/issues/61),
 closed on 2026-11-02. Recovery under load
 ([phynics/axoloty-embedded#107](https://github.com/phynics/axoloty-embedded/issues/107))
@@ -147,8 +162,8 @@ presence wire fields merged in [#1082](https://github.com/phynics/axoloty/pull/1
 ### Zenoh status
 
 - **Host binding:** shipped experimental in 0.9.0 as the `AxolotyZenoh`
-  package, in client and peer modes. 1.6.0 adds router mode. It is still
-  experimental in 1.6.0.
+  package, in client and peer modes. 1.6.0 added router mode. The host
+  binding remains experimental.
 - **Embedded binding:** firmware and carrier work belong to
   `phynics/axoloty-embedded`. Device peer-mode qualification is deferred beyond
   embedded v1.
