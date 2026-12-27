@@ -46,7 +46,7 @@ API absences and typed failures; see
 | Capability | Support level | Evidence |
 |---|---|---|
 | Advertise / Deadvertise | Validated | Offline fixtures and live CoatyJS directions; embedded physical evidence (10/10). Failure/boundary: invalid-object-type rejection and malformed-input rejection. |
-| Soft-state presence (`axoloty/1`) | Validated on host; device pending | Processor, host, static, CBOR-golden, and host/static parity tests; live pinned-`zenohd` expiry after an abrupt owner close. `coaty/3` is unchanged. ESP32-C6 refresh and power-loss expiry are tracked in [embedded #156](https://github.com/phynics/axoloty-embedded/issues/156). |
+| Soft-state presence (`axoloty/1`) | Validated on host and in a two-board fixture | Processor, host, static, CBOR-golden and parity tests include live expiry with pinned `zenohd`. Both ESP32-C6 roles passed [Embedded #156](https://github.com/phynics/axoloty-embedded/issues/156#issuecomment-8116624725) on Core 1.8.0 with one leased peer and an unleased control. Seven-agent capacity and leased sensor operation remain unproven. `coaty/3` is unchanged. |
 | Discover / Resolve | Validated | Offline fixtures and live CoatyJS directions; embedded physical evidence. Failure/boundary: correlation matching, bounded outstanding Discover, and wrong-correlation rejection. An active Discover delivers every matching Resolve, including repeats. |
 | Query / Retrieve | Validated | Offline fixtures and live CoatyJS directions with filter coverage. Failure/boundary: negative filters, unknown-operator rejection, and unknown-sorting-order rejection. |
 | Update / Complete | Validated | Offline fixtures and live CoatyJS directions. Failure/boundary: omitted-optional-field decoding. |

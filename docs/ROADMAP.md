@@ -44,7 +44,7 @@ define the expected observations.
 | B | Core [#1371](https://github.com/phynics/axoloty/issues/1371) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) | S1–S7. Replay the same inputs with 1.8.0 sampling, 1.9.0’s flag and the experimental read. Measure what each can tell the consumer. |
 | E1 | Gnostic [#784](https://github.com/phynics/Gnostic/issues/784#issuecomment-7951100499) | Try scoped Discover, Query and Call on 1.8.0. Count manual correlations, waiters, cancellation and payload work before and after. Report each unported path. |
 | C | Core [#1382](https://github.com/phynics/axoloty/issues/1382) with [the persistent dashboard](https://github.com/phynics/axoloty-embedded/issues/202) and Gnostic | W1–W8 and L1–L5. Test a paused reader across reconnect and a full queue followed by silence first. Reuse existing scopes. Record any fact the consumer cannot observe. |
-| D | Embedded [#203](https://github.com/phynics/axoloty-embedded/issues/203) and [#204](https://github.com/phynics/axoloty-embedded/issues/204) after A and C | Prove the verdict rejects injected faults before running the [paired observers](./proposals/v2-sensor-trial.md). Report each observer’s worst cycle and any missing resource measurement. |
+| D | Embedded [#203](https://github.com/phynics/axoloty-embedded/issues/203) and [#204](https://github.com/phynics/axoloty-embedded/issues/204) after A and C | Prove the verdict rejects injected faults before running the [paired observers](./proposals/v2-sensor-trial.md). Report each observer’s worst cycle. Complete loss accounting needs [#183](https://github.com/phynics/axoloty-embedded/issues/183) and queue peaks need [#186](https://github.com/phynics/axoloty-embedded/issues/186). |
 | E2 | Core [#1384](https://github.com/phynics/axoloty/issues/1384) and [#1383](https://github.com/phynics/axoloty/issues/1383) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) and [#933](https://github.com/phynics/Gnostic/issues/933) after B, C and E1 | G1–G9 and the command tests. Compare catalogue decisions and actual provider effects under identical faults. Count application code across every helper. Stop on a false eviction, hidden loss or replay. |
 | F | [Product owners](https://github.com/phynics/axoloty/issues/1381) after D and E2 | Review both reports, mixed-version compatibility, migration and rollback. Publish only the claims the evidence supports. Each release still needs approval. |
 
@@ -130,12 +130,17 @@ Embedded [superseded the original ESP32-C6 certificates](https://github.com/phyn
 for Core 1.0.1. They document the [earlier milestone](https://github.com/phynics/axoloty-embedded/issues/73).
 For current qualification, check the [firmware lock](https://github.com/phynics/axoloty-embedded/blob/main/axoloty-core.lock.json)
 and [release-image evidence](https://github.com/phynics/axoloty-embedded/issues/167).
-Core 1.1.0 added soft-state presence. The
-ESP32-C6 refresh loop, power-loss expiry, `DROP` loss, queue drops, and memory
-budgets are tracked in
-[phynics/axoloty-embedded#156](https://github.com/phynics/axoloty-embedded/issues/156).
-The `sensor-node` reference profiles keep their evidence and budgets and are not
-certified. The Embedded v1 epic,
+
+On Core 1.8.0 and firmware `11869a8`, both ESP32-C6 roles passed the
+[presence check](https://github.com/phynics/axoloty-embedded/issues/156#issuecomment-8116624725)
+with one leased peer and an unleased control. Seven-agent capacity remains
+unproven. Both sensor images passed the [runtime, largest-frame and recovery checks](https://github.com/phynics/axoloty-embedded/issues/167#issuecomment-8118814431).
+The [firmware handoff](https://github.com/phynics/axoloty-embedded/issues/162#issuecomment-8118884512)
+recorded validated certificates for the two Zenoh profiles, pending
+publication. The existing recovery test starts fresh observers. Step D
+also requires the original dashboard to recover.
+
+The Embedded v1 epic,
 [phynics/axoloty-embedded#61](https://github.com/phynics/axoloty-embedded/issues/61),
 closed on 2026-11-02. Recovery under load
 ([phynics/axoloty-embedded#107](https://github.com/phynics/axoloty-embedded/issues/107))

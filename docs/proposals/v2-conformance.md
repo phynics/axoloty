@@ -125,7 +125,9 @@ A partial result is useful evidence for the [next design decision](./v2-plan.md#
 For W4 also replay a withdrawal **before** the first announcement, as in
 the [boot-time will scenario](https://github.com/phynics/axoloty-embedded/issues/151).
 Expect no new key and no completed exchange. The later Advertise must
-still be eligible. This is a host ordering check. The [firmware scenario remains on hold](https://github.com/phynics/axoloty-embedded/issues/151#issuecomment-8068344730).
+still be eligible. This is a host ordering check. The
+[decision to keep both MQTT profiles](https://github.com/phynics/axoloty-embedded/issues/163)
+allows the firmware regression to proceed separately.
 
 ### Saturation and teardown
 

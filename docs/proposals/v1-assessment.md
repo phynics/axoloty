@@ -153,13 +153,16 @@ without making that decision.
   selects Core 1.8.0. The [README at the review baseline](https://github.com/phynics/axoloty/blob/49509205/README.md)
   described the 1.0.1 certificates as current.
   Firmware [superseded both](https://github.com/phynics/axoloty-embedded/tree/11869a8/releases/revocations).
-  [Qualification at the new lock](https://github.com/phynics/axoloty-embedded/issues/162)
-  is still open. The [preview soak](https://github.com/phynics/axoloty-embedded/issues/168#issuecomment-8101158225)
-  recovered 100 times in one boot. [Release-image checks](https://github.com/phynics/axoloty-embedded/issues/167)
-  remain open.
+  The [preview soak](https://github.com/phynics/axoloty-embedded/issues/168#issuecomment-8101158225)
+  recovered 100 times in one boot. Since the review, both sensor images
+  [passed the release-image checks](https://github.com/phynics/axoloty-embedded/issues/167#issuecomment-8118814431).
+  At [handoff](https://github.com/phynics/axoloty-embedded/issues/162#issuecomment-8118884512)
+  the two Zenoh certificates had passed validation and awaited publication.
+  The persistent dashboard trial remains open.
 - **Reach and trust.** [Zenoh promotion](../adr/0027-stable-zenoh-host-product.md)
-  still needs a long application run, a compatible minor release, and owner
-  acceptance. [Encrypted links](../adr/0025-zenoh-encryption-waits-for-devices.md)
+  still needs a long application run and owner acceptance.
+  [1.9.0 satisfied the compatible minor release condition](https://github.com/phynics/axoloty/issues/1278).
+  [Encrypted links](../adr/0025-zenoh-encryption-waits-for-devices.md)
   await a device-inclusive design. [Mobile suspension](https://github.com/phynics/axoloty/issues/1372),
   [MQTT silence](https://github.com/phynics/axoloty/issues/1373), and
   [simultaneous isolated runtimes](https://github.com/phynics/axoloty/issues/1374)
