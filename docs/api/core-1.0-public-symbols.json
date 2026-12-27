@@ -2475,6 +2475,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty19RuntimeEventContextV9isTrackedSbSgvp",
+          "name": "isTracked",
+          "kind": "swift.property",
+          "declaration": "var isTracked: Bool? { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty19RuntimeEventContextV9namespaceSSvp",
           "name": "namespace",
           "kind": "swift.property",

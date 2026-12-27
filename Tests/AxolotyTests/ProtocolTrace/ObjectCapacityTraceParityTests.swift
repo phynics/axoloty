@@ -67,6 +67,76 @@ extension ProtocolTraceTests {
         await pair.host.close()
     }
 
+    /// With one slot, each step changes which object the table holds.
+    @Test("Each peer Advertise says if the runtime tracks its object", arguments: ObjectCapacityCase.allCases)
+    func trackingIsReported(_ kind: ObjectCapacityCase) async throws {
+        let source = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000100"))
+        let peer = try capacityObjectID(owner: 1, index: 0)
+        let capacities = try RuntimeCapacities(protocolMaximumObjects: 1)
+        var builder = try kind.hasPresence
+            ? RuntimeBuilder(
+                sourceID: source, namespace: "capacity", capacities: capacities, presence: RuntimePresenceConfiguration()
+            )
+            : RuntimeBuilder(sourceID: source, namespace: "capacity", capacities: capacities)
+        let stream = try builder.events(matchingAny: [.family(.advertise), .family(.deadvertise)], buffering: .fail(capacity: 32))
+        let host = AxolotyRuntime(
+            definition: try builder.finish(), transport: TestTransport(wireProfile: kind.profile),
+            presence: RuntimePresenceEnvironment(clock: ParityClock().clock)
+        )
+        try await host.start()
+        var events = stream.makeAsyncIterator()
+
+        func receive(_ capability: ProtocolCapability, _ payload: [UInt8]) async throws {
+            let route = try CoatyRoute.route(
+                for: ProtocolRoutingKey(capability: capability, sourceID: peer), namespace: "capacity",
+                eventTypeFilter: capability == .advertise ? Array("CoatyObject".utf8) : nil, profile: kind.profile
+            )
+            #expect(await host.receive(.profile(route: route, payload: payload, nowMS: 0)) == .accepted)
+        }
+        func advertise(_ index: Int) async throws {
+            try await receive(.advertise, RuntimeWirePayload.advertiseEnvelope(
+                object: capacityObject(capacityObjectID(owner: 1, index: index), profile: kind.profile),
+                leaseMS: kind.hasPresence ? 45_000 : nil, ownerEpoch: kind.hasPresence ? 1 : nil, profile: kind.profile
+            ))
+        }
+
+        try await advertise(1)
+        #expect(await events.next()?.context.isTracked == true)
+        try await advertise(2)
+        #expect(await events.next()?.context.isTracked == false)
+
+        // The runtime's own object takes the slot of peer object 1.
+        let ownID = try capacityObjectID(owner: 0, index: 1)
+        let own = try capacityObject(ownID, profile: kind.profile)
+        if kind.hasPresence {
+            #expect(await host.advertise(objectID: ownID, object: own, leaseMS: 45_000) == .accepted)
+        } else {
+            let payload = try RuntimeWirePayload.advertiseEnvelope(object: own, profile: kind.profile)
+            #expect(await host.publish(.advertise(payload), nowMS: 0) == .accepted)
+        }
+        let local = try #require(await events.next())
+        #expect(local.context.provenance == .local)
+        #expect(local.context.isTracked == nil)
+        try await advertise(1)
+        #expect(await events.next()?.context.isTracked == false)
+
+        // The slot is free again. The withdrawal itself has no value.
+        let withdrawal = try RuntimeWirePayload.deadvertise(uuid: ownID, profile: kind.profile)
+        #expect(await host.publish(.deadvertise(withdrawal), nowMS: 0) == .accepted)
+        let withdrawn = try #require(await events.next())
+        #expect(withdrawn.family == .deadvertise)
+        #expect(withdrawn.context.isTracked == nil)
+        try await advertise(2)
+        #expect(await events.next()?.context.isTracked == true)
+
+        // A reconnect keeps peer object 2 only if it has a lease. Without one,
+        // the next Advertise takes the slot.
+        await host.reconnect()
+        try await advertise(1)
+        #expect(await events.next()?.context.isTracked == !kind.hasPresence)
+        await host.close()
+    }
+
     /// Replacing a peer neither creates nor releases associations.
     @Test("An association outlives the slot of its peer on both profiles", arguments: ObjectCapacityCase.allCases)
     func replacedPeerKeepsAssociation(_ kind: ObjectCapacityCase) async throws {

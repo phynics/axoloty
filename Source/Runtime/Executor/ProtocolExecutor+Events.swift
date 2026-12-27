@@ -14,18 +14,24 @@ extension ProtocolExecutor {
         case .externalRouteActivated, .externalRouteDeactivated: return
         }
         let makeValue = {
-            RuntimeEventValue(
-                family: self.eventFamily(for: delivery.routingKey.capability),
-                context: RuntimeEventContext(
-                    sourceID: delivery.routingKey.sourceID,
-                    correlationID: delivery.routingKey.correlationID,
-                    namespace: self.definition.namespace,
-                    route: delivery.routeClassification,
-                    channelIdentifier: self.channelIdentifier(for: delivery),
-                    receiptTimeMS: nowMS,
-                    provenance: owned.isPublication ? .local : .transport
-                ),
-                value: payload
+            var context = RuntimeEventContext(
+                sourceID: delivery.routingKey.sourceID,
+                correlationID: delivery.routingKey.correlationID,
+                namespace: self.definition.namespace,
+                route: delivery.routeClassification,
+                channelIdentifier: self.channelIdentifier(for: delivery),
+                receiptTimeMS: nowMS,
+                provenance: owned.isPublication ? .local : .transport
+            )
+            // The processor stored or skipped the object before this delivery.
+            if delivery.routingKey.capability == .advertise, !owned.isPublication,
+               delivery.routingKey.sourceID != self.definition.sourceID {
+                context.isTracked = self.advertisedObjectID(in: payload).map {
+                    self.processor.tracksPeerObject($0, of: delivery.routingKey.sourceID)
+                }
+            }
+            return RuntimeEventValue(
+                family: self.eventFamily(for: delivery.routingKey.capability), context: context, value: payload
             )
         }
         let matching = eventRegistrations.filter { registration in
