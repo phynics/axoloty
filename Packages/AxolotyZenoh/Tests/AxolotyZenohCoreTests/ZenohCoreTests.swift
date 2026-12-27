@@ -70,12 +70,12 @@ struct AxolotyZenohCoreTests {
         #expect(session.lostRouterCount() == 0)
     }
 
-    @Test("poll copies a peer frame into fixed storage")
+    @Test("poll replaces both borrowed prefixes and preserves owned snapshots")
     func pollsFrameIntoStorage() async throws {
         var receiver = ZenohSession()
         let configuration = ZenohConfiguration(mode: .peer, multicastScoutingEnabled: true)
         #expect(receiver.open(configuration: configuration) == .success)
-        let subscriptionResult = withSlice("axoloty/core/**") { receiver.subscribe(key: $0) }
+        let subscriptionResult = withSlice("axoloty/1/core/reuse/**") { receiver.subscribe(key: $0) }
         guard case let .subscribed(subscription) = subscriptionResult else {
             Issue.record("Could not declare the Core test subscription")
             #expect(receiver.close() == .success)
@@ -90,63 +90,70 @@ struct AxolotyZenohCoreTests {
         defer { axoloty_zenoh_test_publisher_close(publisher) }
 
         try await Task.sleep(for: .milliseconds(250))
-        let key = Array("axoloty/core/frame".utf8)
-        let payload: [UInt8] = [0x00, 0x41, 0x80, 0xFF]
-        let putResult = key.withUnsafeBufferPointer { keyBuffer in
-            payload.withUnsafeBufferPointer { payloadBuffer in
-                axoloty_zenoh_test_publisher_put(
-                    publisher,
-                    keyBuffer.baseAddress,
-                    keyBuffer.count,
-                    payloadBuffer.baseAddress,
-                    payloadBuffer.count
-                )
-            }
-        }
-        #expect(putResult == 0)
-
+        let key = Array("axoloty/1/core/reuse/frame".utf8)
+        let fullKey = key + [UInt8](repeating: 0x61, count: ZenohFrameStorage.keyCapacity - key.count)
+        let fullPayload = [UInt8](repeating: 0xA5, count: ZenohFrameStorage.payloadCapacity)
+        let binary: [UInt8] = [0x00, 0x41, 0x80, 0xFF]
+        let cases: [(key: [UInt8], payload: [UInt8], failure: ZenohResult?)] = [
+            (fullKey, fullPayload, nil),
+            (key, binary, nil),
+            (key, fullPayload + [0], .frameTooLarge),
+            (fullKey + [0x61], binary, .frameTooLarge),
+            (key, binary, .damagedFrame),
+            (key, [], nil),
+        ]
         var storage = ZenohFrameStorage()
-        var pollResult = receiver.poll(from: subscription, into: &storage)
-        for _ in 0..<200 where pollResult == .result(.queueEmpty) {
-            try await Task.sleep(for: .milliseconds(10))
-            pollResult = receiver.poll(from: subscription, into: &storage)
-        }
-
-        #expect(pollResult == .frame(ZenohFrame(keyLength: key.count, payloadLength: payload.count)))
-        #expect(storage.storedKeyLength == key.count)
-        #expect(storage.storedPayloadLength == payload.count)
-        storage.withKeyBytes { storedKey in
-            key.withUnsafeBufferPointer { keyBuffer in
-                #expect(storedKey == ByteSlice(bytes: keyBuffer.baseAddress!, length: keyBuffer.count))
-            }
-        }
-        storage.withPayloadBytes { storedPayload in
-            payload.withUnsafeBufferPointer { payloadBuffer in
-                #expect(storedPayload == ByteSlice(bytes: payloadBuffer.baseAddress!, length: payloadBuffer.count))
-            }
-        }
-
-        let oversizedPayload = [UInt8](repeating: 0xA5, count: ZenohFrameStorage.payloadCapacity + 1)
-        let oversizedPut = key.withUnsafeBufferPointer { keyBuffer in
-            oversizedPayload.withUnsafeBufferPointer { payloadBuffer in
-                axoloty_zenoh_test_publisher_put(
-                    publisher,
-                    keyBuffer.baseAddress,
-                    keyBuffer.count,
-                    payloadBuffer.baseAddress,
-                    payloadBuffer.count
+        var snapshots: [([UInt8], [UInt8])] = []
+        for sample in cases {
+            let putResult: Int32
+            if sample.failure == .damagedFrame {
+                let truncated = Array("AXC1".utf8)
+                putResult = axoloty_zenoh_test_publisher_put_with_attachment(
+                    publisher, sample.key, sample.key.count, sample.payload, sample.payload.count,
+                    truncated, truncated.count
+                )
+            } else {
+                putResult = axoloty_zenoh_test_publisher_put(
+                    publisher, sample.key, sample.key.count, sample.payload, sample.payload.count
                 )
             }
+            try #require(putResult == 0)
+            var result = receiver.poll(from: subscription, into: &storage)
+            for _ in 0..<200 where result == .result(.queueEmpty) {
+                try await Task.sleep(for: .milliseconds(10))
+                result = receiver.poll(from: subscription, into: &storage)
+            }
+            if let failure = sample.failure {
+                #expect(result == .result(failure))
+                #expect(storage.storedKeyLength == 0)
+                #expect(storage.storedPayloadLength == 0)
+                #expect(storage.withKeyBytes { $0.length } == 0)
+                #expect(storage.withPayloadBytes { $0.length } == 0)
+                continue
+            }
+            let frame = ZenohFrame(keyLength: sample.key.count, payloadLength: sample.payload.count)
+            try #require(result == .frame(frame))
+            #expect(storage.storedKeyLength == sample.key.count)
+            #expect(storage.storedPayloadLength == sample.payload.count)
+            let accepted = storage.withKeyBytes { storedKey in
+                storage.withPayloadBytes { storedPayload in
+                    #expect(storedKey.byte(at: sample.key.count) == nil)
+                    #expect(storedPayload.byte(at: sample.payload.count) == nil)
+                    snapshots.append((storedKey.ownedBytes(), storedPayload.ownedBytes()))
+                    // Reject the first visit. The next poll must still replace both prefixes.
+                    return snapshots.count != 1
+                }
+            }
+            #expect(accepted == (sample.key != fullKey))
         }
-        #expect(oversizedPut == 0)
-        pollResult = receiver.poll(from: subscription, into: &storage)
-        for _ in 0..<200 where pollResult == .result(.queueEmpty) {
-            try await Task.sleep(for: .milliseconds(10))
-            pollResult = receiver.poll(from: subscription, into: &storage)
-        }
-        #expect(pollResult == .result(.frameTooLarge))
-        #expect(storage.storedKeyLength == 0)
-        #expect(storage.storedPayloadLength == 0)
+        storage.release()
+        try #require(snapshots.count == 3)
+        #expect(snapshots[0].0 == fullKey)
+        #expect(snapshots[0].1 == fullPayload)
+        #expect(snapshots[1].0 == key)
+        #expect(snapshots[1].1 == binary)
+        #expect(snapshots[2].0 == key)
+        #expect(snapshots[2].1.isEmpty)
         #expect(receiver.unsubscribe(subscription) == .success)
         #expect(receiver.close() == .success)
     }

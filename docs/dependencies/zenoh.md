@@ -167,6 +167,103 @@ archive and enables the `Zenoh` trait on the root package.
 
 ## Qualification evidence
 
+### Zenoh fault tests for 1278
+
+On 2026-12-27 we ran the two tiers on Linux x86_64 at
+`a6296c32006eb5a1e5d50121cf60d984a6548454` (Axoloty 1.8.0 plus changes).
+The container used Swift 6.4.4. Both `zenoh-c` and `zenohd` were 1.10.2.
+
+```sh
+heavy nix shell nixpkgs#gnumake nixpkgs#python3 nixpkgs#nodejs -c make IMAGE=axoloty-dev:swift-6.4.4-pin CONTAINER_NETWORK=host test-tier TIER=zenoh-offline
+heavy nix shell nixpkgs#gnumake nixpkgs#python3 nixpkgs#nodejs -c make IMAGE=axoloty-dev:swift-6.4.4-pin CONTAINER_NETWORK=host test-tier TIER=zenoh-live
+```
+
+Both tiers passed. The offline run passed 127 tests, the Embedded Swift
+compile check and the release comparison. All 32 public symbols matched
+v1.8.0. The live run passed 24 tests with the router and 13 in the peer suite.
+
+| Fault | Tests and observations | Limit |
+|---|---|---|
+| Stalled router | Live `idleStalledRouterLoss` and `stalledRouterLossAndRecovery` detect loss and recover. `stopDuringStalledSend` returns within 25 s at 64 and 512 KiB. Offline `ZenohWaitingSendTests` checks receiving and close order. | No delivery or loss report is guaranteed if shutdown beats detection. |
+| Router restart | Live `routerRestartDuringSend` ends both Calls with `.disconnected`. One ran once and the queued one never ran. `routerRestartRecovery` sees no Query replay. | The caller cannot tell whether its Call ran. One send after recovery does not prove receipt. |
+| Lost connection | Offline `routerLossDebounceAndRecovery` exercises the one-second debounce. Live `clientsMoveToSecondEntryPoint` resumes traffic. `receiveErrorWhenRouterReturns` needs an explicit reconnect. | The poll error is injected. The entry point closes its session rather than vanishing silently. |
+| Possible loss | Live stall and restart cases plus `smallPayloadDuringStall` compare `possiblyLostFrames` with missing messages. Offline `ZenohPossibleLossTests` and `peerLoss` cover replacement, clean stop and link loss. | The comparison excludes sends queued during recovery and skips a full recorder queue. It checks an upper bound, not an exact count. |
+| Damage or wrong key | Offline `publicationCarriesChecksum`, `damagedFramesAreDropped` and `damagedFrameIsDropped` check the attachment, seven injected failures and drop accounting. Live router faults check the bytes that arrive. | Wrong keys are injected. No checksum means no protection. The [earlier damage reproduction](https://github.com/phynics/axoloty/issues/1291) used 1.10.0. |
+| Lost host | Live `lostHost` stops a peer, client or entry point without Deadvertise. `movingClient` retains presence. `hostWithoutToken` relies on the lease. | These tests close a binding. They do not cut power or isolate a network. |
+
+All six [loss comparisons](../../Packages/AxolotyZenoh/Tests/AxolotyZenohTests/ZenohRouterFaultTests.swift)
+ran. The recorder reported zero drops. These numbers describe one run.
+
+| Fault | Missing / accepted before recovery | `possiblyLostFrames` | Transport failures |
+|---|---:|---:|---:|
+| Stall, 64 KiB | 50 / 50 | 52 | 1 |
+| Stall, 512 KiB | 14 / 14 | 16 | 1 |
+| Restart, 64 KiB | 50 / 50 | 54 | 1 |
+| Restart, 512 KiB | 14 / 14 | 18 | 1 |
+| 2 s stall, small payloads | 0 / 371 | 0 | 0 |
+| 8 s stall, small payloads | 4,309 / 4,358 | 4,347 | 0 |
+
+The runtime detected the idle stall after 11.00 s. Detection took 18.69 s
+at 64 KiB and 8.53 s at 512 KiB. With a blocked send, `stop()` took 14.00 s
+and 14.04 s respectively.
+
+Each small-payload case sent four 512 KiB frames first, then 2,000-byte
+frames. The 8 s stall raised the counter without a transport failure.
+In each large-payload case, all eight messages queued during recovery arrived.
+The [lost host tests](../../Packages/AxolotyZenoh/Tests/AxolotyZenohTests/ZenohLivelinessLiveTests.swift)
+observed expiry after 2.53 to 2.55 s with tokens and 4.55 s with the test
+lease alone.
+
+The [runtime diagnostic test](../../Tests/AxolotyTests/Runtime/AxolotyRuntimeDiagnosticsTests.swift)
+`transportFailureNamesPossibleLoss` checks the text of `transportFailed` with a
+test transport. Neither Zenoh tier runs it. These runs cover one Linux host.
+They give no macOS, device or multi-network evidence for
+[#1278](https://github.com/phynics/axoloty/issues/1278).
+
+### Two networks for 1286
+
+On 2026-12-27 we ran Axoloty 1.8.0 with `zenoh-c` 1.10.2 on two Linux x86_64
+machines in different networks. The release build used Swift 6.4.4. It ran for 790 s.
+
+- **Network A:** entry point `ma`, peers `a1` and `a2`. **Network B:** entry point
+  `ce`, which connects to `ma`, peers `b1` and `b2`, and client `b3`, which knows both
+  entry points.
+- Peers and entry points used multicast scouting without gossip. All processes had
+  `ZENOH_RUNTIME="(rx: (worker_threads: 8))"`.
+- Each host sent 10 numbered messages with a checksum per second on its own Channel and
+  read all others. `a1` and `b1` sent 30 KB, the others 200 bytes.
+- `iptables` dropped both directions of the connection between the machines.
+  `SIGKILL` and `SIGSTOP` stopped the hosts.
+
+The hosts received 180,995 messages. None was damaged or on the wrong Channel, no host
+failed, and all seven were connected at the end.
+
+| Fault | Longest interruption between networks | Inside a network |
+|---|---:|---|
+| Drop 3 s | 3.4 s, no loss | 1.2 s, no loss |
+| Drop 12 s | 14.9 s; `a2` 20.7 s | Up to 10.5 s late. `a2` and `ma` lost 171 and 106 messages of each other |
+| Drop 60 s | 61.4 s | Up to 12.5 s late. `a2` and `ma` lost 197 and 110 |
+| `ce` killed for 20 s | 23.9 s | `b1` and `b2` stayed connected to each other. `b3` used `ma` and was separate from them |
+| `ma` killed for 20 s | 28.6 s | `a1` and `a2` stayed connected to each other |
+| `a2` stopped for 12 s | 10.0 s | `ma` to `a1` 10.0 s late, 36 lost |
+| `b2` stopped for 12 s | 5.1 s | `b1` 5.1 s late, no loss between healthy hosts |
+| 50 restarts, one every 5 s | 8.2 s | 8.2 s |
+
+The rows for a killed or stopped host leave out the messages of that host. While an
+entry point could not send, its runtime refused messages with `capacityExceeded`
+("outbound dispatch queue is full").
+
+Limits of this run:
+
+- The hosts of one network were containers on one machine, so scouting ran on a virtual
+  network. No physical network was tested.
+- The machines reached each other over Tailscale, through a TCP relay in front of `ma`.
+- It was one run. Other builds were active on the second machine at the start.
+- macOS, a client outside both networks and a laptop that changes networks are not
+  tested. [#1286](https://github.com/phynics/axoloty/issues/1286) stays open for them.
+- The counters were read only at the end, so loss without a report was not measured for
+  each fault.
+
 ### Host (Linux x86_64, Swift 6.3, `axoloty-dev` container)
 
 A scratch SwiftPM package consuming `zenoh-c` through a `.systemLibrary`
