@@ -12,30 +12,49 @@
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-// Measured with Swift 6.4.4 for StaticRuntime<2, 512>, plus about 2 %. In
-// 1.0.1, before the copies of #1359, these were 28,240, 19,360 and 25,344.
+// Measured with Swift 6.4.4 for StaticRuntime<2, 512>, plus about 2 %. The
+// values of each release are in docs/performance-budgets.md.
 export const limits = {
-  axoloty_stack_probe_receive: 26_500,
-  axoloty_stack_probe_send: 28_000,
-  axoloty_stack_probe_drain: 16_950,
+  axoloty_stack_probe_receive: 17_600,
+  axoloty_stack_probe_send: 18_000,
+  axoloty_stack_probe_drain: 14_000,
 };
 
-/** Reads frame sizes and direct calls from `llvm-objdump -dr` output. */
+/**
+ * Reads frame sizes and direct calls from `llvm-objdump -t -dr` output.
+ *
+ * Returns a map from each function name to its definitions. A definition ends
+ * at the size in the symbol table: `ld -r` keeps one name for a function that
+ * several objects define, but it keeps the code of every copy. The code of the
+ * other copies has no symbol and must not count for the function before it.
+ */
 export function parseDisassembly(text) {
   const functions = new Map();
+  const definitions = new Map();
   let current;
   let registers = new Map();
   for (const line of text.split("\n")) {
-    const symbol = /^[0-9a-f]+ <(.+)>:$/.exec(line);
-    if (symbol) {
-      if (symbol[1].startsWith(".L")) continue;
-      current = functions.get(symbol[1]) ?? { frame: 0, calls: new Set() };
-      functions.set(symbol[1], current);
-      registers = new Map();
+    let match;
+    if ((match = /^([0-9a-f]+) .{6}F \S+\t([0-9a-f]+) (?:\.\w+ )?(\S+)$/.exec(line))) {
+      const start = parseInt(match[1], 16);
+      const size = parseInt(match[2], 16);
+      if (size === 0) continue;
+      // Symbols at one address are names of the same code.
+      const definition = definitions.get(start) ?? { end: start + size, frame: 0, calls: new Set() };
+      definitions.set(start, definition);
+      functions.set(match[3], [...(functions.get(match[3]) ?? []), definition]);
       continue;
     }
-    if (!current) continue;
-    let match;
+    if (!(match = /^\s*([0-9a-f]+):\s/.exec(line))) continue;
+    const address = parseInt(match[1], 16);
+    if (definitions.has(address) && definitions.get(address) !== current) {
+      current = definitions.get(address);
+      registers = new Map();
+    }
+    if (!current || address >= current.end) {
+      current = undefined;
+      continue;
+    }
     if ((match = /\blui\s+(\w+), (\w+)/.exec(line))) {
       registers.set(match[1], Number(match[2]) * 4096);
     } else if ((match = /\bli\s+(\w+), (-?)(\w+)/.exec(line))) {
@@ -54,24 +73,33 @@ export function parseDisassembly(text) {
   return functions;
 }
 
-/** Returns the direct call chain from `entry` with the largest frame sum. */
+/**
+ * Returns the direct call chain from `entry` with the largest frame sum. For a
+ * local name with several definitions, it uses the one with the deepest chain.
+ */
 export function deepestChain(functions, entry) {
   const known = new Map();
-  const visit = (name, active) => {
-    if (known.has(name)) return known.get(name);
-    const { frame, calls } = functions.get(name);
-    let best = { bytes: 0, names: [] };
-    for (const callee of calls) {
-      if (!functions.has(callee) || active.has(callee)) continue;
-      const chain = visit(callee, new Set([...active, callee]));
-      if (chain.bytes > best.bytes) best = chain;
+  const deepest = (names, active) => {
+    let best = { bytes: 0, frames: [] };
+    for (const name of names) {
+      for (const definition of functions.get(name) ?? []) {
+        if (active.has(definition)) continue;
+        const chain = visit(name, definition, active);
+        if (chain.bytes > best.bytes) best = chain;
+      }
     }
-    const result = { bytes: frame + best.bytes, names: [name, ...best.names] };
-    known.set(name, result);
+    return best;
+  };
+  const visit = (name, definition, active) => {
+    if (known.has(definition)) return known.get(definition);
+    const best = deepest(definition.calls, new Set([...active, definition]));
+    const { frame } = definition;
+    const result = { bytes: frame + best.bytes, frames: [{ name, frame }, ...best.frames] };
+    known.set(definition, result);
     return result;
   };
   if (!functions.has(entry)) throw new Error(`entry point not found: ${entry}`);
-  return visit(entry, new Set([entry]));
+  return deepest([entry], new Set());
 }
 
 function run(command, args) {
@@ -81,7 +109,7 @@ function run(command, args) {
 }
 
 export function main(args = process.argv.slice(2)) {
-  const functions = parseDisassembly(run("llvm-objdump", ["-dr", "--no-show-raw-insn", args[0]]));
+  const functions = parseDisassembly(run("llvm-objdump", ["-t", "-dr", "--no-show-raw-insn", args[0]]));
   let status = 0;
   for (const [entry, limit] of Object.entries(limits)) {
     const chain = deepestChain(functions, entry);
@@ -89,8 +117,8 @@ export function main(args = process.argv.slice(2)) {
     if (chain.bytes <= limit) continue;
     status = 1;
     console.error(`FAIL: ${entry} needs ${chain.bytes} bytes of stack, the limit is ${limit}. Frames:`);
-    const names = run("swift", ["demangle", "-simplified", "-compact", ...chain.names]).trimEnd().split("\n");
-    chain.names.forEach((name, index) => console.error(`  ${functions.get(name).frame} ${names[index]}`));
+    const names = run("swift", ["demangle", "-simplified", "-compact", ...chain.frames.map(({ name }) => name)]).trimEnd().split("\n");
+    chain.frames.forEach(({ frame }, index) => console.error(`  ${frame} ${names[index]}`));
   }
   return status;
 }

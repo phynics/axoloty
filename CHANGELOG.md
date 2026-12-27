@@ -12,9 +12,12 @@ fork, through CoatySwift 2.4.0, remain documented in the
 ### Changed
 
 - The static runtime needs less stack on embedded targets when it stores and drains
-  actions (#1367). For `StaticRuntime<2, 512>` on RISC-V, the deepest direct call chain of
-  `drain` is 16,576 bytes instead of 18,880. The maximum for `receive` and `send` does not
-  change. The API and the behavior do not change.
+  actions (#1367). For `StaticRuntime<2, 512>` on RISC-V, the deepest direct call chain
+  decreases from 20,816 to 17,216 bytes for `receive`, from 20,976 to 17,616 bytes for
+  `send` and from 16,000 to 13,696 bytes for `drain`. The API and the behavior do not
+  change. The stack values in the 1.8.0 notes were too large, because the check counted
+  unused copies of functions. See
+  [the corrected values](docs/performance-budgets.md#static-receive-path-stack).
 
 ## [1.8.0] - 2026-12-26
 

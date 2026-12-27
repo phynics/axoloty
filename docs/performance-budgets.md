@@ -243,24 +243,29 @@ are not included, so compare these values only with each other:
 
 | Entry point | 1.0.1 | 1.7.0 | 1.8.0 | After #1367 | Limit |
 |-------------|------:|------:|------:|------------:|------:|
-| `receive` | 28,240 B | 42,704 B | 25,984 B | 25,984 B | 26,500 B |
-| `send` of an Associate | 19,360 B | 42,432 B | 27,504 B | 27,504 B | 28,000 B |
-| `drain` | 25,344 B | 28,384 B | 18,880 B | 16,576 B | 16,950 B |
+| `receive` | 28,000 B | 41,840 B | 20,816 B | 17,216 B | 17,600 B |
+| `send` of an Associate | 19,344 B | 42,000 B | 20,976 B | 17,616 B | 18,000 B |
+| `drain` | 22,160 B | 25,504 B | 16,000 B | 13,696 B | 14,000 B |
+
+These values replace the ones in the 1.8.0 release notes (25,984 bytes for `receive`).
+When two objects define the same function, `ld -r` keeps one name and the code of both.
+The check counted the code without a name for the function before it, so its values were
+too large. It now ends each function at its size in the symbol table. All releases in the
+table are measured again.
 
 Embedded Swift copies the complete action storage to the stack when a method reads an
 element of one of its inline arrays as a value. In 1.7.0 the frame of `retainRoute` had
 four such copies, 17,776 bytes in total. The mutating methods of
 `InlineOwnedActionStorage` now use a pointer to one field. The public `visit(at:_:)` is
 borrowing and can still copy the storage, so the static runtime calls
-`visitInPlace(at:_:)`. The deepest chains of `receive` and `send` now end in
-`WireCodec.copyDecodedString`, whose frame is 11,888 bytes.
+`visitInPlace(at:_:)`.
 
 #1367 reduced the frame of `InlineOwnedActionStorage.append` from 4,736 to 784 bytes and
-the frame of `drain` from 8,896 to 6,592 bytes. The deepest chain through `append` is now
-17,936 bytes for `receive` (before: 21,408) and 17,664 bytes for `send` (before: 21,136).
-The maximum for `receive` and `send` does not change, because it does not go through
-`append` in this build. `retainDelivery` and `finishDrain` are `@inline(never)`; inlining
-them can restore the larger frames.
+the frame of `drain` from 8,896 to 6,592 bytes. `append` was on the deepest chain of
+`receive` and `send`. The deepest chain of `receive` still goes through it. The largest
+frames on these chains are now `processOutbound` (8,832 bytes) and `processProfileInbound`
+(5,776 bytes). `retainDelivery` and `finishDrain` are `@inline(never)`; inlining them can
+restore the larger frames.
 
 The quoted 3x difference between CBOR and JSON `State` initialization is not
 visible in this receive path. The processor layout is profile-independent;
