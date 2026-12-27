@@ -9,6 +9,16 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Changed
+
+- The static runtime needs less stack on embedded targets (#1367, #1370). For
+  `StaticRuntime<2, 512>` on RISC-V, the deepest direct call chain decreases from 20,816
+  to 11,312 bytes for `receive`, from 20,976 to 13,392 bytes for `send` and from 16,000
+  to 13,696 bytes for `drain`. The API and the behavior do not change. The stack values
+  in the 1.8.0 notes were too large, because the check counted unused copies of
+  functions. See
+  [the corrected values](docs/performance-budgets.md#static-receive-path-stack).
+
 ## [1.8.0] - 2026-12-26
 
 Read [Before you upgrade](docs/releases/1.8.0.md#before-you-upgrade) first.

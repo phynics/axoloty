@@ -27,6 +27,9 @@ struct ProtocolPayloadReader: Sendable {
     let codec: WireCodec
 
     /// Decodes an Associate payload, or returns `nil` when it is malformed.
+    ///
+    /// Keep the wire reader out of the common outbound frame (#1370).
+    @inline(never)
     func associateData(from payload: ByteSlice) -> AssociateWireData? {
         let reader = payload.withBytes { pointer, length in
             codec.reader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length)

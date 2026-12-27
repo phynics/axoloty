@@ -541,7 +541,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
-    private func ownsSource(_ sourceID: UUID16) -> Bool {
+    // Swift 6.4.4 copies the inline processor even for borrowing calls from
+    // a mutating entry point. Keep the planning and emission helpers mutating
+    // for in-place access. They still leave state unchanged until commit.
+    private mutating func ownsSource(_ sourceID: UUID16) -> Bool {
         if localSourceID == sourceID { return true }
         for index in 0..<capacity {
             if objects[index].active && objects[index].local && objects[index].sourceID == sourceID { return true }
@@ -689,7 +692,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// the merged frame this split removes.
     /// - Returns: `nil` on success, or the rejection to propagate.
     @inline(never)
-    private func emitIoValueDeliveries<S: ~Copyable & ProtocolActionSink>(
+    private mutating func emitIoValueDeliveries<S: ~Copyable & ProtocolActionSink>(
         frame: borrowing BorrowedProtocolFrame,
         sink: inout S
     ) -> ProtocolProcessOutcome? {
@@ -715,7 +718,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// the merged frame this split removes.
     /// - Returns: `nil` on success, or the rejection to propagate.
     @inline(never)
-    private func emitDeliveryAndReleases<S: ~Copyable & ProtocolActionSink>(
+    private mutating func emitDeliveryAndReleases<S: ~Copyable & ProtocolActionSink>(
         frame: borrowing BorrowedProtocolFrame,
         frameDeliveryKey: BorrowedProtocolDeliveryKey,
         routeClassification: ProtocolRouteClassification,
@@ -753,7 +756,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// - Parameter topic: The received topic, or `nil` for a local Associate.
     /// - Returns: `nil` on success, or the rejection to propagate.
     @inline(never)
-    private func emitAssociationChange<S: ~Copyable & ProtocolActionSink>(
+    private mutating func emitAssociationChange<S: ~Copyable & ProtocolActionSink>(
         plan: borrowing AssociationPlan,
         routeEffects: AssociationRouteEffects,
         routingKey: ProtocolRoutingKey,
@@ -790,17 +793,17 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             topic: topic,
             payload: payload
         )
-        let route = associationRouteSnapshot(association)
+        let route = Self.associationRouteSnapshot(association)
         // The commit follows the emission, so the row still holds the old route.
-        if routeEffects.deactivatesOld, let oldRoute = associationRouteSnapshot(associations[row]) {
-            guard emitExternalRouteDeactivated(
+        if routeEffects.deactivatesOld, let oldRoute = Self.associationRouteSnapshot(associations[row]) {
+            guard Self.emitExternalRouteDeactivated(
                 sourceID: association.sourceID,
                 actorID: association.actorID,
                 route: oldRoute,
                 sink: &sink
             ) else { return .rejected(.capacityExceeded) }
         }
-        guard emitAssociationTransition(
+        guard Self.emitAssociationTransition(
             delivery: delivery,
             sourceID: association.sourceID,
             actorID: association.actorID,
@@ -810,7 +813,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             sink: &sink
         ) else { return .rejected(.capacityExceeded) }
         if routeEffects.activatesNew, let route {
-            guard emitExternalRouteActivated(
+            guard Self.emitExternalRouteActivated(
                 sourceID: association.sourceID,
                 actorID: association.actorID,
                 route: route,
@@ -821,7 +824,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     }
 
     /// Appends one association transition action.
-    private func emitAssociationTransition<S: ~Copyable & ProtocolActionSink>(
+    private static func emitAssociationTransition<S: ~Copyable & ProtocolActionSink>(
         delivery: borrowing BorrowedProtocolDelivery,
         sourceID: UUID16,
         actorID: UUID16,
@@ -842,7 +845,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     }
 
     /// Appends one external-route deactivation action.
-    private func emitExternalRouteDeactivated<S: ~Copyable & ProtocolActionSink>(
+    private static func emitExternalRouteDeactivated<S: ~Copyable & ProtocolActionSink>(
         sourceID: UUID16,
         actorID: UUID16,
         route: borrowing BorrowedProtocolRouteSnapshot,
@@ -856,7 +859,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     }
 
     /// Appends one external-route activation action.
-    private func emitExternalRouteActivated<S: ~Copyable & ProtocolActionSink>(
+    private static func emitExternalRouteActivated<S: ~Copyable & ProtocolActionSink>(
         sourceID: UUID16,
         actorID: UUID16,
         route: borrowing BorrowedProtocolRouteSnapshot,
@@ -999,7 +1002,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return .accepted
     }
 
-    private borrowing func planAssociationReleases(
+    private mutating func planAssociationReleases(
         removing objectsToRemove: borrowing InlineArray<capacity, Bool>
     ) -> AssociationReleasePlan {
         var plan = AssociationReleasePlan()
@@ -1039,7 +1042,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     /// Decides the external-route actions of an Associate once, for both the
     /// preflight count and the emission.
-    private borrowing func associationRouteEffects(for plan: AssociationPlan) -> AssociationRouteEffects {
+    private mutating func associationRouteEffects(for plan: AssociationPlan) -> AssociationRouteEffects {
         switch plan {
         case .none:
             return AssociationRouteEffects()
@@ -1069,7 +1072,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     /// Kept out of line so the route snapshot and action temporaries do not
     /// inflate the inbound or re-announce frame.
     @inline(never)
-    private func emitAssociationReleases<S: ~Copyable & ProtocolActionSink>(
+    private mutating func emitAssociationReleases<S: ~Copyable & ProtocolActionSink>(
         _ plan: borrowing AssociationReleasePlan,
         delivery: borrowing BorrowedProtocolDelivery,
         sink: inout S
@@ -1091,9 +1094,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         sink: inout S
     ) -> Bool {
         let association = associations[index]
-        let route = associationRouteSnapshot(association)
+        let route = Self.associationRouteSnapshot(association)
         if plan.deactivate[index], let route {
-            guard emitExternalRouteDeactivated(
+            guard Self.emitExternalRouteDeactivated(
                 sourceID: association.sourceID,
                 actorID: association.actorID,
                 route: route,
@@ -1101,7 +1104,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             ) else { return false }
         }
         guard plan.remove[index] else { return true }
-        return emitAssociationTransition(
+        return Self.emitAssociationTransition(
             delivery: delivery,
             sourceID: association.sourceID,
             actorID: association.actorID,
@@ -1442,7 +1445,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                 // moment that closure returns -- exactly the memory it must
                 // remain valid past, since the sink is read by the caller
                 // after `processOutbound` itself returns.
-                guard let route = associationRouteSnapshot(association) else {
+                guard let route = Self.associationRouteSnapshot(association) else {
                     return .rejected(.malformedPayload)
                 }
                 let appended = sink.append(.publish(BorrowedProtocolPublication(
@@ -1490,7 +1493,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return .accepted
     }
 
-    private func planAssociation<Classifier: ProtocolRouteClassifier>(_ payload: ByteSlice, classifier: Classifier) -> AssociationResult {
+    private mutating func planAssociation<Classifier: ProtocolRouteClassifier>(_ payload: ByteSlice, classifier: Classifier) -> AssociationResult {
         guard let event = payloadReader.associateData(from: payload) else { return .rejected(.malformedPayload) }
         let updateRateMS: UInt32?
         if let rawRate = event.updateRate {
@@ -1556,7 +1559,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
-    private func planObjectTransition(
+    private mutating func planObjectTransition(
         capability: ProtocolCapability,
         payload: ByteSlice,
         advertised: AdvertisedObject?,
@@ -1631,7 +1634,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
-    private func associationRouteSnapshot(_ association: Association) -> BorrowedProtocolRouteSnapshot? {
+    private static func associationRouteSnapshot(_ association: Association) -> BorrowedProtocolRouteSnapshot? {
         let length = association.routeLength
         guard length > 0 else { return nil }
         var storage = ProtocolRouteStorage(repeating: 0)

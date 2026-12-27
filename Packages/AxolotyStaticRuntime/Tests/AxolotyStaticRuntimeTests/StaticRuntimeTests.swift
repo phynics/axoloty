@@ -864,3 +864,50 @@ extension StaticRuntimeTests {
         }
     }
 }
+
+extension StaticRuntimeTests {
+    @Test("a visitor handling a local failure still drains both Advertise routes in order")
+    func drainAfterVisitorFailure() throws {
+        enum VisitError: Error { case rejected }
+        func submit(_ index: Int) throws(VisitError) {
+            if index == 0 { throw .rejected }
+        }
+        let advertisement: StaticString = """
+        {"object":{"objectId":"00000000-0000-4000-8000-000000000002","coreType":"IoActor","objectType":"test.Actor"}}
+        """
+        let operation = ProtocolLocalOperation.advertise(sourceID: staticRegistryID().uuid, payload: staticPayload(advertisement))
+        var tiny = try StaticRuntime<1, 512>(registryID: staticRegistryID())
+        let before = tiny.state
+        #expect(tiny.send(operation) == .rejected(.capacityExceeded))
+        #expect(tiny.actionCount == 0)
+        #expect(tiny.state == before)
+
+        var runtime = try StaticRuntime<2, 512>(registryID: staticRegistryID())
+        #expect(runtime.send(operation) == .accepted)
+        #expect(runtime.actionCount == 2)
+        var actions: [OwnedProtocolAction] = []
+        var failures = 0
+        let count = runtime.drain { action in
+            actions.append(action.owned())
+            do {
+                try submit(actions.count - 1)
+            } catch {
+                failures += 1
+                return
+            }
+        }
+        #expect(failures == 1)
+        #expect(count == 2)
+        #expect(runtime.actionCount == 0)
+        var control = try StaticRuntime<2, 512>(registryID: staticRegistryID())
+        #expect(control.send(operation) == .accepted)
+        var expected: [OwnedProtocolAction] = []
+        control.drain { expected.append($0.owned()) }
+        #expect(actions == expected)
+        #expect(runtime.state == control.state)
+        #expect(actions.compactMap { action -> Bool? in
+            guard case .publish(let publication) = action else { return nil }
+            return publication.isApplicationDelivery
+        } == [true, false])
+    }
+}
