@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 @testable import Axoloty
-import AxolotyProtocol
+@_spi(AxolotyExperimental) import AxolotyProtocol
 import AxolotyTestSupport
 import AxolotyWire
 import Synchronization
@@ -57,14 +57,15 @@ private func contract(_ type: String) throws -> RuntimeObjectContract<Thing> {
 
 // MARK: - Request payloads
 
-/// A request value that no typed request can produce.
-private indirect enum Value: Sendable {
+/// Builds request fixtures, including shapes that no typed request can produce.
+indirect enum ResponderValue: Sendable {
     case text(String)
+    case null
     case number(UInt8)
-    case array([Value])
-    case object([(String, Value)])
+    case array([ResponderValue])
+    case object([(String, ResponderValue)])
 
-    static func types(_ names: String...) -> Value { .array(names.map(Value.text)) }
+    static func types(_ names: String...) -> ResponderValue { .array(names.map(ResponderValue.text)) }
 
     func bytes(_ profile: WireProfile) -> [UInt8] {
         profile == .coaty3JSON ? Array(json.utf8) : cbor
@@ -74,6 +75,7 @@ private indirect enum Value: Sendable {
     private var json: String {
         switch self {
         case .text(let value): "\"\(value)\""
+        case .null: "null"
         case .number(let value): "\(value)"
         case .array(let items): "[\(items.map(\.json).joined(separator: ","))]"
         case .object(let fields): "{\(fields.map { "\"\($0.0)\":\($0.1.json)" }.joined(separator: ","))}"
@@ -83,10 +85,11 @@ private indirect enum Value: Sendable {
     private var cbor: [UInt8] {
         switch self {
         case .text(let value): Self.head(3, value.utf8.count) + Array(value.utf8)
+        case .null: [0xF6]
         case .number(let value): Self.head(0, Int(value))
         case .array(let items): items.reduce(Self.head(4, items.count)) { $0 + $1.cbor }
         case .object(let fields):
-            fields.reduce(Self.head(5, fields.count)) { $0 + Value.text($1.0).cbor + $1.1.cbor }
+            fields.reduce(Self.head(5, fields.count)) { $0 + ResponderValue.text($1.0).cbor + $1.1.cbor }
         }
     }
 
@@ -134,7 +137,7 @@ private struct ObjectNode: Sendable {
     }
 
     /// Delivers the `number`th request that no typed request can produce.
-    func receive(_ event: String, _ payload: Value, number: Int) async {
+    func receive(_ event: String, _ payload: ResponderValue, number: Int) async {
         let prefix = profile == .coaty3JSON ? "coaty/3" : "axoloty/1"
         #expect(await runtime.receive(.profile(
             route: "\(prefix)/test/\(event)/\(requesterID)/00000000-0000-4000-8000-0000000001\(10 + number)",
@@ -245,7 +248,7 @@ extension AxolotyRuntimeTests {
     @Test("requests with other selectors go to a raw handler registered later", arguments: responderProfiles)
     func objectRespondersLeaveOtherRequestsRaw(profile: WireProfile) async throws {
         let sensors = try contract(sensorType)
-        let types = Value.types(sensorType)
+        let types = ResponderValue.types(sensorType)
         let sensor = Thing(id: try uuid(sensorID))
         let raw = Mutex<[UUID16?]>([])
         let typed = Mutex(0)
@@ -265,7 +268,7 @@ extension AxolotyRuntimeTests {
                 }
             }
         }
-        let requests: [(String, Value)] = [
+        let requests: [(String, ResponderValue)] = [
             ("DSC", .object([])),
             ("DSC", .object([("externalId", .text("x"))])),
             ("DSC", .object([("externalId", .text("x")), ("objectTypes", types)])),
@@ -530,7 +533,7 @@ extension AxolotyRuntimeTests {
             try builder.respondToDiscovery(of: sensors) { _ in sensor }
         }
         for (number, others) in [512, 511].enumerated() {
-            let names = Array(repeating: Value.text("x"), count: others) + [.text(sensorType)]
+            let names = Array(repeating: ResponderValue.text("x"), count: others) + [.text(sensorType)]
             await responder.receive("DSC", .object([("objectTypes", .array(names))]), number: number)
         }
         let resolved = try await responder.published("RSV", number: 1)
@@ -538,6 +541,59 @@ extension AxolotyRuntimeTests {
         await responder.runtime.stop()
         #expect(await responder.published("RSV").count == 1)
         await responder.runtime.close()
+    }
+
+    @Test("An early CBOR hit with 513 names falls through to raw within the default frame")
+    func discoverMatchingRawFallback() async throws {
+        let type = DiscoverProbe.name
+        let sensors = try contract(type)
+        let sensor = Thing(id: try uuid(sensorID), type: type)
+        let raw = Mutex<[UUID16?]>([])
+        let responder = try await ObjectNode(responderID, profile: .axoloty1CBOR) { builder in
+            try builder.respondToDiscovery(of: sensors) { _ in sensor }
+            try builder.respond(to: .discover) { invocation in
+                raw.withLock { $0.append(invocation.request?.correlationID) }
+                return .noResponse
+            }
+        }
+        defer { await responder.runtime.close() }
+        for (number, count) in [512, 513].enumerated() {
+            let names = [ResponderValue.text(type)] + Array(repeating: .text("x"), count: count - 1)
+            await responder.receive("DSC", .object([("objectTypes", .array(names))]), number: number)
+        }
+        let reply = try await responder.published("RSV", number: 1)
+        #expect(reply.route.hasSuffix("10"))
+        try await waitUntil("raw handler ran") { raw.withLock { !$0.isEmpty } }
+        await responder.runtime.stop()
+        #expect(await responder.published("RSV").count == 1)
+        #expect(raw.withLock { $0 } == [UUID16(parsing: "00000000-0000-4000-8000-000000000111")])
+    }
+
+    @Test("Discover answers use exact membership before and after Advertise", arguments: responderProfiles)
+    func discoverMatchingHost(profile: WireProfile) async throws {
+        let type = DiscoverProbe.name
+        let sensors = try contract(type)
+        let sensor = Thing(id: try uuid(sensorID), type: type)
+        let responder = try await ObjectNode(responderID, profile: profile) { builder in
+            try builder.respondToDiscovery(of: sensors) { _ in sensor }
+        }
+        defer { await responder.runtime.close() }
+        var expected = 0
+        var number = 0
+        for advertised in [false, true] {
+            if advertised { try await responder.runtime.publish(sensors.advertisement(sensor)) }
+            for probe in DiscoverProbe.common(profile) {
+                await responder.receive("DSC", probe.value, number: number)
+                if probe.decision == .match {
+                    expected += 1
+                    let reply = try await responder.published("RSV", number: expected)
+                    #expect(reply.route.hasSuffix("/RSV/\(responderID)/00000000-0000-4000-8000-0000000001\(10 + number)"))
+                }
+                number += 1
+            }
+        }
+        await responder.runtime.stop()
+        #expect(await responder.published("RSV").count == expected)
     }
 
     // MARK: - Failures
@@ -571,7 +627,7 @@ extension AxolotyRuntimeTests {
             try builder.respondToQuery(of: sensors) { _ in [sensor, lamp] }
         }
         var diagnostics = await responder.runtime.diagnostics().makeAsyncIterator()
-        let requests: [(String, Value, String)] = [
+        let requests: [(String, ResponderValue, String)] = [
             ("DSC", .object([("objectTypes", .types(sensorType))]), "objectType"),
             ("DSC", .object([("objectId", .text(lampID))]), "objectId"),
             ("QRY", .object([("objectTypes", .types(sensorType))]), "objectType"),

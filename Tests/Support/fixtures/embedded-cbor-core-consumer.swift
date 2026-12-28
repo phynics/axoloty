@@ -10,9 +10,9 @@ import AxolotyCoatyModels
 #else
 import AxolotyObjectModel
 #endif
-import AxolotyProtocol
+@_spi(AxolotyExperimental) import AxolotyProtocol
 @_spi(AxolotyExperimental) import AxolotyStaticRuntime
-import AxolotyWire
+@_spi(AxolotyExperimental) import AxolotyWire
 
 #if CBOR_CORE_INTERNAL_TESTS
 @_silgen_name("axoloty_host_probe_trap")
@@ -21,7 +21,30 @@ func hostProbeTrap() -> Int32
 
 @main
 struct EmbeddedCBORCoreConsumerProbe {
+    /// Exercise both trial interfaces in the image without the JSON module.
+    static func checkDiscover() {
+        // {"objectTypes":["x","x"]}
+        let request: [UInt8] = [
+            0xA1, 0x6B, 0x6F, 0x62, 0x6A, 0x65, 0x63, 0x74, 0x54, 0x79, 0x70, 0x65, 0x73,
+            0x82, 0x61, 0x78, 0x61, 0x78,
+        ]
+        let codec = WireCodec(profile: .axoloty1CBOR, maximumPayloadBytes: 512)
+        request.withUnsafeBufferPointer { bytes in
+            let reader = codec.reader(bytes: bytes.baseAddress!, length: bytes.count)
+            let result = try! ProtocolDiscoverMatch.evaluate(reader, objectType: "x")
+            precondition(result == .match)
+        }
+        var storage = InlineArray<64, UInt8>(repeating: 0)
+        withUnsafeMutableBytes(of: &storage) { bytes in
+            let base = bytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            var builder = TopicBuilder(buffer: base, capacity: bytes.count)
+            try! builder.writeDiscoverInterest(for: .axoloty1Zenoh, namespace: "axoloty-embedded")
+            precondition(ByteSlice(bytes: base, length: builder.position).equals("axoloty/1/axoloty-embedded/DSC/*/*"))
+        }
+    }
+
     static func main() {
+        checkDiscover()
         #if CBOR_CORE_INTERNAL_TESTS
         precondition(hostProbeTrap() == 0)
         #endif
