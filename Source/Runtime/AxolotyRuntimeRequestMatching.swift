@@ -13,18 +13,6 @@
 /// A Discover that names only an object identifier can be for any type. When a
 /// typed handler has no answer to it, the next typed registration is asked.
 enum RuntimeRequestMatching {
-    /// The largest `objectTypes` array that a typed registration matches, as
-    /// for a JSON array.
-    private static let maximumTypes = 512
-
-    /// What a Discover or Query asks typed registrations for.
-    private enum Wanted {
-        /// One object by its identifier, of any type.
-        case anyType
-        /// Objects of the types in this encoded array.
-        case types(ByteSlice)
-    }
-
     static func registrationIndex(
         in registrations: [RuntimeHandlerRegistration],
         for action: OwnedProtocolAction, operation: String?, wire: WireCodec
@@ -41,21 +29,45 @@ enum RuntimeRequestMatching {
         guard case .deliver(let delivery) = action else { return raw }
 
         let typed = delivery.payload.withUnsafeBufferPointer { buffer -> Int? in
-            guard let base = buffer.baseAddress,
-                  let wanted = wantedObjects(by: wire.reader(bytes: base, length: buffer.count), capability)
-            else { return nil }
-            guard case .types(let types) = wanted else { return first }
+            guard let base = buffer.baseAddress else { return nil }
+            let reader = wire.reader(bytes: base, length: buffer.count)
             var match: Int?
-            let isValid = visitStrings(in: types, wire: wire) { name in
+            func matches(_ name: WireStringContent) -> Bool {
                 // Only an earlier registration can replace the match.
                 for index in first..<(match ?? raw ?? registrations.count) where isCandidate(index) {
-                    guard let objectType = registrations[index].objectType,
-                          wire.isStringContent(name, equalTo: objectType) else { continue }
-                    match = index
-                    return
+                    guard var objectType = registrations[index].objectType else { continue }
+                    let equal = objectType.withUTF8 { bytes in
+                        guard let start = bytes.baseAddress else { return false }
+                        return name.equals(utf8: ByteSlice(bytes: start, length: bytes.count))
+                    }
+                    if equal {
+                        match = index
+                        return true
+                    }
                 }
+                return false
             }
-            return isValid ? match : nil
+
+            let decision: ProtocolDiscoverMatch
+            switch capability {
+            case .discover:
+                guard let request = try? DiscoverWireData(from: reader) else { return nil }
+                if request.objectId == nil {
+                    decision = .evaluate(reader, request: request, matches: matches)
+                } else {
+                    guard isIdentifierRequest(request) else { return nil }
+                    guard request.objectTypes != nil else { return first }
+                    decision = .matchTypes(reader, matches: matches)
+                }
+            case .query:
+                guard let request = try? QueryWireData(from: reader), request.coreTypes == nil,
+                      request.objectFilter == nil, request.objectJoinConditions == nil,
+                      request.objectTypes != nil else { return nil }
+                decision = .matchTypes(reader, matches: matches)
+            default:
+                return nil
+            }
+            return decision == .match ? match : nil
         }
         return typed ?? raw
     }
@@ -75,64 +87,16 @@ enum RuntimeRequestMatching {
         let isForAnyType = delivery.payload.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return false }
             let reader = wire.reader(bytes: base, length: buffer.count)
-            guard case .anyType? = wantedObjects(by: reader, .discover) else { return false }
-            return true
+            guard let request = try? DiscoverWireData(from: reader) else { return false }
+            return request.objectTypes == nil && isIdentifierRequest(request)
         }
         return isForAnyType ? next : nil
     }
 
-    /// Returns `nil` for a request that only a raw registration can answer.
-    private static func wantedObjects(by reader: WireReader, _ capability: ProtocolCapability) -> Wanted? {
-        switch capability {
-        case .discover:
-            guard let request = try? DiscoverWireData(from: reader),
-                  request.externalId == nil, request.coreTypes == nil else { return nil }
-            if let objectID = request.objectId, UUID16(parsing: objectID) == nil { return nil }
-            if let types = request.objectTypes { return .types(types) }
-            return request.objectId == nil ? nil : .anyType
-        case .query:
-            guard let request = try? QueryWireData(from: reader), request.coreTypes == nil,
-                  request.objectFilter == nil, request.objectJoinConditions == nil else { return nil }
-            return request.objectTypes.map(Wanted.types)
-        default:
-            return nil
-        }
-    }
-
-    /// Visits the encoded content of each string in `array`.
-    ///
-    /// - Returns: Whether `array` holds at most ``maximumTypes`` values, all strings.
-    private static func visitStrings(
-        in array: ByteSlice, wire: WireCodec, _ body: (ByteSlice) -> Void
-    ) -> Bool {
-        switch wire.profile {
-        case .coaty3JSON:
-            var isValid = true
-            do throws(WireDecodeError) {
-                try WireValueReader(array, maximumPayloadBytes: wire.maximumPayloadBytes).withArrayElements { element in
-                    guard element.length >= 2, element.byte(at: 0) == UInt8(ascii: "\"") else {
-                        isValid = false
-                        return
-                    }
-                    body(element.subSlice(from: 1, length: element.length - 2))
-                }
-            } catch {
-                return false
-            }
-            return isValid
-        case .axoloty1CBOR:
-            return array.withBytes { pointer, length in
-                var reader = CBORReader(
-                    bytes: pointer.assumingMemoryBound(to: UInt8.self), length: length, maximumStringLength: length
-                )
-                guard let count = try? reader.readArrayHeader(), count <= maximumTypes else { return false }
-                for _ in 0..<count {
-                    guard let name = try? reader.readTextString() else { return false }
-                    body(name)
-                }
-                return true
-            }
-        }
+    /// The host also offers ID-only and ID-plus-type lookup.
+    private static func isIdentifierRequest(_ request: DiscoverWireData) -> Bool {
+        guard let id = request.objectId, request.externalId == nil, request.coreTypes == nil else { return false }
+        return UUID16(parsing: id) != nil
     }
 }
 

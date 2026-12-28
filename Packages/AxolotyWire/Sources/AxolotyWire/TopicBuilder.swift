@@ -56,6 +56,49 @@ public struct TopicBuilder {
         try writeByte(0x2F) // '/'
     }
 
+    /// The two binding grammars supported by the sensor trial.
+    @_spi(AxolotyExperimental)
+    public enum DiscoverBinding: Sendable, Equatable {
+        /// Coaty 3 over MQTT with one-level source and correlation wildcards.
+        case coaty3MQTT
+        /// Axoloty 1 over Zenoh with one-level source and correlation wildcards.
+        case axoloty1Zenoh
+    }
+
+    /// Writes the complete Discover subscription into an empty builder.
+    /// A binding selects its grammar. The application supplies just the namespace.
+    ///
+    /// - Parameters:
+    ///   - binding: The binding that will install the interest.
+    ///   - namespace: A single literal namespace level of 1 to 64 UTF-8 bytes.
+    /// - Throws: `WireEncodeError` before writing for an invalid namespace,
+    ///   nonempty builder or insufficient storage.
+    @_spi(AxolotyExperimental)
+    public mutating func writeDiscoverInterest(
+        for binding: DiscoverBinding, namespace: StaticString
+    ) throws(WireEncodeError) {
+        let count = namespace.utf8CodeUnitCount
+        guard position == 0, (1...64).contains(count) else { throw .invalidValue }
+        for index in 0..<count {
+            switch namespace.utf8Start[index] {
+            case 0, 0x2F, 0x23, 0x2B: throw .invalidValue // NUL / # +
+            case 0x2A, 0x24, 0x3F: // Zenoh reserves * $ ?
+                if binding == .axoloty1Zenoh { throw .invalidValue }
+            default: break
+            }
+        }
+        let profile: WireProfile = binding == .coaty3MQTT ? .coaty3JSON : .axoloty1CBOR
+        let suffix: StaticString = binding == .coaty3MQTT ? "+/+" : "*/*"
+        let prefixCount = profile.protocolName.utf8CodeUnitCount + profile.protocolVersion.utf8CodeUnitCount
+        // Four separators surround the version, namespace and event.
+        let required = prefixCount + count + WireEventType.discover.wireCode.utf8CodeUnitCount + 4 + suffix.utf8CodeUnitCount
+        guard capacity >= required else { throw .bufferOverflow }
+        try writePrefix(profile)
+        try writeNamespace(namespace)
+        try writeEventType(.discover)
+        try writeBytes(suffix)
+    }
+
     // MARK: - Topic construction
 
     /// Writes the protocol prefix: `coaty/3/`

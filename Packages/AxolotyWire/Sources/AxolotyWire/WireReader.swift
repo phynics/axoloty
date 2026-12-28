@@ -661,6 +661,38 @@ public struct WireReader: ~Sendable {
         try visitIdentifierElements(key, allowOpaque: true, body)
     }
 
+    /// Visits borrowed string contents in an indexed array, in wire order.
+    ///
+    /// - Parameters:
+    ///   - key: The array field of this validated object.
+    ///   - maximumCount: The largest accepted element count.
+    ///   - body: A synchronous visitor. Discard provisional results on failure.
+    /// - Returns: Whether the entire field is an array of at most the given
+    ///   number of strings. No array index or decoded string copy is built.
+    @_spi(AxolotyProtocol)
+    public borrowing func visitStringArray(
+        _ key: StaticString, maximumCount: Int, _ body: (WireStringContent) -> Void
+    ) -> Bool {
+        guard maximumCount >= 0, index.failure == nil, let slot = index.find(bytes: bytes, key: key),
+              slot.kind == .array, let value = slice(slot.value) else { return false }
+        let start = value.pointer.assumingMemoryBound(to: UInt8.self)
+        if isCBOR {
+            var reader = CBORReader(bytes: start, length: value.length, maximumStringLength: value.length)
+            guard let count = try? reader.readArrayHeader(), count <= maximumCount else { return false }
+            for _ in 0..<count {
+                guard let content = try? reader.readTextString() else { return false }
+                body(WireStringContent(content: content, isCBOR: true))
+            }
+            return reader.isAtEnd
+        }
+        #if canImport(_JSONCore)
+        var cursor = WireJSONFieldCursor(bytes: UnsafeBufferPointer(start: start, count: value.length))
+        return cursor.visitStrings(maximumCount: maximumCount) { body(WireStringContent(content: $0, isCBOR: false)) }
+        #else
+        return false
+        #endif
+    }
+
     private func visitIdentifierElements(
         _ key: StaticString,
         allowOpaque: Bool,
@@ -744,5 +776,27 @@ public struct WireReader: ~Sendable {
     @inline(__always) private func slice(_ range: Range<Int>) -> ByteSlice? {
         guard range.lowerBound >= 0, range.lowerBound <= range.upperBound, range.upperBound <= length else { return nil }
         return ByteSlice(pointer: bytes.advanced(by: range.lowerBound), length: range.count)
+    }
+}
+
+/// A name borrowed from a validated text array for one synchronous comparison.
+@_spi(AxolotyProtocol) @_spi(AxolotyRuntimeAdapter)
+public struct WireStringContent: ~Sendable {
+    fileprivate let content: ByteSlice
+    fileprivate let isCBOR: Bool
+
+    /// Compares borrowed text against literal UTF-8 without normalization.
+    ///
+    /// - Parameter utf8: The unescaped bytes to match.
+    /// - Returns: Whether the entire decoded text matches.
+    public borrowing func equals(utf8: ByteSlice) -> Bool {
+        #if canImport(_JSONCore)
+        if !isCBOR, content.findByteIndex(0x5C) != nil {
+            var text = WireKeyCursor(bytes: content.pointer, range: 0..<content.length, decodesEscapes: true)
+            var literal = WireKeyCursor(bytes: utf8.pointer, range: 0..<utf8.length, decodesEscapes: false)
+            return wireSemanticKeysEqual(&text, &literal)
+        }
+        #endif
+        return content == utf8
     }
 }

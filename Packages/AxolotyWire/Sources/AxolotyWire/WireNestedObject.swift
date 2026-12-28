@@ -297,7 +297,7 @@ func nestedJSONFailure(_ bytes: UnsafeBufferPointer<UInt8>) -> WireDecodeError? 
 }
 #endif
 
-/// Walks the direct fields of one JSON object that is already validated.
+/// Walks direct fields or string elements of an already validated JSON container.
 struct WireJSONFieldCursor {
     private let bytes: UnsafeBufferPointer<UInt8>
     private var offset: Int
@@ -335,6 +335,30 @@ struct WireJSONFieldCursor {
         guard offset > valueStart else { return nil }
         return (key, valueStart..<offset)
     }
+
+    #if canImport(_JSONCore)
+    /// Visits a validated array without retaining element offsets. A different
+    /// element kind or an extra element invalidates all earlier matches.
+    mutating func visitStrings(maximumCount: Int, _ body: (ByteSlice) -> Void) -> Bool {
+        guard let base = bytes.baseAddress, bytes.first == 0x5B else { return false }
+        offset = 1
+        var count = 0
+        while offset < bytes.count {
+            let byte = bytes[offset]
+            if byte == 0x5D { return offset == bytes.count - 1 }
+            if isWhitespace(byte) || byte == 0x2C {
+                offset += 1
+                continue
+            }
+            guard byte == 0x22, count < maximumCount else { return false }
+            let start = offset + 1
+            skipString()
+            body(ByteSlice(bytes: base.advanced(by: start), length: offset - start - 1))
+            count += 1
+        }
+        return false
+    }
+    #endif
 
     private func isWhitespace(_ byte: UInt8) -> Bool {
         byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
