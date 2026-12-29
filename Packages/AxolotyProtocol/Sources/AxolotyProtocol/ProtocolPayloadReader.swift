@@ -172,32 +172,52 @@ struct ProtocolPayloadReader: Sendable {
         }
     }
 
-    func validatePublicationFilter(
+    /// Validate both routes before the sink reserves or appends the first one.
+    /// Escaped JSON filters occupy their decoded length on the route.
+    func checkPublicationFilters(
+        _ filters: PublicationFilters, capability: ProtocolCapability, budget: ProtocolRouteBudget?
+    ) throws(ProtocolRouteError) {
+        let decodesJSON = codec.profile == .coaty3JSON && (capability == .advertise || capability == .update)
+        func check(_ filter: (value: ByteSlice, kind: ProtocolEventTypeFilterKind)?) throws(ProtocolRouteError) {
+            let kind = filter?.kind ?? .direct
+            let length = try publicationFilterLength(
+                filter?.value, kind: kind, eventType: capability.wireEventType, decodesJSON: decodesJSON
+            )
+            try budget?.check(capability, profile: codec.profile, filterBytes: length, kind: kind)
+        }
+        try check(filters.primary)
+        if let secondary = filters.secondary { try check(secondary) }
+    }
+
+    func publicationFilterLength(
         _ value: ByteSlice?,
         kind: ProtocolEventTypeFilterKind,
         eventType: WireEventType,
         decodesJSON: Bool
-    ) -> ProtocolError.Code? {
+    ) throws(ProtocolRouteError) -> Int? {
         if let value, decodesJSON, value.findByteIndex(0x5C) != nil {
             var storage = InlineArray<128, UInt8>(repeating: 0)
+            let length: Int
             do throws(WireDecodeError) {
-                let length = try codec.copyDecodedString(value, into: &storage)
-                let valid = withUnsafeBytes(of: storage) { bytes in
-                    eventType.validatesFilter(
-                        ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length),
-                        isObjectType: kind == .objectType
-                    )
-                }
-                return valid ? nil : .malformedFrame
+                length = try codec.copyDecodedString(value, into: &storage)
             } catch {
-                if case .payloadExceedsLimit = error.reason { return .capacityExceeded }
-                return .malformedFrame
+                if case .payloadExceedsLimit = error.reason { throw .invalid(.capacityExceeded) }
+                throw .invalid(.malformedFrame)
             }
+            let valid = withUnsafeBytes(of: storage) { bytes in
+                eventType.validatesFilter(
+                    ByteSlice(bytes: bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), length: length),
+                    isObjectType: kind == .objectType
+                )
+            }
+            guard valid else { throw .invalid(.malformedFrame) }
+            return length
         }
         if let value, value.length > 128 {
-            return eventType == .advertise || eventType == .update ? .capacityExceeded : .malformedFrame
+            throw .invalid(eventType == .advertise || eventType == .update ? .capacityExceeded : .malformedFrame)
         }
-        return eventType.validatesFilter(value, isObjectType: kind == .objectType) ? nil : .malformedFrame
+        guard eventType.validatesFilter(value, isObjectType: kind == .objectType) else { throw .invalid(.malformedFrame) }
+        return value?.length
     }
 
     /// Borrows the `object` field of a payload. Its keys are not checked yet.

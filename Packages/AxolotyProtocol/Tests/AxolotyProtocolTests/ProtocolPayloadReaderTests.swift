@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
 import Testing
-@testable import AxolotyProtocol
+@_spi(AxolotyExperimental) @testable import AxolotyProtocol
 import AxolotyWire
 
 @Suite("Protocol payload reader")
@@ -162,7 +162,12 @@ struct ProtocolPayloadReaderTests {
         _ filter: String, eventType: WireEventType, decodesJSON: Bool = false
     ) throws -> ProtocolError.Code? {
         try withBorrowedBytes(filter) { value in
-            reader.validatePublicationFilter(value, kind: .direct, eventType: eventType, decodesJSON: decodesJSON)
+            do throws(ProtocolRouteError) {
+                _ = try reader.publicationFilterLength(value, kind: .direct, eventType: eventType, decodesJSON: decodesJSON)
+                return nil
+            } catch {
+                return error.code
+            }
         }
     }
 }

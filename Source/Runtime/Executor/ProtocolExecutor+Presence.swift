@@ -104,6 +104,31 @@ extension ProtocolExecutor {
         )
     }
 
+    /// Build the same leased wire images for startup preflight and publication.
+    func presenceAnnouncements(
+        leaseMS: Int, maximumPayloadBytes: Int
+    ) throws(AxolotyError) -> [(objectID: UUID16, envelope: [UInt8])] {
+        var announcements: [(objectID: UUID16, envelope: [UInt8])] = []
+        do throws(ProtocolError) {
+            if let identity = definition.identity {
+                let envelope = try RuntimeWirePayload.cborAdvertise(
+                    identity: identity, leaseMS: leaseMS, ownerEpoch: presenceEpoch, capacity: maximumPayloadBytes
+                )
+                announcements.append((identity.id, envelope))
+            }
+            for endpoint in typedIoState.endpointRegistrations {
+                let envelope = try runtimeAdvertisePayload(
+                    objectBytes: endpoint.objectBytes, profile: wireProfile,
+                    leaseMS: leaseMS, ownerEpoch: presenceEpoch, capacity: maximumPayloadBytes
+                )
+                announcements.append((endpoint.id.uuid, envelope))
+            }
+        } catch {
+            throw presenceAdvertisementError(error)
+        }
+        return announcements
+    }
+
     /// Announces the identity and typed IO endpoints with the configured
     /// presence lease and installs their refresh records.
     ///
@@ -113,35 +138,9 @@ extension ProtocolExecutor {
     /// - Throws: ``AxolotyError`` when an envelope cannot be built or published.
     func announceRuntimePresence(epoch: UInt64, nowMS: UInt64) async throws(AxolotyError) {
         guard let configuration = definition.presence, presencePolicy == .enabled else { return }
-        let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
-        var announcements: [(objectID: UUID16, envelope: [UInt8])] = []
-        if let identity = definition.identity {
-            do {
-                let envelope = try RuntimeWirePayload.cborAdvertise(
-                    identity: identity,
-                    leaseMS: Int(configuration.leaseMS),
-                    ownerEpoch: presenceEpoch,
-                    capacity: maximumPayloadBytes
-                )
-                announcements.append((identity.id, envelope))
-            } catch {
-                throw presenceAdvertisementError(error)
-            }
-        }
-        for endpoint in typedIoState.endpointRegistrations {
-            do {
-                let envelope = try runtimeAdvertisePayload(
-                    objectBytes: endpoint.objectBytes,
-                    profile: wireProfile,
-                    leaseMS: Int(configuration.leaseMS),
-                    ownerEpoch: presenceEpoch,
-                    capacity: maximumPayloadBytes
-                )
-                announcements.append((endpoint.id.uuid, envelope))
-            } catch {
-                throw presenceAdvertisementError(error)
-            }
-        }
+        let announcements = try presenceAnnouncements(
+            leaseMS: Int(configuration.leaseMS), maximumPayloadBytes: definition.capacities.protocolMaximumPayloadBytes
+        )
         localPresence.removeAll { $0.owner == .runtime }
         guard localPresence.count + announcements.count <= definition.capacities.protocolMaximumObjects else {
             throw .invalidConfiguration(

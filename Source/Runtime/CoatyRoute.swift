@@ -44,12 +44,10 @@ package enum CoatyRoute {
         let namespaceStorage = namespaceBytes.isEmpty ? [UInt8(0)] : namespaceBytes
         let filterBytes = eventTypeFilter ?? []
         let filterStorage = filterBytes.isEmpty ? [UInt8(0)] : filterBytes
-        let filterLength = eventTypeFilter.map { $0.count + (eventTypeFilterKind == .objectType ? 2 : 1) } ?? 0
-        let prefixLength = Int(profile.protocolName.utf8CodeUnitCount)
-            + 1
-            + Int(profile.protocolVersion.utf8CodeUnitCount)
-            + 1
-        let capacity = prefixLength + namespaceBytes.count + 1 + 3 + filterLength + 1 + 36 + (key.correlationID == nil ? 0 : 37)
+        let capacity = ProtocolRouteBudget.byteCount(
+            profile: profile, namespaceBytes: namespaceBytes.count, capability: key.capability,
+            filterBytes: eventTypeFilter?.count, kind: eventTypeFilterKind
+        )
         var bytes = [UInt8](repeating: 0, count: capacity)
         // The buffer helpers are `rethrows`, so the build closure returns `nil`
         // on a wire-encode failure instead of throwing through them. The typed

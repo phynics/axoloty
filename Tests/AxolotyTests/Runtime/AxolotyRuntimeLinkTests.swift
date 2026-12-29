@@ -2,7 +2,7 @@
 
 import Synchronization
 import Testing
-@_spi(AxolotyRuntimeAdapter) @testable import Axoloty
+@_spi(AxolotyExperimental) @_spi(AxolotyRuntimeAdapter) @testable import Axoloty
 import AxolotyObjectModel
 import AxolotyProtocol
 import AxolotyTestSupport
@@ -68,6 +68,26 @@ struct AxolotyRuntimeLinkTests {
         #expect(await counts.next() == 0)
         await runtime.close()
         #expect(await counts.next() == nil)
+    }
+
+    @Test("link repetitions reuse admitted wire images at the route boundary")
+    func constrainedRepetition() async throws {
+        let limits = try RuntimeCapacities(
+            protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
+            protocolCapabilities: ProtocolCapabilities(.advertise, .deadvertise, .discover, .resolve)
+        ).enforcingPublicationLimits()
+        let runtime = try makeRuntime(capacities: limits, namespace: String(repeating: "n", count: 42))
+        try await runtime.start()
+        defer { await runtime.stop() }
+        #expect(await runtime.request(discover()) == .accepted)
+        try await runtime.expectPublications(2, on: base)
+        let sent = await base.publications()
+        #expect(sent.last?.route.utf8.count == 128)
+        transport.report(1, hasNewLink: true)
+        try await clock.waitForSleeper()
+        clock.advance(by: 100)
+        try await runtime.expectPublications(4, on: base)
+        #expect(Array(await base.publications().suffix(2)) == sent)
     }
 
     @Test("a new link repeats the identity and the open Discover once")
@@ -232,9 +252,9 @@ struct AxolotyRuntimeLinkTests {
         await runtime.stop()
     }
 
-    private func makeRuntime(capacities: RuntimeCapacities? = nil) throws -> AxolotyRuntime {
+    private func makeRuntime(capacities: RuntimeCapacities? = nil, namespace: String = "links") throws -> AxolotyRuntime {
         let builder = try RuntimeBuilder(
-            identity: try RuntimeIdentity(id: .zero, name: "linked"), namespace: "links",
+            identity: try RuntimeIdentity(id: .zero, name: "linked"), namespace: namespace,
             capacities: try capacities ?? RuntimeCapacities()
         )
         return AxolotyRuntime(

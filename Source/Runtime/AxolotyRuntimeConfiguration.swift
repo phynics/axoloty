@@ -63,6 +63,22 @@ public struct RuntimeCapacities: Sendable, Equatable {
     public let protocolMaximumPayloadBytes: Int
     /// Maximum byte count for an inbound profile topic or external IO route.
     public let protocolMaximumTopicBytes: Int
+    private(set) var enforcesPublicationLimits = false
+
+    /// Applies the configured inbound topic limit to publications as well.
+    ///
+    /// Declare only the capabilities this binding uses. Startup checks each
+    /// role and lifecycle frame. Dynamic publications are checked as a batch
+    /// before state changes. This makes no assumption about peer capacity.
+    ///
+    /// - Returns: A copy with local publication preflight enabled.
+    @_spi(AxolotyExperimental)
+    public func enforcingPublicationLimits() -> Self {
+        var result = self
+        result.enforcesPublicationLimits = true
+        return result
+    }
+
     /// Maximum active protocol objects accepted by the shared processor.
     public let protocolMaximumObjects: Int
     /// Maximum pending protocol correlations accepted by the shared processor.
@@ -96,6 +112,7 @@ public struct RuntimeCapacities: Sendable, Equatable {
         ioCatalogue = base.ioCatalogue
         protocolMaximumPayloadBytes = hosted.maximumPayloadBytes
         protocolMaximumTopicBytes = base.protocolMaximumTopicBytes
+        enforcesPublicationLimits = base.enforcesPublicationLimits
         protocolMaximumObjects = base.protocolMaximumObjects
         protocolMaximumPendingCorrelations = base.protocolMaximumPendingCorrelations
         protocolCapabilities = base.protocolCapabilities

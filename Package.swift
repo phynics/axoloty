@@ -288,6 +288,7 @@ let package = Package(
                 "Runtime/Executor/ProtocolExecutor+Links.swift",
                 "Runtime/Executor/ProtocolExecutor+Liveliness.swift",
                 "Runtime/Executor/ProtocolExecutor+Presence.swift",
+                "Runtime/Executor/ProtocolExecutor+PublicationLimits.swift",
                 "Runtime/Executor/ProtocolExecutor+Ingress.swift",
                 "Runtime/Executor/ProtocolExecutor+Events.swift",
                 "Runtime/Executor/ProtocolExecutor+Requests.swift",

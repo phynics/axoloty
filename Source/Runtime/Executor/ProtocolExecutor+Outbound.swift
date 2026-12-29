@@ -160,13 +160,21 @@ extension ProtocolExecutor {
             payload = try RuntimeLifecyclePayload.deadvertise(
                 identity,
                 endpoints: endpoints,
-                capacity: definition.capacities.protocolMaximumPayloadBytes,
+                capacity: definition.capacities.enforcesPublicationLimits
+                    ? max(WireBufferConfig.maxPayloadSize, definition.capacities.protocolMaximumPayloadBytes)
+                    : definition.capacities.protocolMaximumPayloadBytes,
                 profile: wireProfile
             )
         } catch {
             throw .invalidConfiguration(
                 option: "lastWill",
                 reason: "cannot encode the identity and every IO endpoint in one bounded Deadvertise"
+            )
+        }
+        let limit = definition.capacities.protocolMaximumPayloadBytes
+        guard payload.count <= limit else {
+            throw .invalidConfiguration(
+                option: "protocolMaximumPayloadBytes", reason: "deadvertise requires \(payload.count) payload bytes, local limit \(limit)"
             )
         }
         let topic = try CoatyRoute.route(

@@ -111,13 +111,7 @@ extension ProtocolExecutor {
         case .externalRouteActivated, .externalRouteDeactivated: return
         }
         guard let correlation = routingKey.correlationID else { return }
-        let responseCapability: ProtocolCapability
-        switch routingKey.capability {
-        case .discover: responseCapability = .resolve
-        case .query: responseCapability = .retrieve
-        case .update: responseCapability = .complete
-        case .call: responseCapability = .returnEvent
-        default:
+        guard let responseCapability = responseFamily(for: routingKey.capability) else {
             emit(.init(kind: .handlerFailed, detail: "handler completion is not a request family"))
             return
         }
@@ -230,6 +224,18 @@ private extension RuntimeHandlerResult {
             return .invalid("remote error could not be encoded")
         case .noResponse, .remoteError:
             return .retained(RuntimeHeld(value: self, lease: nil))
+        }
+    }
+}
+
+extension ProtocolExecutor {
+    func responseFamily(for request: ProtocolCapability) -> ProtocolCapability? {
+        switch request {
+        case .discover: .resolve
+        case .query: .retrieve
+        case .update: .complete
+        case .call: .returnEvent
+        default: nil
         }
     }
 }
