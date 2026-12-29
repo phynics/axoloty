@@ -254,6 +254,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     // call that is not mutating: 105 KB for 256 rows, or 209 KB in a debug
     // build. A mutating call works in place. The host runtime uses these ones.
 
+    /// Returns the binding budget without copying the processor onto the host stack.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func routeBudgetInPlace() -> ProtocolRouteBudget? { routeBudget }
+
     /// Returns ``state`` without a copy of the processor.
     @_spi(AxolotyRuntimeAdapter)
     public mutating func stateInPlace() -> ProtocolStateSnapshot { state }
