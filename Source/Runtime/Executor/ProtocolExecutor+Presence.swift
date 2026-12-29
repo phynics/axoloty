@@ -257,6 +257,7 @@ extension ProtocolExecutor {
     private func presenceTick(epoch: UInt64) -> UInt64? {
         guard !Task.isCancelled, state == .running, transportEpoch == epoch else { return nil }
         let nowMS = presenceClock.nowMS()
+        if !orderedReaders.isEmpty { expireOrderedRounds(at: nowMS) }
         removePeerPresence(nowMS: nowMS)
         publishDuePresence(nowMS: nowMS)
         return nowMS
@@ -305,12 +306,12 @@ extension ProtocolExecutor {
         for _ in 0..<definition.capacities.protocolMaximumObjects {
             guard let expired = processor.expirePresence(nowMS: atMS) else { break }
             removed = true
-            reportPresenceExpiry(sourceID: expired.sourceID, objectID: expired.objectID, atMS: atMS)
+            reportPresenceExpiry(sourceID: expired.sourceID, objectID: expired.objectID, atMS: nowMS)
         }
         for host in takeLostHosts(nowMS: nowMS) {
             while let objectID = processor.endPresence(sourceID: host.sourceID, ownerEpoch: host.ownerEpoch) {
                 removed = true
-                reportPresenceExpiry(sourceID: host.sourceID, objectID: objectID, atMS: atMS)
+                reportPresenceExpiry(sourceID: host.sourceID, objectID: objectID, atMS: nowMS, hostLost: true)
             }
         }
         if removed {
@@ -318,9 +319,12 @@ extension ProtocolExecutor {
         }
     }
 
-    private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt32) {
+    private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt64, hostLost: Bool = false) {
+        if !orderedReaders.isEmpty {
+            observeOrderedExpiry(source: sourceID, object: objectID, reason: hostLost ? .hostLost : .expired, at: atMS)
+        }
         let result = presenceExpiryContinuation.yield(
-            RuntimePresenceExpiry(sourceID: sourceID, objectID: objectID, atMS: atMS)
+            RuntimePresenceExpiry(sourceID: sourceID, objectID: objectID, atMS: UInt32(truncatingIfNeeded: atMS))
         )
         if case .dropped = result { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
     }

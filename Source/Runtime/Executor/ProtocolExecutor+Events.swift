@@ -5,7 +5,7 @@
 
 // Event delivery: selectors, registered streams and scoped observers.
 extension ProtocolExecutor {
-    func emitRegisteredEvents(for delivery: BorrowedProtocolDelivery, owned: OwnedProtocolAction, nowMS: UInt32, lease: RuntimeFrameLease? = nil) {
+    func emitRegisteredEvents(for delivery: BorrowedProtocolDelivery, owned: OwnedProtocolAction, nowMS: UInt32, lease: RuntimeFrameLease? = nil, commitMS: UInt64? = nil) {
         let payload: [UInt8]
         switch owned {
         case .deliver(let value): payload = value.payload
@@ -33,6 +33,14 @@ extension ProtocolExecutor {
             return RuntimeEventValue(
                 family: self.eventFamily(for: delivery.routingKey.capability), context: context, value: payload
             )
+        }
+        if let commitMS, !orderedReaders.isEmpty {
+            switch delivery.routingKey.capability {
+            case .advertise, .deadvertise, .resolve, .channel:
+                observeOrderedDelivery(makeValue(), lease: lease, at: commitMS)
+            default:
+                break
+            }
         }
         let matching = eventRegistrations.filter { registration in
             registration.continuation.isAccepting

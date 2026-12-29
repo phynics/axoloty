@@ -218,6 +218,10 @@ actor ProtocolExecutor {
     private var lastTerminationWaiterID: UInt64 = 0
     /// Scoped requests and observations, in installation order.
     var scopes: [RuntimeScope] = []
+    /// Experimental readers share this actor and at most one additional sleeper.
+    var orderedReaders: [OrderedSubscription] = []
+    var orderedDeadline: UInt64?
+    var orderedDeadlineTask: Task<Void, Never>?
     /// Never reused, so a late retirement cannot reach a newer scope.
     var lastScopeID: UInt64 = 0
     /// Shared by all scopes of a hosted runtime.
@@ -888,6 +892,7 @@ actor ProtocolExecutor {
         let previous = state
         guard previous != next else { return }
         state = next
+        if !orderedReaders.isEmpty { transitionOrderedReaders(to: next) }
         let observation = RuntimeLifecycleObservation(
             from: previous,
             to: next,

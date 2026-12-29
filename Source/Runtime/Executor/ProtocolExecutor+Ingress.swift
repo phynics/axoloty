@@ -117,8 +117,10 @@ extension ProtocolExecutor {
                             maximumActionCount: maximumActionCount,
                             releaseCapacity: mayRelease ? remainingReleaseCapacity : nil
                         )
+                        let commitMS = orderedReaders.isEmpty ? nil : presenceClock.nowMS()
+                        if let commitMS { expireOrderedRounds(at: commitMS) }
                         let processorNowMS = presencePolicy == .enabled && capability == .advertise
-                            ? UInt32(truncatingIfNeeded: presenceClock.nowMS())
+                            ? UInt32(truncatingIfNeeded: commitMS ?? presenceClock.nowMS())
                             : nowMS
                         let outcome = processor.processInbound(
                             .profile(borrowed),
@@ -136,11 +138,15 @@ extension ProtocolExecutor {
                             return .ignored
                         }
                         if case .accepted = outcome {
+                            if let commitMS, presencePolicy == .enabled,
+                               capability == .advertise, actionSink.count == 0 {
+                                observeOrderedRenewal(source: sourceID, payload: payload, receiptMS: nowMS, at: commitMS)
+                            }
                             if (capability == .advertise || capability == .deadvertise),
                                hasDelivery(for: capability) {
                                 inboundPresence = (capability, sourceID, payload)
                             }
-                            dispatchActions(nowMS: nowMS, payload: payload, lease: lease)
+                            dispatchActions(nowMS: nowMS, payload: payload, lease: lease, commitMS: commitMS)
                         }
                         return outcome
                     } catch {
@@ -232,7 +238,8 @@ extension ProtocolExecutor {
         payload: [UInt8],
         lease: RuntimeFrameLease?,
         presence: (token: RuntimePresencePublicationToken, isAnnouncement: Bool)? = nil,
-        usesReplyRoom: Bool = false
+        usesReplyRoom: Bool = false,
+        commitMS: UInt64? = nil
     ) {
         var effects: [RuntimeQueuedTransportEffect] = []
         effects.reserveCapacity(actionSink.count)
@@ -247,7 +254,7 @@ extension ProtocolExecutor {
             switch borrowed {
             case .deliver(let delivery):
                 recordInboundResponse(delivery)
-                emitRegisteredEvents(for: delivery, owned: action, nowMS: nowMS, lease: lease)
+                emitRegisteredEvents(for: delivery, owned: action, nowMS: nowMS, lease: lease, commitMS: commitMS)
                 dispatchToHandler(action, operation: operationName(for: delivery), lease: lease)
                 dispatchIoActorIfRegistered(action, nowMS: nowMS, lease: lease)
             case .associationChanged(let transition):

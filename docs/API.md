@@ -557,6 +557,20 @@ an object lost its slot or show every change between reads. Before removing a
 catalog entry, check for newer evidence and discard stale results from another
 runtime or an older `transportEpoch` of this runtime.
 
+#### Experimental ordered reader
+
+With `@_spi(AxolotyExperimental) import Axoloty`, use
+`withOrderedReader(objectTypes:sourceID:objectID:channel:limits:_:)` on a
+running host runtime. The reader starts empty, observes matching peer
+objects and can issue one Discover at a time. Read batches serially with
+`next()`. Check `isCurrent(_:)` after asynchronous decoding. A reset
+invalidates earlier work. A gap ends the reader and requires a fresh
+attachment. The caller owns the runtime and any retry policy.
+
+The [host trial](./proposals/scoped-reader-trial.md#experimental-ordered-reader)
+describes ordering, capacity limits and remaining consumer checks.
+This SPI may change or disappear in any release.
+
 ### Scoped requests and observations
 
 The scoped calls own the correlation, the buffer and the cleanup for one unit

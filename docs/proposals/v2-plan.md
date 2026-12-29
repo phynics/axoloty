@@ -95,7 +95,9 @@ set a limit on the claim. Separate three outcomes.
 ### C. Find the smallest missing runtime behavior
 
 The [paused reader trial](./scoped-reader-trial.md) records the gaps in the
-current scopes and the facts supplied only by a test fixture.
+original scopes. The [experimental ordered reader](./scoped-reader-trial.md#experimental-ordered-reader)
+supplies commit order and recovery generations from the host executor.
+Both consumers still need to test it with their own policies.
 
 Use the [existing scopes](../API.md#scoped-requests-and-observations),
 an injected clock and a paused reader. Start with W3 and L1. Attach with
