@@ -388,8 +388,8 @@ private extension ProtocolExecutor {
 }
 
 extension AxolotyRuntimeLinkTests {
-    @Test("L3 open Discover at teardown", arguments: ["stop", "close", "transport", "failure", "cancel", "race"])
-    func scopedReaderRetirement(path: String) async throws {
+    @Test("L3 open Discover at teardown", arguments: ["stop", "close", "transport", "failure", "cancel"], [false, true])
+    func scopedReaderRetirement(path: String, race: Bool) async throws {
         var builder = try RuntimeBuilder(identity: RuntimeIdentity(id: .zero, name: "linked"), namespace: "links")
         let strict = try builder.events(matching: .family(.channel), buffering: .fail(capacity: 1))
         defer { withExtendedLifetime(strict) {} }
@@ -409,6 +409,8 @@ extension AxolotyRuntimeLinkTests {
         #expect(await runtime.executor.readerCacheBytes() == 2)
         transport.report(1, hasNewLink: true)
         try await clock.waitForSleeper()
+        let last = try resolve(from: secondHost, objectID: firstHost, round: id)
+        async let lastReceipt: RuntimeReceipt = race ? runtime.receive(last) : .ignored
         switch path {
         case "stop": await runtime.stop()
         case "close": await runtime.close()
@@ -419,16 +421,18 @@ extension AxolotyRuntimeLinkTests {
                 let bytes = Array(#"{"privateData":{"n":\#(value)}}"#.utf8)
                 _ = await runtime.receive(.profile(route: route, payload: bytes, nowMS: 7))
             }
-        case "race":
-            let last = try resolve(from: secondHost, objectID: firstHost, round: id)
-            async let receipt = runtime.receive(last)
-            task.cancel()
-            _ = await receipt
         default: task.cancel()
         }
+        let receipt = await lastReceipt
         let terminal = try await task.value
-        if path == "race" || path == "cancel" {
-            #expect(terminal.completion == .cancelled || (path == "race" && terminal.completion == .limitReached))
+        if terminal.completion == .limitReached {
+            #expect(race)
+            #expect(receipt == .accepted)
+            #expect(terminal.replies.map(\.context.sourceID) == [firstHost, secondHost])
+        } else {
+            #expect(terminal.completion == (path == "cancel" ? .cancelled : .disconnected))
+        }
+        if path == "cancel" {
             #expect(await runtime.state() == .running)
             // Characterize the gap. The payload and its answer cache remain
             // reachable until the pending repetition prunes closed requests.
@@ -436,16 +440,13 @@ extension AxolotyRuntimeLinkTests {
             clock.advance(by: 100)
             try await runtime.expectPublications(3, on: base)
             #expect(await base.publications().filter { $0.route.contains("/DSC/") }.count == 1)
-        } else {
-            #expect(terminal.completion == .disconnected)
-            if path == "transport" {
-                // Transport loss leaves the runtime available for a reconnect.
-                // A pending link timer and its request can outlive the collector.
-                #expect(await runtime.state() == .reconnecting)
-                #expect(await runtime.executor.readerCacheBytes() == 2)
-                #expect(clock.sleeperCount == 1)
-                await runtime.close()
-            }
+        } else if path == "transport" {
+            // Transport loss leaves the runtime available for a reconnect.
+            // A pending link timer and its request can outlive the collector.
+            try await waitUntil("transport interruption") { await runtime.state() == .reconnecting }
+            #expect(await runtime.executor.readerCacheBytes() == 2)
+            #expect(clock.sleeperCount == 1)
+            await runtime.close()
         }
         try await waitUntil("link cleanup") {
             let bytes = await runtime.executor.readerCacheBytes()
