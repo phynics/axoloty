@@ -267,12 +267,14 @@ struct AxolotyRuntimeLinkTests {
         .discover(correlationID: correlationID, payload: Array("{}".utf8), timeoutMS: nil)
     }
 
-    private func resolve(from sourceID: UUID16, objectID: UUID16) throws -> RuntimeInboundFrame {
+    private func resolve(
+        from sourceID: UUID16, objectID: UUID16, type: String = "test.Object", round: UUID16? = nil
+    ) throws -> RuntimeInboundFrame {
         let route = try CoatyRoute.route(
-            for: ProtocolRoutingKey(capability: .resolve, sourceID: sourceID, correlationID: correlationID),
+            for: ProtocolRoutingKey(capability: .resolve, sourceID: sourceID, correlationID: round ?? correlationID),
             namespace: "links", profile: .coaty3JSON
         )
-        let object = #"{"objectId":"\#(CoatyRoute.uuidString(objectID))","coreType":"CoatyObject","objectType":"test.Object","name":"n"}"#
+        let object = #"{"objectId":"\#(CoatyRoute.uuidString(objectID))","coreType":"CoatyObject","objectType":"\#(type)","name":"n"}"#
         return .profile(route: route, payload: Array(#"{"object":\#(object)}"#.utf8), nowMS: 1)
     }
 }
@@ -374,5 +376,145 @@ private final class LinkTestClock: Sendable {
         } onCancel: {
             state.withLock { $0.sleepers.removeValue(forKey: id) }?.continuation.resume()
         }
+    }
+}
+
+private extension ProtocolExecutor {
+    // Observe retained publications without a link report or a subsequent
+    // Discover, either of which could clean up an already closed request.
+    func readerCacheBytes() -> Int {
+        links.openDiscovers.values.reduce(0) { $0 + $1.publication.payload.count }
+    }
+}
+
+extension AxolotyRuntimeLinkTests {
+    @Test("L3 open Discover at teardown", arguments: ["stop", "close", "transport", "failure", "cancel"], [false, true])
+    func scopedReaderRetirement(path: String, race: Bool) async throws {
+        var builder = try RuntimeBuilder(identity: RuntimeIdentity(id: .zero, name: "linked"), namespace: "links")
+        let strict = try builder.events(matching: .family(.channel), buffering: .fail(capacity: 1))
+        defer { withExtendedLifetime(strict) {} }
+        let runtime = AxolotyRuntime(
+            definition: try builder.finish(), transport: transport, presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        try await runtime.start()
+        let task = Task {
+            try await runtime.collect(.discover(payload: Array("{}".utf8)), limit: 2, deadline: .now.advanced(by: .seconds(10)))
+        }
+        defer { task.cancel() }
+        try await runtime.expectPublications(2, on: base)
+        let segment = try #require(await base.publications().last?.route.split(separator: "/").last)
+        let id = try #require(UUID16(parsing: String(segment)))
+        let first = try resolve(from: firstHost, objectID: firstHost, round: id)
+        #expect(await runtime.receive(first) == .accepted)
+        #expect(await runtime.executor.readerCacheBytes() == 2)
+        transport.report(1, hasNewLink: true)
+        try await clock.waitForSleeper()
+        let last = try resolve(from: secondHost, objectID: firstHost, round: id)
+        async let lastReceipt: RuntimeReceipt = race ? runtime.receive(last) : .ignored
+        switch path {
+        case "stop": await runtime.stop()
+        case "close": await runtime.close()
+        case "transport": await base.reportFailure()
+        case "failure":
+            let route = "coaty/3/links/CHN:probe/\(CoatyRoute.uuidString(firstHost))"
+            for value in 1...2 {
+                let bytes = Array(#"{"privateData":{"n":\#(value)}}"#.utf8)
+                _ = await runtime.receive(.profile(route: route, payload: bytes, nowMS: 7))
+            }
+        default: task.cancel()
+        }
+        let receipt = await lastReceipt
+        let terminal = try await task.value
+        if terminal.completion == .limitReached {
+            #expect(race)
+            #expect(receipt == .accepted)
+            #expect(terminal.replies.map(\.context.sourceID) == [firstHost, secondHost])
+        } else {
+            #expect(terminal.completion == (path == "cancel" ? .cancelled : .disconnected))
+        }
+        if path == "cancel" {
+            #expect(await runtime.state() == .running)
+            // Characterize the gap. The payload and its answer cache remain
+            // reachable until the pending repetition prunes closed requests.
+            #expect(await runtime.executor.readerCacheBytes() == 2)
+            clock.advance(by: 100)
+            try await runtime.expectPublications(3, on: base)
+            #expect(await base.publications().filter { $0.route.contains("/DSC/") }.count == 1)
+        } else if path == "transport" {
+            // Transport loss leaves the runtime available for a reconnect.
+            // A pending link timer and its request can outlive the collector.
+            try await waitUntil("transport interruption") { await runtime.state() == .reconnecting }
+            #expect(await runtime.executor.readerCacheBytes() == 2)
+            #expect(clock.sleeperCount == 1)
+            await runtime.close()
+        }
+        try await waitUntil("link cleanup") {
+            let bytes = await runtime.executor.readerCacheBytes()
+            return bytes == 0 && clock.sleeperCount == 0
+        }
+        #expect(await runtime.scopeSnapshotForTesting().scopeIDs.isEmpty)
+        #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
+        await runtime.close()
+    }
+
+    @Test("L4 a repeated open Discover can redeliver the 257th key")
+    func scopedReaderCacheLimit() async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        try await runtime.observe(.family(.resolve), overflow: .lossSensitive(capacity: 2)) { stream in
+            var events = stream.makeAsyncIterator()
+            #expect(await runtime.request(discover()) == .accepted)
+            try await runtime.expectPublications(2, on: base)
+            var seen: Set<[UInt8]> = []
+            var last = firstHost
+            for index in 0...256 {
+                last = try #require(UUID16(parsing: "00000000-0000-4000-8000-\(100_000_000_000 + index)"))
+                #expect(await runtime.receive(try resolve(from: firstHost, objectID: last)) == .accepted)
+                let event = try await nextValue(&events)
+                #expect(event.context.sourceID == firstHost)
+                #expect(seen.insert(event.value).inserted)
+            }
+            transport.report(1, hasNewLink: true)
+            try await clock.waitForSleeper()
+            clock.advance(by: 100)
+            try await runtime.expectPublications(4, on: base)
+            #expect(await runtime.receive(try resolve(from: firstHost, objectID: last)) == .accepted)
+            let repeated = try await nextValue(&events)
+            #expect(!seen.insert(repeated.value).inserted)
+            #expect(seen.count == 257)
+        }
+        #expect(await runtime.cancel(correlationID: correlationID))
+        // No repetition pending. A quiet borrowed runtime can hold this
+        // request after cancellation even though its correlation retired.
+        #expect(await runtime.executor.readerCacheBytes() == 2)
+        await runtime.close()
+        #expect(await runtime.executor.readerCacheBytes() == 0)
+    }
+
+    @Test("L5 type correction needs a new Discover after link repetition")
+    func scopedReaderTypeCorrection() async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        #expect(await runtime.request(discover()) == .accepted)
+        try await runtime.expectPublications(2, on: base)
+        let wrong = try resolve(from: firstHost, objectID: secondHost, type: "other.Type")
+        #expect(await runtime.receive(wrong) == .accepted)
+        transport.report(1, hasNewLink: true)
+        try await clock.waitForSleeper()
+        clock.advance(by: 100)
+        try await runtime.expectPublications(4, on: base)
+        let valid = try resolve(from: firstHost, objectID: secondHost)
+        #expect(await runtime.receive(valid) == .ignored)
+        #expect(await runtime.cancel(correlationID: correlationID))
+        let next = RuntimeRequest.discover(correlationID: secondHost, payload: Array("{}".utf8), timeoutMS: nil)
+        #expect(await runtime.request(next) == .accepted)
+        try await runtime.expectPublications(5, on: base)
+        let corrected = try resolve(from: firstHost, objectID: secondHost, round: secondHost)
+        #expect(await runtime.receive(corrected) == .accepted)
+        let sends = await base.publications().filter { $0.route.contains("/DSC/") }.map(\.route)
+        try #require(sends.count == 3)
+        #expect(sends[0] == sends[1])
+        #expect(sends[1] != sends[2])
+        await runtime.close()
     }
 }
