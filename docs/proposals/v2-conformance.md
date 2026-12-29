@@ -279,6 +279,9 @@ generation or a resume timestamp. Keep the fallback during evaluation.
 
 ## Commands and compatibility
 
+See the [two-provider trial](./command-recovery-trial.md) for the ordered inputs,
+per-provider counts and release comparisons.
+
 Use hosted Call and Update fixtures. Count invocations and actual effects
 at **each** provider. Verify pre-admission refusal yields zero invocations.
 After admission, let two matching providers act, discard all replies and
