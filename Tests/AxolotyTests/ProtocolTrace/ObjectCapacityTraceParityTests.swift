@@ -6,7 +6,7 @@ import AxolotyStaticRuntime
 import AxolotyTestSupport
 import AxolotyWire
 import Testing
-@testable import Axoloty
+@_spi(AxolotyExperimental) @testable import Axoloty
 
 /// A runtime tracks a fixed number of objects, its own and those of its peers
 /// together. These cases state what happens above that limit (ADR 0021). A host
@@ -35,6 +35,7 @@ extension ProtocolTraceTests {
             #expect(pair.lastActionCount == 1)
         }
         #expect(await pair.host.diagnosticsSnapshot().activeObjects == capacity)
+        #expect(await pair.host.peerTrackingSnapshot()?.objects.count == capacity)
         // An untracked object is new each time. A tracked one is not.
         #expect(try await pair.receive(peer: 1, object: capacity + 5) == .accepted)
         #expect(pair.lastActionCount == 1)
@@ -105,6 +106,10 @@ extension ProtocolTraceTests {
         try await advertise(2)
         #expect(await events.next()?.context.isTracked == false)
 
+        let before = try #require(await host.peerTrackingSnapshot())
+        let first = try capacityObjectID(owner: 1, index: 1)
+        #expect(before.objects == [RuntimeTrackedPeerObject(sourceID: peer, objectID: first, hasPresenceLease: kind.hasPresence)])
+
         // The runtime's own object takes the slot of peer object 1.
         let ownID = try capacityObjectID(owner: 0, index: 1)
         let own = try capacityObject(ownID, profile: kind.profile)
@@ -117,8 +122,17 @@ extension ProtocolTraceTests {
         let local = try #require(await events.next())
         #expect(local.context.provenance == .local)
         #expect(local.context.isTracked == nil)
+        #expect(await host.peerTrackingSnapshot()?.objects.isEmpty == true)
+        #expect(before.objects.first?.objectID == first)
         try await advertise(1)
         #expect(await events.next()?.context.isTracked == false)
+
+        if kind.hasPresence {
+            for _ in 0..<2 {
+                try await advertise(2)
+                #expect(await events.next()?.context.isTracked == false)
+            }
+        }
 
         // The slot is free again. The withdrawal itself has no value.
         let withdrawal = try RuntimeWirePayload.deadvertise(uuid: ownID, profile: kind.profile)
@@ -132,6 +146,10 @@ extension ProtocolTraceTests {
         // A reconnect keeps peer object 2 only if it has a lease. Without one,
         // the next Advertise takes the slot.
         await host.reconnect()
+        let after = try #require(await host.peerTrackingSnapshot())
+        #expect(after.transportEpoch != before.transportEpoch)
+        let second = try capacityObjectID(owner: 1, index: 2)
+        #expect(after.objects.map(\.objectID) == (kind.hasPresence ? [second] : []))
         try await advertise(1)
         #expect(await events.next()?.context.isTracked == !kind.hasPresence)
         await host.close()
@@ -190,6 +208,10 @@ extension ProtocolTraceTests {
             #expect(receipt == .accepted)
         }
         #expect(await host.diagnosticsSnapshot().activeObjects == 256)
+        let tracked = try #require(await host.peerTrackingSnapshot())
+        #expect(tracked.objects.count == 256)
+        #expect(tracked.objects.allSatisfy { !$0.hasPresenceLease })
+        #expect(Set(tracked.objects.map(\.objectID)) == Set(shared.objectIDs()))
         #expect(await host.conformanceObservation().state.activeObjectIDs == shared.objectIDs())
 
         // The peer leaves with one frame for each eight objects.
@@ -295,16 +317,19 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
     let kind: ProtocolTraceTests.ObjectCapacityCase
     let host: AxolotyRuntime
     let transport: TestTransport
-    private var runtime: StaticRuntime<capacity, 512>
+    fileprivate var runtime: StaticRuntime<capacity, 512>
     private let source: UUID16
+    let clock: PresenceTestClock
+    var now: UInt32 = 0
     /// The number of actions of the last step, the same on both legs.
     private(set) var lastActionCount = 0
     private(set) var associationCount = 0
 
-    init(_ kind: ProtocolTraceTests.ObjectCapacityCase) async throws {
+    init(_ kind: ProtocolTraceTests.ObjectCapacityCase, limit: Int = capacity) async throws {
         let source = try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000100"))
         let transport = TestTransport(wireProfile: kind.profile)
-        let capacities = try RuntimeCapacities(protocolMaximumObjects: capacity)
+        let clock = PresenceTestClock()
+        let capacities = try RuntimeCapacities(protocolMaximumObjects: limit)
         let host = AxolotyRuntime(
             definition: try (kind.hasPresence
                 ? RuntimeBuilder(
@@ -313,10 +338,10 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
                 )
                 : RuntimeBuilder(sourceID: source, namespace: "capacity", capacities: capacities)).finish(),
             transport: transport,
-            presence: RuntimePresenceEnvironment(clock: ParityClock().clock)
+            presence: RuntimePresenceEnvironment(clock: clock.clock)
         )
         let definition = try StaticRuntimeDefinition<512>(
-            registryID: ObjectID(uuid: source),
+            registryID: ObjectID(uuid: source), maximumObjects: limit,
             wireCodec: WireCodec(profile: kind.profile),
             presencePolicy: kind.hasPresence ? .enabled : .disabled
         )
@@ -324,6 +349,7 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
 
         // Nothing may throw from here on: a noncopyable value cannot be
         // destroyed while it is only partly initialized.
+        self.clock = clock
         self.kind = kind
         self.source = source
         self.transport = transport
@@ -334,13 +360,14 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
     }
 
     mutating func receive(
-        peer: Int, object index: Int, coreType: StaticString = "CoatyObject"
+        peer: Int, object index: Int, coreType: StaticString = "CoatyObject",
+        owner: Int? = nil, epoch: Int? = 1
     ) async throws -> ProtocolProcessOutcome {
         let object = try capacityObject(
-            capacityObjectID(owner: peer, index: index), coreType: coreType, profile: kind.profile
+            capacityObjectID(owner: owner ?? peer, index: index), coreType: coreType, profile: kind.profile
         )
         let payload = try RuntimeWirePayload.advertiseEnvelope(
-            object: object, leaseMS: kind.hasPresence ? 45_000 : nil, ownerEpoch: kind.hasPresence ? 1 : nil,
+            object: object, leaseMS: kind.hasPresence && epoch != nil ? 45_000 : nil, ownerEpoch: kind.hasPresence ? epoch : nil,
             profile: kind.profile
         )
         return try await receive(.advertise, from: peer, payload: payload)
@@ -392,7 +419,7 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
                 object: object, leaseMS: 45_000, ownerEpoch: 1, profile: kind.profile
             )
         } else {
-            receipt = await host.publish(.advertise(payload), nowMS: 0)
+            receipt = await host.publish(.advertise(payload), nowMS: now)
         }
         let observed = await host.conformanceObservation()
         if case .publish(let publication) = observed.actions.first {
@@ -413,23 +440,23 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
             uuid: capacityObjectID(owner: 0, index: index), profile: kind.profile
         )
         let written = await transport.deliveredMessages().count
-        let receipt = await host.publish(.deadvertise(payload), nowMS: 0)
+        let receipt = await host.publish(.deadvertise(payload), nowMS: now)
         #expect(receipt == .accepted)
         try check(send(.deadvertise, payload: payload), receipt, await host.conformanceObservation())
         try await waitUntil("the withdrawal") { await transport.deliveredMessages().count == written + 1 }
     }
 
-    private mutating func send(_ capability: ProtocolCapability, payload: [UInt8]) -> ProtocolProcessOutcome {
+    fileprivate mutating func send(_ capability: ProtocolCapability, payload: [UInt8], correlation: UUID16? = nil) -> ProtocolProcessOutcome {
         payload.withUnsafeBufferPointer { bytes in
             guard let operation = try? ProtocolLocalOperation(
-                capability: capability, sourceID: source,
+                capability: capability, sourceID: source, correlationID: correlation,
                 payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count)
             ) else { return .rejected(.malformedPayload) }
-            return runtime.send(operation, nowMS: 0)
+            return runtime.send(operation, nowMS: now)
         }
     }
 
-    private mutating func receive(
+    fileprivate mutating func receive(
         _ capability: ProtocolCapability, from peer: Int, payload: [UInt8]
     ) async throws -> ProtocolProcessOutcome {
         let filter: String? = switch capability {
@@ -443,13 +470,13 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
             eventTypeFilter: filter.map { Array($0.utf8) },
             profile: kind.profile
         )
-        let receipt = await host.receive(.profile(route: route, payload: payload, nowMS: 0))
+        let receipt = await host.receive(.profile(route: route, payload: payload, nowMS: now))
         let outcome = Array(route.utf8).withUnsafeBufferPointer { topic in
             payload.withUnsafeBufferPointer { bytes in
                 runtime.receive(
                     topic: ByteSlice(bytes: topic.baseAddress!, length: topic.count),
                     payload: ByteSlice(bytes: bytes.baseAddress!, length: bytes.count),
-                    nowMS: 0
+                    nowMS: now
                 )
             }
         }
@@ -457,7 +484,7 @@ private struct ObjectCapacityPair<let capacity: Int>: ~Copyable {
         return outcome
     }
 
-    private mutating func check(
+    fileprivate mutating func check(
         _ outcome: ProtocolProcessOutcome, _ receipt: RuntimeReceipt, _ observed: RuntimeConformanceObservation
     ) throws {
         let expected: RuntimeReceipt = switch outcome {
@@ -516,4 +543,171 @@ private func capacityObject(
         return writer.position
     }
     return Array(output.prefix(length))
+}
+
+// S2–S7. The pair checks host and static actions, generations, objects
+// and associations at every send and receive.
+extension ProtocolTraceTests {
+    @Test("S2 local saturation delivers twice before admitting the same key")
+    func trackingSaturation() async throws {
+        var pair = try await ObjectCapacityPair<2>(.axoloty1WithPresence, limit: 1)
+        #expect(try await pair.advertiseOwn(1) == .accepted)
+        #expect(try await pair.advertiseOwn(2) == .rejected(.capacityExceeded))
+        for _ in 0..<2 {
+            #expect(try await pair.receive(peer: 1, object: 1) == .accepted)
+            #expect(pair.lastActionCount == 1)
+            #expect(await pair.host.peerTrackingSnapshot()?.objects.isEmpty == true)
+        }
+        try await pair.withdrawOwn(1)
+        #expect(try await pair.receive(peer: 1, object: 1) == .accepted)
+        #expect(pair.lastActionCount == 1)
+        #expect(await pair.host.peerTrackingSnapshot()?.objects.count == 1)
+        #expect(try await pair.receive(peer: 1, object: 1) == .accepted)
+        #expect(pair.lastActionCount == 0)
+        await pair.host.close()
+    }
+
+    @Test("S3 prefer unleased, then oldest, then first slot", arguments: [false, true])
+    func trackingVictims(tied: Bool) async throws {
+        var pair = try await ObjectCapacityPair<3>(.axoloty1WithPresence)
+        for index in 1...2 { #expect(try await pair.receive(peer: 1, object: index) == .accepted) }
+        pair.advance(10)
+        if !tied { #expect(try await pair.receive(peer: 1, object: 1) == .accepted) }
+        #expect(try await pair.receive(peer: 1, object: 3, epoch: nil) == .accepted)
+        let initial = try #require(await pair.host.peerTrackingSnapshot())
+        #expect(initial.objects.filter { !$0.hasPresenceLease }.count == 1)
+        for _ in 0..<2 {
+            #expect(try await pair.advertiseOwn(1) == .accepted)
+            let rows = try #require(await pair.host.peerTrackingSnapshot()).objects
+            let leased = initial.objects.filter(\.hasPresenceLease)
+            #expect(rows.count == 2)
+            #expect(leased.count == 2)
+            #expect(rows.allSatisfy { leased.contains($0) })
+        }
+        #expect(try await pair.advertiseOwn(2) == .accepted)
+        let survivor = try capacityObjectID(owner: 1, index: tied ? 2 : 1)
+        #expect(await pair.host.peerTrackingSnapshot()?.objects.map(\.objectID) == [survivor])
+        await pair.host.close()
+    }
+
+    @Test("S4 silent lease renewal changes expiry even without a generation change")
+    func trackingRenewal() async throws {
+        var pair = try await ObjectCapacityPair<2>(.axoloty1WithPresence, limit: 1)
+        #expect(try await pair.receive(peer: 1, object: 1) == .accepted)
+        let generation = pair.runtime.state.generation
+        pair.advance(10_000)
+        #expect(try await pair.receive(peer: 1, object: 1) == .accepted)
+        #expect(pair.runtime.state.generation == generation)
+        #expect(pair.lastActionCount == 0)
+        for time: UInt32 in [45_000, 54_999, 55_000] {
+            try await pair.sweep(time, expired: time == 55_000)
+        }
+        await pair.host.close()
+    }
+
+    @Test("S5 interrupt once, resume once or reset", arguments: [false, true])
+    func trackingInterruption(reset: Bool) async throws {
+        var pair = try await ObjectCapacityPair<4>(.axoloty1WithPresence)
+        try await pair.connectEndpoints()
+        #expect(try await pair.receive(peer: 2, object: 2, epoch: nil) == .accepted)
+        let id = try capacityObjectID(owner: 0, index: 42)
+        let receipt = await pair.host.request(.discover(correlationID: id, payload: [0xa0], timeoutMS: nil))
+        let outcome = pair.send(.discover, payload: [0xa0], correlation: id)
+        try pair.check(outcome, receipt, await pair.host.conformanceObservation())
+        let before = pair.runtime.state
+        #expect(before.activeAssociations == 1)
+        #expect(before.pendingCorrelations == 1)
+        if reset {
+            pair.runtime.resetTransport()
+            await pair.host.stop()
+            #expect(await pair.host.peerTrackingSnapshot() == nil)
+        } else {
+            pair.runtime.suspendPresence()
+            pair.runtime.suspendPresence()
+            pair.advance(1_000)
+            await pair.host.reconnect()
+            let rows = try #require(await pair.host.peerTrackingSnapshot()).objects
+            #expect(rows.count == 1)
+            #expect(rows.first?.hasPresenceLease == true)
+            #expect(await pair.host.diagnosticsSnapshot().pendingRequests == 0)
+            pair.runtime.resumePresence(nowMS: 1_000)
+            pair.runtime.resumePresence(nowMS: 2_000)
+        }
+        let after = pair.runtime.state
+        #expect(after.generation == before.generation &+ 1)
+        #expect(after.activeAssociations == 0)
+        #expect(after.pendingCorrelations == 0)
+        #expect(after.activeObjects == (reset ? 1 : 2))
+        if !reset {
+            try await pair.sweep(45_999, expired: false)
+            try await pair.sweep(46_000, expired: true)
+        }
+        await pair.host.close()
+    }
+
+    @Test("S6 association survives absence and first return", arguments: [false, true], [false, true])
+    func trackingAssociation(displace: Bool, withdraw: Bool) async throws {
+        var pair = try await ObjectCapacityPair<4>(.axoloty1WithPresence, limit: 2)
+        try await pair.connectEndpoints()
+        if displace {
+            #expect(try await pair.advertiseOwn(2) == .accepted)
+            try await pair.withdrawOwn(2)
+        } else {
+            try await pair.sweep(45_000, expired: true)
+        }
+        #expect(pair.runtime.state.activeAssociations == 1)
+        #expect(try await pair.receive(peer: 1, object: 1, coreType: "IoSource", epoch: 2) == .accepted)
+        #expect(pair.associationCount == 1)
+        if withdraw {
+            #expect(try await pair.withdraw(peer: 1, objects: 1...1) == .accepted)
+        } else {
+            #expect(try await pair.receive(peer: 1, object: 1, coreType: "IoSource", epoch: 3) == .accepted)
+        }
+        #expect(pair.associationCount == 0)
+        await pair.host.close()
+    }
+
+    @Test("S7 one mixed withdrawal only ends the sending peer's keys")
+    func trackingSharedEndpoint() async throws {
+        var pair = try await ObjectCapacityPair<4>(.axoloty1WithPresence)
+        try await pair.connectEndpoints()
+        #expect(try await pair.receive(peer: 2, object: 1, coreType: "IoSource", owner: 1) == .accepted)
+        #expect(try await pair.receive(peer: 1, object: 2) == .accepted)
+        let shared = try capacityObjectID(owner: 1, index: 1)
+        let other = try capacityObjectID(owner: 1, index: 2)
+        let ids = [CoatyRoute.uuidString(shared), CoatyRoute.uuidString(shared), "opaque", CoatyRoute.uuidString(other)]
+        let payload = ResponderValue.object([("objectIds", .array(ids.map(ResponderValue.text)))]).bytes(.axoloty1CBOR)
+        #expect(try await pair.receive(.deadvertise, from: 1, payload: payload) == .accepted)
+        #expect(pair.lastActionCount == 1)
+        #expect(pair.associationCount == 1)
+        let rows = try #require(await pair.host.peerTrackingSnapshot()).objects
+        let survivor = try capacityObjectID(owner: 2, index: 0)
+        #expect(rows == [RuntimeTrackedPeerObject(sourceID: survivor, objectID: shared, hasPresenceLease: true)])
+        await pair.host.close()
+    }
+}
+
+private extension ObjectCapacityPair {
+    mutating func advance(_ time: UInt32) {
+        now = time
+        clock.advance(to: UInt64(time))
+    }
+
+    mutating func sweep(_ time: UInt32, expired: Bool) async throws {
+        now = time
+        try await clock.tick(at: UInt64(time))
+        let removed = runtime.expirePresence(nowMS: time)
+        #expect((removed != nil) == expired)
+        let observed = await host.conformanceObservation()
+        #expect(observed.state.activeObjectIDs.count == runtime.state.activeObjects)
+        #expect(observed.state.associationSourceIDs.count == runtime.state.activeAssociations)
+        #expect(await host.peerTrackingSnapshot()?.objects.isEmpty == expired)
+    }
+
+    mutating func connectEndpoints() async throws {
+        #expect(try await receive(peer: 1, object: 1, coreType: "IoSource") == .accepted)
+        #expect(try await advertiseOwn(1, coreType: "IoActor") == .accepted)
+        #expect(try await associate(peer: 1, source: 1, ownActor: 1) == .accepted)
+        #expect(associationCount == 1)
+    }
 }

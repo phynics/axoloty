@@ -21,25 +21,29 @@ struct ConstrainedAdmissionProtocolTraceTests {
     }
 
     private func host(
-        _ transport: TestTransport, namespace: String, roles: ProtocolCapabilities, slots: Int = 2
+        _ transport: TestTransport, namespace: String, roles: ProtocolCapabilities, slots: Int = 2,
+        managed: Bool = false, clock: PresenceTestClock = PresenceTestClock()
     ) throws -> AxolotyRuntime {
         let limits = try RuntimeCapacities(
             dispatch: slots, protocolMaximumPayloadBytes: 512, protocolMaximumTopicBytes: 128,
             protocolMaximumObjects: 1, protocolMaximumPendingCorrelations: 1, protocolCapabilities: roles
         ).enforcingPublicationLimits()
         return AxolotyRuntime(
-            definition: try RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: limits).finish(),
-            transport: transport
+            definition: try (managed
+                ? RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: limits, presence: RuntimePresenceConfiguration())
+                : RuntimeBuilder(sourceID: .zero, namespace: namespace, capacities: limits)).finish(),
+            transport: transport, presence: RuntimePresenceEnvironment(clock: clock.clock)
         )
     }
 
     private func device<let slots: Int>(
-        _ profile: WireProfile, namespace: String, roles: ProtocolCapabilities
+        _ profile: WireProfile, namespace: String, roles: ProtocolCapabilities, managed: Bool = false
     ) throws -> StaticRuntime<slots, 512> {
         try StaticRuntime(
             definition: StaticRuntimeDefinition(
                 registryID: ObjectID(uuid: .zero), capabilities: roles, maximumObjects: 1,
-                maximumPendingCorrelations: 1, wireCodec: WireCodec(profile: profile)
+                maximumPendingCorrelations: 1, wireCodec: WireCodec(profile: profile),
+                presencePolicy: managed ? .enabled : .disabled
             ),
             routeClassifier: ExactProtocolRouteClassifier(externalRoute: ""),
             routeBudget: ProtocolRouteBudget(namespaceBytes: namespace.utf8.count, maximumBytes: 128)
@@ -154,11 +158,22 @@ struct ConstrainedAdmissionProtocolTraceTests {
         }
     }
 
+    @Test("S1 a refused local batch leaves a peer lease to expire")
+    func trackingBatchRefusal() async throws {
+        var one: StaticRuntime<1, 512> = try device(.axoloty1CBOR, namespace: Self.sensor, roles: .coatyCore3, managed: true)
+        try await checkPair(&one, profile: .axoloty1CBOR, over: false, managed: true)
+        for over in [true, false] {
+            var two: StaticRuntime<2, 512> = try device(.axoloty1CBOR, namespace: Self.sensor, roles: .coatyCore3, managed: true)
+            try await checkPair(&two, profile: .axoloty1CBOR, over: over, managed: true)
+        }
+    }
+
     private func checkPair<let slots: Int>(
-        _ board: inout StaticRuntime<slots, 512>, profile: WireProfile, over: Bool
+        _ board: inout StaticRuntime<slots, 512>, profile: WireProfile, over: Bool, managed: Bool = false
     ) async throws {
         let transport = TestTransport(wireProfile: profile)
-        let runtime = try host(transport, namespace: Self.sensor, roles: .coatyCore3, slots: slots)
+        let clock = PresenceTestClock(nowMS: 1)
+        let runtime = try host(transport, namespace: Self.sensor, roles: .coatyCore3, slots: slots, managed: managed, clock: clock)
         try await runtime.start()
         defer { await runtime.stop() }
         let type = String(repeating: "t", count: (profile == .coaty3JSON ? 61 : 59) + (over ? 1 : 0))
@@ -169,7 +184,9 @@ struct ConstrainedAdmissionProtocolTraceTests {
         let route = try CoatyRoute.route(for: ProtocolRoutingKey(capability: .advertise, sourceID: Self.peer),
             namespace: Self.sensor, eventTypeFilter: Array("CoatyObject".utf8), profile: profile)
         #expect(route.utf8.count == (profile == .coaty3JSON ? 77 : 79))
-        let incoming = advertise(Self.peer, type: "coaty.CoatyObject", profile: profile)
+        let incoming = try managed ? RuntimeWirePayload.advertiseEnvelope(
+            object: presenceObject(Self.peer), leaseMS: 45_000, ownerEpoch: 1, profile: profile
+        ) : advertise(Self.peer, type: "coaty.CoatyObject", profile: profile)
         #expect(receive(&board, route, incoming) == .accepted)
         #expect(await runtime.receive(.profile(route: route, payload: incoming, nowMS: 1)) == .accepted)
         board.drain { _ in }
@@ -207,6 +224,17 @@ struct ConstrainedAdmissionProtocolTraceTests {
                 eventTypeFilter: Array("CoatyObject".utf8), profile: profile)
             #expect(sent.map(\.route) == [primary, secondary])
             #expect(sent.map(\.payload) == [local, local])
+        }
+        if managed {
+            let remains = over || slots == 1
+            let rows = try #require(await runtime.peerTrackingSnapshot()).objects
+            #expect(rows.map(\.objectID) == (remains ? [Self.peer] : []))
+            #expect(rows.first?.hasPresenceLease == (remains ? true : nil))
+            let expired = board.expirePresence(nowMS: 45_001)
+            #expect(expired?.objectID == (remains ? Self.peer : nil))
+            try await clock.tick(at: 45_001)
+            #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+            #expect(await runtime.diagnosticsSnapshot().activeObjects == (remains ? 0 : 1))
         }
     }
 
