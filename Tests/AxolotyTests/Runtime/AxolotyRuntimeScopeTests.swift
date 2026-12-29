@@ -22,7 +22,7 @@ private func result(_ value: Int) -> [UInt8] {
 
 /// Runs callers on their own queue, so a test can stall one without stalling
 /// the cooperative pool.
-private actor StalledCaller {
+actor StalledCaller {
     private final class Executor: SerialExecutor {
         private let queue = DispatchQueue(label: "scope.stalled-caller")
         func enqueue(_ job: consuming ExecutorJob) {
@@ -63,7 +63,7 @@ private final class Flag: Sendable {
 }
 
 /// Blocks the first passer until opened.
-private final class Gate: Sendable {
+final class Gate: Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private let state = Mutex<(entered: Bool, open: Bool)>((false, false))
 
@@ -870,6 +870,98 @@ extension AxolotyRuntimeTests {
         try await runtime.start()
         await #expect(throws: AxolotyError.self) { try await runtime.withRunning { _ in } }
         #expect(await runtime.state() == .running)
+        await runtime.close()
+    }
+}
+
+extension AxolotyRuntimeTests {
+    @Test("L2 one shared reservation for two paused readers")
+    func scopedReaderSharedBudget() async throws {
+        let fixture = try await ScopeFixture(hosted: true, frames: 2)
+        let runtime = fixture.runtime
+        try await runtime.observe(.family(.channel), overflow: .lossSensitive(capacity: 2)) { older in
+            await #expect(throws: RuntimeObservationError.overflowed(capacity: 2)) {
+                try await runtime.observe(.family(.channel), overflow: .lossSensitive(capacity: 2)) { newer in
+                    await fixture.channel(size: 100, identifier: "probe")
+                    try await waitUntil("newer reader detached") { await runtime.scopeSnapshotForTesting().scopeIDs.count == 1 }
+                    let reservation = await runtime.scopeSnapshotForTesting().retention
+                    #expect(reservation?.frames == 1)
+                    #expect(reservation?.bytes == 100)
+                    let allocation = await runtime.diagnosticsSnapshot().ingressRetention
+                    #expect(allocation?.frames == 1)
+                    #expect(allocation?.bytes == 100)
+                    var iterator = newer.makeAsyncIterator()
+                    #expect(await iterator.next() == nil)
+                }
+            }
+            var iterator = older.makeAsyncIterator()
+            let kept = try await nextValue(&iterator)
+            #expect(kept.value.count == 100)
+        }
+        await fixture.expectRetired()
+        await runtime.close()
+    }
+}
+
+private struct KnownReply: Decodable {
+    struct Metadata: Decodable {
+        enum Version: Int, Decodable { case first = 1 }
+        let version: Version
+    }
+
+    let privateData: Metadata
+}
+
+extension AxolotyRuntimeTests {
+    @Test("W1 and W8 keep the announcement and both answer sources", arguments: [true, false])
+    func scopedReaderProvenance(advertiseFirst: Bool) async throws {
+        let fixture = try await ScopeFixture(hosted: false)
+        let runtime = fixture.runtime
+        let first = try #require(UUID16(parsing: peerA))
+        let second = try #require(UUID16(parsing: peerB))
+        func envelope(_ version: Int, _ label: String) -> [UInt8] {
+            let object = #"{"objectId":"\#(peerA)","coreType":"CoatyObject","objectType":"test.Sample","name":"\#(label)"}"#
+            return Array(#"{"object":\#(object),"privateData":{"version":\#(version),"future":42}}"#.utf8)
+        }
+        try await runtime.observe(.family(.advertise), overflow: .lossSensitive(capacity: 1)) { stream in
+            let started = ContinuousClock.now
+            let answers = Task {
+                try await runtime.collect(.discover(payload: Array("{}".utf8)), limit: 2,
+                                          by: { $0.context.sourceID }, deadline: later())
+            }
+            defer { answers.cancel() }
+            let correlation = try await fixture.correlations(event: "DSC")[0]
+            func reply(_ source: String, _ value: [UInt8]) async {
+                let route = "coaty/3/test/RSV/\(source)/\(correlation)"
+                #expect(await runtime.receive(.profile(route: route, payload: value, nowMS: 7)) == .accepted)
+            }
+            func announce() async {
+                let route = "coaty/3/test/ADV:CoatyObject/\(peerA)"
+                #expect(await runtime.receive(.profile(route: route, payload: envelope(1, "held"), nowMS: 7)) == .accepted)
+            }
+            if advertiseFirst { await announce() }
+            await reply(peerA, envelope(1, "initial"))
+            if !advertiseFirst { await announce() }
+            await reply(peerA, envelope(1, "updated"))
+            await reply(peerB, envelope(9, "conflict"))
+            let result = try await answers.value
+            #expect(result.completion == .limitReached)
+            #expect(result.droppedReplies == 0)
+            #expect(result.replies.map(\.context.sourceID) == [first, second])
+            #expect(result.replies.allSatisfy { $0.context.isTracked == nil })
+            let raw = try result.replies.map { try $0.get() }
+            let projections = raw.map { try? JSONDecoder().decode(KnownReply.self, from: Data($0)) }
+            #expect(projections.map { $0?.privateData.version.rawValue } == [1, nil])
+            #expect(raw == [envelope(1, "updated"), envelope(9, "conflict")])
+            var iterator = stream.makeAsyncIterator()
+            let held = try await nextValue(&iterator)
+            #expect(held.context.sourceID == first)
+            #expect(held.context.isTracked == true)
+            #expect(held.value == envelope(1, "held"))
+            let bytes = raw.reduce(held.value.count) { $0 + $1.count }
+            print("reader metrics advertiseFirst=\(advertiseFirst) elapsed=\(started.duration(to: .now)) payloadBytes=\(bytes)")
+        }
+        await fixture.expectRetired()
         await runtime.close()
     }
 }

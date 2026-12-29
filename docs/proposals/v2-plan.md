@@ -91,6 +91,9 @@ set a limit on the claim. Separate three outcomes.
 
 ### C. Find the smallest missing runtime behavior
 
+The [paused reader trial](./scoped-reader-trial.md) records the gaps in the
+current scopes and the facts supplied only by a test fixture.
+
 Use the [existing scopes](../API.md#scoped-requests-and-observations),
 an injected clock and a paused reader. Start with W3 and L1. Attach with
 `withRunning` where the example owns the runtime. Gnostic lends its existing
