@@ -124,9 +124,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private var requests: ProtocolRequestLedger<capacity>
     private var generation: UInt32 = 0
     private let capabilities: ProtocolCapabilities
-    /// Optional composition-time limit. Bind once before admitting any frames.
-    @_spi(AxolotyRuntimeAdapter) public var routeBudget: ProtocolRouteBudget? = nil
     private let payloadReader: ProtocolPayloadReader
+    /// Optional composition-time limit. Bind once before admitting any frames.
+    /// Keep this in the padding after the codec's optional payload limit.
+    @_spi(AxolotyRuntimeAdapter) public var routeBudget: ProtocolRouteBudget?
     private var codec: WireCodec { payloadReader.codec }
     private var maximumPayloadBytes: Int { codec.maximumPayloadBytes }
     private let maximumObjects: Int
