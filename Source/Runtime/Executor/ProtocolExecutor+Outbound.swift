@@ -255,6 +255,9 @@ extension ProtocolExecutor {
                 // The processor emits borrowed action views into `operation.payload`.
                 // The caller must consume or own them before this buffer borrow ends.
                 if case .accepted = outcome {
+                    if !orderedReaders.isEmpty, operation.capability == .advertise {
+                        observeOrderedDisplacement()
+                    }
                     consumeAcceptedActions()
                 }
                 return outcome

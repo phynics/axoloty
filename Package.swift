@@ -291,6 +291,9 @@ let package = Package(
                 "Runtime/Executor/ProtocolExecutor+PublicationLimits.swift",
                 "Runtime/Executor/ProtocolExecutor+Ingress.swift",
                 "Runtime/Executor/ProtocolExecutor+Events.swift",
+                "Runtime/Executor/ProtocolExecutor+OrderedEvents.swift",
+                "Runtime/Executor/ProtocolExecutor+OrderedReader.swift",
+                "Runtime/Executor/ProtocolExecutor+OrderedRounds.swift",
                 "Runtime/Executor/ProtocolExecutor+Requests.swift",
                 "Runtime/Executor/ProtocolExecutor+OutboundPump.swift",
                 "Runtime/Executor/ProtocolExecutor+WaitingPublish.swift",
@@ -301,6 +304,7 @@ let package = Package(
                 "Runtime/RuntimeEventSink.swift",
                 "Runtime/RuntimeRetention.swift",
                 "Runtime/RuntimePresenceClock.swift",
+                "Runtime/RuntimeOrderedReader.swift",
                 "Runtime/CoatyRoute.swift",
             ]
         ),

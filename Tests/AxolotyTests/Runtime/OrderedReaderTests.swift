@@ -1,0 +1,347 @@
+// Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
+
+@_spi(AxolotyExperimental) @testable import Axoloty
+import AxolotyProtocol
+import AxolotyTestSupport
+import AxolotyWire
+import Testing
+
+private typealias Reader = RuntimeOrderedReader
+
+private extension ProtocolExecutor {
+    var orderedByteCount: Int { orderedReaders.reduce(0) { $0 + $1.bytes } }
+    var readerCount: Int { orderedReaders.count }
+    var hasWaitingReader: Bool { orderedReaders.contains { $0.waiting != nil } }
+}
+
+private extension Reader {
+    func read() async throws -> Batch {
+        let value = try await next()
+        return try #require(value)
+    }
+}
+
+private extension ScopedReaderHost {
+    var key: Reader.Key { .init(sourceID: first, objectID: first) }
+
+    func frame(
+        _ capability: ProtocolCapability, _ payload: [UInt8], source: UUID16? = nil,
+        channel: String? = nil, correlation: UUID16? = nil
+    ) throws -> RuntimeInboundFrame {
+        let route = try CoatyRoute.route(
+            for: ProtocolRoutingKey(capability: capability, sourceID: source ?? first, correlationID: correlation),
+            namespace: "presence", eventTypeFilter: channel.map { Array($0.utf8) }, profile: .axoloty1CBOR
+        )
+        return .profile(route: route, payload: payload, nowMS: 3)
+    }
+
+    func announce(_ id: UUID16, type: String = "coaty.IoSource", epoch: Int = 1) throws -> RuntimeInboundFrame {
+        let payload = try RuntimeWirePayload.advertiseEnvelope(
+            object: presenceObject(id, type: type), leaseMS: 1_000, ownerEpoch: epoch, profile: .axoloty1CBOR
+        )
+        return try frame(.advertise, payload, channel: "IoSource")
+    }
+}
+
+extension AxolotyRuntimeTests {
+    @Test("A reset invalidates handed-off work and supersedes the unread backlog", .timeLimit(.minutes(1)), arguments: [true, false])
+    func orderedReaderReset(owned: Bool) async throws {
+        let host = try ScopedReaderHost()
+        let runtime = host.runtime
+        try await host.run(owned: owned) {
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                let round = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                try await host.resolve()
+                let start = try await reader.read()
+                #expect(start.change == .started(deadlineMS: 5_000))
+                #expect(start.ordinal == round)
+                let answer = try await reader.read()
+                #expect(answer.change == .answered(host.key))
+                #expect(answer.event?.context.isTracked == nil)
+                #expect(answer.round == round)
+                #expect(await reader.isCurrent(answer))
+                #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                await runtime.reconnect()
+                #expect(!(await reader.isCurrent(answer)))
+                let reset = try await reader.read()
+                #expect(reset.change == .interrupted)
+                #expect(reset.generation == answer.generation + 1)
+                #expect(reset.ordinal == answer.ordinal + 2)
+                #expect(reset.round == round)
+                let resumed = try await reader.read()
+                #expect(resumed.change == .resumed)
+                #expect(resumed.round == nil)
+                #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
+                // A rebased clock alone was not evidence. A real zero-action
+                // post-reset renewal revalidates only the previously known lease.
+                #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                let renewal = try await reader.read()
+                #expect(renewal.change == .renewed(host.key, receiptMS: 3, leaseMS: 1_000, ownerEpoch: 1))
+                #expect(renewal.generation == resumed.generation)
+                let second = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                await reader.finish(round: round)
+                #expect(await runtime.diagnosticsSnapshot().pendingRequests == 1)
+                await reader.finish(round: second)
+                #expect(try await reader.read().round == second)
+                #expect(try await reader.read().change == .ended(.completed))
+            }
+            #expect(await runtime.executor.readerCount == 0)
+            await host.checkDetached()
+        }
+    }
+
+    @Test("Whole delivery or one gap, including when the transport falls silent", .timeLimit(.minutes(1)),
+          arguments: [Reader.Limit.batches, .keys, .bytes, .changes])
+    func orderedReaderLoss(limit: RuntimeOrderedReader.Limit) async throws {
+        let host = try ScopedReaderHost()
+        let runtime = host.runtime
+        let limits = Reader.Limits(
+            keys: limit == .keys ? 1 : 3, batches: limit == .batches ? 1 : 3,
+            changes: limit == .changes ? 1 : 3, bytes: limit == .bytes ? 1 : 4_096
+        )
+        try await runtime.withRunning { _ in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"], limits: limits) { first async throws -> Void in
+                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { second async throws -> Void in
+                    for id in [host.first, host.second] {
+                        #expect(await runtime.receive(try presenceAdvertiseFrame(id)) == .accepted)
+                    }
+                    #expect(await runtime.executor.readerCount == 1)
+                    #expect(try await first.read().change == .gap(limit))
+                    #expect(try await first.next() == nil)
+                    for id in [host.first, host.second] {
+                        let received = try await second.read()
+                        #expect(received.change == .announced(.init(sourceID: id, objectID: id), .leased))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Renewal changes lease evidence alone. Expiry and return at one tick stay ordered", .timeLimit(.minutes(1)))
+    func orderedReaderLease() async throws {
+        let host = try ScopedReaderHost()
+        try await host.runtime.withRunning { runtime in
+            #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                // Existing rows, including renewals unseen by this attachment, do not introduce a key.
+                #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                #expect(await runtime.receive(try host.announce(host.first, epoch: 2)) == .accepted)
+                let new = try await reader.read()
+                #expect(new.ordinal == 1)
+                #expect(new.change == .announced(host.key, .leased))
+                #expect(new.event?.context.receiptTimeMS == 3)
+                try await host.clock.tick(at: 500)
+                #expect(await runtime.receive(try host.announce(host.first, type: "other.Type", epoch: 2)) == .accepted)
+                let renewal = try await reader.read()
+                #expect(renewal.change == .renewed(host.key, receiptMS: 3, leaseMS: 1_000, ownerEpoch: 2))
+                #expect(renewal.commitMS == 500)
+                #expect(renewal.event == nil)
+                try await host.clock.tick(at: 1_500)
+                #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                let expired = try await reader.read()
+                let returned = try await reader.read()
+                #expect(expired.change == .removed([host.key], .expired))
+                #expect(returned.change == .announced(host.key, .leased))
+                #expect(expired.commitMS == returned.commitMS)
+                #expect(expired.ordinal + 1 == returned.ordinal)
+                #expect(await runtime.receive(try host.announce(host.first, type: "other.Type", epoch: 3)) == .accepted)
+                #expect(try await reader.read().change == .removed([host.key], .replaced))
+            }
+        }
+    }
+
+    @Test("Local displacement is visible before any later refresh", .timeLimit(.minutes(1)))
+    func orderedReaderDisplacement() async throws {
+        let host = try ScopedReaderHost(capacities: RuntimeCapacities(protocolMaximumObjects: 1))
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader async throws -> Void in
+                #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                #expect(await runtime.advertise(objectID: host.second, object: try presenceObject(host.second), leaseMS: 45_000) == .accepted)
+                #expect(try await reader.read().change == .announced(host.key, .leased))
+                #expect(try await reader.read().change == .displaced(host.key))
+                #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                #expect(try await reader.read().change == .announced(host.key, .untracked))
+            }
+        }
+    }
+
+    @Test("A Deadvertise batch keeps wire order and cannot be partly accepted", .timeLimit(.minutes(1)), arguments: [1, 2])
+    func orderedReaderWithdrawal(changes: Int) async throws {
+        let host = try ScopedReaderHost()
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"], limits: .init(changes: changes)) { reader in
+                for id in [host.first, host.second] {
+                    #expect(await runtime.receive(try host.announce(id)) == .accepted)
+                    _ = try await reader.read()
+                }
+                let payload = try RuntimeWirePayload.deadvertise(
+                    uuid: host.second, additionalIDs: [host.second, host.first], profile: .axoloty1CBOR
+                )
+                #expect(await runtime.receive(try host.frame(.deadvertise, payload)) == .accepted)
+                let keys = [Reader.Key(sourceID: host.first, objectID: host.second), host.key]
+                let expected: Reader.Change = changes == 1 ? .gap(.changes) : .removed(keys, .withdrawn)
+                #expect(try await reader.read().change == expected)
+                if changes == 1 { #expect(try await reader.next() == nil) }
+            }
+        }
+    }
+
+    @Test("Filter before charging and preserve receipt time through delayed delivery", .timeLimit(.minutes(1)))
+    func orderedReaderChannel() async throws {
+        let host = try ScopedReaderHost()
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(
+                objectTypes: ["coaty.IoSource"], sourceID: host.first, objectID: host.first,
+                channel: "sensor", limits: .init(batches: 1)
+            ) { reader in
+                try await host.clock.tick(at: 8_000)
+                let payload = try RuntimeWirePayload.advertiseEnvelope(object: presenceObject(host.first), profile: .axoloty1CBOR)
+                for frame in [
+                    try host.frame(.channel, payload, channel: "other"),
+                    try host.frame(.channel, payload, source: host.second, channel: "sensor"),
+                    try host.announce(host.second),
+                    try host.frame(.channel, payload, channel: "sensor")
+                ] {
+                    #expect(await runtime.receive(frame) == .accepted)
+                }
+                let value = try await reader.read()
+                #expect(value.ordinal == 1)
+                #expect(value.change == .reading(host.key))
+                #expect(value.event?.value == payload)
+                #expect(value.event?.context.receiptTimeMS == 3)
+                #expect(value.commitMS == 8_000)
+            }
+        }
+    }
+
+    @Test("A hosted reader keeps one logical claim per queued envelope", .timeLimit(.minutes(1)))
+    func orderedReaderSharedBudget() async throws {
+        let capacities = RuntimeCapacities(
+            hosted: try RuntimeHostedLimits(maximumPayloadBytes: 4_096, maximumRetainedFrames: 2),
+            base: try RuntimeCapacities()
+        )
+        let host = try ScopedReaderHost(capacities: capacities)
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { older async throws -> Void in
+                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { newer async throws -> Void in
+                    #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
+                    #expect(try await newer.read().change == .gap(.shared))
+                    #expect(await runtime.scopeSnapshotForTesting().retention?.frames == 1)
+                    #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 1)
+                    #expect(try await older.read().change == .announced(host.key, .leased))
+                    #expect(await runtime.scopeSnapshotForTesting().retention?.frames == 0)
+                    #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
+                }
+            }
+        }
+    }
+
+    @Test("Registration is atomic and a cancelled waiter detaches during silence", .timeLimit(.minutes(1)))
+    func orderedReaderCancel() async throws {
+        let host = try ScopedReaderHost(capacities: RuntimeCapacities(eventStreams: 1))
+        let runtime = host.runtime
+        try await runtime.start()
+        await #expect(throws: Reader.Failure.invalidConfiguration) {
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource", ""]) { _ in Issue.record("attached") }
+        }
+        let task = Task {
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                _ = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                _ = try await reader.read()
+                return try await reader.next()
+            }
+        }
+        try await waitUntil("reader suspended") { await runtime.executor.hasWaitingReader }
+        await #expect(throws: Reader.Failure.capacityExceeded) {
+            try await runtime.withOrderedReader(objectTypes: ["test.Object"]) { _ in Issue.record("overcommitted") }
+        }
+        task.cancel()
+        let value = try await task.value
+        #expect(value == nil)
+        #expect(await runtime.executor.readerCount == 0)
+        await host.checkDetached()
+        await runtime.close()
+    }
+
+    @Test("Withdrawal fences only that source until the current round retires", .timeLimit(.minutes(1)))
+    func orderedReaderRoundFence() async throws {
+        let host = try ScopedReaderHost()
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                let round = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                _ = try await reader.read()
+                try await host.resolve()
+                let first = try await reader.read()
+                let id = try #require(first.event?.context.correlationID)
+                let payload = try #require(first.event?.value)
+                #expect(first.change == .answered(host.key))
+                let departure = try RuntimeWirePayload.deadvertise(uuid: host.first, profile: .axoloty1CBOR)
+                #expect(await runtime.receive(try host.frame(.deadvertise, departure)) == .accepted)
+                #expect(try await reader.read().change == .removed([host.key], .withdrawn))
+                let blocked = try host.frame(.resolve, payload, correlation: id)
+                #expect(await runtime.receive(blocked) == .accepted)
+                let sibling = try host.frame(.resolve, payload, source: host.second, correlation: id)
+                #expect(await runtime.receive(sibling) == .accepted)
+                let siblingKey = Reader.Key(sourceID: host.second, objectID: host.first)
+                #expect(try await reader.read().change == .answered(siblingKey))
+                await reader.finish(round: round)
+                #expect(try await reader.read().change == .ended(.completed))
+            }
+        }
+    }
+
+    @Test("A full queue refuses Discover without sending or losing an earlier commit", .timeLimit(.minutes(1)))
+    func orderedReaderAdmission() async throws {
+        let host = try ScopedReaderHost()
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"], limits: .init(batches: 1)) { reader in
+                let frame = try host.announce(host.first)
+                #expect(await runtime.receive(frame) == .accepted)
+                await #expect(throws: Reader.Failure.capacityExceeded) {
+                    try await reader.discover(payload: [0xa0], timeoutMS: 1_000)
+                }
+                #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
+                #expect(await host.transport.sentCount() == 0)
+                let announcement = try await reader.read()
+                #expect(announcement.change == .announced(host.key, .leased))
+                let round = try await reader.discover(payload: [0xa0], timeoutMS: 1_000)
+                #expect(round == 2)
+                await #expect(throws: Reader.Failure.busy) {
+                    try await reader.discover(payload: [0xa0], timeoutMS: 1_000)
+                }
+                await reader.finish(round: round)
+                let gap = try await reader.read()
+                #expect(gap.change == .gap(.batches))
+                #expect(gap.round == round)
+                #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
+            }
+        }
+    }
+
+    @Test("Reader costs on one tracked announcement and one answer", .timeLimit(.minutes(1)))
+    func orderedReaderCost() async throws {
+        let host = try ScopedReaderHost()
+        try await host.runtime.withRunning { runtime in
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                let started = ContinuousClock.now
+                let round = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                try await host.resolve()
+                #expect(await runtime.receive(try presenceAdvertiseFrame(host.second)) == .accepted)
+                let retained = await runtime.executor.orderedByteCount
+                _ = try await reader.read()
+                let reply = try await reader.read()
+                let announcement = try await reader.read()
+                await reader.finish(round: round)
+                _ = try await reader.read()
+                let elapsed = started.duration(to: .now)
+                let payload = (reply.event?.value.count ?? 0) + (announcement.event?.value.count ?? 0)
+                #expect(retained == 1 + payload)
+                #expect(await runtime.executor.orderedByteCount == 0)
+                print("Ordered reader sample: \(elapsed), \(retained) logical bytes, "
+                    + "key \(MemoryLayout<Reader.Key>.stride), membership \(MemoryLayout<OrderedSubscription.Membership>.stride), "
+                    + "entry \(MemoryLayout<OrderedSubscription.Entry>.stride), round \(MemoryLayout<OrderedSubscription.Round>.stride), "
+                    + "idle \(MemoryLayout<[OrderedSubscription]>.stride + MemoryLayout<UInt64?>.stride + MemoryLayout<Task<Void, Never>?>.stride)")
+            }
+        }
+    }
+}

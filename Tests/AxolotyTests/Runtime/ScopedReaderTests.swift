@@ -15,16 +15,16 @@ private extension StalledCaller {
     }
 }
 
-private struct ScopedReaderHost: Sendable {
+struct ScopedReaderHost: Sendable {
     let transport = TestTransport(wireProfile: .axoloty1CBOR)
     let clock = PresenceTestClock()
     let runtime: AxolotyRuntime
     let first = UUID16(parsing: "11111111-1111-4111-8111-100000000000")!
     let second = UUID16(parsing: "22222222-1111-4111-8111-100000000000")!
 
-    init() throws {
+    init(capacities: RuntimeCapacities? = nil) throws {
         runtime = AxolotyRuntime(
-            definition: try presenceBuilder().finish(), transport: transport,
+            definition: try presenceBuilder(capacities: capacities).finish(), transport: transport,
             presence: RuntimePresenceEnvironment(clock: clock.clock)
         )
     }

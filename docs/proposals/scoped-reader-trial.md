@@ -99,3 +99,75 @@ heavy make test-one FILTER='scopedReader|ReaderProjectionTests|scopeDroppedRepli
 This trial leaves the public scopes, the processor and the wire unchanged.
 The decision on a reusable reader remains with
 [#1044](https://github.com/phynics/axoloty/issues/1044).
+
+## Experimental ordered reader
+
+[Core #1382](https://github.com/phynics/axoloty/issues/1382) now also tests
+[an experimental host reader](../../Source/Runtime/RuntimeOrderedReader.swift).
+It attaches one consumer to the existing executor. The inputs below come
+from actual host commits. Keep the reference projection for application
+policies such as retry, decoding and how long to show a reading.
+
+| Input | What the executor supplies |
+| --- | --- |
+| Attach | An empty reader with one lifetime, all exact interests and all limits installed in the same turn. Existing rows produce no replay. |
+| Discover | Start ordinal and exclusive deadline before any answer. One open request per reader. Refusal leaves no new round. |
+| Resolve | Owned envelope for the current correlation and matching type, keyed by source and object. A withdrawal, expiry or type replacement blocks older answers for that key through round end. A sibling can still answer. |
+| Advertise | Owned announcement and current tracking state. A silent renewal of a known lease supplies timing and owner epoch without copying changed object metadata. A local eviction changes tracking alone. |
+| Channel | A candidate for the exact channel, type and key restrictions. The application validates a reading and measures age from receipt. A reading alone confers no lease. |
+| Reset | Retire the round and discard the unread queue. Advance the generation once per interruption. Keep only the keys of known managed leases for renewal. Resume supplies no evidence. |
+| Overflow | Discard the backlog, retire the request and return one terminal gap on the next read, even in silence. Unrelated readers continue. |
+| Stop or failure | The first terminal reason wins. Scope exit or cancellation releases the attachment and leaves a borrowed runtime with its owner. |
+
+A batch already handed off precedes a gap. Check `isCurrent` after decoding
+across a suspension. This checks attachment and generation at that instant.
+The caller still serializes updates and checks individual revisions.
+A deadline preserves earlier answers. The link test commits one reply at
+4,999 ms and offers another at 5,000 ms with the same original receipt time.
+Only the first precedes the round result. The reader uses the host's
+extended monotonic clock for both admission and deadline checks. It retires
+the scoped ledger record and link cache without waiting for new input.
+
+### Storage and outstanding work
+
+A runtime admits up to eight readers within its event-stream limit.
+Each reader accepts up to sixteen exact object types, one optional channel,
+512 keys, 512 unread batches, 1,024 unread changes and 8 MiB of logical
+envelopes. Across all readers the limits are 1,024 keys, 2,048 unread
+changes and 16 MiB. Hosted scope reservations can constrain them further.
+Each queued envelope holds its ingress allocation and a separate logical
+reservation until handoff. A withdrawal counts each distinct matching
+key once in wire order. A full queue refuses a new Discover before sending.
+A committed batch that cannot fit ends that reader.
+
+The executor needs no task per key, frame or reader. Presence ticks service
+deadlines when enabled. Otherwise readers share a single deadline task.
+The caller supplies one serial consumer. The reader retains a membership
+index, including withdrawal fences until the round ends. It leaves the
+latest values, decoding scratch and freshness policy to the caller.
+A long-lived catalogue can exhaust its key limit on provisional or
+untracked entries without withdrawals. A gap requires a new reader and
+fresh evidence.
+
+One Swift 6.4.4 Linux debug sample took 34.6 ms from Discover through
+the last read with one answer and one announcement. It held 224 logical
+bytes including the one-byte request. The test transport and a shared
+host limit what this single measurement says about latency. The added
+executor fields have a combined stride of 32 bytes. A key occupies 32
+bytes, the membership value one byte, a queued entry 240 bytes and the
+round 48 bytes. These figures exclude allocator overhead, collection
+capacity, the per-reader class and token, task storage and variable
+payloads.
+
+The host tests use a controlled transport. They do not qualify physical
+recovery, catalogue eviction timing, or a public observation product.
+Keep the Gnostic fallback. The existing request and observation scopes
+retain their original behavior, including the teardown observation above.
+
+Run the [reader](../../Tests/AxolotyTests/Runtime/OrderedReaderTests.swift)
+and [link](../../Tests/AxolotyTests/Runtime/AxolotyRuntimeLinkTests.swift)
+controls with the original cases.
+
+```sh
+heavy make test-one FILTER='orderedReader|scopedReader|ReaderProjectionTests'
+```

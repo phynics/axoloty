@@ -185,6 +185,7 @@ extension ProtocolExecutor {
 
     /// Sends the rest of a repetition, but leaves half of the queue to the application.
     private func sendRepetitions() {
+        if !orderedReaders.isEmpty { expireOrderedRounds(at: presenceClock.nowMS()) }
         forgetClosedDiscovers()
         while let next = links.unsentRepetitions.first {
             guard remainingOutboundCapacity > definition.capacities.dispatch / 2 else { return }

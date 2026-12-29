@@ -90,6 +90,7 @@ extension ProtocolExecutor {
             ))
         ))
         endRequestScope(correlationID: correlationID, .cancelled)
+        if !orderedReaders.isEmpty { cancelOrderedRequest(correlationID) }
         return true
     }
 

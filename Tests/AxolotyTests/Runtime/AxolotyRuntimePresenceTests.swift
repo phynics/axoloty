@@ -93,7 +93,7 @@ func presenceBuilder(capacities: RuntimeCapacities? = nil) throws(AxolotyError) 
     try RuntimeBuilder(sourceID: .zero, namespace: "presence", capacities: capacities, presence: try RuntimePresenceConfiguration())
 }
 
-func presenceObject(_ objectID: UUID16, name: String = "host-presence") throws(WireEncodeError) -> [UInt8] {
+func presenceObject(_ objectID: UUID16, name: String = "host-presence", type: String = "coaty.IoSource") throws(WireEncodeError) -> [UInt8] {
     var output = [UInt8](repeating: 0, count: 256)
     let length = try output.withUnsafeMutableBufferPointer { buffer throws(WireEncodeError) -> Int in
         var writer = WireCodec(profile: .axoloty1CBOR).writer(buffer: buffer.baseAddress!, capacity: buffer.count)
@@ -102,7 +102,7 @@ func presenceObject(_ objectID: UUID16, name: String = "host-presence") throws(W
         try writer.writeComma()
         try presenceText(&writer, "coreType", "IoSource")
         try writer.writeComma()
-        try presenceText(&writer, "objectType", "coaty.IoSource")
+        try presenceText(&writer, "objectType", type)
         try writer.writeComma()
         try presenceText(&writer, "name", name)
         try writer.endObject()

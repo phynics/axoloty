@@ -518,3 +518,110 @@ extension AxolotyRuntimeLinkTests {
         await runtime.close()
     }
 }
+
+extension AxolotyRuntimeLinkTests {
+    @Test("An ordered Discover owns its clock and releases the link cache at its deadline")
+    func orderedReaderDeadline() async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        try await runtime.withOrderedReader(objectTypes: ["test.Object"]) { reader in
+            let round = try await reader.discover(payload: Array("{}".utf8), timeoutMS: 5_000)
+            let start = try await reader.next()
+            #expect(start?.change == .started(deadlineMS: 6_000))
+            #expect(start?.round == round)
+            try await runtime.expectPublications(2, on: base)
+            try await clock.waitForSleeper()
+            let segment = try #require(await base.publications().last?.route.split(separator: "/").last)
+            let id = try #require(UUID16(parsing: String(segment)))
+            #expect(await runtime.executor.readerCacheBytes() == 2)
+            clock.advance(by: 4_999)
+            let onTime = try resolve(from: firstHost, objectID: firstHost, round: id)
+            #expect(await runtime.receive(onTime) == .accepted)
+            clock.advance(by: 1)
+            let late = try resolve(from: secondHost, objectID: firstHost, round: id)
+            _ = await runtime.receive(late)
+            let answer = try await reader.next()
+            #expect(answer?.event?.context.sourceID == firstHost)
+            #expect(answer?.commitMS == 5_999)
+            #expect(answer?.event?.context.receiptTimeMS == 1)
+            let result = try await reader.next()
+            #expect(result?.change == .ended(.deadline))
+            #expect(result?.round == round)
+            #expect(await runtime.executor.readerCacheBytes() == 0)
+            #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
+            let second = try await reader.discover(payload: Array("{}".utf8), timeoutMS: 100)
+            try await clock.waitForSleeper()
+            clock.advance(by: 100)
+            #expect(try await reader.next()?.round == second)
+            #expect(try await reader.next()?.change == .ended(.deadline))
+        }
+        #expect(await runtime.state() == .running)
+        await runtime.close()
+    }
+
+    @Test("Ordered reader teardown releases the request and wins once, including racing a reply",
+          .timeLimit(.minutes(1)), arguments: ["cancel", "stop", "fail", "reset", "gap", "exit"], [false, true])
+    func orderedReaderTeardown(path: String, race: Bool) async throws {
+        var builder = try RuntimeBuilder(identity: RuntimeIdentity(id: .zero, name: "linked"), namespace: "links")
+        let strict = try builder.events(matching: .family(.channel), buffering: .fail(capacity: 1))
+        defer { withExtendedLifetime(strict) {} }
+        let runtime = AxolotyRuntime(
+            definition: try builder.finish(), transport: transport, presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        try await runtime.start()
+        try await runtime.withOrderedReader(
+            objectTypes: ["test.Object"], limits: .init(batches: path == "gap" ? 1 : 4)
+        ) { reader in
+            let round = try await reader.discover(payload: Array("{}".utf8), timeoutMS: 5_000)
+            try await runtime.expectPublications(2, on: base)
+            let segment = try #require(await base.publications().last?.route.split(separator: "/").last)
+            let id = try #require(UUID16(parsing: String(segment)))
+            let first = try resolve(from: firstHost, objectID: firstHost, round: id)
+            #expect(await runtime.receive(first) == .accepted)
+            let last = try resolve(from: secondHost, objectID: firstHost, round: id)
+            async let reply: RuntimeReceipt = race ? runtime.receive(last) : .ignored
+            let expected: RuntimeOrderedReader.Change
+            switch path {
+            case "gap": expected = .gap(.batches)
+            case "stop":
+                await runtime.stop()
+                expected = .stopped
+            case "fail":
+                let route = "coaty/3/links/CHN:probe/\(CoatyRoute.uuidString(firstHost))"
+                for value in 1...2 {
+                    let bytes = Array(#"{"privateData":{"n":\#(value)}}"#.utf8)
+                    _ = await runtime.receive(.profile(route: route, payload: bytes, nowMS: 7))
+                }
+                expected = .failed
+            case "reset":
+                await base.reportFailure()
+                try await waitUntil("transport interruption") { await runtime.state() == .reconnecting }
+                expected = .interrupted
+            case "cancel":
+                #expect(await runtime.cancel(correlationID: id))
+                expected = .ended(.cancelled)
+                var marker = try await reader.next()
+                while let value = marker, value.change != expected { marker = try await reader.next() }
+                #expect(marker?.change == expected)
+                #expect(marker?.round == round)
+            default:
+                _ = await reply
+                return
+            }
+            _ = await reply
+            if path != "cancel" {
+                let marker = try await reader.next()
+                #expect(marker?.change == expected)
+                #expect(marker?.round == round)
+                if path != "reset" { #expect(try await reader.next() == nil) }
+            }
+            #expect(await runtime.executor.readerCacheBytes() == 0)
+        }
+        try await waitUntil("ordered request retirement") {
+            let bytes = await runtime.executor.readerCacheBytes()
+            return bytes == 0 && clock.sleeperCount == 0
+        }
+        #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
+        await runtime.close()
+    }
+}

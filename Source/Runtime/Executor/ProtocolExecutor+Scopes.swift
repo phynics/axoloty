@@ -160,7 +160,7 @@ extension ProtocolExecutor {
         }
         let observations = scopes.count { $0.correlationID == nil }
         guard (1...definition.capacities.stream).contains(overflow.capacity),
-              eventRegistrations.count + observations < definition.capacities.eventStreams else {
+              eventRegistrations.count + observations + orderedReaders.count < definition.capacities.eventStreams else {
             throw .notAdmitted(.capacityExceeded)
         }
         let lossSensitive: Bool
@@ -231,7 +231,7 @@ extension ProtocolExecutor {
         }
     }
 
-    private func retireScopedRequest(_ correlationID: UUID16, end: RuntimeScopeEnd, detail: String) {
+    func retireScopedRequest(_ correlationID: UUID16, end: RuntimeScopeEnd, detail: String) {
         // Retires both wire IDs of a dual Update.
         _ = processor.cancelRequest(correlationID: correlationID)
         let capability = pendingRequestCapabilities.removeValue(forKey: correlationID)
@@ -302,7 +302,7 @@ extension ProtocolExecutor {
         }
     }
 
-    private func makeCorrelationID() -> UUID16 {
+    func makeCorrelationID() -> UUID16 {
         let uuid = UUID().uuid
         return UUID16(bytes: (
             uuid.0, uuid.1, uuid.2, uuid.3,
