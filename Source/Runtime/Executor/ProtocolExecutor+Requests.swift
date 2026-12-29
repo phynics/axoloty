@@ -137,6 +137,9 @@ extension ProtocolExecutor {
             guard operation.capability.isOneWay, operation.correlationID == nil, withdrawals.isEmpty else {
                 return rejectRequest(operation, .notRunning(state))
             }
+            if let budget = processor.routeBudgetInPlace(), let rejection = offlineRejection(operation, budget: budget) {
+                return rejectRequest(operation, rejection)
+            }
             guard offlineOperations.count < definition.capacities.dispatch else {
                 diagnosticsSnapshotValue.dispatchSaturation += 1
                 emitAdmission(

@@ -247,6 +247,37 @@ Consumers must treat paths as absolute and reject reports with an unknown
 schema or a path outside the declared Core or scratch roots. Existing consumers
 may continue to use the five `portablePackages` entries and ignore `zenohCore`.
 
+## Constrained publication admission (experimental)
+
+A binding that carries 128 route bytes and 512 encoded payload bytes can opt
+in through `@_spi(AxolotyExperimental)`. Both limits are local. The binding
+must use the same namespace and profile when it renders the actions it drains.
+
+- For a static binding, import the SPI from `AxolotyProtocol` and
+  `AxolotyStaticRuntime`. Construct `ProtocolRouteBudget(namespaceBytes:maximumBytes:)`
+  with the namespace's UTF-8 count and 128. Pass it as `routeBudget:` alongside
+  the definition and classifier to `StaticRuntime` or `StaticFramedRuntime`
+  with a frame capacity of 512. Check any fixed Advertise envelopes owned by
+  the application with `checkAdvertisement(_:codec:)` before connecting,
+  using the same profile and 512-byte codec limit.
+- For a host, import the SPI from `Axoloty`. Set `protocolMaximumTopicBytes`
+  to 128 and `protocolMaximumPayloadBytes` to 512, then call
+  `enforcingPublicationLimits()` on those capacities. Without this opt-in the
+  topic setting continues to limit ingress only.
+
+Declare the families the binding uses, including replies and lifecycle events.
+Startup checks the minimum legal route of each family. It also checks the
+host's registered Channel identifiers, Call operations and lifecycle frames.
+A 40-byte namespace fits a CBOR Discover with two UUIDs exactly. At 41 bytes
+a Channel-only binding can still use a one-byte identifier.
+
+The processor checks concrete routes before committing local state. It counts
+decoded filter bytes, both separators of an object-type filter and the full
+correlation level. A dual Advertise must fit both routes and both action slots.
+A host replay reuses the admitted publication on the same binding. Successful
+admission cannot guarantee delivery. A subsequent carrier failure can occur
+after the first publication has left the device.
+
 ## External firmware proof
 
 The ESP32-C6 build, flash, and device-qualification proof that consumes this

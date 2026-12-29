@@ -14,6 +14,7 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     private let lock = NSLock()
     let budget: RuntimeFrameBudget?
     let maximumRouteBytes: Int
+    let maximumPayloadBytes: Int?
     var epoch: UInt64 = 0
     private var firstOverflow: Overflow?
     private var capacity = 0
@@ -22,7 +23,8 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     /// Whether the ingress pump of this epoch takes frames.
     private var isRead = false
 
-    init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int) {
+    init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int, maximumPayloadBytes: Int? = nil) {
+        self.maximumPayloadBytes = maximumPayloadBytes
         self.budget = budget
         self.maximumRouteBytes = maximumRouteBytes
     }
@@ -93,7 +95,9 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
         lock.withLock { () -> Overflow? in
             guard let continuation, firstOverflow == nil else { return nil }
             do throws(RuntimeRetentionRejection) {
-                let input = try RuntimeIngress(frame, budget: budget, maximumRouteBytes: maximumRouteBytes)
+                let input = try RuntimeIngress(
+                    frame, budget: budget, maximumRouteBytes: maximumRouteBytes, maximumPayloadBytes: maximumPayloadBytes
+                )
                 if case .enqueued = continuation.yield(input) {
                     waitingFrames += 1
                     return nil
@@ -337,7 +341,8 @@ actor ProtocolExecutor {
         self.scopeBudget = capacities.hosted.map { RuntimeFrameBudget($0.scopeShare) }
         self.outboundBudget = capacities.hosted.map(RuntimeFrameBudget.init)
         self.transportIngressRelay = RuntimeTransportIngressRelay(
-            budget: ingress, maximumRouteBytes: capacities.protocolMaximumTopicBytes
+            budget: ingress, maximumRouteBytes: capacities.protocolMaximumTopicBytes,
+            maximumPayloadBytes: capacities.enforcesPublicationLimits ? capacities.protocolMaximumPayloadBytes : nil
         )
         self.definition = definition
         self.transport = transport
@@ -439,6 +444,9 @@ actor ProtocolExecutor {
         }
         let lastWill: RuntimeTransportLastWill?
         do {
+            if definition.capacities.enforcesPublicationLimits {
+                processor.routeBudget = try validatedRouteBudget()
+            }
             lastWill = try makeTransportLastWill()
         } catch {
             return error

@@ -207,6 +207,25 @@ public struct StaticRuntime<let capacity: Int, let payloadCapacity: Int>: ~Copya
         )
     }
 
+    /// Binds both directions to a local route budget. The binding must use
+    /// the same namespace length when rendering the drained publications.
+    ///
+    /// - Parameters:
+    ///   - definition: Capabilities and frame storage selected for this image.
+    ///   - routeClassifier: Binding-owned classifier for external routes.
+    ///   - routeBudget: Namespace length and maximum encoded topic length.
+    /// - Throws: `ProtocolRouteError` if a declared family cannot fit.
+    @_spi(AxolotyExperimental)
+    public init(
+        definition: consuming StaticRuntimeDefinition<payloadCapacity>,
+        routeClassifier: ExactProtocolRouteClassifier,
+        routeBudget: ProtocolRouteBudget
+    ) throws(ProtocolRouteError) {
+        try routeBudget.validate(definition.capabilities, profile: definition.wireCodec.profile)
+        self.init(definition: definition, routeClassifier: routeClassifier)
+        core.processor.routeBudget = routeBudget
+    }
+
     /// The processor's fixed-storage state observation.
     public var state: ProtocolStateSnapshot { core.state }
 

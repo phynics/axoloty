@@ -240,19 +240,21 @@ enum RuntimeIngress: Sendable {
     case oversized
 
     init(
-        _ frame: RuntimeInboundFrame, budget: RuntimeFrameBudget?, maximumRouteBytes: Int
+        _ frame: RuntimeInboundFrame, budget: RuntimeFrameBudget?, maximumRouteBytes: Int,
+        maximumPayloadBytes: Int? = nil
     ) throws(RuntimeRetentionRejection) {
-        guard let budget else {
-            self = .frame(RuntimeHeld(value: frame, lease: nil))
-            return
-        }
         let owned: RuntimeInboundFrame
         let lease: RuntimeFrameLease
         switch frame {
         case .profile(let route, let bytes, let now), .externalIo(let route, let bytes, let now):
-            guard route.utf8.count <= maximumRouteBytes, bytes.count <= budget.limits.maximumPayloadBytes else {
-                budget.recordOversize()
+            if let limit = budget?.limits.maximumPayloadBytes ?? maximumPayloadBytes,
+               route.utf8.count > maximumRouteBytes || bytes.count > limit {
+                budget?.recordOversize()
                 self = .oversized
+                return
+            }
+            guard let budget else {
+                self = .frame(RuntimeHeld(value: frame, lease: nil))
                 return
             }
             lease = try budget.reserve(bytes.count)

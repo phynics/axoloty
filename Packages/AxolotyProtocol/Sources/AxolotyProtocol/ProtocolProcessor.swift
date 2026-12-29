@@ -125,6 +125,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     private var generation: UInt32 = 0
     private let capabilities: ProtocolCapabilities
     private let payloadReader: ProtocolPayloadReader
+    /// Optional composition-time limit. Bind once before admitting any frames.
+    /// Keep this in the padding after the codec's optional payload limit.
+    @_spi(AxolotyRuntimeAdapter) public var routeBudget: ProtocolRouteBudget?
     private var codec: WireCodec { payloadReader.codec }
     private var maximumPayloadBytes: Int { codec.maximumPayloadBytes }
     private let maximumObjects: Int
@@ -251,6 +254,10 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     // The compiler copies a large processor to the stack of the caller for each
     // call that is not mutating: 105 KB for 256 rows, or 209 KB in a debug
     // build. A mutating call works in place. The host runtime uses these ones.
+
+    /// Returns the binding budget without copying the processor onto the host stack.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func routeBudgetInPlace() -> ProtocolRouteBudget? { routeBudget }
 
     /// Returns ``state`` without a copy of the processor.
     @_spi(AxolotyRuntimeAdapter)
@@ -538,6 +545,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         maximumTopicLength: Int = WireBufferConfig.maxTopicLength,
         sink: inout S
     ) -> ProtocolProcessOutcome {
+        let maximumTopicLength = min(maximumTopicLength, routeBudget?.maximumBytes ?? maximumTopicLength)
         switch input {
         case .profile(let frame):
             return processProfileInbound(
@@ -1150,14 +1158,11 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     ) -> ProtocolError.Code? {
         let decodesJSON = codec.profile == .coaty3JSON
             && (operation.capability == .advertise || operation.capability == .update)
-        let eventType = operation.capability.wireEventType
-        if let code = payloadReader.validatePublicationFilter(
-            filters.primary?.value, kind: filters.primary?.kind ?? .direct, eventType: eventType, decodesJSON: decodesJSON
-        ) { return code }
-        if let secondary = filters.secondary,
-           let code = payloadReader.validatePublicationFilter(
-               secondary.value, kind: secondary.kind, eventType: eventType, decodesJSON: decodesJSON
-           ) { return code }
+        do throws(ProtocolRouteError) {
+            try payloadReader.checkPublicationFilters(filters, capability: operation.capability, budget: routeBudget)
+        } catch {
+            return error.code
+        }
         let actionCount = (filters.secondary == nil ? 1 : 2) + followingActionCount
         guard sink.preflight(actionCount: actionCount) else { return .capacityExceeded }
         guard sink.append(.publish(BorrowedProtocolPublication(
@@ -1447,6 +1452,9 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
                     }
                 }
                 guard !duplicate else { continue }
+                if let routeBudget, association.routeLength > routeBudget.maximumBytes {
+                    return .rejected(.capacityExceeded)
+                }
                 routeIndices[routeCount] = index
                 routeCount += 1
             }
@@ -1537,6 +1545,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
             return .rejected(.malformedPayload)
         }
         guard semanticLength > 0 else { return .rejected(.malformedPayload) }
+        if let routeBudget, semanticLength > routeBudget.maximumBytes { return .rejected(.capacityExceeded) }
         return withUnsafeBytes(of: semanticStorage) { buffer in
             let semanticRoute = ByteSlice(
                 bytes: buffer.baseAddress!.assumingMemoryBound(to: UInt8.self),

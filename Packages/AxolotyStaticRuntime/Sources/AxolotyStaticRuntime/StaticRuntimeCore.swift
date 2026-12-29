@@ -116,6 +116,9 @@ struct StaticRuntimeCore<
         payload: ByteSlice,
         nowMS: UInt32
     ) -> ProtocolProcessOutcome {
+        if let budget = processor.routeBudget, topic.length > budget.maximumBytes || payload.length > frameCapacity {
+            return .rejected(.capacityExceeded)
+        }
         var result: ProtocolProcessOutcome = .rejected(.malformedFrame)
         topic.withBytes { pointer, length in
             payload.withBytes { payloadPointer, payloadLength in

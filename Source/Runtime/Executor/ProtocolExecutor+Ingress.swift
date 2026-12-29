@@ -62,7 +62,9 @@ extension ProtocolExecutor {
         }
         do throws(RuntimeRetentionRejection) {
             return receiveAdmitted(try RuntimeIngress(
-                frame, budget: ingressBudget, maximumRouteBytes: definition.capacities.protocolMaximumTopicBytes
+                frame, budget: ingressBudget, maximumRouteBytes: definition.capacities.protocolMaximumTopicBytes,
+                maximumPayloadBytes: definition.capacities.enforcesPublicationLimits
+                    ? definition.capacities.protocolMaximumPayloadBytes : nil
             ))
         } catch {
             diagnosticsSnapshotValue.ingressSaturation += 1

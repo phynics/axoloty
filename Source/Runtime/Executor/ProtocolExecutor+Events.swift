@@ -159,7 +159,7 @@ extension ProtocolExecutor {
         return identifier.asString()
     }
 
-    private func eventFamily(for capability: ProtocolCapability) -> RuntimeEventFamily {
+    func eventFamily(for capability: ProtocolCapability) -> RuntimeEventFamily {
         switch capability {
         case .advertise: return .advertise
         case .deadvertise: return .deadvertise
