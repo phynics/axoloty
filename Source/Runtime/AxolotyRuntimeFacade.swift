@@ -330,6 +330,19 @@ public final class AxolotyRuntime: Sendable {
         await executor.advertisePresence(objectID: objectID, object: object, leaseMS: leaseMS)
     }
 
+    /// Reads the runtime's current peer records without renewing or expiring leases.
+    ///
+    /// A missing record does not establish that its owner left. A local object
+    /// can replace a peer record, and a later Advertise can restore it. Check for
+    /// newer application evidence before acting on a snapshot.
+    ///
+    /// - Returns: At most `protocolMaximumObjects` records, or `nil` unless running.
+    ///   An empty snapshot means the running runtime tracks no peer objects.
+    @_spi(AxolotyExperimental)
+    public func peerTrackingSnapshot() async -> RuntimePeerTrackingSnapshot? {
+        await executor.peerTrackingSnapshot()
+    }
+
     /// Returns the bounded stream of peer objects removed by presence expiry.
     ///
     /// The stream finishes at shutdown and is empty and finished when presence

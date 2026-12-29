@@ -66,6 +66,9 @@ An adopted dependency needs its own released pin and fresh evidence.
 
 ### B. Test the tracking read on its own terms
 
+The [tracking trial](./tracking-trial.md) compares the three observations
+and records the separate host-only freshness experiment.
+
 Run the full-table trace on the 1.8.0 adapter, with 1.9.0's per-event
 flag and with a bounded read. Record the exact revision of each build.
 Record visibility over time, false removals,

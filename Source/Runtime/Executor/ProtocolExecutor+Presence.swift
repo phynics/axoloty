@@ -5,6 +5,16 @@
 
 // Presence: local advertisements, lease refresh and peer expiry.
 extension ProtocolExecutor {
+    func peerTrackingSnapshot() -> RuntimePeerTrackingSnapshot? {
+        guard state == .running else { return nil }
+        var objects: [RuntimeTrackedPeerObject] = []
+        objects.reserveCapacity(definition.capacities.protocolMaximumObjects)
+        processor.forEachTrackedPeerObject { sourceID, objectID, leased in
+            objects.append(RuntimeTrackedPeerObject(sourceID: sourceID, objectID: objectID, hasPresenceLease: leased))
+        }
+        return RuntimePeerTrackingSnapshot(objects: objects, transportEpoch: transportEpoch)
+    }
+
     /// The bounded stream of peer objects removed by presence expiry.
     func presenceExpiries() -> AsyncStream<RuntimePresenceExpiry> { presenceExpiryStream }
 

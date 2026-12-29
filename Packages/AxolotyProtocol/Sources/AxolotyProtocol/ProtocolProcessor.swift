@@ -241,6 +241,17 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         return false
     }
 
+    /// Visits each active peer record in place without changing the table.
+    ///
+    /// - Parameter visit: Receives the source, object ID, and whether the
+    ///   processor manages a presence lease for this record.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func forEachTrackedPeerObject(_ visit: (UUID16, UUID16, Bool) -> Void) {
+        for index in 0..<capacity where objects[index].active && !objects[index].local {
+            visit(objects[index].sourceID, objects[index].id, objects[index].leaseMS > 0)
+        }
+    }
+
     /// Returns the complete association projection for a local or remote source.
     public borrowing func ioAssociationState(forSource id: UUID16) -> IoAssociationState {
         associationState(matchingSource: id, actor: nil)

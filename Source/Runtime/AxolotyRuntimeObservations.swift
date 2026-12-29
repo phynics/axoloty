@@ -141,6 +141,26 @@ public enum RuntimePresenceEvidence: String, Sendable, Equatable, CaseIterable {
     case transportReset
 }
 
+/// One object the runtime tracked when it took a peer tracking snapshot.
+@_spi(AxolotyExperimental)
+public struct RuntimeTrackedPeerObject: Sendable, Equatable {
+    /// The peer that advertised the object.
+    public let sourceID: UUID16
+    /// The object identity, paired with ``sourceID`` within the runtime's namespace.
+    public let objectID: UUID16
+    /// Whether the processor manages a presence lease for this record.
+    public let hasPresenceLease: Bool
+}
+
+/// A copy of the peer records from one turn of a running runtime's executor.
+@_spi(AxolotyExperimental)
+public struct RuntimePeerTrackingSnapshot: Sendable {
+    /// All tracked peer objects in unspecified order, excluding local records.
+    public let objects: [RuntimeTrackedPeerObject]
+    /// The transport session within this runtime. Discard reads from older sessions.
+    public let transportEpoch: UInt64
+}
+
 /// One peer object removed by the local presence lease.
 public struct RuntimePresenceExpiry: Sendable, Equatable {
     /// The peer source that advertised the object.

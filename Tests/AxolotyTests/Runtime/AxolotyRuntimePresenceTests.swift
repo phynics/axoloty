@@ -2,7 +2,7 @@
 
 import Synchronization
 import Testing
-@testable import Axoloty
+@_spi(AxolotyExperimental) @testable import Axoloty
 import AxolotyObjectModel
 import AxolotyProtocol
 import AxolotyTestSupport
@@ -489,6 +489,158 @@ extension AxolotyRuntimeTests {
         #expect(await transport.sentCount() == 0)
     }
 
+    @Test("A displaced peer stays absent after the table empties without a refresh or expiry")
+    func peerTrackingSnapshotAfterDisplacement() async throws {
+        let clock = PresenceTestClock()
+        let transport = TestTransport(wireProfile: .axoloty1CBOR)
+        let runtime = AxolotyRuntime(
+            definition: try presenceBuilder(capacities: RuntimeCapacities(protocolMaximumObjects: 1)).finish(),
+            transport: transport, presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        #expect(await runtime.peerTrackingSnapshot() == nil)
+        try await runtime.start()
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        let expiries = await runtime.presenceExpiries()
+        let peer = Self.presencePeer
+        let object = Self.secondPresencePeer
+        let payload = try RuntimeWirePayload.advertiseEnvelope(
+            object: presenceObject(object), leaseMS: 1_000, ownerEpoch: 1, profile: .axoloty1CBOR
+        )
+        let route = try presenceRoute(.advertise, sourceID: peer)
+        #expect(await runtime.receive(.profile(route: route, payload: payload, nowMS: 0)) == .accepted)
+        let initial = try #require(await runtime.peerTrackingSnapshot())
+        #expect(initial.objects == [RuntimeTrackedPeerObject(sourceID: peer, objectID: object, hasPresenceLease: true)])
+
+        let local = Self.thirdPresencePeer
+        let localObject = try presenceObject(local)
+        #expect(await runtime.advertise(objectID: local, object: localObject, leaseMS: 45_000) == .accepted)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        let withdrawal = try presenceDeadvertise(local)
+        #expect(await runtime.publish(.deadvertise(withdrawal)) == .accepted)
+        try await clock.tick(at: 1_100)
+        #expect(await runtime.diagnosticsSnapshot().activeObjects == 0)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        #expect(initial.objects.first?.objectID == object)
+        await runtime.stop()
+        #expect(await runtime.peerTrackingSnapshot() == nil)
+        var iterator = expiries.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
+    }
+
+    @Test("Two reads can miss which peer lost its lease first", arguments: [false, true])
+    func peerTrackingSnapshotBetweenReplacements(peerLives: Bool) async throws {
+        let clock = PresenceTestClock()
+        var builder = try presenceBuilder(capacities: RuntimeCapacities(protocolMaximumObjects: 2))
+        let events = try builder.events(matching: .family(.advertise), buffering: .fail(capacity: 8))
+        let runtime = AxolotyRuntime(
+            definition: try builder.finish(),
+            transport: TestTransport(wireProfile: .axoloty1CBOR), presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        try await runtime.start()
+        let first = Self.presencePeer
+        let second = Self.secondPresencePeer
+        // The object ID alone cannot distinguish the two records.
+        let sharedID = Self.thirdPresencePeer
+        let payload = try RuntimeWirePayload.advertiseEnvelope(
+            object: presenceObject(sharedID), leaseMS: 45_000, ownerEpoch: 1, profile: .axoloty1CBOR
+        )
+        func announce(_ source: UUID16, at time: UInt32) async throws {
+            let route = try presenceRoute(.advertise, sourceID: source)
+            #expect(await runtime.receive(.profile(route: route, payload: payload, nowMS: time)) == .accepted)
+        }
+        func insertLocal(_ id: UUID16) async throws {
+            let object = try presenceObject(id)
+            #expect(await runtime.advertise(objectID: id, object: object, leaseMS: 45_000) == .accepted)
+        }
+
+        try await announce(first, at: 0)
+        try await clock.tick(at: 5_000)
+        try await announce(second, at: 5_000)
+        if peerLives {
+            for time: UInt32 in [8_000, 18_000, 28_000, 38_000] {
+                try await clock.tick(at: UInt64(time))
+                try await announce(first, at: time)
+            }
+        }
+        try await clock.tick(at: 40_000)
+        let both = try #require(await runtime.peerTrackingSnapshot())
+        #expect(Set(both.objects.map(\.sourceID)) == Set([first, second]))
+        #expect(both.objects.allSatisfy { $0.objectID == sharedID && $0.hasPresenceLease })
+        try await clock.tick(at: 44_000)
+        try await insertLocal(try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000404")))
+        try await clock.tick(at: 45_000)
+        let middle = try #require(await runtime.peerTrackingSnapshot())
+        #expect(middle.objects.map(\.sourceID) == [peerLives ? first : second])
+        if peerLives {
+            try await clock.tick(at: 48_000)
+            try await announce(first, at: 48_000)
+        }
+        try await clock.tick(at: 49_000)
+        try await insertLocal(try #require(UUID16(parsing: "00000000-0000-4000-8000-000000000405")))
+        try await clock.tick(at: 50_000)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        try await clock.tick(at: 55_000)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        await runtime.close()
+        var delivered: [UUID16] = []
+        for await event in events { delivered.append(event.context.sourceID) }
+        #expect(delivered == [first, second, .zero, .zero])
+    }
+
+    @Test("A tracked object can gain and lose its presence lease without leaving the table")
+    func peerTrackingSnapshotLeaseChanges() async throws {
+        let clock = PresenceTestClock()
+        let runtime = AxolotyRuntime(
+            definition: try presenceBuilder().finish(), transport: TestTransport(wireProfile: .axoloty1CBOR),
+            presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        try await runtime.start()
+        let peer = Self.presencePeer
+        let payload = try RuntimeWirePayload.advertiseEnvelope(object: presenceObject(peer), profile: .axoloty1CBOR)
+        let route = try presenceRoute(.advertise, sourceID: peer)
+        let plain = RuntimeInboundFrame.profile(route: route, payload: payload, nowMS: 0)
+        #expect(await runtime.receive(plain) == .accepted)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.first?.hasPresenceLease == false)
+        #expect(await runtime.receive(try presenceAdvertiseFrame(peer)) == .accepted)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.first?.hasPresenceLease == true)
+        #expect(await runtime.receive(plain) == .accepted)
+        try await clock.tick(at: 1_100)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.first?.hasPresenceLease == false)
+        await runtime.stop()
+    }
+
+    @Test("Snapshot reads preserve silent lease renewals across reconnect and do not extend them")
+    func peerTrackingSnapshotDuringRecovery() async throws {
+        let clock = PresenceTestClock()
+        let transport = TestTransport(wireProfile: .axoloty1CBOR)
+        let runtime = AxolotyRuntime(
+            definition: try presenceBuilder().finish(), transport: transport,
+            presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        try await runtime.start()
+        let frame = try presenceAdvertiseFrame(Self.presencePeer)
+        #expect(await runtime.receive(frame) == .accepted)
+        let old = try #require(await runtime.peerTrackingSnapshot())
+        await transport.blockNextStart()
+        let reconnect = Task { await runtime.reconnect() }
+        try await waitForPresence("reconnect waiting in transport start") { await transport.waitingForStart() }
+        #expect(await runtime.peerTrackingSnapshot() == nil)
+        await transport.releaseStart()
+        await reconnect.value
+        let resumed = try #require(await runtime.peerTrackingSnapshot())
+        #expect(resumed.transportEpoch != old.transportEpoch)
+        #expect(resumed.objects == old.objects)
+        try await clock.tick(at: 900)
+        #expect(await runtime.receive(frame) == .accepted)
+        let before = await runtime.conformanceObservation().state
+        try await clock.tick(at: 1_800)
+        #expect(await runtime.peerTrackingSnapshot()?.objects == resumed.objects)
+        #expect(await runtime.conformanceObservation().state == before)
+        try await clock.tick(at: 1_900)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        await runtime.stop()
+    }
+
     @Test("expiry stream overflow drops the newer reports and frees every slot")
     func hostPresenceOverflowStillFreesSlots() async throws {
         let capacities = try RuntimeCapacities(stream: 1, protocolMaximumObjects: 2)
@@ -519,6 +671,7 @@ extension AxolotyRuntimeTests {
         let overflowed = await runtime.diagnosticsSnapshot()
         #expect(overflowed.activeObjects == 0)
         #expect(overflowed.presenceExpiriesDropped == 2)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
         let expiries = await runtime.presenceExpiries()
         await runtime.stop()
         try await withTimeout("stopped presence stream to finish") {

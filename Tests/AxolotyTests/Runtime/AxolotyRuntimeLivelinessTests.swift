@@ -2,7 +2,7 @@
 
 import Synchronization
 import Testing
-@_spi(AxolotyRuntimeAdapter) @testable import Axoloty
+@_spi(AxolotyExperimental) @_spi(AxolotyRuntimeAdapter) @testable import Axoloty
 import AxolotyProtocol
 import AxolotyWire
 
@@ -33,6 +33,28 @@ struct AxolotyRuntimeLivelinessTests {
         try await clock.tick(at: 10_000)
         #expect(await runtime.diagnosticsSnapshot().activeObjects == 2)
         await runtime.stop()
+    }
+
+    @Test("Host loss cannot expire a peer object that already lost its slot")
+    func peerTrackingSnapshotAfterHostLoss() async throws {
+        let runtime = AxolotyRuntime(
+            definition: try presenceBuilder(capacities: RuntimeCapacities(protocolMaximumObjects: 1)).finish(),
+            transport: transport, presence: RuntimePresenceEnvironment(clock: clock.clock)
+        )
+        try await runtime.start()
+        let expiries = await runtime.presenceExpiries()
+        #expect(await runtime.receive(try frame(peer)) == .accepted)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.first?.sourceID == peer)
+        let own = try presenceObject(other)
+        #expect(await runtime.advertise(objectID: other, object: own, leaseMS: 45_000) == .accepted)
+        try await report(.disappeared(start(peer)), to: runtime, away: 1)
+        try await clock.tick(at: 2_500)
+        #expect(await runtime.executor.absentHosts.isEmpty)
+        #expect(await runtime.diagnosticsSnapshot().activeObjects == 1)
+        #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
+        await runtime.stop()
+        var iterator = expiries.makeAsyncIterator()
+        #expect(await iterator.next() == nil)
     }
 
     @Test("a host that comes back in time keeps its objects, and a later loss counts anew")

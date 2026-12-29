@@ -526,7 +526,7 @@ Give an object with `isTracked == false` a deadline of your own, and extend it w
 refresh. When the object is tracked again, its next Advertise has `isTracked == true`, and
 `presenceExpiries()` reports its end. If an object of the runtime replaces a tracked peer
 object, the application sees the change only with the peer's next refresh. If the peer is
-lost before that, nothing reports it. Without presence there is no refresh and no expiry.
+lost before that, no event reports it. Without presence there is no refresh and no expiry.
 
 To see that the limit is reached, compare `activeObjects` with
 `capabilities.maximumObjects` in `diagnosticsSnapshot()`. Peers cannot see it.
@@ -540,6 +540,22 @@ A hosted runtime keeps the payload of each object that it advertises with a
 lease. These payloads count against the 320 that it can hold for sending. With 256
 objects, 64 other messages can still wait to be sent. The 128 MiB can be used up
 earlier: 256 objects of 512 KiB fill them.
+
+#### Experimental peer tracking snapshot
+
+With `@_spi(AxolotyExperimental) import Axoloty`, call
+`await runtime.peerTrackingSnapshot()` to check the current table. This prototype
+returns `nil` outside the running state, including during reconnect. A running
+runtime with no tracked peers returns an empty `objects` array.
+
+Each entry pairs `sourceID` and `objectID`. The array omits local objects and has
+no defined order. `hasPresenceLease` is true only when the processor manages a
+lease for that record. Reading the table does not renew a lease.
+
+An absent object can still have a live owner. A snapshot cannot tell you why
+an object lost its slot or show every change between reads. Before removing a
+catalog entry, check for newer evidence and discard stale results from another
+runtime or an older `transportEpoch` of this runtime.
 
 ### Scoped requests and observations
 
