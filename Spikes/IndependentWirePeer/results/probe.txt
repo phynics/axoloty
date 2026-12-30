@@ -1,0 +1,64 @@
+same   control  plain leased Advertise                     independent: delivers (advertise) | released: delivers
+same   control  plain Channel                              independent: delivers (channel) | released: delivers
+same   I-01     Channel with a correlation ID              independent: refuses (malformedRoute) | released: refuses
+same   I-03     uppercase source ID in the route           independent: delivers (advertise) | released: delivers
+same   I-03     source ID that is no UUID                  independent: refuses (malformedUUID) | released: refuses
+same   I-07     core route with a second colon             independent: delivers (advertise) | released: delivers
+same   I-10     route core type differs from payload       independent: delivers (advertise) | released: delivers
+same   I-10     object without coreType                    independent: delivers (advertise) | released: delivers
+same   I-14     empty attachment                           independent: refuses (foreignAttachment) | released: refuses
+same   I-14     4-byte attachment                          independent: refuses (foreignAttachment) | released: refuses
+same   I-14     wrong checksum                             independent: refuses (checksumMismatch) | released: refuses
+same   I-14     no attachment                              independent: delivers (channel) | released: delivers
+same   I-12     checksum with reserved bytes               independent: delivers (channel) | released: delivers
+same   I-41     leaseMs null                               independent: refuses (malformedPayload) | released: refuses
+DIFFER I-41     both lease fields null                     independent: refuses (malformedPayload) | released: delivers
+same   I-41     leaseMs without ownerEpoch                 independent: refuses (malformedPayload) | released: refuses
+same   I-41     leaseMs 999                                independent: refuses (malformedPayload) | released: refuses
+same   I-42     Advertise privateData null                 independent: delivers (advertise) | released: delivers
+same   I-42     Channel privateData null                   independent: delivers (channel) | released: delivers
+same   I-42     Channel objects null                       independent: delivers (channel) | released: delivers
+same   I-43     Channel object without objectId            independent: delivers (channel) | released: delivers
+same   I-46     UUID text for objectId                     independent: delivers (advertise) | released: delivers
+same   I-48     uppercase UUID text for objectId           independent: delivers (advertise) | released: delivers
+same   C-02     Advertise without objectId                 independent: refuses (malformedPayload) | released: refuses
+same   I-49     Deadvertise of a non-UUID string           independent: delivers (deadvertise) | released: delivers
+same   I-49     Deadvertise with an empty string           independent: refuses (malformedPayload) | released: refuses
+same   I-56     integer key in a nested map                independent: delivers (channel) | released: delivers
+same   I-56     byte-string key in a nested map            independent: delivers (channel) | released: delivers
+DIFFER I-56     array key in a nested map                  independent: refuses (cborUnexpectedMajorType) | released: delivers
+same   I-56     duplicate nested text key                  independent: refuses (cborDuplicateMapKey) | released: refuses
+same   I-56     integer key in the root map                independent: refuses (cborUnexpectedMajorType) | released: refuses
+same   I-57     unsorted root map                          independent: delivers (advertise) | released: delivers
+same   I-59     tag 1 around text                          independent: delivers (channel) | released: delivers
+same   I-59     tag 1 around a number                      independent: delivers (channel) | released: delivers
+same   I-59     tag 37 around 4 bytes                      independent: refuses (malformedUUID) | released: refuses
+same   I-59     tag 2 (bignum)                             independent: refuses (cborUnsupportedTag) | released: refuses
+same   I-59     integer 2^64-1                             independent: delivers (channel) | released: delivers
+same   I-59     integer -2^64                              independent: delivers (channel) | released: delivers
+same   I-60     half-precision float                       independent: delivers (channel) | released: delivers
+same   I-58     simple value undefined                     independent: refuses (cborUnsupportedSimpleValue) | released: refuses
+same   I-58     non-minimal integer                        independent: refuses (cborNonMinimalInteger) | released: refuses
+same   I-58     indefinite-length array                    independent: refuses (cborIndefiniteLength) | released: refuses
+same   I-58     trailing byte                              independent: refuses (trailingBytes) | released: refuses
+same   bounds   nesting of 32 levels                       independent: delivers (channel) | released: delivers
+same   bounds   nesting of 33 levels                       independent: refuses (cborNestingTooDeep) | released: refuses
+same   bounds   24 root keys                               independent: delivers (channel) | released: delivers
+same   bounds   25 root keys                               independent: refuses (tooManyFields) | released: refuses
+DIFFER I-50     Discover by type                           independent: silent (ignore:noMatch) | released: answers (to application)
+same   I-50     Discover by type only (list twice)         independent: answers (deliver:discover) | released: answers (to application)
+DIFFER I-50     Discover by core type                      independent: answers (deliver:discover) | released: silent (to application)
+same   I-50     Discover with both type lists              independent: answers (deliver:discover) | released: answers (to application)
+same   I-47     Discover objectId as tag 37                independent: silent (ignore:noMatch) | released: silent (not delivered)
+DIFFER I-47     Discover objectId non-UUID text            independent: silent (ignore:noMatch) | released: answers (to application)
+same   I-42     Discover externalId null                   independent: answers (deliver:discover) | released: answers (to application)
+DIFFER I-04     Discover correlation ID that is no UUID    independent: answers (deliver:discover) | released: silent (not delivered)
+DIFFER I-04     Discover uppercase correlation ID          independent: answers (deliver:discover) | released: silent (to application)
+same   I-01     Discover without a correlation ID          independent: silent (reject:malformedRoute) | released: silent (not delivered)
+sequence I-34 same epoch, other leaseMs | independent: ['advertise'] | released: ['advertise']
+sequence I-28 lower epoch | independent: ['advertise', 'advertise'] | released: ['advertise', 'advertise']
+sequence I-35 unleased repeat | independent: ['advertise'] | released: ['advertise']
+sequence I-35 leased, then unleased | independent: ['advertise', 'advertise'] | released: ['advertise', 'advertise']
+sequence I-25 token lost, refresh within 2.5 s | independent: ['advertise', 'expired', 'object-lost'] | released: ['advertise', 'expired']
+sequence I-22 uppercase token lost | independent: ['advertise'] | released: ['advertise', 'expired']
+frames that differ: 7
