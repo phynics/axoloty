@@ -518,22 +518,26 @@ public struct WireReader: ~Sendable {
     /// minimally encoded integer item; floating-point and tagged values are
     /// rejected.
     public func readInt(_ key: StaticString) -> Int? {
+        readInteger(key, as: Int.self)
+    }
+
+    func readInteger<T: FixedWidthInteger & SignedInteger>(_ key: StaticString, as: T.Type) -> T? {
         guard index.failure == nil, let slot = index.find(bytes: bytes, key: key), slot.kind == .number,
               let value = slice(slot.value) else { return nil }
         if isCBOR {
-            return value.withBytes { pointer, count -> Int? in
+            return value.withBytes { pointer, count -> T? in
                 var reader = CBORReader(bytes: pointer.assumingMemoryBound(to: UInt8.self), length: count, maximumStringLength: count)
                 guard let decoded = try? reader.readInteger() else { return nil }
-                return Int(exactly: decoded)
+                return T(exactly: decoded)
             }
         }
-        var result = 0; var negative = false; var offset = 0
+        var result: T = 0; var negative = false; var offset = 0
         if value.byte(at: 0) == 0x2D { negative = true; offset = 1 }
         let first = offset
         while offset < value.length {
             guard let byte = value.byte(at: offset), byte >= 48 && byte <= 57 else { return nil }
             let (product, productOverflow) = result.multipliedReportingOverflow(by: 10)
-            let (next, digitOverflow) = negative ? product.subtractingReportingOverflow(Int(byte - 48)) : product.addingReportingOverflow(Int(byte - 48))
+            let (next, digitOverflow) = negative ? product.subtractingReportingOverflow(T(byte - 48)) : product.addingReportingOverflow(T(byte - 48))
             guard !productOverflow && !digitOverflow else { return nil }
             result = next; offset += 1
         }

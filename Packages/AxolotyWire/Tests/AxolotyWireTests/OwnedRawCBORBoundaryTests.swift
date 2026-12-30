@@ -74,6 +74,48 @@ private func encodeJSON(_ event: OwnedWireEvent, capacity: Int = 512) throws(Wir
 
 @Suite("Owned raw CBOR boundary")
 struct OwnedRawCBORBoundaryTests {
+    @Test("Associate preserves the full unsigned rate through borrowing, copying and writing",
+          arguments: [WireProfile.coaty3JSON, .axoloty1CBOR])
+    func associateRateRoundTrip(profile: WireProfile) throws {
+        let source = "00000000-0000-4000-8000-000000000001"
+        let actor = "00000000-0000-4000-8000-000000000002"
+        let codec = WireCodec(profile: profile)
+        for rate in [UInt32(0), 2_147_483_647, 2_147_483_648, UInt32.max] {
+            let input: [UInt8]
+            if profile == .coaty3JSON {
+                input = Array(#"{"ioSourceId":"\#(source)","ioActorId":"\#(actor)","updateRate":\#(rate)}"#.utf8)
+            } else {
+                let argument: [UInt8] = rate == 0 ? [0] : [0x1A] + withUnsafeBytes(of: rate.bigEndian) { Array($0) }
+                input = try cborMap([
+                    (cborText("ioActorId"), cborUUID(actor)),
+                    (cborText("ioSourceId"), cborUUID(source)),
+                    (cborText("updateRate"), argument),
+                ])
+            }
+            let owned = try input.withUnsafeBufferPointer { buffer in
+                let value = try AssociateWireData(from: codec.reader(bytes: buffer.baseAddress!, length: buffer.count))
+                #expect(value.updateRateMS == rate)
+                #expect(value.updateRate == Int(exactly: rate))
+                var output = [UInt8](repeating: 0, count: 512)
+                let length = try output.withUnsafeMutableBufferPointer { bytes in
+                    var writer = codec.writer(buffer: bytes.baseAddress!, capacity: bytes.count)
+                    try value.encode(to: &writer)
+                    return writer.position
+                }
+                #expect(Array(output.prefix(length)) == input)
+                return try BorrowedWireEvent.associate(value).owned(profile: profile)
+            }
+            guard case .associate(let fields) = owned else {
+                Issue.record("Expected an owned Associate")
+                return
+            }
+            #expect(fields.updateRateMS == rate)
+            #expect(fields.updateRate == Int(exactly: rate))
+            let encoded = try profile == .coaty3JSON ? encodeJSON(owned) : encodeCBOR(owned)
+            #expect(encoded == input)
+        }
+    }
+
     @Test("a CBOR object survives an owned event round trip byte-for-byte")
     func retainsCBORObjectThroughOwnedRoundTrip() throws {
         let object = cborMap([(cborText("value"), cborInt(1))])

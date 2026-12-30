@@ -79,21 +79,15 @@ extension WireReader {
         return readBool(key)
     }
 
-    /// Reads an optional integer field.
-    ///
-    /// - Parameters:
-    ///   - key: The field to read.
-    ///   - rejectingNull: When `true`, an explicit `null` is a type mismatch
-    ///     instead of an absent value.
-    /// - Returns: The integer, or `nil` when the field is absent or accepted
-    ///   as null.
-    /// - Throws: ``WireDecodeError`` when the field is present but is not an
-    ///   integer that fits `Int`.
-    func wireOptionalInteger(_ key: StaticString, rejectingNull: Bool = false) throws(WireDecodeError) -> Int? {
-        guard try wireCheckOptional(key, expected: .number, name: "integer", nullIsAbsent: !rejectingNull) else {
+    // Preserve the wire DTO's native signed integers for existing callers.
+    // The processor applies the narrower protocol range after decoding.
+    func associateRate() throws(WireDecodeError) -> Int64? {
+        let key: StaticString = "updateRate"
+        guard try wireCheckOptional(key, expected: .number, name: "integer", nullIsAbsent: false) else {
             return nil
         }
-        guard let value = readInt(key) else {
+        guard let value = readInteger(key, as: Int64.self),
+              Int(exactly: value) != nil || UInt32(exactly: value) != nil else {
             throw WireDecodeError(.invalidValue, field: key)
         }
         return value

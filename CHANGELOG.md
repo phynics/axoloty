@@ -9,6 +9,19 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- `AssociateWireData` and `OwnedAssociateWireData` expose the full millisecond
+  interval as `updateRateMS: UInt32?`. The owned initializer accepts the same
+  label. Use it when constructing or copying rates on 32-bit targets (#1385).
+
+### Fixed
+
+- On 32-bit targets, Associate messages with an `updateRate` from 2,147,483,648
+  through 4,294,967,295 ms now reach observers and can change local IO routing.
+  The existing `updateRate: Int?` returns `nil` for these values on 32-bit
+  targets. See the [migration guidance](docs/wire-compatibility.md#associate-update-rate-on-32-bit-targets).
+
 ## [1.9.0] - 2026-12-27
 
 ### Added

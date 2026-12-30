@@ -103,7 +103,12 @@ public enum BorrowedWireEvent {
         ))
         case .deadvertise(let x): return .deadvertise(try OwnedDeadvertiseWireData(codec: codec, objectIds: copy(x.objectIds)))
         case .channel(let x): return .channel(try OwnedChannelWireData(codec: codec, object: optional(x.object), objects: optional(x.objects), privateData: optional(x.privateData)))
-        case .associate(let x): return .associate(try OwnedAssociateWireData(codec: codec, ioSourceId: x.ioSourceId, ioActorId: x.ioActorId, associatingRoute: optional(x.associatingRoute), isExternalRoute: x.isExternalRoute, updateRate: x.updateRate))
+        case .associate(let x):
+            return .associate(try OwnedAssociateWireData(
+                codec: codec, ioSourceId: x.ioSourceId, ioActorId: x.ioActorId,
+                associatingRoute: optional(x.associatingRoute), isExternalRoute: x.isExternalRoute,
+                rate: x.updateRateMS.map(Int64.init) ?? x.updateRate.map(Int64.init)
+            ))
         case .ioValue(let x): return .ioValue(try OwnedIoValueWireData(codec: codec, payload: copy(x.payload)))
         case .discover(let x): return .discover(try OwnedDiscoverWireData(codec: codec, externalId: optional(x.externalId), objectId: optional(x.objectId), objectTypes: optional(x.objectTypes), coreTypes: optional(x.coreTypes)))
         case .resolve(let x): return .resolve(try OwnedResolveWireData(codec: codec, object: copy(x.object), relatedObjects: optional(x.relatedObjects), privateData: optional(x.privateData)))
@@ -201,7 +206,8 @@ public enum OwnedWireEvent: Sendable, Equatable {
             try writer.beginObject(); try writer.writeUUIDField("ioSourceId", x.ioSourceId); try writer.writeComma(); try writer.writeUUIDField("ioActorId", x.ioActorId)
             if let value = x.associatingRoute { try writer.writeComma(); try ownedString(&writer, "associatingRoute", value) }
             if let value = x.isExternalRoute, value { try writer.writeComma(); try writer.writeBoolField("isExternalRoute", true) }
-            if let value = x.updateRate { try writer.writeComma(); try writer.writeIntField("updateRate", value) }; try writer.endObject()
+            try writer.writeAssociateRate(x.updateRateMS, native: x.updateRate)
+            try writer.endObject()
         case .ioValue(let x): try writer.beginObject(); try ownedRaw(&writer, "payload", x.payload); try writer.endObject()
         case .discover(let x):
             try writer.beginObject(); var first = true

@@ -75,11 +75,7 @@ Neither follows from adopting v2.
 
 ### Work with separate acceptance criteria
 
-- **Protocol coverage.** Decide how 32-bit peers should represent large
-  Associate rates in [#1385](https://github.com/phynics/axoloty/issues/1385).
-  The [two widths disagree](./wire-compatibility.md#associate-update-rate-on-32-bit-targets)
-  on both profiles.
-  Test whether an independent implementer can recover from the written
+- **Protocol coverage.** Test whether an independent implementer can recover from the written
   protocol alone in [#1386](https://github.com/phynics/axoloty/issues/1386).
 - **Zenoh.** [#1281](https://github.com/phynics/axoloty/issues/1281) supports
   [Gnostic’s discovery work](https://github.com/phynics/Gnostic/issues/892).

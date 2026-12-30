@@ -75,15 +75,16 @@ valid boundary request succeeds.
 
 Run an additional portable processor case on actual 32-bit and 64-bit
 targets with Associate enabled, two foreign endpoints and an otherwise
-valid, classified route. For `updateRate` in milliseconds propose acceptance
+valid, classified route. For `updateRate` in milliseconds expect acceptance
 at 0, 2,147,483,647, 2,147,483,648 and 4,294,967,295. Expect
 `malformedPayload` and no mutation for −1 and 4,294,967,296.
 
-[The i686 and x86-64 trial](../wire-compatibility.md#associate-update-rate-on-32-bit-targets)
-confirmed that the two largest proposed acceptance cases fail on i686.
-Keep the proposed outcomes above as the parity target. Repeat the
-[recorded inputs and controls](https://github.com/phynics/axoloty/issues/1385#issuecomment-8217971082)
-on both widths before claiming agreement.
+Follow each refusal with a valid control on the same processor. For each
+accepted rate, also check that the borrowed and owned forms preserve the
+interval on re-encoding. Repeat with a local actor and verify the stored rate
+and the external route activation. See [#1385](https://github.com/phynics/axoloty/issues/1385)
+for the inputs and the [32-bit migration guidance](../wire-compatibility.md#associate-update-rate-on-32-bit-targets)
+for the receiver behavior.
 
 Associate is outside the [CBOR-only sensor surface](../protocol/axoloty-1.md#cbor-only-consumers).
 

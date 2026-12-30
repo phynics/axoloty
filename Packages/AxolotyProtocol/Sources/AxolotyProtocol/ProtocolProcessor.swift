@@ -1532,13 +1532,8 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
 
     private mutating func planAssociation<Classifier: ProtocolRouteClassifier>(_ payload: ByteSlice, classifier: Classifier) -> AssociationResult {
         guard let event = payloadReader.associateData(from: payload) else { return .rejected(.malformedPayload) }
-        let updateRateMS: UInt32?
-        if let rawRate = event.updateRate {
-            guard rawRate >= 0, UInt64(rawRate) <= UInt64(UInt32.max) else { return .rejected(.malformedPayload) }
-            updateRateMS = UInt32(rawRate)
-        } else {
-            updateRateMS = nil
-        }
+        let updateRateMS = event.updateRateMS
+        if event.updateRate != nil && updateRateMS == nil { return .rejected(.malformedPayload) }
         let local = hasLocalIoEndpoint(source: event.ioSourceId, actor: event.ioActorId)
         guard let route = event.associatingRoute else {
             if event.isExternalRoute == true { return .rejected(.externalRouteMismatch) }

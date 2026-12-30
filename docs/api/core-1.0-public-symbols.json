@@ -6329,6 +6329,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:11AxolotyWire014OwnedAssociateB4DataV12updateRateMSs6UInt32VSgvp",
+          "name": "updateRateMS",
+          "kind": "swift.property",
+          "declaration": "let updateRateMS: UInt32?",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:11AxolotyWire014OwnedAssociateB4DataV15isExternalRouteSbSgvp",
           "name": "isExternalRoute",
           "kind": "swift.property",
@@ -6347,6 +6354,13 @@
           "name": "init(profile:ioSourceId:ioActorId:associatingRoute:isExternalRoute:updateRate:)",
           "kind": "swift.init",
           "declaration": "init(profile: WireProfile, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire014OwnedAssociateB4DataV7profile10ioSourceId0g5ActorI016associatingRoute010isExternalL012updateRateMSAcA0B7ProfileO_AA6UUID16VAMSays5UInt8VGSgSbSgs6UInt32VSgtAA0B11DecodeErrorVYKcfc",
+          "name": "init(profile:ioSourceId:ioActorId:associatingRoute:isExternalRoute:updateRateMS:)",
+          "kind": "swift.init",
+          "declaration": "init(profile: WireProfile = .coaty3JSON, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRateMS: UInt32?) throws(WireDecodeError)",
           "classification": "intentional-stable-api"
         },
         {
@@ -7301,6 +7315,13 @@
           "name": "updateRate",
           "kind": "swift.property",
           "declaration": "let updateRate: Int?",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:11AxolotyWire09AssociateB4DataV12updateRateMSs6UInt32VSgvp",
+          "name": "updateRateMS",
+          "kind": "swift.property",
+          "declaration": "let updateRateMS: UInt32?",
           "classification": "intentional-stable-api"
         },
         {
