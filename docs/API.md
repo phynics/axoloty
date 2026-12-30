@@ -84,6 +84,25 @@ to subscribe to `coaty/3/<namespace>/+/+` and `coaty/3/<namespace>/+/+/+`.
 `stop()` are useful for callers that own their surrounding task, and `close()`
 permanently closes the instance and finishes its streams.
 
+### Joining MQTT and Zenoh in one process
+
+Build two `AxolotyRuntime` instances with the same `RuntimeIdentity`. Give
+each its own builder and binding. Use `MQTTBinding` for `coaty/3` JSON and
+the experimental [`ZenohBinding`](transports/zenoh.md) for `axoloty/1` CBOR.
+Register handlers and publish objects separately on each runtime.
+
+Axoloty forwards nothing between the networks, even when the namespace,
+operation names and Channel identifiers match. Each runtime owns its requests,
+peer records and subscriptions. Reconnecting or stopping one leaves the other
+running. If the application combines observations, keep track of which
+runtime delivered each one. A departure on one network says nothing about
+the other.
+
+In a [Linux loopback trial](https://github.com/phynics/axoloty/issues/1374#issuecomment-8216789859)
+with Mosquitto 2.0.11 and zenohd 1.10.2, each peer saw only its own sensor.
+Zenoh continued to deliver while the MQTT broker was down, after MQTT
+reconnected and after both MQTT runtimes closed.
+
 ### Reconnecting
 
 When a running runtime loses its connection, it goes to `.reconnecting`. It

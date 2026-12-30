@@ -88,10 +88,9 @@ Neither follows from adopting v2.
   a long application run and a decision on [proposed ADR 0027](./adr/0027-stable-zenoh-host-product.md).
   [Encryption and identity](https://github.com/phynics/axoloty/issues/1285)
   wait for a design that includes devices under [ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md).
-- **Timeline composition.** Test [iOS foreground, lock and resume](https://github.com/phynics/axoloty/issues/1372),
-  [silent MQTT loss](https://github.com/phynics/axoloty/issues/1373) and
-  [two isolated runtimes in one process](https://github.com/phynics/axoloty/issues/1374).
-  The dashboard trial cannot qualify these deployments.
+- **Timeline composition.** Test [foreground use, lock and resume on an iPhone](https://github.com/phynics/axoloty/issues/1372).
+  Linux trials showed that [an old MQTT will can arrive after a restart](https://github.com/phynics/axoloty/issues/1373)
+  and that [two runtimes can share an identity without forwarding messages](https://github.com/phynics/axoloty/issues/1374).
 - **Firmware and capacity.** Follow [Embedded’s release order](https://github.com/phynics/axoloty-embedded/issues/162).
   [Single-format builds](https://github.com/phynics/axoloty/issues/1368)
   wait for a format selection decision, a fresh live CoatyJS run and device
