@@ -394,6 +394,30 @@ profiles. `foreignAssociationStorage` exercises the 16-row bound and
 `inboundProfileAdmission` checks unmatched values and validation order.
 These checks cover processor dispatch independently of live broker tests.
 
+### Associate update rate on 32-bit targets
+
+When a 32-bit peer must receive an Associate, keep `updateRate` between
+0 and 2,147,483,647 milliseconds. A larger value can cause that peer to
+reject the entire message even when a 64-bit peer accepts it.
+
+In an [Embedded Swift trial](https://github.com/phynics/axoloty/issues/1385#issuecomment-8217971082),
+the two targets behaved as follows on both `coaty/3` JSON and `axoloty/1` CBOR.
+
+| `updateRate` in milliseconds | i686 | x86-64 |
+| --- | --- | --- |
+| 0 and 2,147,483,647 | Accepted | Accepted |
+| 2,147,483,648 and 4,294,967,295 | `malformedPayload` | Accepted |
+| −1 and 4,294,967,296 | `malformedPayload` | `malformedPayload` |
+
+The [wire reader](../Packages/AxolotyWire/Sources/AxolotyWire/WireReader.swift#L520-L542)
+converts the number to the target’s `Int` before the
+[processor](../Packages/AxolotyProtocol/Sources/AxolotyProtocol/ProtocolProcessor.swift#L1533-L1540)
+checks the `UInt32` range. Both Swift 6.4.4 builds ran on Linux.
+The test classified an external route between two foreign endpoints. Each
+accepted frame delivered the original payload once and retained no association.
+Each refusal emitted no actions, left the state snapshot unchanged and allowed
+a subsequent 7 ms control through.
+
 ### G2 external-route semantics
 
 The binding-owned external-route fixture is exactly
