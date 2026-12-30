@@ -128,6 +128,22 @@ Only the first precedes the round result. The reader uses the host's
 extended monotonic clock for both admission and deadline checks. It retires
 the scoped ledger record and link cache without waiting for new input.
 
+### Attaching to a running host
+
+The [borrowed runtime tests](../../Tests/AxolotyTests/Runtime/OrderedReaderTests.swift)
+show two limits on replacing the catalogue's existing streams.
+
+- A reader that saw the original leased announcement receives its silent
+  renewal. A second reader attached in between first sees the announcement
+  for the next owner epoch. It can then receive renewals for that epoch.
+  After joining or replacing a reader, reacquire content before treating a
+  provider as active.
+- Suppose source S announces object O and the reader has no key for S's
+  own identity. The ordinary Deadvertise stream delivers both `[S]` and
+  `[S, O]`. Only the second produces an ordered removal, for O. A catalogue
+  that treats `[S]` as provider loss still needs the ordinary withdrawal
+  stream.
+
 ### Storage and outstanding work
 
 A runtime admits up to eight readers within its event-stream limit.

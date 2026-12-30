@@ -345,3 +345,72 @@ extension AxolotyRuntimeTests {
         }
     }
 }
+
+extension AxolotyRuntimeTests {
+    @Test("Only a reader that saw the managed announcement gets its silent renewal", .timeLimit(.minutes(1)))
+    func orderedReaderBorrowedLease() async throws {
+        let host = try ScopedReaderHost()
+        let runtime = host.runtime
+        let key = Reader.Key(sourceID: host.first, objectID: host.second)
+        try await host.run(owned: false) {
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { early in
+                let original = try host.announce(host.second)
+                try #require(await runtime.receive(original) == .accepted)
+                #expect(try await early.read().change == .announced(key, .leased))
+                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { late in
+                    try #require(await runtime.receive(original) == .accepted)
+                    let renewal = try await early.read()
+                    #expect(renewal.change == .renewed(key, receiptMS: 3, leaseMS: 1_000, ownerEpoch: 1))
+
+                    // A new epoch supplies content and orders the earlier silent input without a sleep.
+                    let replacement = try host.announce(host.second, epoch: 2)
+                    try #require(await runtime.receive(replacement) == .accepted)
+                    #expect(try await early.read().change == .announced(key, .leased))
+                    let first = try await late.read()
+                    #expect(first.ordinal == 1)
+                    #expect(first.change == .announced(key, .leased))
+                    guard case .profile(_, let payload, _) = replacement else {
+                        Issue.record("Expected an Advertise frame")
+                        return
+                    }
+                    #expect(first.event?.value == payload)
+                    try #require(await runtime.receive(replacement) == .accepted)
+                    #expect(try await late.read().change == .renewed(key, receiptMS: 3, leaseMS: 1_000, ownerEpoch: 2))
+                }
+            }
+            await host.checkDetached()
+        }
+    }
+
+    @Test("A provider-only withdrawal reaches the ordinary stream while the reader knows just its object", .timeLimit(.minutes(1)))
+    func orderedReaderBorrowedWithdrawal() async throws {
+        let host = try ScopedReaderHost()
+        let runtime = host.runtime
+        let key = Reader.Key(sourceID: host.first, objectID: host.second)
+        try await host.run(owned: false) {
+            try await runtime.observe(.family(.deadvertise), overflow: .lossSensitive(capacity: 2)) { stream in
+                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                    var events = stream.makeAsyncIterator()
+                    try #require(await runtime.receive(try host.announce(host.second)) == .accepted)
+                    let announcement = try await reader.read()
+                    #expect(announcement.change == .announced(key, .leased))
+                    let identity = try RuntimeWirePayload.deadvertise(uuid: host.first, profile: .axoloty1CBOR)
+                    let both = try RuntimeWirePayload.deadvertise(
+                        uuid: host.first, additionalIDs: [host.second], profile: .axoloty1CBOR
+                    )
+                    for payload in [identity, both] {
+                        try #require(await runtime.receive(try host.frame(.deadvertise, payload)) == .accepted)
+                        let event = try await nextValue(&events)
+                        #expect(event.context.sourceID == host.first)
+                        #expect(event.value == payload)
+                    }
+                    let removal = try await reader.read()
+                    #expect(removal.ordinal == announcement.ordinal + 1)
+                    #expect(removal.change == .removed([key], .withdrawn))
+                    #expect(removal.event?.value == both)
+                }
+            }
+            await host.checkDetached()
+        }
+    }
+}
