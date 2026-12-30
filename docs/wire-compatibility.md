@@ -396,27 +396,27 @@ These checks cover processor dispatch independently of live broker tests.
 
 ### Associate update rate on 32-bit targets
 
-When a 32-bit peer must receive an Associate, keep `updateRate` between
-0 and 2,147,483,647 milliseconds. A larger value can cause that peer to
-reject the entire message even when a 64-bit peer accepts it.
+The processor accepts `updateRate` from 0 through 4,294,967,295 milliseconds
+on both `coaty/3` JSON and `axoloty/1` CBOR. Negative integers and values above
+that range cause `malformedPayload` without a state change. The wire key
+remains `updateRate`.
 
-In an [Embedded Swift trial](https://github.com/phynics/axoloty/issues/1385#issuecomment-8217971082),
-the two targets behaved as follows on both `coaty/3` JSON and `axoloty/1` CBOR.
+**Upgrading a 32-bit receiver can change routing.** Earlier builds
+[rejected the entire Associate](https://github.com/phynics/axoloty/issues/1385#issuecomment-8217971082)
+above 2,147,483,647 ms. A valid message in the upper half of the range now
+reaches observers and can activate a route for a local endpoint. Keep rates
+at or below 2,147,483,647 ms until all 32-bit receivers have upgraded.
 
-| `updateRate` in milliseconds | i686 | x86-64 |
-| --- | --- | --- |
-| 0 and 2,147,483,647 | Accepted | Accepted |
-| 2,147,483,648 and 4,294,967,295 | `malformedPayload` | Accepted |
-| −1 and 4,294,967,296 | `malformedPayload` | `malformedPayload` |
+Read `updateRateMS` on the borrowed or owned Associate and pass
+`updateRateMS:` when constructing an `OwnedAssociateWireData`. The legacy
+`updateRate: Int?` still returns every value that fits. On a 32-bit receiver
+it returns `nil` for a larger interval, so copying that property alone would
+omit the rate. Converting a borrowed event with `owned(profile:)` preserves it.
 
-The [wire reader](../Packages/AxolotyWire/Sources/AxolotyWire/WireReader.swift#L520-L542)
-converts the number to the target’s `Int` before the
-[processor](../Packages/AxolotyProtocol/Sources/AxolotyProtocol/ProtocolProcessor.swift#L1533-L1540)
-checks the `UInt32` range. Both Swift 6.4.4 builds ran on Linux.
-The test classified an external route between two foreign endpoints. Each
-accepted frame delivered the original payload once and retained no association.
-Each refusal emitted no actions, left the state snapshot unchanged and allowed
-a subsequent 7 ms control through.
+At the wire layer a native integer outside the protocol range can still
+appear in `updateRate` with `updateRateMS == nil`. Only a missing field has
+both properties set to `nil`. The processor rejects an out-of-range value
+before changing any association.
 
 ### G2 external-route semantics
 

@@ -197,18 +197,31 @@ public struct OwnedAssociateWireData: Sendable, Equatable {
     public let associatingRoute: [UInt8]?
     /// Whether the association uses an external route.
     public let isExternalRoute: Bool?
-    /// The optional update rate.
+    /// The wire integer if it fits `Int`. On 32-bit targets a present rate
+    /// above `Int32.max` also yields `nil`. Use ``updateRateMS`` for protocol values.
     public let updateRate: Int?
+    /// The exact millisecond interval, or `nil` for an absent or out-of-range integer.
+    public let updateRateMS: UInt32?
     /// The wire profile whose encoding the raw fields carry.
     public let profile: WireProfile
 
-    init(unchecked ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?, profile: WireProfile) {
-        self.ioSourceId = ioSourceId
-        self.ioActorId = ioActorId
-        self.associatingRoute = associatingRoute
-        self.isExternalRoute = isExternalRoute
-        self.updateRate = updateRate
-        self.profile = profile
+    /// Creates an Associate with a millisecond interval independent of target width.
+    ///
+    /// - Parameters:
+    ///   - profile: Encoding of the route content. Defaults to Coaty JSON.
+    ///   - ioSourceId: The I/O source identifier.
+    ///   - ioActorId: The I/O actor identifier.
+    ///   - associatingRoute: Optional encoded string content.
+    ///   - isExternalRoute: Whether the association uses an external route.
+    ///   - updateRateMS: The exact interval in milliseconds, or `nil` to omit it.
+    /// - Throws: ``WireDecodeError`` if the route has malformed string content.
+    public init(
+        profile: WireProfile = .coaty3JSON, ioSourceId: UUID16, ioActorId: UUID16,
+        associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRateMS: UInt32?
+    ) throws(WireDecodeError) {
+        try self.init(codec: WireCodec(profile: profile), ioSourceId: ioSourceId, ioActorId: ioActorId,
+                      associatingRoute: associatingRoute, isExternalRoute: isExternalRoute,
+                      rate: updateRateMS.map(Int64.init))
     }
 
     /// Creates owned Associate payload fields after validating encoded `coaty/3` string content.
@@ -242,8 +255,23 @@ public struct OwnedAssociateWireData: Sendable, Equatable {
     ///   - updateRate: The optional update rate.
     /// - Throws: ``WireDecodeError`` if the route has malformed string content.
     @_spi(AxolotyRuntimeAdapter) public init(codec: WireCodec, ioSourceId: UUID16, ioActorId: UUID16, associatingRoute: [UInt8]?, isExternalRoute: Bool?, updateRate: Int?) throws(WireDecodeError) {
+        try self.init(codec: codec, ioSourceId: ioSourceId, ioActorId: ioActorId,
+                      associatingRoute: associatingRoute, isExternalRoute: isExternalRoute,
+                      rate: updateRate.map(Int64.init))
+    }
+
+    init(
+        codec: WireCodec, ioSourceId: UUID16, ioActorId: UUID16,
+        associatingRoute: [UInt8]?, isExternalRoute: Bool?, rate: Int64?
+    ) throws(WireDecodeError) {
         try validateOptionalOwnedValue(associatingRoute, codec: codec, field: "associatingRoute", shape: .textContent)
-        self.init(unchecked: ioSourceId, ioActorId: ioActorId, associatingRoute: associatingRoute, isExternalRoute: isExternalRoute, updateRate: updateRate, profile: codec.profile)
+        self.ioSourceId = ioSourceId
+        self.ioActorId = ioActorId
+        self.associatingRoute = associatingRoute
+        self.isExternalRoute = isExternalRoute
+        self.updateRate = rate.flatMap { Int(exactly: $0) }
+        self.updateRateMS = rate.flatMap { UInt32(exactly: $0) }
+        self.profile = codec.profile
     }
 }
 

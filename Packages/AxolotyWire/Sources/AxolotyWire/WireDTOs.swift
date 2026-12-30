@@ -20,8 +20,11 @@ public struct AssociateWireData: WireDecodable, WireEncodable, Equatable {
     public let associatingRoute: ByteSlice?
     /// Whether the route is external. Encoded only when `true`.
     public let isExternalRoute: Bool?
-    /// The optional update rate in milliseconds.
+    /// The wire integer if it fits `Int`. On 32-bit targets a present rate
+    /// above `Int32.max` also yields `nil`. Use ``updateRateMS`` for protocol values.
     public let updateRate: Int?
+    /// The exact millisecond interval, or `nil` for an absent or out-of-range integer.
+    public let updateRateMS: UInt32?
 
     /// Decodes an associate event from `reader`.
     ///
@@ -45,7 +48,9 @@ public struct AssociateWireData: WireDecodable, WireEncodable, Equatable {
         // rejected rather than treated as a disassociation.
         self.associatingRoute = try reader.wireOptionalString("associatingRoute", rejectingNull: true)
         self.isExternalRoute = try reader.wireOptionalBool("isExternalRoute", rejectingNull: true)
-        self.updateRate = try reader.wireOptionalInteger("updateRate", rejectingNull: true)
+        let rate = try reader.associateRate()
+        self.updateRate = rate.flatMap { Int(exactly: $0) }
+        self.updateRateMS = rate.flatMap { UInt32(exactly: $0) }
     }
 
     /// Encodes this event into `writer` as an object.
@@ -68,10 +73,7 @@ public struct AssociateWireData: WireDecodable, WireEncodable, Equatable {
             try writer.writeComma()
             try writer.writeBoolField("isExternalRoute", isExternal)
         }
-        if let rate = updateRate {
-            try writer.writeComma()
-            try writer.writeIntField("updateRate", rate)
-        }
+        try writer.writeAssociateRate(updateRateMS, native: updateRate)
         try writer.endObject()
     }
 }

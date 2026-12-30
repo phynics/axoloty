@@ -445,7 +445,7 @@ private func encodeAssociate(source: ObjectID, actor: ObjectID, intent: RoutingI
         ioActorId: actor.uuid,
         associatingRoute: intent.route,
         isExternalRoute: nil,
-        updateRate: intent.updateRate.map(Int.init)
+        updateRateMS: intent.updateRate
     )
     guard let fields else { return [] }
     return (try? OwnedWireEvent.associate(fields).encodedBytes()) ?? []

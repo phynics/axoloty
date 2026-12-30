@@ -1017,6 +1017,11 @@ values only while it is associated with an actor. The static runtime has the sam
 model through `registerIoSource`, `registerIoActor`, `publishIoValue` and
 `flushIo`; see [embedded IO](embedded-io-endpoints.md).
 
+When working directly with Associate messages, use `updateRateMS` on
+`AssociateWireData` and `OwnedAssociateWireData`. It preserves the full
+`UInt32` interval. The [legacy `updateRate` property](wire-compatibility.md#associate-update-rate-on-32-bit-targets)
+cannot distinguish an omitted rate from one too large for the target’s `Int`.
+
 `AxolotyRuntime.io.publish` returns `.notAssociated` in two cases:
 
 - The runtime is running, but the source has no association.

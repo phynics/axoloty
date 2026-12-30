@@ -36,6 +36,7 @@ struct WireDTOBoundaryTests {
             #expect(value.associatingRoute == nil)
             #expect(value.isExternalRoute == nil)
             #expect(value.updateRate == nil)
+            #expect(value.updateRateMS == nil)
         }
     }
 

@@ -518,6 +518,23 @@ extension WireWriter {
         try advancePosition(by: digitCount)
     }
 
+    // Only the upper half of UInt32 on a 32-bit target needs a wider encoding.
+    mutating func writeAssociateRate(_ milliseconds: UInt32?, native: Int?) throws(WireEncodeError) {
+        if let native {
+            try writeComma()
+            try writeIntField("updateRate", native)
+        } else if let milliseconds {
+            try writeComma()
+            if isCBOR {
+                try cborBeginField("updateRate")
+                try cborWriteInteger(Int64(milliseconds))
+            } else {
+                try writeKey("updateRate")
+                try writeUInt(UInt(milliseconds))
+            }
+        }
+    }
+
     /// Writes an unsigned integer JSON value.
     ///
     /// - Parameter value: The unsigned integer to encode.
