@@ -477,6 +477,60 @@ a historical discrepancy. Its failure does not override a documented CoatyJS
 contract or block Axoloty unless the release explicitly promises that legacy
 behavior.
 
+## Manual iPhone MQTT check
+
+iOS remains experimental and unvalidated. Record the build and the device
+observations separately in [#1372](https://github.com/phynics/axoloty/issues/1372).
+
+### Build both products
+
+1. On a Mac with Xcode and Swift 6.4, record `xcodebuild -version`,
+   `xcrun swift --version` and the Axoloty commit. Create a temporary iOS
+   App project named `MQTTProbe` outside this checkout. Set the app’s minimum
+   deployment target to iOS 26.0.
+2. [Add the package](https://developer.apple.com/documentation/xcode/adding-package-dependencies-to-your-app)
+   from `https://github.com/phynics/axoloty.git` at that exact commit. Link
+   both `Axoloty` and `AxolotyMQTT` to the app target. Import both modules in
+   the app source. Keep the default package traits.
+3. From the directory containing `MQTTProbe.xcodeproj`, build for the device
+   SDK and save the build log and the app’s resolved dependency versions.
+
+```sh
+xcodebuild -project MQTTProbe.xcodeproj -scheme MQTTProbe \
+  -destination 'generic/platform=iOS' -configuration Debug \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+### Observe a physical iPhone
+
+Sign the app for the phone and run it without the debugger attached. Record
+the phone model, iOS version, broker version and runtime reconnect policy.
+For a direct TCP connection to a broker on the local network, add
+[`NSLocalNetworkUsageDescription`](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+to the app’s Info.plist. Explain why the app connects to the broker. Request
+access by connecting in the foreground and record the permission decision.
+Use the broker’s LAN address on the phone.
+
+- Use distinct identities and a fresh namespace shared with a second host.
+  Configure `identity:` on the phone so the observer can see its departure.
+  Check Advertise, Discover with Resolve, Call with Return, and Channel in
+  the foreground. Record the IDs and values received on each side.
+- Leave a request open with a delayed reply. Switch apps for 10 seconds,
+  then repeat for 90 seconds. Repeat both trials by locking the screen.
+  Keep the observer connected. Record the actual durations, broker disconnects,
+  departures and new advertisements. On the phone capture `state()`,
+  `diagnosticsSnapshot().pendingRequests`, `possiblyLostFrames` and the
+  request outcome before leaving and on return.
+- After each return, verify delivery with a fresh Call and Channel. Record
+  whether recovery required intervention and how long it took. With
+  `start()`, call `reconnect()` if the runtime stays in `.reconnecting`.
+  [`withRunning` retries by default](API.md#automatic-reconnects). Create a
+  new runtime after a stop.
+- In a separate trial, call `stop()` on background entry. Record whether it
+  completed and whether the broker saw a graceful disconnect. A Deadvertise
+  alone could also be a last will. [iOS can suspend the app](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time)
+  before the runtime finishes, so a graceful withdrawal is never guaranteed.
+
 ## Adding tests
 
 Place tests at the narrowest tier that proves the behavior. Name test methods
