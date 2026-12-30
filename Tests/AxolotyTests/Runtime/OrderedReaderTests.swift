@@ -369,6 +369,11 @@ extension AxolotyRuntimeTests {
                     let first = try await late.read()
                     #expect(first.ordinal == 1)
                     #expect(first.change == .announced(key, .leased))
+                    guard case .profile(_, let payload, _) = replacement else {
+                        Issue.record("Expected an Advertise frame")
+                        return
+                    }
+                    #expect(first.event?.value == payload)
                     try #require(await runtime.receive(replacement) == .accepted)
                     #expect(try await late.read().change == .renewed(key, receiptMS: 3, leaseMS: 1_000, ownerEpoch: 2))
                 }
