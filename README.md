@@ -86,7 +86,7 @@ Axoloty is distributed via Swift Package Manager only.
 | Platform | Deployment requirement | Support and evidence |
 | -------- | ---------------------- | -------------------- |
 | iOS | 26.0+ | Experimental, unvalidated. No dedicated device/simulator tests or CI. |
-| macOS | 26.0+ | Best effort. Automated smoke suite runs in separate informational CI; full verification remains manual. |
+| macOS | 26.0+ | Best effort. [Manual verification](./docs/testing.md#manual-macos-oracle). |
 | Linux | Pinned container | Validated in Linux CI. |
 | ESP32-C6 | Embedded Swift | Validated for Advertise/Deadvertise and Discover/Resolve on `coaty/3`. See the support matrix for `axoloty/1`. |
 
@@ -255,11 +255,9 @@ The Swift `axoloty-tool` executable is the orchestration control plane. On
 Linux, the pinned container provides a stable launcher that builds the
 mounted-worktree product in the worktree-specific cache via the lightweight
 Makefile and `.devcontainer/run.sh`.
-On macOS, run the host and offline-wire checks with native Swift. macOS support
-is best effort; iOS is experimental and unvalidated. A separate informational CI
-workflow (`.github/workflows/macos.yml`) runs a focused build and offline smoke suite
-without expanding support claims beyond best effort. Comprehensive verification remains
-manual: record verification with the [manual macOS procedure](./docs/testing.md#manual-macos-oracle).
+On macOS, run the host and offline-wire checks with native Swift and record
+results using the [manual macOS procedure](./docs/testing.md#manual-macos-oracle).
+macOS support is best effort. iOS is experimental and unvalidated.
 
 ```sh
 make worktree-bootstrap  # resolve dependencies into the shared SwiftPM cache

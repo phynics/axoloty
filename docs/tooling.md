@@ -189,10 +189,10 @@ commit. If you change anything after step 8, start again at step 5.
    `make benchmark-wire-allocation` and
    `make benchmark-static-io-ownership-allocation`.
 7. Merge the pull request when the required checks pass.
-8. Start these workflows manually on `main`: `Live Wire Compatibility` with
-   `run-live` enabled, `Zenoh live integration (main)`, and `macOS smoke`. A push
-   runs the live tests only when it changes certain paths. Record the macOS
-   result; see the [manual macOS oracle](./testing.md#manual-macos-oracle).
+8. On `main`, manually start `Live Wire Compatibility` with `run-live` enabled
+   and `Zenoh live integration (main)`. A push runs the live tests only when it
+   changes certain paths. Record macOS results using the
+   [manual macOS procedure](./testing.md#manual-macos-oracle).
 9. Run `make checkpoint` on the clean commit. Set `AXOLOTY_CI_RUN_URL_WIRE` and
    `AXOLOTY_CI_RUN_URL_ZENOH_LIVE` to the runs of step 8.
 10. Tag that commit `v<version>`, push the tag, and publish the GitHub release
