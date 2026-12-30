@@ -213,7 +213,7 @@ groupings of intent, not separate commands.
 The `build` node compiles the package in the canonical development container.
 It catches manifest, dependency, and compile failures. It must not start a
 broker or download anything after the container image and Swift dependencies are
-cached. The `macOS smoke` workflow is a separate best-effort check.
+cached.
 
 ### Unit
 
@@ -450,14 +450,10 @@ The release gate requires no unresolved compatibility flake.
 
 ## Manual macOS oracle
 
-Linux/Podman is the canonical CI platform with authoritative CI gates. macOS is
-best effort; iOS is experimental and unvalidated. A focused build and offline smoke
-suite runs on macOS in an informational workflow ([macos.yml](../.github/workflows/macos.yml)),
-reporting separately from Linux's validated guarantee without expanding Core 1.0 support claims.
-iOS has no dedicated device/simulator tests or CI. See the
-[platform support matrix](./SUPPORT_MATRIX.md#platforms).
-Each recorded macOS run covers its tested OS, toolchain, architecture, and
-scenarios. iOS requires separate device or simulator validation.
+Required CI runs on Linux with Podman. macOS verification is manual and
+[best effort](./SUPPORT_MATRIX.md#platforms). Each recorded run covers its
+tested OS, toolchain, architecture, and scenarios. iOS remains experimental
+and requires [separate device validation](#manual-iphone-mqtt-check).
 
 Before a release candidate, and after changes to TLS, networking, package
 platform declarations, or Apple availability code, run on a macOS 26.0+
