@@ -948,16 +948,15 @@ try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 16)) { de
 }
 ```
 
-- The peer itself left when `objectIDs` contains its source ID. Otherwise it
-  only withdrew objects.
+- When `objectIDs` contains the source ID, the departure concerns the peer
+  itself. Otherwise the peer only withdrew objects.
 - An Axoloty peer reports that it left only if it was built with `identity:`. A
   graceful stop then withdraws the identity, and an MQTT broker sends the last
   will when the connection breaks. A runtime with only a `sourceID` has no last
   will.
-- Neither one names the objects from contract advertisements. Treat all objects
-  of a peer that left as gone.
-- A peer whose connection broke can return. It then advertises its identity
-  again.
+- Neither one lists objects from contract advertisements. Invalidate those
+  objects when their provider leaves. If the same identity can restart,
+  check for a live replacement before treating it as offline.
 - A Deadvertise carries no object type, so you cannot limit the observation to
   one contract. It can also name objects that you never saw.
 - An identifier that is not a UUID is left out. `objectIDs` can therefore be
@@ -968,6 +967,28 @@ try await runtime.observeDepartures(overflow: .lossSensitive(capacity: 16)) { de
   echoes them, so each arrives as `.local` and again as `.transport`.
 - The end of a presence lease and a lost host are not departures. Use
   `presenceExpiries()`.
+
+##### When an MQTT host disappears
+
+The broker decides when to publish the will. The binding requests a 30-second
+keepalive. The [client’s own ping timeout](#reconnecting) measures loss in the
+other direction.
+
+In [Linux loopback trials](https://github.com/phynics/axoloty/issues/1373#issuecomment-8216896823)
+with Mosquitto 2.0.11, a second Axoloty host received the Deadvertise
+3.82 and 9.01 ms after `SIGKILL` closed the client socket. When a relay
+dropped traffic but kept the broker socket open, delivery took 47.18 to
+47.67 seconds from the start of silence across four trials. These times
+give no upper bound.
+
+Restoring the same connection after 27 seconds caused no departure. Starting
+a new binding with the same Axoloty identity creates a different MQTT client
+ID. In both early restarts the old connection’s will arrived **44 to 45
+seconds after the replacement advertised**, while the replacement was running.
+The Deadvertise carries no session ID.
+
+If the provider answers Discover, request a known object again. A correlated
+Resolve from that source gives fresh evidence of reachability.
 
 ### Typed IO endpoints
 

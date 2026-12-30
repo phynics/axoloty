@@ -86,7 +86,7 @@ API absences and typed failures; see
 | Capability | Support level | Evidence |
 |---|---|---|
 | MQTT reconnect | Validated | Four live network-failure scenarios (reconnect-resubscribe, broker-restart, clean-session, and offline-queueing) via a controllable TCP proxy. Embedded broker-restart: 11/11 checks. |
-| MQTT last will | Supported | Host binding installs one Deadvertise for the configured identity and its registered IO endpoints as a non-retained QoS 0 will; focused adapter/runtime tests cover its route and payload. Live host SIGKILL evidence is pending. Embedded: forced-reset last-will 8/8 checks. Cross-implementation Axoloty↔CoatyJS last-will direction: Compatibility-unverified. |
+| MQTT last will | Supported | Host binding installs one Deadvertise for the configured identity and its registered IO endpoints as a non-retained QoS 0 will; focused adapter/runtime tests cover its route and payload. [Live Linux hosts on Mosquitto 2.0.11](API.md#when-an-mqtt-host-disappears) observed the will after SIGKILL and silent loss. An old will can arrive after a replacement advertises. Embedded: forced-reset last-will 8/8 checks. Cross-implementation Axoloty↔CoatyJS last-will direction: Compatibility-unverified. |
 | TLS | Supported | Platform-conditional implementation (NIOSSL on Linux, NIOTransportServices on Apple). Manual macOS oracle verification only — no automated TLS tests. |
 | mDNS discovery | Unsupported | The G4 runtime does not publish or discover brokers through mDNS. |
 | MQTT QoS configuration | Supported | The G4 MQTT binding uses QoS 0, which matches CoatyJS 2.4.0. Higher QoS is not supported by the current binding. |
