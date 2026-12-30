@@ -79,11 +79,12 @@ valid, classified route. For `updateRate` in milliseconds propose acceptance
 at 0, 2,147,483,647, 2,147,483,648 and 4,294,967,295. Expect
 `malformedPayload` and no mutation for −1 and 4,294,967,296.
 
-The [Associate decoder](../../Packages/AxolotyWire/Sources/AxolotyWire/WireDTOs.swift#L14-L49)
-uses a [wire reader](../../Packages/AxolotyWire/Sources/AxolotyWire/WireReader.swift#L514-L529)
-that narrows through native `Int` before the [processor's UInt32 check](../../Packages/AxolotyProtocol/Sources/AxolotyProtocol/ProtocolProcessor.swift#L1514-L1523).
-This predicts a width difference above Int32.max. Verify it before
-claiming parity. A host replay or target link alone cannot settle it.
+[The i686 and x86-64 trial](../wire-compatibility.md#associate-update-rate-on-32-bit-targets)
+confirmed that the two largest proposed acceptance cases fail on i686.
+Keep the proposed outcomes above as the parity target. Repeat the
+[recorded inputs and controls](https://github.com/phynics/axoloty/issues/1385#issuecomment-8217971082)
+on both widths before claiming agreement.
+
 Associate is outside the [CBOR-only sensor surface](../protocol/axoloty-1.md#cbor-only-consumers).
 
 ### Presence and object slots
