@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import Foundation
+import Synchronization
 
 /// A bounded, transport-neutral snapshot of host transport activity.
 ///
@@ -49,18 +49,15 @@ public struct RuntimeTransportCounters: Sendable, Equatable {
 ///
 /// Updates allocate no storage. Each cumulative counter saturates at
 /// `UInt64.max`; the active-subscription value is replaced atomically.
-public final class RuntimeTransportDiagnostics: @unchecked Sendable {
-    private let lock = NSLock()
-    private var counters = RuntimeTransportCounters()
+public final class RuntimeTransportDiagnostics: Sendable {
+    private let counters = Mutex(RuntimeTransportCounters())
 
     /// Creates an empty counter sink.
     public init() {}
 
     /// Returns a consistent copy of all transport counters.
     public func snapshot() -> RuntimeTransportCounters {
-        lock.lock()
-        defer { lock.unlock() }
-        return counters
+        counters.withLock { $0 }
     }
 
     /// Records one frame admitted to the runtime receive callback.
@@ -107,26 +104,24 @@ public final class RuntimeTransportDiagnostics: @unchecked Sendable {
     /// - Parameter count: The frames sent since the connection last proved that
     ///   it works.
     public func recordPossibleLoss(_ count: UInt64) {
-        lock.lock()
-        let (sum, overflow) = counters.possiblyLostFrames.addingReportingOverflow(count)
-        counters.possiblyLostFrames = overflow ? .max : sum
-        lock.unlock()
+        counters.withLock { counters in
+            let (sum, overflow) = counters.possiblyLostFrames.addingReportingOverflow(count)
+            counters.possiblyLostFrames = overflow ? .max : sum
+        }
     }
 
     /// Sets the current number of distinct active external subscriptions.
     ///
     /// - Parameter count: Current active external subscription count.
     public func setActiveExternalSubscriptions(_ count: UInt64) {
-        lock.lock()
-        counters.activeExternalSubscriptions = count
-        lock.unlock()
+        counters.withLock { $0.activeExternalSubscriptions = count }
     }
 
     private func update(_ keyPath: WritableKeyPath<RuntimeTransportCounters, UInt64>) {
-        lock.lock()
-        counters[keyPath: keyPath] = counters[keyPath: keyPath] == .max
-            ? .max
-            : counters[keyPath: keyPath] + 1
-        lock.unlock()
+        counters.withLock { counters in
+            counters[keyPath: keyPath] = counters[keyPath: keyPath] == .max
+                ? .max
+                : counters[keyPath: keyPath] + 1
+        }
     }
 }

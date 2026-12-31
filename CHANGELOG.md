@@ -9,6 +9,11 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Changed
+
+- A runtime with hosted limits no longer copies a payload that has no excess
+  capacity when it admits the payload. This makes large messages cheaper (#1403).
+
 ### Added
 
 - `AssociateWireData` and `OwnedAssociateWireData` expose the full millisecond

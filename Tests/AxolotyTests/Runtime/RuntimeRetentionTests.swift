@@ -373,6 +373,36 @@ extension AxolotyRuntimeTests {
         } catch { Issue.record(error) }
     }
 
+    @Test("Retention shares a payload without excess capacity and copies one with it", arguments: [false, true])
+    func retentionSharesPayload(hasExcessCapacity: Bool) {
+        do {
+            let budget = RuntimeFrameBudget(try RuntimeHostedLimits(maximumPayloadBytes: 1_048_576))
+            // The allocator rounds this size up, so the capacity is larger than the count.
+            var input = [UInt8](repeating: 0x20, count: 1_048_576)
+            if hasExcessCapacity { input.reserveCapacity(2 * input.count) }
+            let outbound = try RuntimeOperation.channel(sourceID: .zero, identifier: "probe", payload: input)
+                .retained(in: budget)
+            let ingress = try RuntimeIngress(
+                .profile(route: retentionRoute, payload: input, nowMS: 1),
+                budget: budget, maximumRouteBytes: 256
+            )
+            guard case .frame(let inbound) = ingress, case .profile(_, let received, _) = inbound.value else {
+                Issue.record("expected a retained profile frame")
+                return
+            }
+            for payload in [outbound.value.payload, received] {
+                let isShared = payload.withUnsafeBufferPointer { retained in
+                    input.withUnsafeBufferPointer { $0.baseAddress == retained.baseAddress }
+                }
+                #expect(isShared == !hasExcessCapacity)
+                #expect(payload == input)
+                #expect(payload.capacity - payload.count <= payload.count / 32)
+            }
+            #expect(budget.snapshot.frames == 2)
+            #expect(budget.snapshot.bytes == 2 * input.count)
+        } catch { Issue.record(error) }
+    }
+
     @Test("Coalescing a local event releases its old hold, and the application can keep the replacement")
     func retentionCoalescedEvents() async {
         do {

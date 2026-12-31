@@ -218,8 +218,7 @@ private extension RuntimeHandlerResult {
             } catch {
                 return .budgetRejected(error)
             }
-            let bytes = payload.withUnsafeBufferPointer { Array($0) }
-            return .retained(RuntimeHeld(value: .response(bytes), lease: lease))
+            return .retained(RuntimeHeld(value: .response(payload.withoutExcessCapacity), lease: lease))
         case .remoteError(_, let message) where message.utf8.count > 1_024:
             return .invalid("remote error could not be encoded")
         case .noResponse, .remoteError:

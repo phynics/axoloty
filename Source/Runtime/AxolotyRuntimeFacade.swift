@@ -234,7 +234,7 @@ public final class AxolotyRuntime: Sendable {
 
     /// Publishes a closed one-way operation through the shared processor.
     public func publish(_ operation: RuntimeOneWayOperation, nowMS: UInt32? = nil) async -> RuntimeReceipt {
-        await publish(RuntimeOperation(oneWay: operation, sourceID: await executor.sourceID()), nowMS: nowMS)
+        await publish(RuntimeOperation(oneWay: operation, sourceID: executor.definition.sourceID), nowMS: nowMS)
     }
 
     /// Publishes a one-way operation, and waits for room when the queue is full.
@@ -272,12 +272,12 @@ public final class AxolotyRuntime: Sendable {
     ///   - nowMS: Monotonic start time, defaulting to the runtime clock.
     /// - Returns: The admission result for the entire request.
     public func request(_ request: RuntimeRequest, nowMS: UInt32? = nil) async -> RuntimeReceipt {
-        await publish(RuntimeOperation(request: request, sourceID: await executor.sourceID()), nowMS: nowMS)
+        await publish(RuntimeOperation(request: request, sourceID: executor.definition.sourceID), nowMS: nowMS)
     }
 
     /// Publishes a responder response through the shared processor.
     public func respond(_ response: RuntimeResponse, nowMS: UInt32? = nil) async -> RuntimeReceipt {
-        await publish(RuntimeOperation(response: response, sourceID: await executor.sourceID()), nowMS: nowMS)
+        await publish(RuntimeOperation(response: response, sourceID: executor.definition.sourceID), nowMS: nowMS)
     }
 
     /// Expires request correlations using caller-supplied monotonic time.

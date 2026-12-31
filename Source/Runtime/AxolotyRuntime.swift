@@ -10,50 +10,55 @@ import Synchronization
 ///
 /// A transport may retain its receive callback across a soft recovery, while
 /// each runtime ingress pump belongs to one transport epoch.
-final class RuntimeTransportIngressRelay: @unchecked Sendable {
-    private let lock = NSLock()
+final class RuntimeTransportIngressRelay: Sendable {
+    typealias Overflow = (epoch: UInt64, rejection: RuntimeRetentionRejection?)
+
+    private struct State: Sendable {
+        var epoch: UInt64 = 0
+        var firstOverflow: Overflow?
+        var capacity = 0
+        /// Frames in the stream that the ingress pump has not taken yet.
+        var waitingFrames = 0
+        /// Whether the ingress pump of this epoch takes frames.
+        var isRead = false
+        var continuation: AsyncStream<RuntimeIngress>.Continuation?
+    }
+
+    private let state = Mutex(State())
     let budget: RuntimeFrameBudget?
     let maximumRouteBytes: Int
     let maximumPayloadBytes: Int?
-    var epoch: UInt64 = 0
-    private var firstOverflow: Overflow?
-    private var capacity = 0
-    /// Frames in the stream that the ingress pump has not taken yet.
-    private var waitingFrames = 0
-    /// Whether the ingress pump of this epoch takes frames.
-    private var isRead = false
 
     init(budget: RuntimeFrameBudget?, maximumRouteBytes: Int, maximumPayloadBytes: Int? = nil) {
         self.maximumPayloadBytes = maximumPayloadBytes
         self.budget = budget
         self.maximumRouteBytes = maximumRouteBytes
     }
-    var continuation: AsyncStream<RuntimeIngress>.Continuation?
 
     func install(
         _ continuation: AsyncStream<RuntimeIngress>.Continuation, epoch: UInt64, capacity: Int
     ) {
-        lock.withLock {
-            self.continuation = continuation
-            self.epoch = epoch
-            self.capacity = capacity
-            waitingFrames = 0
-            isRead = false
-            firstOverflow = nil
+        state.withLock { state in
+            state.continuation = continuation
+            state.epoch = epoch
+            state.capacity = capacity
+            state.waitingFrames = 0
+            state.isRead = false
+            state.firstOverflow = nil
         }
     }
 
     /// Notes that the ingress pump of `epoch` now takes frames.
     func startReading(epoch: UInt64) {
-        lock.withLock {
-            if self.epoch == epoch { isRead = true }
+        state.withLock { state in
+            if state.epoch == epoch { state.isRead = true }
         }
     }
 
     /// Counts a frame that the ingress pump of `epoch` took from the stream.
     func frameTaken(epoch: UInt64) {
-        lock.withLock {
-            if self.epoch == epoch, waitingFrames > 0 { waitingFrames -= 1 }
+        state.withLock { state in
+            if state.epoch == epoch, state.waitingFrames > 0 { state.waitingFrames -= 1 }
         }
     }
 
@@ -64,49 +69,51 @@ final class RuntimeTransportIngressRelay: @unchecked Sendable {
     /// hold reservations too, so the queue length is not enough.
     /// While nothing reads the queue, received frames are discarded, so there is
     /// no reason to hold them back.
-    var room: Int { lock.withLock { roomLocked } }
+    var room: Int { state.withLock { roomLocked($0) } }
 
     /// Whether a transport that can wait only briefly should do so now.
     ///
     /// Running handlers can hold all payload reservations for any time. A wait
     /// helps only while the pump has frames to take. During a start it would
     /// hold up the acknowledgements that the start waits for.
-    var isFull: Bool { lock.withLock { isRead && waitingFrames > 0 && roomLocked == 0 } }
+    var isFull: Bool {
+        state.withLock { state in
+            state.isRead && state.waitingFrames > 0 && roomLocked(state) == 0
+        }
+    }
 
-    private var roomLocked: Int {
-        guard continuation != nil, firstOverflow == nil else { return .max }
-        let queueRoom = max(1, capacity / 2) - waitingFrames
+    private func roomLocked(_ state: State) -> Int {
+        guard state.continuation != nil, state.firstOverflow == nil else { return .max }
+        let queueRoom = max(1, state.capacity / 2) - state.waitingFrames
         return max(0, min(queueRoom, budget?.room ?? .max))
     }
 
     func finish() {
-        lock.withLock {
-            continuation?.finish()
-            continuation = nil
+        state.withLock { state in
+            state.continuation?.finish()
+            state.continuation = nil
         }
     }
 
-    typealias Overflow = (epoch: UInt64, rejection: RuntimeRetentionRejection?)
-
     /// The first frame this epoch's queue refused. Later frames are refused too.
-    var overflow: Overflow? { lock.withLock { firstOverflow } }
+    var overflow: Overflow? { state.withLock { $0.firstOverflow } }
 
     func yield(_ frame: RuntimeInboundFrame) -> Overflow? {
-        lock.withLock { () -> Overflow? in
-            guard let continuation, firstOverflow == nil else { return nil }
+        state.withLock { state -> Overflow? in
+            guard let continuation = state.continuation, state.firstOverflow == nil else { return nil }
             do throws(RuntimeRetentionRejection) {
                 let input = try RuntimeIngress(
                     frame, budget: budget, maximumRouteBytes: maximumRouteBytes, maximumPayloadBytes: maximumPayloadBytes
                 )
                 if case .enqueued = continuation.yield(input) {
-                    waitingFrames += 1
+                    state.waitingFrames += 1
                     return nil
                 }
-                firstOverflow = (epoch, nil)
+                state.firstOverflow = (state.epoch, nil)
             } catch {
-                firstOverflow = (epoch, error)
+                state.firstOverflow = (state.epoch, error)
             }
-            return firstOverflow
+            return state.firstOverflow
         }
     }
 
@@ -988,8 +995,6 @@ actor ProtocolExecutor {
         case .closed: return .closed
         }
     }
-
-    func sourceID() -> UUID16 { definition.sourceID }
 
     func events() -> AsyncStream<RuntimeEvent> { eventStream() }
 }

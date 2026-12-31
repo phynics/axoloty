@@ -4,7 +4,7 @@ import Axoloty
 import AxolotyProtocol
 import AxolotyWire
 import Foundation
-import NIOConcurrencyHelpers
+import Synchronization
 
 /// Host MQTT connection settings for ``MQTTBinding``.
 public struct MQTTBindingConfiguration: Sendable, Equatable {
@@ -177,12 +177,11 @@ public struct MQTTBindingConfiguration: Sendable, Equatable {
     }
 }
 
-// @unchecked: transport state is serialized by NIOLock; the MQTT adapter and delegate are Sendable.
 /// MQTT transport binding used by the structured host runtime.
 ///
 /// The binding owns only transport concerns. It copies every callback payload
 /// before handing it to ``AxolotyRuntime`` and never parses protocol families.
-public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
+public final class MQTTBinding: AxolotyRuntimeTransport {
     /// Optional transport features implemented by this MQTT adapter.
     public var capabilities: RuntimeTransportCapabilities {
         [.lastWill, .activityCounters, .profileInterest, .externalRouteSubscriptions]
@@ -194,18 +193,32 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// Immutable maximum encoded payload in bytes admitted in both directions.
     public let maximumPayloadBytes: Int
 
-    private let lock = NIOLock()
+    private struct State {
+        var started = false
+        var activeNamespace: String?
+        var transportEpoch: UInt64 = 0
+        var externalRoutes: [ExternalRouteRecord] = []
+        var diagnostics: RuntimeTransportDiagnostics?
+        var hasOpenedSession = false
+
+        /// Ends the epoch, so that work of the previous one has no effect.
+        mutating func beginEpoch() {
+            transportEpoch &+= 1
+            activeNamespace = nil
+            externalRoutes.removeAll(keepingCapacity: true)
+        }
+
+        func reportActiveExternalSubscriptions() {
+            diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.count { $0.state == .subscribed }))
+        }
+    }
+
+    private let state = Mutex(State())
     private let client: any RuntimeMQTTClientAdapter
     private let delegate: RuntimeMQTTDelegate
     private let connectionTimeoutMS: UInt32
     private let maximumProfileTopicBytes: Int
     private let maximumExternalRoutes: Int
-    private var started = false
-    private var activeNamespace: String?
-    private var transportEpoch: UInt64 = 0
-    private var externalRoutes: [ExternalRouteRecord] = []
-    private var diagnostics: RuntimeTransportDiagnostics?
-    private var hasOpenedSession = false
 
     /// Creates a binding backed by the repository's MQTTNIO implementation.
     public init(configuration: MQTTBindingConfiguration) throws {
@@ -251,20 +264,18 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 reason: "must not exceed \(maximumPayloadBytes) bytes"
             )
         }
-        let admission = lock.withLock { () -> UInt64? in
-            guard !started else { return nil }
-            started = true
-            transportEpoch &+= 1
-            activeNamespace = nil
-            externalRoutes.removeAll(keepingCapacity: true)
-            return transportEpoch
+        let admission = state.withLock { state -> UInt64? in
+            guard !state.started else { return nil }
+            state.started = true
+            state.beginEpoch()
+            return state.transportEpoch
         }
         guard let attemptEpoch = admission else {
             throw AxolotyError.runtime(code: .notStarted, reason: "MQTT binding is already started")
         }
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                if let diagnostics = lock.withLock({ diagnostics }) {
+                if let diagnostics = state.withLock({ $0.diagnostics }) {
                     delegate.setFailureObserver { diagnostics.recordSessionFailure() }
                 }
                 delegate.setReceive { [weak self] topic, payload, nowMS in
@@ -277,13 +288,13 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
                 delegate.armStartTimeout(milliseconds: connectionTimeoutMS)
                 client.connect(will: lastWill)
             }
-            let bookkeeping = lock.withLock { () -> (RuntimeTransportDiagnostics?, Bool)? in
+            let bookkeeping = state.withLock { state -> (RuntimeTransportDiagnostics?, Bool)? in
                 // Stop may have advanced the epoch after resuming this start.
                 // A stopped binding must not record a session for it.
-                guard transportEpoch == attemptEpoch else { return nil }
-                let reconnect = hasOpenedSession
-                hasOpenedSession = true
-                return (diagnostics, reconnect)
+                guard state.transportEpoch == attemptEpoch else { return nil }
+                let reconnect = state.hasOpenedSession
+                state.hasOpenedSession = true
+                return (state.diagnostics, reconnect)
             }
             guard let (sink, isReconnect) = bookkeeping else {
                 throw AxolotyError.runtime(code: .cancelled, reason: "MQTT binding stopped during start")
@@ -294,18 +305,16 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             // A concurrent stop or a newer start may already own the binding.
             // Touching its callback, connection, or epoch here would clobber
             // that attempt, so a superseded start only reports its failure.
-            let isCurrentAttempt = lock.withLock { transportEpoch == attemptEpoch }
+            let isCurrentAttempt = state.withLock { $0.transportEpoch == attemptEpoch }
             guard isCurrentAttempt else {
                 throw error as? AxolotyError
                     ?? AxolotyError.network(error: error, reason: "MQTT connection failed")
             }
-            let sink = lock.withLock { diagnostics }
+            let sink = state.withLock { $0.diagnostics }
             sink?.recordSessionFailure()
-            lock.withLock {
-                started = false
-                transportEpoch &+= 1
-                activeNamespace = nil
-                externalRoutes.removeAll(keepingCapacity: true)
+            state.withLock { state in
+                state.started = false
+                state.beginEpoch()
             }
             await client.disconnect()
             delegate.clearReceive()
@@ -333,7 +342,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// - Parameter diagnostics: Shared fixed-size counter sink. The binding
     ///   also records MQTT session failures into it.
     public func setDiagnostics(_ diagnostics: RuntimeTransportDiagnostics) async {
-        lock.withLock { self.diagnostics = diagnostics }
+        state.withLock { $0.diagnostics = diagnostics }
         delegate.setFailureObserver { diagnostics.recordSessionFailure() }
         delegate.setLossObserver { diagnostics.recordPossibleLoss($0) }
     }
@@ -346,7 +355,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   started, or an ``AxolotyError`` wrapping the MQTT failure when the
     ///   publication or subscription change fails.
     public func perform(_ effect: RuntimeTransportEffect) async throws(AxolotyError) {
-        guard lock.withLock({ started }) else {
+        guard state.withLock({ $0.started }) else {
             throw AxolotyError.runtime(code: .notStarted, reason: "MQTT binding is not started")
         }
         switch effect {
@@ -359,7 +368,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             }
             do {
                 try await client.publish(topic: message.route, payload: message.payload)
-                let sink = lock.withLock { diagnostics }
+                let sink = state.withLock { $0.diagnostics }
                 sink?.recordPublishedFrame()
             } catch {
                 throw AxolotyError.network(error: error, reason: "MQTT publication failed")
@@ -383,17 +392,15 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   caller that drives the binding directly must do the same; stop clears
     ///   callbacks only while it still owns the transport epoch.
     public func stop() async {
-        let stopEpoch = lock.withLock { () -> UInt64 in
-            started = false
-            transportEpoch &+= 1
-            activeNamespace = nil
-            externalRoutes.removeAll(keepingCapacity: true)
-            diagnostics?.setActiveExternalSubscriptions(0)
-            return transportEpoch
+        let stopEpoch = state.withLock { state -> UInt64 in
+            state.started = false
+            state.beginEpoch()
+            state.reportActiveExternalSubscriptions()
+            return state.transportEpoch
         }
         delegate.failStart(AxolotyError.runtime(code: .cancelled, reason: "MQTT binding stopped while connecting"))
         await client.disconnect()
-        let stillOwnsStop = lock.withLock { transportEpoch == stopEpoch && !started }
+        let stillOwnsStop = state.withLock { $0.transportEpoch == stopEpoch && !$0.started }
         guard stillOwnsStop else { return }
         delegate.clearReceive()
         delegate.clearFailureHandler()
@@ -408,7 +415,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     ///   subscription, or ``AxolotyError/network(error:reason:)`` when a
     ///   subscription fails.
     public func activateProfileInterest(namespace: String) async throws(AxolotyError) {
-        lock.withLock { activeNamespace = namespace }
+        state.withLock { $0.activeNamespace = namespace }
         do {
             try await subscribeProfile(RuntimeTopicBuilder.subscribeAllOneWayTopics(namespace: namespace))
             // Request/reply filters (for example `UPD::com.example.Type` and
@@ -420,8 +427,8 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
             // ProtocolProcessor enforce the closed capability set.
             try await subscribeProfile(RuntimeTopicBuilder.subscribeAllCorrelatedTopics(namespace: namespace))
         } catch {
-            lock.withLock {
-                if activeNamespace == namespace { activeNamespace = nil }
+            state.withLock { state in
+                if state.activeNamespace == namespace { state.activeNamespace = nil }
             }
             throw error
         }
@@ -447,12 +454,10 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// - Parameter namespace: The namespace previously activated.
     /// - Throws: ``AxolotyError/network(error:reason:)`` when an unsubscribe fails.
     public func deactivateProfileInterest(namespace: String) async throws(AxolotyError) {
-        let routes = lock.withLock { () -> [String] in
-            transportEpoch &+= 1
-            activeNamespace = nil
-            let routes = externalRoutes.map(\.topic)
-            externalRoutes.removeAll(keepingCapacity: true)
-            diagnostics?.setActiveExternalSubscriptions(0)
+        let routes = state.withLock { state -> [String] in
+            let routes = state.externalRoutes.map(\.topic)
+            state.beginEpoch()
+            state.reportActiveExternalSubscriptions()
             return routes
         }
         var firstError: Error?
@@ -471,7 +476,7 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
     /// Classifies the binding's exact external compatibility route.
     public func classifyRoute(_ route: ByteSlice) -> ProtocolRouteClassification {
-        let namespace = lock.withLock { activeNamespace }
+        let namespace = state.withLock { $0.activeNamespace }
         return Self.classify(
             route,
             activeNamespace: namespace,
@@ -563,13 +568,13 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
     private func activateExternalRoute(_ route: [UInt8]) async throws(AxolotyError) {
         let topic = String(decoding: route, as: UTF8.self)
-        let action: Result<(epoch: UInt64, shouldSubscribe: Bool), AxolotyError> = lock.withLock {
+        let action: Result<(epoch: UInt64, shouldSubscribe: Bool), AxolotyError> = state.withLock { state in
             Self.resolveExternalRouteActivation(
                 topic: topic,
-                started: started,
-                routes: &externalRoutes,
+                started: state.started,
+                routes: &state.externalRoutes,
                 capacity: maximumExternalRoutes,
-                transportEpoch: transportEpoch
+                transportEpoch: state.transportEpoch
             )
         }
         let resolved = try action.get()
@@ -577,11 +582,13 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         let failure: AxolotyError
         do {
             if try await client.subscribe(topic) {
-                lock.withLock {
-                    guard resolved.epoch == transportEpoch,
-                          let index = externalRoutes.firstIndex(where: { $0.topic == topic && $0.epoch == resolved.epoch }) else { return }
-                    externalRoutes[index].state = .subscribed
-                    diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+                state.withLock { state in
+                    guard resolved.epoch == state.transportEpoch,
+                          let index = state.externalRoutes.firstIndex(where: {
+                              $0.topic == topic && $0.epoch == resolved.epoch
+                          }) else { return }
+                    state.externalRoutes[index].state = .subscribed
+                    state.reportActiveExternalSubscriptions()
                 }
                 return
             }
@@ -592,13 +599,13 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         } catch {
             failure = .network(error: error, reason: "MQTT external route subscription failed")
             // The broker may have the subscription although its answer was late.
-            if await client.reportUnresponsiveBroker(), lock.withLock({ resolved.epoch == transportEpoch }) {
+            if await client.reportUnresponsiveBroker(), state.withLock({ resolved.epoch == $0.transportEpoch }) {
                 try? await client.unsubscribe(topic)
             }
         }
-        lock.withLock {
-            externalRoutes.removeAll { $0.topic == topic && $0.epoch == resolved.epoch }
-            diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+        state.withLock { state in
+            state.externalRoutes.removeAll { $0.topic == topic && $0.epoch == resolved.epoch }
+            state.reportActiveExternalSubscriptions()
         }
         throw failure
     }
@@ -610,21 +617,21 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
     /// subscribes again. Until then, frames for the route are not admitted.
     private func deactivateExternalRoute(_ route: [UInt8]) async throws(AxolotyError) {
         let topic = String(decoding: route, as: UTF8.self)
-        let action = lock.withLock { () -> (epoch: UInt64, shouldUnsubscribe: Bool)? in
-            guard let index = externalRoutes.firstIndex(where: { $0.topic == topic }) else { return nil }
-            guard externalRoutes[index].state == .subscribed else { return nil }
-            if externalRoutes[index].referenceCount > 1 {
-                externalRoutes[index].referenceCount -= 1
-                return (externalRoutes[index].epoch, false)
+        let action = state.withLock { state -> (epoch: UInt64, shouldUnsubscribe: Bool)? in
+            guard let index = state.externalRoutes.firstIndex(where: { $0.topic == topic }) else { return nil }
+            guard state.externalRoutes[index].state == .subscribed else { return nil }
+            if state.externalRoutes[index].referenceCount > 1 {
+                state.externalRoutes[index].referenceCount -= 1
+                return (state.externalRoutes[index].epoch, false)
             }
-            externalRoutes[index].state = .unsubscribing
-            return (externalRoutes[index].epoch, true)
+            state.externalRoutes[index].state = .unsubscribing
+            return (state.externalRoutes[index].epoch, true)
         }
         guard let action, action.shouldUnsubscribe else { return }
         defer {
-            lock.withLock {
-                externalRoutes.removeAll { $0.topic == topic && $0.epoch == action.epoch }
-                diagnostics?.setActiveExternalSubscriptions(UInt64(externalRoutes.filter { $0.state == .subscribed }.count))
+            state.withLock { state in
+                state.externalRoutes.removeAll { $0.topic == topic && $0.epoch == action.epoch }
+                state.reportActiveExternalSubscriptions()
             }
         }
         do {
@@ -646,8 +653,8 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
         nowMS: UInt32,
         receive: @escaping @Sendable (RuntimeInboundFrame) -> Void
     ) {
-        let frame = lock.withLock { () -> RuntimeInboundFrame? in
-            guard let admission = classifyInboundLocked(topic: topic, payloadCount: payload.count) else {
+        let frame = state.withLock { state -> RuntimeInboundFrame? in
+            guard let admission = classifyInbound(topic: topic, payloadCount: payload.count, state: state) else {
                 return nil
             }
             switch admission {
@@ -662,44 +669,44 @@ public final class MQTTBinding: AxolotyRuntimeTransport, @unchecked Sendable {
 
     private func admitOversizedInbound(topic: String, payloadByteCount: Int) {
         guard payloadByteCount > maximumPayloadBytes else { return }
-        lock.withLock {
-            _ = classifyInboundLocked(topic: topic, payloadCount: payloadByteCount)
+        state.withLock { state in
+            _ = classifyInbound(topic: topic, payloadCount: payloadByteCount, state: state)
         }
     }
 
-    private func classifyInboundLocked(topic: String, payloadCount: Int) -> InboundAdmission? {
-        guard started else {
-            diagnostics?.recordReceiveDrop()
+    private func classifyInbound(topic: String, payloadCount: Int, state: State) -> InboundAdmission? {
+        guard state.started else {
+            state.diagnostics?.recordReceiveDrop()
             return nil
         }
         let bytes = Array(topic.utf8)
         if bytes.count > maximumProfileTopicBytes, bytes.starts(with: "coaty/3/".utf8) {
-            diagnostics?.recordOversizedSample()
+            state.diagnostics?.recordOversizedSample()
             return nil
         }
         if Self.isActiveProfile(
             bytes,
-            namespace: activeNamespace,
+            namespace: state.activeNamespace,
             maximumTopicLength: maximumProfileTopicBytes
         ) {
             guard payloadCount <= maximumPayloadBytes else {
-                diagnostics?.recordOversizedSample()
+                state.diagnostics?.recordOversizedSample()
                 return nil
             }
-            diagnostics?.recordReceivedFrame()
+            state.diagnostics?.recordReceivedFrame()
             return .profile
         }
-        guard externalRoutes.contains(where: {
-            $0.state == .subscribed && $0.epoch == transportEpoch && $0.topic == topic
+        guard state.externalRoutes.contains(where: {
+            $0.state == .subscribed && $0.epoch == state.transportEpoch && $0.topic == topic
         }) else {
-            diagnostics?.recordReceiveDrop()
+            state.diagnostics?.recordReceiveDrop()
             return nil
         }
         guard payloadCount <= maximumPayloadBytes else {
-            diagnostics?.recordOversizedSample()
+            state.diagnostics?.recordOversizedSample()
             return nil
         }
-        diagnostics?.recordReceivedFrame()
+        state.diagnostics?.recordReceivedFrame()
         return .externalIo
     }
 
@@ -758,16 +765,21 @@ struct ExternalRouteRecord: Sendable, Equatable {
     let epoch: UInt64
 }
 
-// @unchecked: callback state, continuations, and timeout tasks are accessed under NIOLock.
-final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable {
-    private let lock = NIOLock()
-    private var receive: (@Sendable (String, [UInt8], UInt32) -> Void)?
-    private var oversizedReceive: (@Sendable (String, Int) -> Void)?
-    private var startContinuation: CheckedContinuation<Void, Error>?
-    private var startTimeoutTask: Task<Void, Never>?
-    private var isIngressFull: (@Sendable () -> Bool)?
-    /// The wait of the present stall reached its limit.
-    private var hasGivenUpWaiting = false
+final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate {
+    private struct State {
+        var receive: (@Sendable (String, [UInt8], UInt32) -> Void)?
+        var oversizedReceive: (@Sendable (String, Int) -> Void)?
+        var startContinuation: CheckedContinuation<Void, Error>?
+        var startTimeoutTask: Task<Void, Never>?
+        var isIngressFull: (@Sendable () -> Bool)?
+        /// The wait of the present stall reached its limit.
+        var hasGivenUpWaiting = false
+        var failure: (@Sendable (RuntimeTransportFailure) -> Void)?
+        var failureObserver: (@Sendable () -> Void)?
+        var lossObserver: (@Sendable (UInt64) -> Void)?
+    }
+
+    private let state = Mutex(State())
     private let ingressWaitLimit: DispatchTimeInterval
 
     /// - Parameter operationTimeoutMS: Time that the answer to a ping may take.
@@ -777,26 +789,26 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
     }
 
     func setIngressFullCheck(_ isFull: @escaping @Sendable () -> Bool) {
-        lock.withLock { isIngressFull = isFull }
+        state.withLock { $0.isIngressFull = isFull }
     }
 
     func setReceive(_ receive: @escaping @Sendable (String, [UInt8], UInt32) -> Void) {
-        lock.withLock { self.receive = receive }
+        state.withLock { $0.receive = receive }
     }
 
     func setOversizedReceive(_ handler: @escaping @Sendable (String, Int) -> Void) {
-        lock.withLock { self.oversizedReceive = handler }
+        state.withLock { $0.oversizedReceive = handler }
     }
 
     func clearReceive() {
-        lock.withLock {
-            receive = nil
-            oversizedReceive = nil
+        state.withLock {
+            $0.receive = nil
+            $0.oversizedReceive = nil
         }
     }
 
     func setStartContinuation(_ continuation: CheckedContinuation<Void, Error>) {
-        lock.withLock { startContinuation = continuation }
+        state.withLock { $0.startContinuation = continuation }
     }
 
     func armStartTimeout(milliseconds: UInt32) {
@@ -811,9 +823,9 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
                 // Completion cancels the timer; cancellation is expected.
             }
         }
-        lock.withLock {
-            startTimeoutTask?.cancel()
-            startTimeoutTask = timeoutTask
+        state.withLock {
+            $0.startTimeoutTask?.cancel()
+            $0.startTimeoutTask = timeoutTask
         }
     }
 
@@ -838,35 +850,31 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
     }
 
     func setFailureHandler(_ handler: @escaping @Sendable (RuntimeTransportFailure) -> Void) {
-        lock.withLock { failure = handler }
+        state.withLock { $0.failure = handler }
     }
 
     func clearFailureHandler() {
-        lock.withLock { failure = nil }
+        state.withLock { $0.failure = nil }
     }
 
     func setFailureObserver(_ observer: @escaping @Sendable () -> Void) {
-        lock.withLock { failureObserver = observer }
+        state.withLock { $0.failureObserver = observer }
     }
 
     func clearFailureObserver() {
-        lock.withLock { failureObserver = nil }
+        state.withLock { $0.failureObserver = nil }
     }
 
     func setLossObserver(_ observer: @escaping @Sendable (UInt64) -> Void) {
-        lock.withLock { lossObserver = observer }
+        state.withLock { $0.lossObserver = observer }
     }
 
     func runtimeMQTTClientMayHaveLost(_ count: UInt64) {
-        lock.withLock { lossObserver }?(count)
+        state.withLock { $0.lossObserver }?(count)
     }
 
-    private var failure: (@Sendable (RuntimeTransportFailure) -> Void)?
-    private var failureObserver: (@Sendable () -> Void)?
-    private var lossObserver: (@Sendable (UInt64) -> Void)?
-
     private func emitFailure(_ error: Error) {
-        let (callback, observer) = lock.withLock { (failure, failureObserver) }
+        let (callback, observer) = state.withLock { ($0.failure, $0.failureObserver) }
         observer?()
         let wrapped = error as? AxolotyError ?? AxolotyError.caught(error)
         let code: AxolotyError.RuntimeErrorCode
@@ -880,11 +888,11 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
 
     @discardableResult
     private func finishStart(_ result: Result<Void, Error>) -> Bool {
-        let (continuation, timeoutTask): (CheckedContinuation<Void, Error>?, Task<Void, Never>?) = lock.withLock {
-            let continuation = startContinuation
-            let timeoutTask = startTimeoutTask
-            startContinuation = nil
-            startTimeoutTask = nil
+        let (continuation, timeoutTask): (CheckedContinuation<Void, Error>?, Task<Void, Never>?) = state.withLock { state in
+            let continuation = state.startContinuation
+            let timeoutTask = state.startTimeoutTask
+            state.startContinuation = nil
+            state.startTimeoutTask = nil
             return (continuation, timeoutTask)
         }
         timeoutTask?.cancel()
@@ -906,16 +914,16 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
     /// once, up to the limit. If the queue is still full, the frames pass, and
     /// the runtime fails when the queue overflows.
     private func waitForIngress() {
-        guard let isFull = lock.withLock({ isIngressFull }) else { return }
+        guard let isFull = state.withLock({ $0.isIngressFull }) else { return }
         guard isFull() else {
-            lock.withLock { hasGivenUpWaiting = false }
+            state.withLock { $0.hasGivenUpWaiting = false }
             return
         }
-        guard !lock.withLock({ hasGivenUpWaiting }) else { return }
+        guard !state.withLock({ $0.hasGivenUpWaiting }) else { return }
         let deadline = DispatchTime.now() + ingressWaitLimit
         while isFull() {
             guard DispatchTime.now() < deadline else {
-                lock.withLock { hasGivenUpWaiting = true }
+                state.withLock { $0.hasGivenUpWaiting = true }
                 return
             }
             Thread.sleep(forTimeInterval: 0.000_5)
@@ -924,7 +932,7 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
 
     func runtimeMQTTClientDidReceive(topic: String, payload: [UInt8]) {
         waitForIngress()
-        let callback = lock.withLock { receive }
+        let callback = state.withLock { $0.receive }
         callback?(
             topic,
             payload,
@@ -933,7 +941,7 @@ final class RuntimeMQTTDelegate: RuntimeMQTTClientDelegate, @unchecked Sendable 
     }
 
     func runtimeMQTTClientDidReceiveOversized(topic: String, payloadByteCount: Int) {
-        let callback = lock.withLock { oversizedReceive }
+        let callback = state.withLock { $0.oversizedReceive }
         callback?(topic, payloadByteCount)
     }
 }
