@@ -76,7 +76,7 @@ and `SensorThingsNumber.double`.
 |---|---|---|
 | Text content | JSON string with escapes | Major type 3 UTF-8 text string |
 | Byte string | No JSON equivalent | Major type 2 byte string |
-| Object or map key | String | Text string (the profile rejects non-text keys) |
+| Object or map key | String | Text string |
 | UUID | 36-byte hyphenated string | Tag 37 over a 16-byte byte string |
 
 A `coaty/3` string field carries encoded string content, including JSON escape
@@ -98,7 +98,7 @@ them in an `axoloty/1` raw field and rejects any attempt to encode them into a
 | Negative zero | Major type 7 float | Collapses to `0`; lossy |
 | Semantic tag outside the allow-list | Major type 6 | None |
 | Big integer (tags 2 and 3) | Major type 6 | None; outside the `axoloty/1` allow-list and rejected |
-| Map with non-text keys | Major type 5 | None; the `axoloty/1` reader rejects it |
+| Map with non-text keys | Major type 5 | None; the `axoloty/1` reader rejects it as the root map and keeps it as a nested map |
 | Indefinite-length item | Major type 2–5 with additional information 31 | None; the deterministic profile rejects it |
 
 RFC 8949 §6.2 reaches the same limits from the CBOR side: byte strings, tags,

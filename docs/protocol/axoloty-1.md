@@ -26,6 +26,26 @@ bounds apply. ADV, UPD, CHN, CLL, and ASC require nonempty event filters,
 with a double-colon object-type form on ADV and UPD. The other families
 carry only the event code in that level.
 
+### Identifiers and filters
+
+| Family | Event level | Correlation level |
+|---|---|---|
+| Advertise, Update | `ADV:<coreType>` and `ADV::<objectType>`; the same with `UPD` | Update only |
+| Channel | `CHN:<channel identifier>` | None |
+| Call | `CLL:<operation>` | Required |
+| Associate | `ASC:<IO context name>` | None |
+| Deadvertise, IoValue | `DAD`, `IOV` | None |
+| Discover, Resolve, Query, Retrieve, Complete, Return | `DSC`, `RSV`, `QRY`, `RTV`, `CPL`, `RTN` | Required |
+
+A receiver rejects a one-way route that has a correlation level, and a two-way
+route that has none.
+
+`<sourceId>` and `<correlationId>` are UUIDs in their 36-byte hyphenated form. A
+sender writes them in lowercase. A receiver accepts both cases, compares the 16
+bytes, and rejects any other text. A response can therefore carry the
+correlation ID of an uppercase request in lowercase, so a requester must not
+compare the text.
+
 ### Advertise on two routes
 
 A sender publishes an Advertise on `ADV:<coreType>`, the core route. If the
@@ -76,9 +96,16 @@ Zenoh attachment of each publication. The payload and the route do not change.
 The CRC-32C (Castagnoli) covers the bytes of the key expression, one zero byte,
 the payload, and the attachment bytes from 8 on, in this order. It is the common
 form with the reflected polynomial `0x82F63B78`, the start value `0xFFFFFFFF`
-and a final inversion. The ASCII text `123456789` gives `0xE3069283`. The shared
-Zenoh [contract fixture](../../Packages/AxolotyZenoh/CONFORMANCE.md) has a
-complete example.
+and a final inversion. The ASCII text `123456789` gives `0xE3069283`.
+
+A complete example, from the shared Zenoh
+[contract fixture](../../Packages/AxolotyZenoh/Sources/AxolotyZenohContract/Resources/axoloty-zenoh-facade-v2.json):
+
+| Part | Value |
+|---|---|
+| Key | `axoloty/1/contracts/CHN:sum/source` |
+| Payload | `004180ff0001020304050607` |
+| Attachment | `415843311bfe81f5` |
 
 A receiver does this:
 
@@ -91,6 +118,13 @@ A receiver does this:
 
 The checksum finds accidents. It does not protect against a peer that changes
 messages on purpose. MQTT carries no `axoloty/1` checksum.
+
+An attachment that is present but empty is not a checksum.
+
+## Subscriptions on Zenoh
+
+A receiver subscribes to `axoloty/1/<namespace>/*/*` for the one-way families and
+to `axoloty/1/<namespace>/*/*/*` for the two-way families.
 
 ## Liveliness on Zenoh
 
@@ -108,7 +142,10 @@ this key, because its second part is `1-live` and not `1`.
 A host that watches the tokens does this:
 
 - When a token goes away and does not come back within 2.5 seconds, it ends all
-  leases with this source and epoch, as if they had expired.
+  leases with this source and epoch, as if they had expired. A refresh in this
+  time does not keep the lease. Only the token does.
+- It ignores tokens while its own connection is lost. After the recovery the
+  leases decide ([ADR 0024](../adr/0024-zenoh-liveliness.md)).
 - It ignores a token with another epoch than the leases, and a key with another form.
 - It never concludes from a missing token that a host is gone. A host does not have
   to declare one, and MQTT has none.
@@ -133,7 +170,9 @@ Readers reject:
 - indefinite-length items;
 - non-minimal integer, length, and simple-value encodings;
 - semantic tags outside the allow-list;
-- duplicate map keys (text, byte-string, and integer keys);
+- a key of the root map that is not text. A nested map can have keys of other
+  types, and a receiver keeps them as they are;
+- duplicate map keys, on every level;
 - unsorted maps whose duplicate-key check exceeds a
   [fixed work limit](../wire-compatibility.md#reader-structure-limits), which
   only frames above the default capacity can reach. All fields of a frame share
@@ -331,10 +370,19 @@ a held entry silently when the epoch matches, treats a changed epoch, or a chang
 re-announce, rejects an unleased repeat of an unleased entry as `duplicate`,
 and expires a leased entry after `lastSeen + leaseMs` without a refresh. A processor with presence disabled
 ignores well-formed fields (malformed presence fields are still rejected at
-decode); `coaty/3` never carries them. The fields are an additive
+decode); `coaty/3` never carries them. `null` counts as an absent field, so a pair of
+two `null` values is an unleased Advertise and one `null` is a partial pair. A sender
+omits the fields instead. Only an Advertise starts or renews tracking. A Resolve
+delivers an object but has no lease. The fields are an additive
 `axoloty/1` extension ([ADR 0015](../adr/0015-axoloty-1-soft-state-presence.md)).
 ADR 0015 specifies the receiver behavior. The shared processor, the host runtime,
 and the static runtime implement it.
+
+Every valid Discover reaches the responder, and the application decides which of its
+objects match. A requester that sends only `objectTypes`, with complete and
+case-sensitive type names, reaches every typed Axoloty responder for such a
+type. The [responder rules](../API.md#object-responders) list the other
+selectors.
 
 The CDDL shows the emitted field set. Map keys are sorted by their
 deterministic encoded bytes, so key order in a payload is not the order above.
@@ -357,6 +405,10 @@ with a UUID `objectId`. A non-map object, missing or malformed `objectId`, and
 a non-UUID string `objectId` are rejected before protocol state changes. The
 last rule is an Axoloty bounded-state divergence from CoatyJS, which accepts a
 non-empty string identifier; it is recorded in [issue #1099](https://github.com/phynics/axoloty/issues/1099).
+
+The golden corpus tests the codec and not the acceptance by a receiver. Four of its
+Advertise cases (`advertise-minimal`, `-full`, `-lease` and `-refresh`) have an object
+without an `objectId`, so a receiver rejects them.
 
 See [wire-value-mapping.md](../wire-value-mapping.md) for the JSON/CBOR value
 classes and the raw-field retention rules.
