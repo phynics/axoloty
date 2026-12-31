@@ -586,6 +586,11 @@ objects and can issue one Discover at a time. Read batches serially with
 invalidates earlier work. A gap ends the reader and requires a fresh
 attachment. The caller owns the runtime and any retry policy.
 
+The default limits allow 64 unread batches, including the markers for rounds and
+reconnects. A burst of 64 objects can therefore end the reader with a `batches`
+gap. If more objects can arrive before you read them, pass larger `limits`. The
+maximum is 512 keys, 512 batches, 1,024 changes and 8 MiB.
+
 The [host trial](./proposals/scoped-reader-trial.md#experimental-ordered-reader)
 describes ordering, capacity limits and remaining consumer checks.
 This SPI may change or disappear in any release.

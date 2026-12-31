@@ -43,7 +43,8 @@ Progress on 31 December 2026:
   Its verdict checks ([#203](https://github.com/phynics/axoloty-embedded/issues/203)) are done.
 - **Step E2 has a first result.** The command tests ([#1383](https://github.com/phynics/axoloty/issues/1383)) are done. In the
   [catalogue comparison](https://github.com/phynics/axoloty/issues/1384#issuecomment-8244357516) Gnostic could not remove
-  any code, so it keeps its fallback.
+  any code, so it keeps its fallback. A [rerun](https://github.com/phynics/axoloty/issues/1384#issuecomment-8249719198)
+  confirmed two reader fixes and showed that large bursts need more than the default limits.
 
 A, B and E1 can start together. C can reproduce failures now. Use the
 results of B and E1 to decide what C still needs. D and E2 can finish
