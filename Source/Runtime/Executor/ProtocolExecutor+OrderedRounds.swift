@@ -16,14 +16,8 @@ extension ProtocolExecutor {
         let (deadline, overflow) = now.addingReportingOverflow(UInt64(timeoutMS))
         guard !overflow else { throw .invalidConfiguration }
         guard orderedLimit(reader, changes: 1, bytes: payload.count) == nil else { throw .capacityExceeded }
-        let reservation: RuntimeFrameLease?
-        do {
-            reservation = try scopeBudget?.reserve(payload.count)
-        } catch {
-            throw .capacityExceeded
-        }
 
-        // No suspension from reservation through admission and the start marker.
+        // No suspension from this check through admission and the start marker.
         // The reader owns the deadline. The ledger otherwise compares a
         // frame's UInt32 receipt time with a different clock at admission.
         let id = makeCorrelationID()
@@ -41,7 +35,7 @@ extension ProtocolExecutor {
         }
         processor.markScoped(correlationID: id)
         let start = reader.ordinal + 1
-        reader.round = .init(start: start, id: id, deadline: deadline, bytes: payload.count, reservation: reservation)
+        reader.round = .init(start: start, id: id, deadline: deadline, bytes: payload.count)
         offerOrdered(.started(deadlineMS: deadline), to: reader, at: now)
         scheduleOrderedDeadline()
         return start

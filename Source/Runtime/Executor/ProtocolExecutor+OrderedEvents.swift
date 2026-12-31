@@ -6,14 +6,14 @@
 extension ProtocolExecutor {
     /// Called synchronously after acceptance and repeat suppression, before
     /// ordinary fan-out. Only the envelope and its routing identity are read.
-    func observeOrderedDelivery(_ event: RuntimeEventValue, lease: RuntimeFrameLease?, at now: UInt64) {
+    func observeOrderedDelivery(_ event: RuntimeEventValue, at now: UInt64) {
         let source = event.context.sourceID
         guard source != definition.sourceID, event.context.provenance == .transport else { return }
         event.value.withUnsafeBufferPointer { bytes in
             guard let base = bytes.baseAddress else { return }
             let envelope = frameCodec.reader(bytes: base, length: bytes.count)
             if event.family == .deadvertise {
-                observeOrderedWithdrawal(envelope, source: source, event: event, lease: lease, now: now)
+                observeOrderedWithdrawal(envelope, source: source, event: event, now: now)
                 return
             }
             let object: WireNestedObject
@@ -65,7 +65,7 @@ extension ProtocolExecutor {
                 default:
                     continue
                 }
-                if offerOrdered(change, to: reader, at: now, event: event, ingress: lease, addingKey: reader.keys[key] == nil) {
+                if offerOrdered(change, to: reader, at: now, event: event, addingKey: reader.keys[key] == nil) {
                     reader.keys[key] = membership
                 }
             }
@@ -123,17 +123,21 @@ extension ProtocolExecutor {
         }
     }
 
+    /// Removes the named keys. A peer that names its own source ID left, so its
+    /// other keys go too, after the named ones and in no particular order.
     private func observeOrderedWithdrawal(
-        _ envelope: WireReader, source: UUID16, event: RuntimeEventValue, lease: RuntimeFrameLease?, now: UInt64
+        _ envelope: WireReader, source: UUID16, event: RuntimeEventValue, now: UInt64
     ) {
         for reader in orderedReaders where !reader.keys.isEmpty {
             // The scratch set is bounded by the registered keys, even when
             // the wire list contains many more identifiers.
             var seen = Set<RuntimeOrderedReader.Key>()
             var removed: [RuntimeOrderedReader.Key] = []
+            var hasPeerLeft = false
             do {
                 try envelope.readIdentifierElements("objectIds") { id in
                     guard let id else { return }
+                    if id == source { hasPeerLeft = true }
                     let key = RuntimeOrderedReader.Key(sourceID: source, objectID: id)
                     guard let membership = reader.keys[key], membership != .withdrawn,
                           seen.insert(key).inserted else { return }
@@ -142,8 +146,14 @@ extension ProtocolExecutor {
             } catch {
                 return
             }
+            if hasPeerLeft {
+                for (key, membership) in reader.keys
+                where key.sourceID == source && membership != .withdrawn && !seen.contains(key) {
+                    removed.append(key)
+                }
+            }
             guard !removed.isEmpty else { continue }
-            removeOrderedKeys(removed, from: reader, reason: .withdrawn, at: now, event: event, lease: lease)
+            removeOrderedKeys(removed, from: reader, reason: .withdrawn, at: now, event: event)
         }
     }
 
@@ -157,9 +167,9 @@ extension ProtocolExecutor {
 
     private func removeOrderedKeys(
         _ keys: [RuntimeOrderedReader.Key], from reader: OrderedSubscription, reason: RuntimeOrderedReader.Removal,
-        at now: UInt64, event: RuntimeEventValue? = nil, lease: RuntimeFrameLease? = nil
+        at now: UInt64, event: RuntimeEventValue? = nil
     ) {
-        guard offerOrdered(.removed(keys, reason), to: reader, at: now, event: event, ingress: lease) else { return }
+        guard offerOrdered(.removed(keys, reason), to: reader, at: now, event: event) else { return }
         for key in keys {
             if reader.round != nil {
                 reader.keys[key] = .withdrawn
