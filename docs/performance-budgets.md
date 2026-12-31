@@ -241,11 +241,11 @@ The check `embedded-core-consumer` sets limits for the embedded target. It build
 along the deepest chain of direct calls (#1359). Indirect calls and library functions
 are not included, so compare these values only with each other:
 
-| Entry point | 1.0.1 | 1.7.0 | 1.8.0 | 1.9.0 | Limit |
-|-------------|------:|------:|------:|------:|------:|
-| `receive` | 28,000 B | 41,840 B | 20,816 B | 11,312 B | 11,600 B |
-| `send` of an Associate | 19,344 B | 42,000 B | 20,976 B | 13,392 B | 13,700 B |
-| `drain` | 22,160 B | 25,504 B | 16,000 B | 13,696 B | 14,000 B |
+| Entry point | 1.0.1 | 1.7.0 | 1.8.0 | 1.9.0 | 1.10.0 | Limit |
+|-------------|------:|------:|------:|------:|-------:|------:|
+| `receive` | 28,000 B | 41,840 B | 20,816 B | 11,312 B | 11,328 B | 11,600 B |
+| `send` of an Associate | 19,344 B | 42,000 B | 20,976 B | 13,392 B | 13,520 B | 13,700 B |
+| `drain` | 22,160 B | 25,504 B | 16,000 B | 13,696 B | 13,696 B | 14,000 B |
 
 These values replace the ones in the 1.8.0 release notes (25,984 bytes for `receive`).
 When two objects define the same function, `ld -r` keeps one name and the code of both.
