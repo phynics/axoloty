@@ -37,7 +37,7 @@ extension ProtocolExecutor {
         if let commitMS, !orderedReaders.isEmpty {
             switch delivery.routingKey.capability {
             case .advertise, .deadvertise, .resolve, .channel:
-                observeOrderedDelivery(makeValue(), lease: lease, at: commitMS)
+                observeOrderedDelivery(makeValue(), at: commitMS)
             default:
                 break
             }

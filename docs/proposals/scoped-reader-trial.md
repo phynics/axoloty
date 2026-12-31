@@ -131,7 +131,7 @@ the scoped ledger record and link cache without waiting for new input.
 ### Attaching to a running host
 
 The [borrowed runtime tests](../../Tests/AxolotyTests/Runtime/OrderedReaderTests.swift)
-show two limits on replacing the catalogue's existing streams.
+show what a reader that attaches late can observe.
 
 - A reader that saw the original leased announcement receives its silent
   renewal. A second reader attached in between first sees the announcement
@@ -139,10 +139,10 @@ show two limits on replacing the catalogue's existing streams.
   After joining or replacing a reader, reacquire content before treating a
   provider as active.
 - Suppose source S announces object O and the reader has no key for S's
-  own identity. The ordinary Deadvertise stream delivers both `[S]` and
-  `[S, O]`. Only the second produces an ordered removal, for O. A catalogue
-  that treats `[S]` as provider loss still needs the ordinary withdrawal
-  stream.
+  own identity. A Deadvertise `[S]` says that S left, so the reader reports
+  the removal of O and of every other object of S that it knows. The first
+  version of the reader missed this. A withdrawal cannot remove an object that
+  the reader never saw.
 
 ### Storage and outstanding work
 
@@ -150,10 +150,11 @@ A runtime admits up to eight readers within its event-stream limit.
 Each reader accepts up to sixteen exact object types, one optional channel,
 512 keys, 512 unread batches, 1,024 unread changes and 8 MiB of logical
 envelopes. Across all readers the limits are 1,024 keys, 2,048 unread
-changes and 16 MiB. Hosted scope reservations can constrain them further.
-Each queued envelope holds its ingress allocation and a separate logical
-reservation until handoff. A withdrawal counts each distinct matching
-key once in wire order. A full queue refuses a new Discover before sending.
+changes and 16 MiB. These limits also apply to a hosted runtime. Unread
+batches take no room from received frames or from scoped requests and
+observations. The first version charged them to the 32 values that all scopes
+share, so a burst could end a reader below its own limit. A withdrawal counts
+each distinct matching key once. A full queue refuses a new Discover before sending.
 A committed batch that cannot fit ends that reader.
 
 The executor needs no task per key, frame or reader. Presence ticks service

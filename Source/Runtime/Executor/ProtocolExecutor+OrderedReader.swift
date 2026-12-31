@@ -22,15 +22,11 @@ final class OrderedSubscription {
         let id: UUID16
         let deadline: UInt64
         let bytes: Int
-        let reservation: RuntimeFrameLease?
     }
 
     struct Entry {
         let batch: Reader.Batch
         let cost: Int
-        // The binding's physical allocation and this reader's logical charge.
-        let ingress: RuntimeFrameLease?
-        let reservation: RuntimeFrameLease?
     }
 
     enum Membership: Equatable {
@@ -151,8 +147,12 @@ extension ProtocolExecutor {
         }
     }
 
-    /// Check local limits first. Each earlier reader keeps its reservations
+    /// Check local limits first. Each earlier reader keeps its unread batches
     /// if a later reader cannot fit. A multi-key withdrawal occupies one batch.
+    ///
+    /// These limits alone bound what unread batches retain. They take no
+    /// reservation of the ingress or the scopes, so a reader that does not drain
+    /// cannot take room from received frames or from other scopes.
     func orderedLimit(
         _ reader: OrderedSubscription, changes: Int, bytes: Int, addingKey: Bool = false
     ) -> RuntimeOrderedReader.Limit? {
@@ -169,7 +169,7 @@ extension ProtocolExecutor {
     @discardableResult
     func offerOrdered(
         _ change: RuntimeOrderedReader.Change, to reader: OrderedSubscription, at now: UInt64,
-        event: RuntimeEventValue? = nil, ingress: RuntimeFrameLease? = nil, addingKey: Bool = false
+        event: RuntimeEventValue? = nil, addingKey: Bool = false
     ) -> Bool {
         let cost: Int
         if case let .removed(keys, _) = change { cost = keys.count } else { cost = 1 }
@@ -178,19 +178,12 @@ extension ProtocolExecutor {
             detachOrderedReader(reader.token, ending: .gap(limit))
             return false
         }
-        let charge: RuntimeFrameLease?
-        do {
-            charge = event == nil ? nil : try scopeBudget?.reserve(bytes)
-        } catch {
-            detachOrderedReader(reader.token, ending: .gap(.shared))
-            return false
-        }
         let batch = reader.batch(change, at: now, event: event)
         if let waiting = reader.waiting {
             reader.waiting = nil
             waiting.resume(returning: .success(batch))
         } else {
-            reader.queue.append(.init(batch: batch, cost: cost, ingress: ingress, reservation: charge))
+            reader.queue.append(.init(batch: batch, cost: cost))
             reader.unreadBytes += bytes
             reader.unreadChanges += cost
         }

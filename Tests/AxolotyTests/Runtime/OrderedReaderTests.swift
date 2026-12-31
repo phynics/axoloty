@@ -214,23 +214,41 @@ extension AxolotyRuntimeTests {
         }
     }
 
-    @Test("A hosted reader keeps one logical claim per queued envelope", .timeLimit(.minutes(1)))
-    func orderedReaderSharedBudget() async throws {
+    @Test("A hosted reader that does not drain holds its own limit and leaves the runtime its room", .timeLimit(.minutes(1)))
+    func orderedReaderHostedBurst() async throws {
         let capacities = RuntimeCapacities(
             hosted: try RuntimeHostedLimits(maximumPayloadBytes: 4_096, maximumRetainedFrames: 2),
             base: try RuntimeCapacities()
         )
         let host = try ScopedReaderHost(capacities: capacities)
-        try await host.runtime.withRunning { runtime in
-            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { older async throws -> Void in
-                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { newer async throws -> Void in
-                    #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
-                    #expect(try await newer.read().change == .gap(.shared))
-                    #expect(await runtime.scopeSnapshotForTesting().retention?.frames == 1)
-                    #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 1)
-                    #expect(try await older.read().change == .announced(host.key, .leased))
+        let runtime = host.runtime
+        try await runtime.withRunning { _ in
+            try await runtime.observe(.family(.channel), overflow: .lossSensitive(capacity: 1)) { stream in
+                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"], limits: .init(batches: 64)) { reader in
+                    let ids = try (0..<65).map { index in
+                        try #require(UUID16(parsing: "33333333-1111-4111-8111-1000000000\(index + 10)"))
+                    }
+                    for id in ids.prefix(64) {
+                        #expect(await runtime.receive(try host.announce(id)) == .accepted)
+                    }
+                    #expect(await runtime.executor.orderedByteCount > 0)
                     #expect(await runtime.scopeSnapshotForTesting().retention?.frames == 0)
                     #expect(await runtime.diagnosticsSnapshot().ingressRetention?.frames == 0)
+                    // Another scope still has its room while the reader is full.
+                    let payload = try RuntimeWirePayload.advertiseEnvelope(object: presenceObject(host.first), profile: .axoloty1CBOR)
+                    #expect(await runtime.receive(try host.frame(.channel, payload, channel: "sensor")) == .accepted)
+                    var events = stream.makeAsyncIterator()
+                    #expect(try await nextValue(&events).value == payload)
+                    for id in ids.prefix(64) {
+                        let change = try await reader.read().change
+                        #expect(change == .announced(.init(sourceID: host.first, objectID: id), .leased))
+                    }
+                    #expect(await runtime.executor.orderedByteCount == 0)
+                    for id in ids.reversed() {
+                        #expect(await runtime.receive(try host.announce(id, epoch: 2)) == .accepted)
+                    }
+                    #expect(try await reader.read().change == .gap(.batches))
+                    #expect(await runtime.state() == .running)
                 }
             }
         }
@@ -382,33 +400,44 @@ extension AxolotyRuntimeTests {
         }
     }
 
-    @Test("A provider-only withdrawal reaches the ordinary stream while the reader knows just its object", .timeLimit(.minutes(1)))
-    func orderedReaderBorrowedWithdrawal() async throws {
+    @Test("A withdrawal that names only its sender removes all objects of this peer", .timeLimit(.minutes(1)), arguments: [false, true])
+    func orderedReaderPeerWithdrawal(duringRound: Bool) async throws {
         let host = try ScopedReaderHost()
         let runtime = host.runtime
-        let key = Reader.Key(sourceID: host.first, objectID: host.second)
+        let third = try #require(UUID16(parsing: "33333333-1111-4111-8111-100000000000"))
+        let objects = [host.second, third].map { Reader.Key(sourceID: host.first, objectID: $0) }
         try await host.run(owned: false) {
-            try await runtime.observe(.family(.deadvertise), overflow: .lossSensitive(capacity: 2)) { stream in
-                try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
-                    var events = stream.makeAsyncIterator()
-                    try #require(await runtime.receive(try host.announce(host.second)) == .accepted)
-                    let announcement = try await reader.read()
-                    #expect(announcement.change == .announced(key, .leased))
-                    let identity = try RuntimeWirePayload.deadvertise(uuid: host.first, profile: .axoloty1CBOR)
-                    let both = try RuntimeWirePayload.deadvertise(
-                        uuid: host.first, additionalIDs: [host.second], profile: .axoloty1CBOR
-                    )
-                    for payload in [identity, both] {
-                        try #require(await runtime.receive(try host.frame(.deadvertise, payload)) == .accepted)
-                        let event = try await nextValue(&events)
-                        #expect(event.context.sourceID == host.first)
-                        #expect(event.value == payload)
-                    }
-                    let removal = try await reader.read()
-                    #expect(removal.ordinal == announcement.ordinal + 1)
-                    #expect(removal.change == .removed([key], .withdrawn))
-                    #expect(removal.event?.value == both)
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                // The reader never sees the identity of this peer.
+                for key in objects {
+                    try #require(await runtime.receive(try host.announce(key.objectID)) == .accepted)
+                    #expect(try await reader.read().change == .announced(key, .leased))
                 }
+                let other = Reader.Key(sourceID: host.second, objectID: host.second)
+                try #require(await runtime.receive(try presenceAdvertiseFrame(host.second)) == .accepted)
+                let last = try await reader.read()
+                #expect(last.change == .announced(other, .leased))
+                if duringRound {
+                    _ = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                    #expect(try await reader.read().change == .started(deadlineMS: 5_000))
+                }
+                let identity = try RuntimeWirePayload.deadvertise(uuid: host.first, profile: .axoloty1CBOR)
+                try #require(await runtime.receive(try host.frame(.deadvertise, identity)) == .accepted)
+                let removal = try await reader.read()
+                guard case .removed(let keys, .withdrawn) = removal.change else {
+                    Issue.record("expected a withdrawal, got \(removal.change)")
+                    return
+                }
+                #expect(keys.count == 2)
+                #expect(Set(keys) == Set(objects))
+                #expect(removal.event?.value == identity)
+                // Nothing of this peer is left, and the other peer is not affected.
+                try #require(await runtime.receive(try host.frame(.deadvertise, identity)) == .accepted)
+                let departure = try RuntimeWirePayload.deadvertise(uuid: host.second, profile: .axoloty1CBOR)
+                try #require(await runtime.receive(try host.frame(.deadvertise, departure, source: host.second)) == .accepted)
+                let next = try await reader.read()
+                #expect(next.ordinal == removal.ordinal + 1)
+                #expect(next.change == .removed([other], .withdrawn))
             }
             await host.checkDetached()
         }

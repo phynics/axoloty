@@ -51,7 +51,8 @@ public struct RuntimeOrderedReader: Sendable {
 
     /// Why existing membership ended.
     public enum Removal: Sendable, Equatable {
-        /// The owner withdrew these objects.
+        /// The owner withdrew these objects, or left. An owner that leaves names
+        /// its own source ID, and all its objects in this reader end.
         case withdrawn
         /// A new announcement no longer matched the type list.
         case replaced
@@ -71,7 +72,7 @@ public struct RuntimeOrderedReader: Sendable {
         case changes
         /// The reader's encoded byte limit was reached.
         case bytes
-        /// A runtime-wide count or byte reservation was unavailable.
+        /// All readers of this runtime together reached a key, change or byte limit.
         case shared
     }
 
@@ -87,7 +88,7 @@ public struct RuntimeOrderedReader: Sendable {
         case reading(Key)
         /// Loss of a tracking slot alone says nothing about peer liveness.
         case displaced(Key)
-        /// A withdrawal batch preserves wire order without duplicates.
+        /// One batch without duplicates. Named objects come first, in wire order.
         case removed([Key], Removal)
         /// The Discover was admitted. Its deadline is exclusive.
         case started(deadlineMS: UInt64)
