@@ -199,7 +199,7 @@ final class RuntimeFrameBudget: Sendable {
     }
 }
 
-/// Follows one exact-size, immutable allocation through all runtime holds.
+/// Follows one immutable allocation without relevant spare capacity through all runtime holds.
 /// Application and transport owners never receive the reservation itself.
 final class RuntimeFrameLease: Sendable {
     private let budget: RuntimeFrameBudget
@@ -220,15 +220,27 @@ struct RuntimeHeld<Value: Sendable>: Sendable {
     var scopeLease: RuntimeFrameLease?
 }
 
-extension RuntimeOperation {
+extension [UInt8] {
+    /// These bytes without memory that no reservation accounts for.
+    ///
     /// A caller can hand us a short Array with arbitrarily large spare capacity.
-    /// Copy the initialized prefix only, after acquiring its reservation.
+    /// Then this copies the initialized prefix only. A copy has spare capacity
+    /// too, because the allocator rounds sizes up: by up to 16 bytes, or by a page
+    /// for a large block on Linux. An Array with no more than that is shared.
+    var withoutExcessCapacity: [UInt8] {
+        guard capacity - count > Swift.max(16, count / 32) else { return self }
+        return withUnsafeBufferPointer { [UInt8]($0) }
+    }
+}
+
+extension RuntimeOperation {
+    /// Holds the payload after acquiring its reservation.
     func retained(in budget: RuntimeFrameBudget?) throws(RuntimeRetentionRejection) -> RuntimeHeld<Self> {
         guard let budget else { return RuntimeHeld(value: self, lease: nil) }
         let lease = try budget.reserve(payload.count)
         let owned = Self(
             capability: capability, sourceID: sourceID, correlationID: correlationID,
-            payload: payload.withUnsafeBufferPointer { Array($0) },
+            payload: payload.withoutExcessCapacity,
             requestTimeoutMS: requestTimeoutMS, operationName: operationName
         )
         return RuntimeHeld(value: owned, lease: lease)
@@ -258,7 +270,7 @@ enum RuntimeIngress: Sendable {
                 return
             }
             lease = try budget.reserve(bytes.count)
-            let payload = bytes.withUnsafeBufferPointer { Array($0) }
+            let payload = bytes.withoutExcessCapacity
             if case .profile = frame {
                 owned = .profile(route: route, payload: payload, nowMS: now)
             } else {

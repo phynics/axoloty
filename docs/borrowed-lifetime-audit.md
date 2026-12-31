@@ -295,8 +295,11 @@ beside the declaration. Test-only conformances follow the table.
 `RuntimeModuleRegistration` (`Source/Runtime/RuntimeModules.swift:53`) is a
 structural `Sendable` struct. `SensorThingsTransactionToken`
 (`Packages/AxolotySensorThings/Sources/AxolotySensorThings/SensorThingsRuntime.swift:260`)
-also uses checked `Sendable` state. None of the following tooling declarations
-carries an `@unchecked` annotation: `FoundationCommandExecution`,
+also uses checked `Sendable` state. `RuntimeTransportIngressRelay`,
+`RuntimeTransportDiagnostics`, `MQTTBinding` and `RuntimeMQTTDelegate` keep their
+state in a `Synchronization.Mutex` and are checked `Sendable` too (#1403). None
+of the following tooling declarations carries an `@unchecked` annotation:
+`FoundationCommandExecution`,
 `CommandReaders`, `FoundationProcessHandle`, `AxolotySignalLease`,
 `AxolotyCommandOutputCollector`, `AxolotyCommandCancellation`,
 `AxolotyCancellationObservation`, `AxolotyCommandArtifactStore`,
@@ -311,9 +314,9 @@ carries an `@unchecked` annotation: `FoundationCommandExecution`,
 | `AxolotyCheckCompletionMailbox` (`Tools/AxolotyTooling/Check/AxolotyCheckScheduling.swift:106`) | Needed. The lock protects the completion queue; values crossing it are `Sendable`. |
 | `AxolotyCheckEventDelivery` (`Tools/AxolotyTooling/Check/AxolotyCheckScheduling.swift:126`) | Needed. Delivery serializes the caller-supplied sink, including timer callbacks. |
 | `DispatchTimer` and `DispatchOverrunCancellation` (`Tools/AxolotyTooling/Check/AxolotyCheckEvents.swift:154`, `:159`) | Needed. GCD does not mark dispatch sources `Sendable`; the unchecked wrapper is exclusively owned by the timer cancellation mutex. |
-| `RuntimeMQTTClient`, `MQTTBinding`, `RuntimeMQTTDelegate` (`Packages/AxolotyMQTT/Sources/`) | Needed. `RuntimeMQTTClient` stores MQTTNIO client and event-loop objects with their own concurrency contracts. `MQTTBinding` serializes transport state with `NIOLock`; the delegate serializes callbacks, continuations, and timeout tasks with `NIOLock`. |
+| `RuntimeMQTTClient` (`Packages/AxolotyMQTT/Sources/`) | Needed. It stores MQTTNIO client and event-loop objects with their own concurrency contracts. |
 | `BrokerConnectionHandler` (`Packages/AxolotyTestBroker/Sources/AxolotyTestBroker/BrokerConnectionHandler.swift:9`) | Needed for NIO's `ChannelInboundHandler` contract. Handler state is confined to its channel event loop. |
-| `ZenohBinding` (`Packages/AxolotyZenoh/Sources/AxolotyZenoh/ZenohBinding.swift`), `RuntimeTransportIngressRelay` (`Source/Runtime/AxolotyRuntime.swift`), `RuntimeTransportDiagnostics` (`Source/Runtime/AxolotyRuntimeTransportCounters.swift:47`) | **Open.** No reason comment sits beside these declarations, as the rule below requires. Add the reason, or replace the conformance with checked state. |
+| `ZenohBinding` (`Packages/AxolotyZenoh/Sources/AxolotyZenoh/ZenohBinding.swift`) | **Open.** No reason comment sits beside this declaration, as the rule below requires. Add the reason, or replace the conformance with checked state. |
 | `HTTPHandler`, `InspectorSignalHandler.State` (`phynics/axoloty-debug` sibling package) | Not in this checkout. Not verified here. |
 
 Test-only conformances are not promoted into production helpers. Each one is a

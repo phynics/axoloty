@@ -296,7 +296,8 @@
         "NIOConcurrencyHelpers",
         "NIOSSL",
         "NIOTransportServices",
-        "Network"
+        "Network",
+        "Synchronization"
       ],
       "forbiddenImports": [
         "AxolotyIoRouting",
