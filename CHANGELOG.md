@@ -9,6 +9,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-31
+
 ### Changed
 
 - A runtime with hosted limits no longer copies a payload that has no excess
@@ -19,6 +21,15 @@ fork, through CoatySwift 2.4.0, remain documented in the
 - `AssociateWireData` and `OwnedAssociateWireData` expose the full millisecond
   interval as `updateRateMS: UInt32?`. The owned initializer accepts the same
   label. Use it when constructing or copying rates on 32-bit targets (#1385).
+- Experimental, behind `@_spi(AxolotyExperimental)`: `ProtocolDiscoverMatch` compares the
+  object types of a Discover exactly, on hosts and devices. `TopicBuilder` can write the
+  matching subscription with `writeDiscoverInterest(for:namespace:)` (#1379).
+- Experimental: `ProtocolRouteBudget` and `enforcingPublicationLimits()` refuse a
+  publication whose route does not fit, before any state changes (#1380).
+- Experimental: `withOrderedReader` delivers peer changes in one order across reconnects
+  and reports when it loses one (#1382).
+- Experimental: `peerTrackingSnapshot()` returns the peer objects that a running host
+  tracks (#1371).
 
 ### Fixed
 
@@ -26,6 +37,17 @@ fork, through CoatySwift 2.4.0, remain documented in the
   through 4,294,967,295 ms now reach observers and can change local IO routing.
   The existing `updateRate: Int?` returns `nil` for these values on 32-bit
   targets. See the [migration guidance](docs/wire-compatibility.md#associate-update-rate-on-32-bit-targets).
+
+### Documentation
+
+- `docs/protocol/axoloty-1.md` states the rules that an independent peer could not find in
+  it (#1386).
+- `docs/API.md` describes when others notice a lost MQTT host (#1373) and how to run MQTT
+  and Zenoh in one process (#1374).
+
+### Removed
+
+- The automatic macOS check. macOS stays best effort, with a manual procedure (#1401).
 
 ## [1.9.0] - 2026-12-27
 
@@ -1351,7 +1373,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/phynics/axoloty/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/phynics/axoloty/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/phynics/axoloty/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/phynics/axoloty/compare/v1.6.1...v1.7.0

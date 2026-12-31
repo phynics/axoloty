@@ -8,10 +8,10 @@ tracks progress and decisions.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.9.0`).
-[This release](./releases/1.9.0.md) lowers the static runtime’s stack use,
-reports whether a peer Advertise was tracked and records the first Zenoh
-run on two networks. The [six Core products](#10-scope) remain frozen.
+[`VERSION`](../VERSION) identifies the current released version (`1.10.0`).
+[This release](./releases/1.10.0.md) gives firmware exact Discover matching and
+route checks before a send, accepts the full Associate rate range on 32-bit
+targets and copies large hosted payloads less often. The [six Core products](#10-scope) remain frozen.
 Zenoh remains experimental. Each device image needs its own evidence.
 
 **V2 sets the goals.** No date, Core 2.0 release or successor wire profile
@@ -31,6 +31,19 @@ These deadlines apply to the specified trials. Neither is a general network
 guarantee. A run can recover and still lose messages. Count both.
 
 ## Delivery order
+
+Progress on 31 December 2026:
+
+- **Step A is ready in Core.** [#1379](https://github.com/phynics/axoloty/issues/1379) and [#1380](https://github.com/phynics/axoloty/issues/1380) are in 1.10.0.
+  Embedded [#200](https://github.com/phynics/axoloty-embedded/issues/200) and [#201](https://github.com/phynics/axoloty-embedded/issues/201) still need the new pin and a
+  qualification of each profile.
+- **Steps B and C have experimental host APIs.** [#1371](https://github.com/phynics/axoloty/issues/1371) and
+  [#1382](https://github.com/phynics/axoloty/issues/1382) stay open for consumer evidence.
+- **Step D is blocked** by step A and by the dashboard work in Embedded [#202](https://github.com/phynics/axoloty-embedded/issues/202).
+  Its verdict checks ([#203](https://github.com/phynics/axoloty-embedded/issues/203)) are done.
+- **Step E2 has a first result.** The command tests ([#1383](https://github.com/phynics/axoloty/issues/1383)) are done. In the
+  [catalogue comparison](https://github.com/phynics/axoloty/issues/1384#issuecomment-8244357516) Gnostic could not remove
+  any code, so it keeps its fallback.
 
 A, B and E1 can start together. C can reproduce failures now. Use the
 results of B and E1 to decide what C still needs. D and E2 can finish
@@ -75,8 +88,8 @@ Neither follows from adopting v2.
 
 ### Work with separate acceptance criteria
 
-- **Protocol coverage.** Test whether an independent implementer can recover from the written
-  protocol alone in [#1386](https://github.com/phynics/axoloty/issues/1386).
+- **Protocol coverage.** An independent peer, written from the documents alone, found missing
+  rules in `axoloty/1`. [#1386](https://github.com/phynics/axoloty/issues/1386) added them to the specification.
 - **Zenoh.** [#1281](https://github.com/phynics/axoloty/issues/1281) supports
   [Gnostic’s discovery work](https://github.com/phynics/Gnostic/issues/892).
   [#1286](https://github.com/phynics/axoloty/issues/1286) still needs macOS,
@@ -106,7 +119,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.9.0.md`](./releases/1.9.0.md),
+are [`docs/releases/1.10.0.md`](./releases/1.10.0.md),
+[`docs/releases/1.9.0.md`](./releases/1.9.0.md),
 [`docs/releases/1.8.0.md`](./releases/1.8.0.md),
 [`docs/releases/1.7.0.md`](./releases/1.7.0.md),
 [`docs/releases/1.6.1.md`](./releases/1.6.1.md),

@@ -187,7 +187,7 @@ func versionCommandPrintsVersion() {
     let result = AxolotyCommandDispatcher().run(arguments: ["--version"])
 
     #expect(result.exitCode == 0)
-    #expect(result.standardOutput == "axoloty-tool 1.9.0")
+    #expect(result.standardOutput == "axoloty-tool 1.10.0")
     #expect(result.standardError.isEmpty)
 }
 
