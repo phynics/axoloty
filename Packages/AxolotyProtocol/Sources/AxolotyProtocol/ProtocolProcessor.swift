@@ -252,6 +252,23 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
+    /// Returns the lease that the next new local object would end, because it
+    /// takes the slot of this peer object.
+    ///
+    /// - Parameter nowMS: The time that the local Advertise is going to use.
+    /// - Returns: `nil` if a slot is free or if the replaced object has no lease.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func nextReplacedPeerLease(
+        nowMS: UInt32
+    ) -> (sourceID: UUID16, objectID: UUID16, ownerEpoch: UInt32, leaseMS: UInt32, lastSeenMS: UInt32)? {
+        var activeCount = 0
+        for index in 0..<capacity where objects[index].active { activeCount += 1 }
+        guard activeCount >= maximumObjects, let index = replaceablePeer(nowMS: nowMS),
+              objects[index].leaseMS > 0 else { return nil }
+        let object = objects[index]
+        return (object.sourceID, object.id, object.ownerEpoch, object.leaseMS, object.lastSeenMS)
+    }
+
     /// Returns the complete association projection for a local or remote source.
     public borrowing func ioAssociationState(forSource id: UUID16) -> IoAssociationState {
         associationState(matchingSource: id, actor: nil)
@@ -303,6 +320,33 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     @_spi(AxolotyRuntimeAdapter)
     public mutating func hasLocalObject(sourceID: UUID16, objectID: UUID16) -> Bool {
         localObjectIndex(sourceID: sourceID, objectID: objectID) != nil
+    }
+
+    /// Checks a local Advertise without publishing it or changing any state.
+    ///
+    /// After this check, ``processOutbound(_:nowMS:sink:)`` refuses the same
+    /// operation only for its identity or for missing room.
+    ///
+    /// - Parameter operation: The Advertise to check.
+    /// - Returns: How many publications the Advertise emits.
+    /// - Throws: ``ProtocolError`` with the code of the refusal.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func checkLocalAdvertise(_ operation: ProtocolLocalOperation) throws(ProtocolError) -> Int {
+        guard operation.capability == .advertise, capabilities.contains(.advertise) else {
+            throw ProtocolError(.unsupportedCapability)
+        }
+        guard operation.payload.length <= maximumPayloadBytes else { throw ProtocolError(.capacityExceeded) }
+        guard let advertised = payloadReader.validatedContent(of: operation.payload, for: .advertise)?.advertised else {
+            throw ProtocolError(.malformedPayload)
+        }
+        if presenceState != .disabled, case .rejected(let code) = advertised.presence { throw ProtocolError(code) }
+        let filters = payloadReader.outboundEventTypeFilters(for: operation, advertised: advertised)
+        do throws(ProtocolRouteError) {
+            try payloadReader.checkPublicationFilters(filters, capability: .advertise, budget: routeBudget)
+        } catch {
+            throw ProtocolError(error.code)
+        }
+        return filters.secondary == nil ? 1 : 2
     }
 
     /// Ends an association whose external route the transport cannot subscribe to.

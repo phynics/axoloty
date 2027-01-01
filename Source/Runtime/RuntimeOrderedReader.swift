@@ -56,7 +56,7 @@ public struct RuntimeOrderedReader: Sendable {
         case withdrawn
         /// A new announcement no longer matched the type list.
         case replaced
-        /// The processor expired the lease.
+        /// The lease ended without a refresh. The object can be one without a slot.
         case expired
         /// The binding reported loss of the owning host.
         case hostLost

@@ -213,7 +213,8 @@ extension AxolotyRuntimeTests {
 
         await runtime.close()
 
-        #expect(await runtime.lifecycleState() == .closed)
+        let legacy: any LegacyLifecycleReader = runtime
+        #expect(await legacy.legacyLifecycleState() == .closed)
         #expect(await runtime.state() == .closed)
     }
 
@@ -715,5 +716,17 @@ extension AxolotyRuntimeTests {
         }
         #expect(transportFailure.code == expectedCode)
         await runtime.stop()
+    }
+}
+
+/// Reads the deprecated `lifecycleState()` without a deprecation warning at the call site.
+private protocol LegacyLifecycleReader: Sendable {
+    func legacyLifecycleState() async -> RuntimeLifecycleState
+}
+
+extension AxolotyRuntime: LegacyLifecycleReader {
+    @available(*, deprecated)
+    fileprivate func legacyLifecycleState() async -> RuntimeLifecycleState {
+        await lifecycleState()
     }
 }

@@ -9,13 +9,61 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.11.0] - 2027-01-02
+
+### Added
+
+- `RuntimeEventContext.reportsExpiry` says for each peer Advertise whether
+  `presenceExpiries()` will report the end of its lease (#1371).
+- `AxolotyRuntime.replace(objectID:object:leaseMS:waitingAtMost:)` changes the
+  bytes of an advertised object. It queues the Deadvertise and the new
+  Advertise together or refuses both, with or without a lease (#1409).
+- `AxolotyRuntime.start(reconnect:)` starts a runtime that restores a lost
+  connection itself, as `withRunning` does. `AxolotyRuntime.states()` reports
+  the lifecycle state and each change as a stream (#1409).
+- `RuntimeEnvelopeCodec` converts a JSON event envelope or object to the
+  payload of the transport. For `axoloty/1` it writes deterministic CBOR and
+  makes UUIDs only of the identifier fields of the event schema (#1409).
+
+### Deprecated
+
+- `AxolotyRuntime.lifecycleState()`: use `state()`, which also reports a
+  runtime that was never started.
+- `RuntimeOneWayOperation.associate(_:)` and
+  `RuntimeRequest.call(correlationID:payload:timeoutMS:)`. The runtime always
+  refused them. Use `.associateInContext(contextName:payload:)` and
+  `.call(correlationID:operation:payload:timeoutMS:)` (#1409).
+- Four cases that the runtime never produces: `RuntimeObservation.lifecycle`,
+  `RuntimeObservation.capabilities`, `RuntimeRejection.staleTransport` and
+  `RuntimeEventProvenance.replay`. A `switch` that names them still compiles
+  without a warning. Only code that creates one gets the warning.
+
 ### Changed
+
+- On `axoloty/1` with presence, a host runtime now reports the end of a peer
+  object that has no slot in its object table. It keeps up to 4,096 such leases.
+  Before, a peer that was lost while it had no slot ended without a report, also
+  when an object of the runtime had taken its slot. An application that reads
+  `presenceExpiries()` can get reports that it did not get before. An
+  experimental ordered reader gets the end of such an object as `.removed`.
+  Static runtimes do not change (#1371, ADR 0028).
 
 - Experimental ordered readers can wait until a commit deadline without
   detaching. They report early departures for an exact source and object,
   deliver new readings while blocking stale answers, and report full repeat
   caches and suppressed answers. Host tests can supply the clock and inspect
   retained reader state (#1408).
+- After a reconnect, a leased object whose first Advertise was never sent goes
+  out at the first presence tick. Before, it waited for its next refresh, up
+  to two ninths of the lease. A leased replacement needs this, because its
+  withdrawal is sent again after the reconnect (#1409).
+
+### Fixed
+
+- On macOS, a refused MQTT connection over plain TCP now fails at once with
+  its cause. Before, it waited 10 seconds for the binding deadline and reported
+  a timeout. Plain TCP on macOS now uses SwiftNIO sockets. TLS on macOS and
+  every connection on iOS still use Network.framework (#1411).
 
 ## [1.10.0] - 2026-12-31
 
@@ -1381,7 +1429,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/phynics/axoloty/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/phynics/axoloty/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/phynics/axoloty/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/phynics/axoloty/compare/v1.7.0...v1.8.0

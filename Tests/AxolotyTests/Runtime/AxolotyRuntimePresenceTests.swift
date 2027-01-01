@@ -489,7 +489,7 @@ extension AxolotyRuntimeTests {
         #expect(await transport.sentCount() == 0)
     }
 
-    @Test("A displaced peer stays absent after the table empties without a refresh or expiry")
+    @Test("A displaced peer stays absent after the table empties, and its lease still ends")
     func peerTrackingSnapshotAfterDisplacement() async throws {
         let clock = PresenceTestClock()
         let transport = TestTransport(wireProfile: .axoloty1CBOR)
@@ -524,6 +524,7 @@ extension AxolotyRuntimeTests {
         await runtime.stop()
         #expect(await runtime.peerTrackingSnapshot() == nil)
         var iterator = expiries.makeAsyncIterator()
+        #expect(await iterator.next() == RuntimePresenceExpiry(sourceID: peer, objectID: object, atMS: 1_100))
         #expect(await iterator.next() == nil)
     }
 
@@ -651,22 +652,23 @@ extension AxolotyRuntimeTests {
         )
         defer { await runtime.stop() }
         try await runtime.start()
-        let peer = try presenceAdvertiseFrame(Self.presencePeer)
-        let second = try presenceAdvertiseFrame(Self.secondPresencePeer)
-        let third = try presenceAdvertiseFrame(Self.thirdPresencePeer)
-        #expect(await runtime.receive(peer) == .accepted)
-        #expect(await runtime.receive(second) == .accepted)
-        // Delivered, but without a slot it cannot expire.
-        #expect(await runtime.receive(third) == .accepted)
+        // Two objects take the slots, and the runtime keeps the leases of the others.
+        let count = 2 + RuntimePeerLeases.defaultCapacity
+        // The stream also has room for the two places that are reserved for displaced objects.
+        let all = try (0..<(count + 4)).map { index in
+            try #require(UUID16(parsing: "11111111-1111-4111-8111-\(100_000_000_000 + index)"))
+        }
+        let peers = Array(all.prefix(count))
+        let late = Array(all.suffix(4))
+        for peer in peers { #expect(await runtime.receive(try presenceAdvertiseFrame(peer)) == .accepted) }
         #expect(await runtime.diagnosticsSnapshot().activeObjects == 2)
 
         try await clock.tick(at: 1_000)
         let snapshot = await runtime.diagnosticsSnapshot()
         #expect(snapshot.activeObjects == 0)
-        // The stream holds one report for each object that can be tracked.
+        // The stream holds one report for each lease that the runtime can keep.
         #expect(snapshot.presenceExpiriesDropped == 0)
-        #expect(await runtime.receive(third) == .accepted)
-        #expect(await runtime.receive(second) == .accepted)
+        for peer in late { #expect(await runtime.receive(try presenceAdvertiseFrame(peer)) == .accepted) }
         try await clock.tick(at: 3_000)
         let overflowed = await runtime.diagnosticsSnapshot()
         #expect(overflowed.activeObjects == 0)
@@ -675,10 +677,10 @@ extension AxolotyRuntimeTests {
         let expiries = await runtime.presenceExpiries()
         await runtime.stop()
         try await withTimeout("stopped presence stream to finish") {
-            var iterator = expiries.makeAsyncIterator()
-            #expect(await iterator.next()?.objectID == Self.presencePeer)
-            #expect(await iterator.next()?.objectID == Self.secondPresencePeer)
-            #expect(await iterator.next() == nil)
+            var reported: Set<UUID16> = []
+            for await expiry in expiries { reported.insert(expiry.sourceID) }
+            // The two late objects with a slot are reported before the two without one.
+            #expect(reported == Set(peers + late.prefix(2)))
         }
     }
 
@@ -1096,7 +1098,7 @@ extension AxolotyRuntimeTests {
         #expect(await runtime.conformanceObservation().actions.count == 2)
         let stopping = Task { await runtime.stop() }
         try await waitForPresence("stop to disarm the timer") {
-            let state = await runtime.lifecycleState()
+            let state = await runtime.state()
             return state == .stopping && clock.sleepingUntil == nil
         }
         let closing = Task { await runtime.close() }

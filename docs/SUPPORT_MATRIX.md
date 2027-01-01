@@ -1,7 +1,7 @@
-# Axoloty 1.10.0 support matrix
+# Axoloty 1.11.0 support matrix
 
 This matrix records the support level for the current implementation, backed
-by behavioral test evidence. [`VERSION`](../VERSION) is `1.10.0`. Typed IO
+by behavioral test evidence. [`VERSION`](../VERSION) is `1.11.0`. Typed IO
 endpoint ergonomics and the optional SensorThings products are part of the
 product surface. Support levels use a consistent vocabulary:
 
@@ -79,6 +79,7 @@ API absences and typed failures; see
 | Dynamic controller registration | Unsupported | Process-global controller registration was retired with the manager APIs and has no current replacement contract. |
 | Runtime event and responder registration | Supported | Runtime definitions register bounded event streams and responders before startup. A host runtime can also attach a scoped `observe` while it runs. Registration belongs to one runtime, not to a process-global controller manager. |
 | Scoped requests, observations, and typed contracts | Supported (host only) | `withRunning`, `first`, `collect`, `observe`, and the `Runtime*Contract` types. Since 1.4.0 also `deadvertisement(objectID:)`, `observeDepartures`, `respondToDiscovery(of:)`, `respondToQuery(of:)`, and `RuntimeValueCodec.json()`, which works on `coaty/3` only. The runtime scope, contract, contract-responder, JSON-codec, and typed-observation tests cover them; an in-process broker test covers a last will as a departure. |
+| Object replacement, automatic reconnect after `start`, and JSON envelopes | Supported (host only) | Since 1.11.0: `replace(objectID:object:leaseMS:waitingAtMost:)`, `start(reconnect:)`, `states()` and `RuntimeEnvelopeCodec`. `AxolotyRuntimeReplaceTests`, `AxolotyRuntimeReconnectPolicyTests` and `RuntimeEnvelopeCodecTests` cover them, and `WireGoldenCorpusTests.envelopeCodec` compares the codec with the `axoloty/1` golden corpus. |
 | Frames above 2,048 bytes | Supported (opt-in) | Host runtimes accept up to 8 MiB with `RuntimeHostedLimits` and a matching MQTT binding limit; support with the host Zenoh binding is experimental. `StaticFramedRuntime` has host tests and Embedded Swift compile evidence, but no device evidence. See the [frame capacity table](./API.md#frame-capacity-by-version). |
 
 ## Transport and connectivity

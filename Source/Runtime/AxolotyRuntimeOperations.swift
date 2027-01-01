@@ -9,6 +9,8 @@ public enum RuntimeOneWayOperation: Sendable, Equatable {
     case advertise([UInt8])
     case deadvertise([UInt8])
     case channel(identifier: String, payload: [UInt8])
+    /// Associates IO routes without a context.
+    @available(*, deprecated, message: "Use associateInContext(contextName:payload:). The runtime refuses an Associate without a context.")
     case associate([UInt8])
     /// Associates IO routes scoped to a context name.
     case associateInContext(contextName: String, payload: [UInt8])
@@ -22,6 +24,8 @@ public enum RuntimeRequest: Sendable, Equatable {
     case discover(correlationID: UUID16, payload: [UInt8], timeoutMS: UInt32?)
     case query(correlationID: UUID16, payload: [UInt8], timeoutMS: UInt32)
     case update(correlationID: UUID16, payload: [UInt8], timeoutMS: UInt32)
+    /// Issues a Call request without an operation name.
+    @available(*, deprecated, message: "Use call(correlationID:operation:payload:timeoutMS:). The runtime refuses a Call without an operation.")
     case call(correlationID: UUID16, payload: [UInt8], timeoutMS: UInt32)
     /// Issues a Call request with the operation name encoded as the Coaty route filter.
     case callWithOperation(correlationID: UUID16, operation: String, payload: [UInt8], timeoutMS: UInt32)

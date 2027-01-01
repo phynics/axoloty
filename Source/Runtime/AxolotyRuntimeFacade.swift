@@ -122,11 +122,40 @@ public final class AxolotyRuntime: Sendable {
     /// Starts the runtime transport and protocol executor.
     ///
     /// The runtime does not replace a connection that is lost later. Call
-    /// ``reconnect()``, or use ``withRunning(reconnect:_:)``.
+    /// ``reconnect()``, or use ``start(reconnect:)``.
     public func start() async throws {
         if let failure = await executor.start() {
             throw failure
         }
+    }
+
+    /// Starts the runtime, and restores a connection that is lost later.
+    ///
+    /// Use this when the runtime lives longer than one call, for example in a
+    /// service object. ``withRunning(reconnect:_:)`` applies the same policy and
+    /// also closes the runtime for you.
+    ///
+    /// The first connection is not repeated: if it fails, this throws. After a
+    /// loss, the attempts continue until one succeeds or the runtime stops. A
+    /// transport that reports its own recovery gets about 10 seconds for it
+    /// before the first attempt. Read ``states()`` to follow the connection.
+    ///
+    /// ```swift
+    /// try await runtime.start(reconnect: .backoff())
+    /// for await state in await runtime.states() {
+    ///     showConnected(state == .running)
+    /// }
+    /// ```
+    ///
+    /// - Parameter reconnect: What to do when the connection is lost.
+    /// - Throws: The start failure, as for ``start()``.
+    public func start(reconnect: RuntimeReconnectPolicy) async throws {
+        try await start(reconnect: reconnect, timing: RuntimeReconnectTiming())
+    }
+
+    func start(reconnect: RuntimeReconnectPolicy, timing: RuntimeReconnectTiming) async throws {
+        let automatic = RuntimeAutomaticReconnect(policy: reconnect, timing: timing)
+        if let failure = await executor.start(reconnect: automatic) { throw failure }
     }
 
     /// Runs the runtime until a caller invokes ``stop()``. Task cancellation
@@ -161,7 +190,7 @@ public final class AxolotyRuntime: Sendable {
                 stopOnExit = true
                 return
             }
-            if await lifecycleState() == .failed {
+            if await state() == .failed {
                 stopOnExit = true
             }
             throw error
@@ -192,34 +221,35 @@ public final class AxolotyRuntime: Sendable {
     /// ``state()`` afterwards. In any state other than running or
     /// reconnecting this does nothing.
     ///
-    /// ``withRunning(reconnect:_:)`` calls this for you after a loss. After
-    /// ``start()`` or ``run()`` nothing reconnects by itself over MQTT, so run a
-    /// loop such as this one:
-    ///
-    /// ```swift
-    /// func keepConnected(_ runtime: AxolotyRuntime) async throws {
-    ///     while true {
-    ///         try await Task.sleep(for: .seconds(1))
-    ///         switch await runtime.state() {
-    ///         case .reconnecting: await runtime.reconnect()
-    ///         case .stopped, .failed, .closed: return
-    ///         default: break
-    ///         }
-    ///     }
-    /// }
-    /// ```
+    /// ``start(reconnect:)`` and ``withRunning(reconnect:_:)`` call this for you
+    /// after a loss. After ``start()`` or ``run()`` nothing reconnects by itself
+    /// over MQTT.
     public func reconnect() async {
         await executor.reconnect()
     }
 
     /// Returns the current lifecycle state.
+    ///
+    /// It does not tell a runtime that was never started from a stopped one.
+    @available(*, deprecated, message: "Use state(), which also reports a runtime that was never started.")
     public func lifecycleState() async -> RuntimeLifecycleState {
         await executor.lifecycleState()
     }
 
-    /// Returns the modern lifecycle spelling used by G4 callers.
+    /// Returns the current lifecycle state.
     public func state() async -> RuntimeState {
         await executor.runtimeState()
+    }
+
+    /// Returns the current lifecycle state, and each later change.
+    ///
+    /// The stream starts with the present state. A slow reader gets only the
+    /// newest one, so a short outage can pass unseen. The stream ends after the
+    /// first ``RuntimeState/stopped``, ``RuntimeState/failed`` or
+    /// ``RuntimeState/closed``.
+    /// - Returns: A stream of its own for each call.
+    public func states() async -> AsyncStream<RuntimeState> {
+        await executor.states()
     }
 
     /// Submits one owned inbound frame to the bounded ingress queue.
@@ -330,6 +360,48 @@ public final class AxolotyRuntime: Sendable {
         await executor.advertisePresence(objectID: objectID, object: object, leaseMS: leaseMS)
     }
 
+    /// Replaces the advertised bytes of one local object.
+    ///
+    /// Peers accept new bytes only after a Deadvertise. The runtime queues the
+    /// Deadvertise and the new Advertise together, or refuses both, so a full
+    /// queue never leaves the object withdrawn. An object that this runtime does
+    /// not hold is only advertised. Handlers and event streams of this runtime
+    /// get both events.
+    ///
+    /// With a lease, the runtime refreshes the new bytes as in
+    /// ``advertise(objectID:object:leaseMS:)``, and repeating the same
+    /// declaration sends nothing. Without one, it sends the object each time.
+    /// Use this for application objects. The runtime refuses its own identity
+    /// and its IO endpoints.
+    ///
+    /// Until both messages are sent, a runtime with
+    /// ``RuntimeCapacities/hosted`` needs room for the old and the new bytes.
+    ///
+    /// - Parameters:
+    ///   - objectID: The local object identity.
+    ///   - object: The complete object in the encoding of the transport, with an
+    ///     `objectId` that matches `objectID`.
+    ///   - leaseMS: The lease in milliseconds, `1000...3_600_000`, or `nil` for an
+    ///     object without a lease. A lease needs enabled presence.
+    ///   - limit: The longest time to wait for room. Zero does not wait.
+    /// - Returns: The admission receipt. If it is a rejection, the previous
+    ///   object is still advertised. It is `.rejected(.capacityExceeded)` when
+    ///   there was no room in time or when the task was cancelled, and
+    ///   `.rejected(.notRunning(_:))` unless the runtime is running. One
+    ///   rejection is different: if the withdrawal fails the runtime through a
+    ///   full event stream, the receipt is `.rejected(.notRunning(.failed))`
+    ///   and the withdrawal can still go out.
+    public func replace(
+        objectID: UUID16,
+        object: [UInt8],
+        leaseMS: UInt32? = nil,
+        waitingAtMost limit: Duration = .zero
+    ) async -> RuntimeReceipt {
+        await executor.replace(
+            objectID: objectID, object: object, leaseMS: leaseMS, waitingUntil: .now.advanced(by: limit)
+        )
+    }
+
     /// Reads the runtime's current peer records without renewing or expiring leases.
     ///
     /// A missing record does not establish that its owner left. A local object
@@ -343,7 +415,8 @@ public final class AxolotyRuntime: Sendable {
         await executor.peerTrackingSnapshot()
     }
 
-    /// Returns the bounded stream of peer objects removed by presence expiry.
+    /// Returns the bounded stream of peer objects whose lease ended without a
+    /// refresh, with or without a slot in the object table.
     ///
     /// The stream finishes at shutdown and is empty and finished when presence
     /// is disabled. When its buffer fills, it retains the older reports.

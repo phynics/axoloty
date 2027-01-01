@@ -18,9 +18,29 @@ transcode a raw field between profiles:
 - Across profiles, encoding a raw field into a different-profile writer is
   rejected with `WireEncodeError.profileMismatch`.
 
-This is what makes the JSON number and CBOR value cases below safe. Axoloty
-never applies a generic RFC 8949 §6.1 or §6.2 conversion that could silently
-lose information.
+This is what makes the JSON number and CBOR value cases below safe. The
+runtime never applies a generic RFC 8949 §6.1 or §6.2 conversion that could
+silently lose information.
+
+## JSON envelopes from an application
+
+Since 1.11.0 an application can ask for a conversion itself.
+`RuntimeEnvelopeCodec` takes a complete JSON envelope and a family, and returns
+the payload for one profile. It runs before the payload enters the runtime, so
+the rule above still holds for every stored field. For `axoloty/1` it follows
+the event schema, not the shape of a value:
+
+| JSON | `axoloty/1` |
+| --- | --- |
+| `objectId`, `parentObjectId`, `locationId` of an object that the event carries | tag-37 UUID; refused if the text is not a UUID |
+| `objectIds` of a Deadvertise; `ioSourceId`, `ioActorId` of an Associate | tag-37 UUID |
+| Any other string, also one that looks like a UUID | text string |
+| Number with an integral value from -2^63 to 2^64-1, in any spelling | integer |
+| Any other number | the shortest of binary32 and binary64 that holds the value exactly; refused if it is not finite |
+| Object | map with keys sorted by length, then by bytes |
+
+The conversion loses the spelling of a number and the digits that a binary64
+cannot hold. An application that must keep them builds its CBOR itself.
 
 ## Host-generated envelopes
 

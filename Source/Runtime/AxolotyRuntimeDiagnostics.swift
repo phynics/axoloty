@@ -72,7 +72,9 @@ public struct RuntimeDiagnostics: Sendable, Equatable {
     public var presenceResets: UInt64 = 0
     /// Number of presence changes observed without payload bytes.
     public var presenceChanges: UInt64 = 0
-    /// Expiry reports dropped because the presence expiry stream was full.
+    /// Expiry reports dropped because the presence expiry stream was full, or
+    /// because the runtime could not keep the lease of a peer object that lost
+    /// its slot to an object of this runtime.
     public var presenceExpiriesDropped: UInt64 = 0
     /// The latest presence observation, or `nil` before the first change.
     public var lastPresence: RuntimePresenceObservation?
@@ -183,6 +185,10 @@ public enum RuntimeRejection: Sendable, Equatable {
     /// The finite runtime storage is saturated.
     case capacityExceeded
     /// A transport callback belongs to an earlier start epoch.
+    ///
+    /// The runtime never returns it. It ignores such a callback and reports
+    /// ``RuntimeDiagnostic/Kind/staleTransportFrame``.
+    @available(*, deprecated, message: "The runtime never returns this rejection.")
     case staleTransport
 }
 

@@ -6,6 +6,13 @@ A running read answers which peer objects have slots now. A missing row
 gives no time of last renewal. Keep Gnostic's sample until the consumer
 can replace it. The sample can also miss a short period of saturation.
 
+> **Since 1.11.0** a host runtime keeps the lease of an object without a slot and
+> reports its end ([ADR 0028](../adr/0028-host-keeps-leases-of-untracked-objects.md)).
+> In G8 the lost X now has an expiry report at the 45,025 ms sweep, and the healthy
+> X has none. The rest of this page records the trial on 1.8.0 through 1.10.0, which
+> led to that decision. The observations that it compares are still identical in
+> both runs. The driver now also checks the expiry reports, which differ.
+
 ## The deadline
 
 In [G8](./v2-conformance.md#a-deadline-that-snapshots-alone-cannot-guarantee),
@@ -104,7 +111,10 @@ and measured timing bounds before it can use this result.
 ## Reproduction
 
 Use the pinned Linux image and the [focused test entry point](../testing.md).
-Copy only the test driver into the same test directory on v1.8.0
+Take the test driver from v1.10.0
+(`git show v1.10.0:Tests/AxolotyTests/ProtocolTrace/TrackingPressureTests.swift`),
+because the driver of this revision also expects the expiry reports of 1.11.0.
+Copy only that file into the same test directory on v1.8.0
 (`5af91d0b15d71423c8db63ef00768813216399e1`). On v1.9.0
 (`49509205bf88238ed378c6ee9632797751d50b72`), also copy
 [TrackingFlagTests](../../Tests/AxolotyTests/ProtocolTrace/TrackingFlagTests.swift).

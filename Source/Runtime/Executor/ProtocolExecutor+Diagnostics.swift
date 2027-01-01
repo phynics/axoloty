@@ -202,3 +202,50 @@ extension ProtocolExecutor {
         conformanceActions.append(action)
     }
 }
+
+// The lifecycle state as a stream, and the start that sets the reconnect policy.
+extension ProtocolExecutor {
+    /// Starts the runtime with an automatic reconnect of its own.
+    ///
+    /// - Parameter reconnect: The automatic reconnect, if any. A runtime that
+    ///   was started before keeps the one it has.
+    /// - Returns: The start failure, if any.
+    func start(reconnect: RuntimeAutomaticReconnect?) async -> AxolotyError? {
+        if state == .stopped, !hasStarted { automaticReconnect = reconnect }
+        return await start()
+    }
+
+    /// A new stream of the lifecycle state, which starts with the present one.
+    func states() -> AsyncStream<RuntimeState> {
+        let (stream, continuation) = AsyncStream<RuntimeState>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let present = runtimeState()
+        continuation.yield(present)
+        guard present == .initialized || terminationState() == nil else {
+            continuation.finish()
+            return stream
+        }
+        lastStateStreamID &+= 1
+        let id = lastStateStreamID
+        stateStreams[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeStateStream(id) }
+        }
+        return stream
+    }
+
+    private func removeStateStream(_ id: UInt64) {
+        stateStreams.removeValue(forKey: id)
+    }
+
+    /// A terminal state ends the streams. A later stop or close of a failed
+    /// runtime would otherwise replace the failure before a slow reader saw it.
+    func reportStateToReaders() {
+        guard !stateStreams.isEmpty else { return }
+        let present = runtimeState()
+        for stream in stateStreams.values { stream.yield(present) }
+        guard terminationState() != nil else { return }
+        let ended = stateStreams.values
+        stateStreams.removeAll()
+        for stream in ended { stream.finish() }
+    }
+}

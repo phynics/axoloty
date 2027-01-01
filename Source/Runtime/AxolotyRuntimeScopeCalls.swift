@@ -39,8 +39,8 @@ extension AxolotyRuntime {
     /// ends. If an attempt is still connecting when `body` ends, this call waits
     /// until the transport gives it up.
     ///
-    /// Only this call reconnects by itself. After ``start()`` or ``run()`` the
-    /// application must call ``reconnect()``.
+    /// ``start(reconnect:)`` applies the same policy without a `body`. After
+    /// ``start()`` or ``run()`` the application must call ``reconnect()``.
     ///
     /// - Parameters:
     ///   - reconnect: What to do when the connection is lost.

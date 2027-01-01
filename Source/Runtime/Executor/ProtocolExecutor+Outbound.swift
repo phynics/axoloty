@@ -246,6 +246,8 @@ extension ProtocolExecutor {
                 } catch {
                     return .rejected(error.code)
                 }
+                let replaced = presencePolicy == .enabled && operation.capability == .advertise
+                    ? processor.nextReplacedPeerLease(nowMS: nowMS) : nil
                 let outcome = processor.processOutbound(
                     local,
                     nowMS: nowMS,
@@ -255,6 +257,20 @@ extension ProtocolExecutor {
                 // The processor emits borrowed action views into `operation.payload`.
                 // The caller must consume or own them before this buffer borrow ends.
                 if case .accepted = outcome {
+                    // A record under the runtime's own source is an echo, and
+                    // `followPeerLeases` would never end its lease.
+                    if let replaced, replaced.sourceID != definition.sourceID,
+                       !processor.tracksPeerObject(replaced.objectID, of: replaced.sourceID) {
+                        let isKept = peerLeases.store(
+                            .init(
+                                ownerEpoch: replaced.ownerEpoch, leaseMS: replaced.leaseMS, lastSeenMS: replaced.lastSeenMS
+                            ),
+                            for: .init(sourceID: replaced.sourceID, objectID: replaced.objectID),
+                            displaced: true
+                        )
+                        // The report that was promised for this lease is lost.
+                        if !isKept { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
+                    }
                     if !orderedReaders.isEmpty, operation.capability == .advertise {
                         observeOrderedDisplacement()
                     }

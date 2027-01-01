@@ -85,6 +85,9 @@ extension ProtocolTraceTests {
             deliveries.append(event.context.isTracked)
         }
         #expect(deliveries == (healthy ? [true, freeSlot] : [true]))
-        for await expiry in expiries { Issue.record("unexpected expiry \(expiry.objectID)") }
+        var expired: [UUID16] = []
+        for await expiry in expiries { expired.append(expiry.sourceID) }
+        // The samples miss the displacement. The expiry does not.
+        #expect(expired == (healthy ? [] : [source]))
     }
 }

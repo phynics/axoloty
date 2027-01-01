@@ -3,6 +3,30 @@
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 @_spi(AxolotyProtocol) import AxolotyWire
 
+extension ProtocolExecutor {
+    /// One local object that the runtime refreshes for its lease.
+    struct LocalPresenceRecord {
+        enum Owner { case runtime, application }
+
+        let sourceID: UUID16
+        let objectID: UUID16
+        let owner: Owner
+        let envelope: [UInt8]
+        let lease: RuntimeFrameLease?
+        let intervalMS: UInt64
+        let phaseMS: UInt64
+        var nextRefreshAtMS: UInt64 = 0
+        var pendingBatch: RuntimePresencePublicationToken?
+        /// Whether the transport took one complete Advertise of these bytes.
+        var isAnnounced = false
+
+        func nextPhase(after nowMS: UInt64) -> UInt64 {
+            let offset = (phaseMS + intervalMS - nowMS % intervalMS) % intervalMS
+            return nowMS + (offset == 0 ? intervalMS : offset)
+        }
+    }
+}
+
 // Presence: local advertisements, lease refresh and peer expiry.
 extension ProtocolExecutor {
     func peerTrackingSnapshot() -> RuntimePeerTrackingSnapshot? {
@@ -27,20 +51,8 @@ extension ProtocolExecutor {
         guard (1_000...3_600_000).contains(leaseMS) else {
             return .rejected(.malformedPayload)
         }
-        let maximumPayloadBytes = definition.capacities.protocolMaximumPayloadBytes
-        guard object.count <= maximumPayloadBytes else {
-            outboundBudget?.recordOversize()
-            return .rejected(.capacityExceeded)
-        }
-        let encodedID = object.withUnsafeBufferPointer { buffer -> UUID16? in
-            guard let base = buffer.baseAddress else { return nil }
-            let object = ByteSlice(bytes: base, length: buffer.count)
-            return frameCodec.nestedObject(validating: object)?.readUUID("objectId")
-        }
-        guard encodedID == objectID else { return .rejected(.malformedPayload) }
-        guard definition.identity?.id != objectID,
-              !definition.registrations.ioEndpointRegistrations.contains(where: { $0.id.uuid == objectID }) else {
-            return .rejected(.protocol(.duplicate))
+        if let rejection = applicationObjectRejection(objectID: objectID, object: object) {
+            return .rejected(rejection)
         }
         // Repeated declarations still need an exact envelope comparison.
         // A new hosted declaration can fail before allocating that envelope.
@@ -53,17 +65,9 @@ extension ProtocolExecutor {
         }
         let envelope: [UInt8]
         do {
-            envelope = try RuntimeWirePayload.advertiseEnvelope(
-                object: object,
-                leaseMS: Int(leaseMS),
-                ownerEpoch: presenceEpoch,
-                profile: wireProfile,
-                capacity: maximumPayloadBytes
-            )
+            envelope = try applicationEnvelope(object: object, leaseMS: leaseMS)
         } catch {
-            guard error.code == .capacityExceeded else { return .rejected(.malformedPayload) }
-            outboundBudget?.recordOversize()
-            return .rejected(.capacityExceeded)
+            return .rejected(error.code == .capacityExceeded ? .capacityExceeded : .malformedPayload)
         }
         if let existing {
             return existing.envelope == envelope ? .accepted : .rejected(.protocol(.duplicate))
@@ -71,20 +75,72 @@ extension ProtocolExecutor {
         guard localPresence.count < definition.capacities.protocolMaximumObjects else {
             return .rejected(.capacityExceeded)
         }
-        let intervalMS = presenceRefreshIntervalMS(leaseMS: leaseMS)
-        let lease: RuntimeFrameLease?
-        if let outboundBudget {
-            let declarations = localPresence.filter { $0.owner == .application }
-            let heldBytes = declarations.reduce(0) { $0 + $1.envelope.count }
-            do throws(RuntimeRetentionRejection) {
-                lease = try outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
-            } catch {
-                recordOutboundPressure(error)
-                return .rejected(.capacityExceeded)
-            }
-        } else {
-            lease = nil
+        return declarePresence(objectID: objectID, envelope: envelope, leaseMS: leaseMS)
+    }
+
+    /// Why the application cannot advertise `object` under `objectID`, if so.
+    func applicationObjectRejection(objectID: UUID16, object: [UInt8]) -> RuntimeRejection? {
+        guard object.count <= definition.capacities.protocolMaximumPayloadBytes else {
+            outboundBudget?.recordOversize()
+            return .capacityExceeded
         }
+        let encodedID = object.withUnsafeBufferPointer { buffer -> UUID16? in
+            guard let base = buffer.baseAddress else { return nil }
+            let object = ByteSlice(bytes: base, length: buffer.count)
+            return frameCodec.nestedObject(validating: object)?.readUUID("objectId")
+        }
+        guard encodedID == objectID else { return .malformedPayload }
+        guard definition.identity?.id != objectID,
+              !definition.registrations.ioEndpointRegistrations.contains(where: { $0.id.uuid == objectID }) else {
+            return .protocol(.duplicate)
+        }
+        return nil
+    }
+
+    /// The Advertise of an application object, with a lease if there is one.
+    func applicationEnvelope(object: [UInt8], leaseMS: UInt32?) throws(ProtocolError) -> [UInt8] {
+        do throws(ProtocolError) {
+            return try RuntimeWirePayload.advertiseEnvelope(
+                object: object,
+                leaseMS: leaseMS.map(Int.init),
+                ownerEpoch: leaseMS == nil ? nil : presenceEpoch,
+                profile: wireProfile,
+                capacity: definition.capacities.protocolMaximumPayloadBytes
+            )
+        } catch {
+            if error.code == .capacityExceeded { outboundBudget?.recordOversize() }
+            throw error
+        }
+    }
+
+    /// Advertises a leased object that the runtime does not hold, and keeps it.
+    private func declarePresence(objectID: UUID16, envelope: [UInt8], leaseMS: UInt32) -> RuntimeReceipt {
+        let lease: RuntimeFrameLease?
+        do throws(RuntimeRetentionRejection) {
+            lease = try reservePresence(envelope, replacing: nil)
+        } catch {
+            recordOutboundPressure(error)
+            return .rejected(.capacityExceeded)
+        }
+        return declarePresence(objectID: objectID, envelope: envelope, leaseMS: leaseMS, lease: lease)
+    }
+
+    /// Reserves the bytes of a leased object for as long as the runtime keeps it.
+    ///
+    /// - Parameter replaced: The object that the runtime withdraws in the same turn.
+    func reservePresence(
+        _ envelope: [UInt8], replacing replaced: UUID16?
+    ) throws(RuntimeRetentionRejection) -> RuntimeFrameLease? {
+        guard let outboundBudget else { return nil }
+        let declarations = localPresence.filter { $0.owner == .application && $0.objectID != replaced }
+        let heldBytes = declarations.reduce(0) { $0 + $1.envelope.count }
+        return try outboundBudget.reserve(envelope.count, declarations: (declarations.count, heldBytes))
+    }
+
+    func declarePresence(
+        objectID: UUID16, envelope: [UInt8], leaseMS: UInt32, lease: RuntimeFrameLease?
+    ) -> RuntimeReceipt {
+        let intervalMS = presenceRefreshIntervalMS(leaseMS: leaseMS)
         let record = LocalPresenceRecord(
             sourceID: definition.sourceID,
             objectID: objectID,
@@ -183,6 +239,7 @@ extension ProtocolExecutor {
                 )
             )
             record.nextRefreshAtMS = record.nextPhase(after: nowMS)
+            record.isAnnounced = true
             localPresence.append(record)
         }
     }
@@ -308,7 +365,13 @@ extension ProtocolExecutor {
             removed = true
             reportPresenceExpiry(sourceID: expired.sourceID, objectID: expired.objectID, atMS: nowMS)
         }
+        for lease in peerLeases.takeExpired(nowMS: atMS) {
+            reportPresenceExpiry(sourceID: lease.sourceID, objectID: lease.objectID, atMS: nowMS)
+        }
         for host in takeLostHosts(nowMS: nowMS) {
+            for lease in peerLeases.takeLeases(of: host.sourceID, ownerEpoch: host.ownerEpoch) {
+                reportPresenceExpiry(sourceID: lease.sourceID, objectID: lease.objectID, atMS: nowMS, hostLost: true)
+            }
             while let objectID = processor.endPresence(sourceID: host.sourceID, ownerEpoch: host.ownerEpoch) {
                 removed = true
                 reportPresenceExpiry(sourceID: host.sourceID, objectID: objectID, atMS: nowMS, hostLost: true)
@@ -317,6 +380,51 @@ extension ProtocolExecutor {
         if removed {
             diagnosticsSnapshotValue.presenceGeneration = processor.stateInPlace().generation
         }
+    }
+
+    /// Keeps the lease of an accepted peer Advertise that found no slot, and
+    /// forgets the lease of an object that has a slot again or was withdrawn.
+    func followPeerLeases(_ capability: ProtocolCapability, sourceID: UUID16, payload: ByteSlice, nowMS: UInt32) {
+        guard sourceID != definition.sourceID else { return }
+        payload.withBytes { bytes, length in
+            let envelope = frameCodec.reader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length)
+            switch capability {
+            case .advertise:
+                let isFull = processor.stateInPlace().activeObjects >= definition.capacities.protocolMaximumObjects
+                guard isFull || !peerLeases.isEmpty, let objectID = advertisedObjectID(in: envelope) else { return }
+                let key = RuntimePeerLeases.Key(sourceID: sourceID, objectID: objectID)
+                guard let lease = advertisedLease(in: envelope, nowMS: nowMS),
+                      !processor.tracksPeerObject(objectID, of: sourceID) else {
+                    peerLeases.remove(key)
+                    return
+                }
+                peerLeases.store(lease, for: key)
+            case .deadvertise where !peerLeases.isEmpty:
+                try? envelope.readIdentifierElements("objectIds") { objectID in
+                    guard let objectID else { return }
+                    peerLeases.remove(.init(sourceID: sourceID, objectID: objectID))
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    /// Whether ``presenceExpiries()`` is going to report the end of this lease.
+    func reportsExpiry(of objectID: UUID16, from sourceID: UUID16, isTracked: Bool, payload: [UInt8]) -> Bool {
+        guard presencePolicy == .enabled else { return false }
+        guard isTracked else { return peerLeases.contains(.init(sourceID: sourceID, objectID: objectID)) }
+        return payload.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return false }
+            return advertisedLease(in: frameCodec.reader(bytes: base, length: buffer.count), nowMS: 0) != nil
+        }
+    }
+
+    /// The processor accepted the envelope, so its presence fields are valid.
+    private func advertisedLease(in envelope: WireReader, nowMS: UInt32) -> RuntimePeerLeases.Lease? {
+        guard let leaseMS = envelope.readInt("leaseMs").flatMap(UInt32.init(exactly:)),
+              let ownerEpoch = envelope.readInt("ownerEpoch").flatMap(UInt32.init(exactly:)) else { return nil }
+        return .init(ownerEpoch: ownerEpoch, leaseMS: leaseMS, lastSeenMS: nowMS)
     }
 
     private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt64, hostLost: Bool = false) {
@@ -331,10 +439,17 @@ extension ProtocolExecutor {
 
     func resumePresence(nowMS: UInt64) {
         processor.resumePresence(nowMS: UInt32(truncatingIfNeeded: nowMS))
+        peerLeases.restart(atMS: UInt32(truncatingIfNeeded: nowMS))
         presenceRefreshDeferred = false
         for index in localPresence.indices {
             localPresence[index].pendingBatch = nil
-            localPresence[index].nextRefreshAtMS = localPresence[index].nextPhase(after: nowMS)
+            // The replay drops a queued Advertise of a leased object, because the
+            // lease at the peers covers the time to the next refresh. No peer has
+            // the bytes of an object that was never announced, and the withdrawal
+            // of the object that it replaces can be in the replay. It goes out at
+            // the next timer tick.
+            localPresence[index].nextRefreshAtMS = localPresence[index].isAnnounced
+                ? localPresence[index].nextPhase(after: nowMS) : nowMS
         }
     }
 

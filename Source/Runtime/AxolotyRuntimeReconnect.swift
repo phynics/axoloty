@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-/// What ``AxolotyRuntime/withRunning(reconnect:_:)`` does when a running
-/// runtime loses its connection.
+/// What ``AxolotyRuntime/withRunning(reconnect:_:)`` and
+/// ``AxolotyRuntime/start(reconnect:)`` do when a running runtime loses its
+/// connection.
 ///
-/// The policy does not cover the first connection or a terminal failure:
-/// `withRunning` throws both.
+/// The policy does not cover the first connection or a terminal failure.
+/// `withRunning` throws both. `start(reconnect:)` throws the first, and a later
+/// terminal failure shows in ``AxolotyRuntime/states()``.
 public struct RuntimeReconnectPolicy: Sendable, Equatable {
     struct Backoff: Sendable, Equatable {
         let initial: Duration
@@ -13,8 +15,8 @@ public struct RuntimeReconnectPolicy: Sendable, Equatable {
 
     let backoff: Backoff?
 
-    /// Leaves the runtime in ``RuntimeState/reconnecting``. The body must call
-    /// ``AxolotyRuntime/reconnect()``.
+    /// Leaves the runtime in ``RuntimeState/reconnecting``. The application
+    /// must call ``AxolotyRuntime/reconnect()``.
     public static let manual = Self(backoff: nil)
 
     /// Reconnects until it succeeds, and waits longer after each failed attempt.

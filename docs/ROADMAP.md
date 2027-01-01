@@ -8,11 +8,16 @@ tracks progress and decisions.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.10.0`).
-[This release](./releases/1.10.0.md) gives firmware exact Discover matching and
-route checks before a send, accepts the full Associate rate range on 32-bit
-targets and copies large hosted payloads less often. The [six Core products](#10-scope) remain frozen.
-Zenoh remains experimental. Each device image needs its own evidence.
+[`VERSION`](../VERSION) identifies the current released version (`1.11.0`).
+[This release](./releases/1.11.0.md) reports the end of a peer object that has
+no slot in the object table, replaces an advertised object in one step, lets a
+runtime that was started with `start` reconnect by itself, and encodes JSON
+envelopes for both profiles. The [six Core products](#10-scope) remain frozen.
+Zenoh and the ordered reader remain experimental. Each device image needs its
+own evidence.
+
+**1.11.0 is provisionally the last feature release of 1.x.** The owner decided
+this on 1 January 2027. Later 1.x releases take fixes.
 
 **V2 sets the goals.** No date, Core 2.0 release or successor wire profile
 has been chosen. Use compatible 1.x improvements first. The
@@ -44,7 +49,8 @@ Progress on 1 January 2027:
   eliminated polling and stream merging but retained one recovery timer.
   The [reader now supports timed reads](./proposals/scoped-reader-trial.md#persistent-dashboard)
   and reports early departures for an exact source and object ([#1408](https://github.com/phynics/axoloty/issues/1408)).
-  Rerun the dashboard to see whether it can drop the timer.
+  With them the [dashboard has no recovery timer of its own](https://github.com/phynics/axoloty-embedded/pull/235)
+  and runs as one task. The result uses simulated time and no device.
 - **Step D waits for the [silent-router fix](https://github.com/phynics/axoloty-embedded/issues/231).**
   [Embedded's work order](https://github.com/phynics/axoloty-embedded/issues/162)
   puts the direct publishing checks first, then requires hardware evidence for
@@ -56,6 +62,10 @@ Progress on 1 January 2027:
   [catalogue comparison](https://github.com/phynics/axoloty/issues/1384#issuecomment-8244357516) Gnostic could not remove
   any code, so it keeps its fallback. A [rerun](https://github.com/phynics/axoloty/issues/1384#issuecomment-8249719198)
   confirmed two reader fixes and showed that large bursts need more than the default limits.
+  The [rerun with timed reads](https://github.com/phynics/axoloty/issues/1384#issuecomment-8285542707)
+  showed that the reader alone cannot replace Gnostic's adapter yet, and that the
+  adapter's remaining false hides come from its full-table sample. Since 1.11.0
+  the runtime reports the lease end that the sample stood in for.
 
 A, B and E1 can start together. C can reproduce failures now. Use the
 results of B and E1 to decide what C still needs. D and E2 can finish
@@ -73,15 +83,17 @@ define the expected observations.
 | E2 | Core [#1384](https://github.com/phynics/axoloty/issues/1384) and [#1383](https://github.com/phynics/axoloty/issues/1383) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) and [#933](https://github.com/phynics/Gnostic/issues/933) after B, C and E1 | G1–G9 and the command tests. Compare catalogue decisions and actual provider effects under identical faults. Count application code across every helper. Stop on a false eviction, hidden loss or replay. |
 | F | [Product owners](https://github.com/phynics/axoloty/issues/1381) after D and E2 | Review both reports, mixed-version compatibility, migration and rollback. Publish only the claims the evidence supports. Each release still needs approval. |
 
-### Why tracking stays open
+### How tracking was closed
 
 `RuntimeEventContext.isTracked` answers whether a delivered peer Advertise
 had a slot. A local object can take that slot later without another
 notification. In [case G8](./proposals/v2-conformance.md#a-deadline-that-snapshots-alone-cannot-guarantee),
-a lost peer and a healthy one produce identical tracking reads until after
-the removal deadline. Keep Gnostic’s fallback while measuring the gap.
-A public read, extra freshness information and a displacement notification
-each need a separate decision. The optional observation product
+a lost peer and a healthy one produced identical tracking reads until after
+the removal deadline. Since 1.11.0 a host runtime keeps the lease of an
+object without a slot, and `presenceExpiries()` reports its end
+([ADR 0028](./adr/0028-host-keeps-leases-of-untracked-objects.md)). Gnostic
+can remove its fallback once its own rerun confirms this. The optional
+observation product
 [#1044](https://github.com/phynics/axoloty/issues/1044) also waits for
 [consumer evidence](https://github.com/phynics/Gnostic/issues/707).
 
@@ -111,8 +123,11 @@ Neither follows from adopting v2.
   a long application run and a decision on [proposed ADR 0027](./adr/0027-stable-zenoh-host-product.md).
   [Encryption and identity](https://github.com/phynics/axoloty/issues/1285)
   wait for a design that includes devices under [ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md).
-- **Apple MQTT.** [#1411](https://github.com/phynics/axoloty/issues/1411) tracks slow
-  connection refusal on macOS. The iPhone trial has separate acceptance criteria.
+- **Apple MQTT.** 1.11.0 reports a refused connection on macOS at once
+  ([#1411](https://github.com/phynics/axoloty/issues/1411)). The iPhone trial has
+  separate acceptance criteria.
+- **Presence.** A refresh that waits behind the presence tick can leave a live
+  tracked peer reported as expired ([#1416](https://github.com/phynics/axoloty/issues/1416)).
 - **Timeline composition.** Test [foreground use, lock and resume on an iPhone](https://github.com/phynics/axoloty/issues/1372).
   Linux trials showed that [an old MQTT will can arrive after a restart](https://github.com/phynics/axoloty/issues/1373)
   and that [two runtimes can share an identity without forwarding messages](https://github.com/phynics/axoloty/issues/1374).
@@ -133,7 +148,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.10.0.md`](./releases/1.10.0.md),
+are [`docs/releases/1.11.0.md`](./releases/1.11.0.md),
+[`docs/releases/1.10.0.md`](./releases/1.10.0.md),
 [`docs/releases/1.9.0.md`](./releases/1.9.0.md),
 [`docs/releases/1.8.0.md`](./releases/1.8.0.md),
 [`docs/releases/1.7.0.md`](./releases/1.7.0.md),

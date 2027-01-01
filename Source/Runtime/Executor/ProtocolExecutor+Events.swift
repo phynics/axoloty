@@ -26,8 +26,13 @@ extension ProtocolExecutor {
             // The processor stored or skipped the object before this delivery.
             if delivery.routingKey.capability == .advertise, !owned.isPublication,
                delivery.routingKey.sourceID != self.definition.sourceID {
-                context.isTracked = self.advertisedObjectID(in: payload).map {
-                    self.processor.tracksPeerObject($0, of: delivery.routingKey.sourceID)
+                if let objectID = self.advertisedObjectID(in: payload) {
+                    let sourceID = delivery.routingKey.sourceID
+                    let isTracked = self.processor.tracksPeerObject(objectID, of: sourceID)
+                    context.isTracked = isTracked
+                    context.reportsExpiry = self.reportsExpiry(
+                        of: objectID, from: sourceID, isTracked: isTracked, payload: payload
+                    )
                 }
             }
             return RuntimeEventValue(

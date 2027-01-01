@@ -23,6 +23,7 @@ extension ProtocolExecutor {
         case let .presencePublication(_, token, completesBatch):
             if completesBatch, let index = localPresence.firstIndex(where: { $0.pendingBatch == token }) {
                 localPresence[index].pendingBatch = nil
+                if delivered { localPresence[index].isAnnounced = true }
             }
         case let .externalRouteActivated(transition):
             if delivered { transportExternalRoutes.append(transition) }
