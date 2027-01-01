@@ -16,7 +16,7 @@ on the cost of each direction.
 | | Direction | Main reason |
 | --- | --- | --- |
 | 1 | 2.0 may remove public API | Luggage in a frozen product cannot go in 1.x |
-| 2 | One wire profile: `axoloty/1` CBOR. `coaty/3`, the CoatyJS duty and the profile branches go | No CoatyJS peer exists outside tests. The parts in scope need a CBOR form in any case |
+| 2 | One wire profile: `axoloty/1` CBOR. `coaty/3`, the CoatyJS duty and the profile branches go. This row is a hypothesis that [a trial decides](#tradeoffs) | No CoatyJS peer exists outside tests. The parts in scope need a CBOR form in any case |
 | 3 | Two carriers: Zenoh and MQTT. MQTT stays until Zenoh runs on iOS and Linux arm64 | The pinned Zenoh host library covers Linux x86_64 and macOS arm64 only ([ADR 0010](../adr/0010-zenoh-supported-host-matrix.md)) |
 | 4 | `axoloty/1` keeps its bytes | 1.x and 2.0 peers still work together on Zenoh. The owner is open to a cleaned `axoloty/2` instead |
 | 5 | A stable Zenoh host product gates 2.0 | Zenoh is then the main path ([#1278](https://github.com/phynics/axoloty/issues/1278)) |
@@ -154,6 +154,50 @@ of both profiles has no purpose when the branches go.
 | Tests | 108 Swift test files mention `coaty/3`. The `wire-cbor` parity compares host JSON with static CBOR and needs a new reference |
 | Real-broker coverage | The CoatyJS scripts also run Axoloty against Mosquitto. That coverage needs another home |
 
+## Tradeoffs
+
+The table gives the gain and the loss of each row of
+[the direction](#the-direction-in-one-page), with a judgement. Eleven rows
+hold. Row 2 carries most of the cost, and it is the only row that cannot be
+taken back after a release. The owner chose on 1 January 2027 to treat it as a
+hypothesis that a trial decides.
+
+| Row | Gain | Loss | Judgement |
+| --- | --- | --- | --- |
+| 1. 2.0 may remove public API | The only way to remove a part of a frozen product. The seven names that 1.11.0 deprecates can go | 1.0.0 is from 1 November 2026, so the stability promise lasts months. Two lines to maintain while main stays 1.x | Keep. The cost grows with the life of the 2.0 branch |
+| 2. One profile, `coaty/3` goes | 2,361 JSON-only lines and about 60 branches leave. One test matrix. 1,103 s less in a release run. 6,816 bytes less device text. Each new feature is built once | Coaty interoperability, the first goal of 1.x. The only independent check of the wire: CoatyJS is a second implementation, and `axoloty/1` has none. Payloads that a person can read on a broker. Typed objects, schema macros, Coaty models and IO routing do not run until a CBOR object model exists. Three consumers migrate | A trial decides |
+| 3. Zenoh and MQTT carry `axoloty/1` | iOS and Linux arm64 stay reachable. Two adapters for one profile make the transport seam real | A combination that no test runs today. MQTT without JSON loses what made it useful to other tools | Keep while the platforms force it |
+| 4. `axoloty/1` keeps its bytes | Device evidence, the golden corpus and firmware certificates stay valid. 1.x and 2.0 peers work together on Zenoh | The clean-up stops at the wire: two Advertise routes, two Update routes, several replies per request | Keep. A new profile repeats the cost of row 2 for a smaller gain |
+| 5. Stable Zenoh gates 2.0 | 2.0 does not ship with its main path marked experimental | The date depends on outside evidence and on upstream Zenoh. Unrelated improvements wait behind the gate | Keep. Ship what is compatible with 1.x earlier |
+| 6. One call surface, contracts become codecs | 1,304 lines and 56 public declarations less. One way to advertise instead of six | The compiler no longer pairs an operation with its parameter and result types. "No consumer uses a contract" is weak evidence: contracts shipped in 1.3.0 on 23 December 2026 | Keep the goal. The strong reason is that a contract cannot express Gnostic's envelopes. Keep a typed pairing as a thin layer on the codecs, and let Gnostic try it before the contracts go |
+| 7. A `Codable` codec for CBOR | Replaces Gnostic's 267-line codec and its six direct uses of the CBOR writer | New public rules for UUID fields and dates. Host only, so a device defines the same payload again. The JSON envelope encoder of 1.11.0 becomes obsolete | Keep |
+| 8. An Advertise stays until withdrawn | Applications stop repeating objects after a reconnect. One lifetime per object | The runtime keeps the bytes of every object against its budget. A stop sends one Deadvertise per object. Delivery counts change | Keep. The largest gain for an application at a small cost |
+| 9. One mode, budgets always on | The "legacy" and hosted runtimes become one. The 64 MiB qualification settings go | The default budget must suit a small host. The hosted limits are fixed today at 320 payloads and 128 MiB per direction | Keep, with defaults from a measurement on a small host |
+| 10. The host owns its clock | A raw request ends without `expire(nowMS:)`. Five public `nowMS` parameters go | The host and static trace parity drives time through those parameters and needs an injectable clock in their place | Keep. The deadline part is compatible with 1.x |
+| 11. Typed IO finished, one admission rule | Two copies of one rule, which differ, become one | "Finished" is built without a consumer. Typed IO on `axoloty/1` needs the CBOR object model | Split. One rule is a defect fix. The rest waits for a firmware example |
+| 12. A part without a consumer is parked | SensorThings and the predicates leave the frozen surface | Gnostic's Call and Query filters stay application code. A parked part that returns later is close to a rewrite | Keep. It can be taken back until 2.0 is tagged |
+
+The product does not get much smaller. About 6,000 of 46,000 product lines
+leave: the JSON-only source, the contracts and SensorThings. A CBOR object
+model, a codec and an MQTT binding bring an estimated 3,000 to 4,000 back. The
+gain is fewer branches and one test matrix.
+
+Most of the new work is in the parts that are in scope without a consumer:
+typed IO, IO routing, schema macros and Coaty models. All four need a CBOR
+form. The rows that help an application most are 8, 10 and 7, and none of them
+needs row 2.
+
+### What the trial for row 2 must answer
+
+1. What does the CBOR object model look like, and what does it cost on a
+   device?
+2. What checks the wire when CoatyJS is gone? Without an answer, the tests
+   compare Axoloty with itself.
+3. What breaks and what shrinks on a throw-away branch that removes JSON and
+   sends `axoloty/1` over MQTT?
+4. Does the Zenoh host library run on iOS and Linux arm64? If it does, MQTT
+   can leave the direction and rows 2, 3 and 5 get simpler.
+
 ## What stays open
 
 - **The ordered watch.** The specification proposes one watch. The
@@ -187,10 +231,11 @@ This is a sketch, not a plan.
    what they prove, module ownership stated once. No freeze applies.
 3. Do the internal work that is compatible with 1.x: one owner for the
    outbound queue, and request deadlines that the host drives.
-4. Try the direction on a throw-away branch: remove the JSON profile, send
-   `axoloty/1` over MQTT, and measure what breaks and what shrinks.
-5. Design, each in its own session: the CBOR object model, the maintained
-   object, the watch, the codecs that replace the contracts.
+4. Run [the trial for row 2](#what-the-trial-for-row-2-must-answer): design
+   the CBOR object model, then remove the JSON profile on a throw-away branch
+   and send `axoloty/1` over MQTT.
+5. Design, each in its own session: the maintained object, the watch, the
+   codecs that replace the contracts.
 6. Promote Zenoh, then decide on 2.0.
 
 ## Decisions that this direction would replace
