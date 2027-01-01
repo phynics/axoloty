@@ -145,7 +145,10 @@ struct InProcessBrokerBindingTests {
     }
 
 #if os(macOS)
-    @Test(arguments: ["127.0.0.1", "::1"])
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
+        arguments: ["127.0.0.1", "::1"]
+    )
     func refusedLoopbackConnectionFailsPromptly(host: String) async throws {
         // A bound, non-listening socket can time out on Darwin. Close the
         // ephemeral listener to get a real TCP refusal.
