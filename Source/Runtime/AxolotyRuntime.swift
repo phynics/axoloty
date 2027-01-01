@@ -320,6 +320,8 @@ actor ProtocolExecutor {
     var localPresence: [LocalPresenceRecord] = []
     /// Leases of peer objects without a slot in the processor's table.
     var peerLeases = RuntimePeerLeases()
+    /// Lower bound for the event time of queued peer announcements.
+    var lastPeerExpiryMS: UInt64?
     var nextPresenceBatchID: UInt64 = 0
     var presenceTask: Task<Void, Never>?
     var presenceRefreshDeferred = false

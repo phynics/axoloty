@@ -427,7 +427,19 @@ extension ProtocolExecutor {
         return .init(ownerEpoch: ownerEpoch, leaseMS: leaseMS, lastSeenMS: nowMS)
     }
 
+    /// An expiry may overtake a stamped frame. A tie makes the announcement
+    /// win in the public comparison, even if all later renewals are silent.
+    /// A single bound avoids retaining expired keys across the runtime's lifetime.
+    func peerAnnouncementTime(receiptMS: UInt32) -> UInt32 {
+        guard let lastPeerExpiryMS else { return receiptMS }
+        let expiryMS = UInt32(truncatingIfNeeded: lastPeerExpiryMS)
+        guard Int32(bitPattern: expiryMS &- receiptMS) > 0,
+              presenceClock.nowMS() - lastPeerExpiryMS <= UInt64(Int32.max) else { return receiptMS }
+        return expiryMS
+    }
+
     private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt64, hostLost: Bool = false) {
+        lastPeerExpiryMS = atMS
         if !orderedReaders.isEmpty {
             observeOrderedExpiry(source: sourceID, object: objectID, reason: hostLost ? .hostLost : .expired, at: atMS)
         }

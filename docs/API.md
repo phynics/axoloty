@@ -1235,9 +1235,16 @@ let isGone = Int32(bitPattern: expiry.atMS &- advertisement.context.receiptTimeM
   the expiry of a lost host can come 2.5 seconds after its last Advertise. Before 1.7.0,
   most of the lease lay between them. An ignored expiry is not repeated.
 - The delay between the two streams has no upper limit.
-- An Advertise can wait in the receive queue while the lease of its object ends. The
-  object is then reported as expired although its owner is alive. The next refresh of
-  the owner has a later time, by default within about 10 seconds.
+- **An Advertise wins a tie.** A queued refresh can reach the runtime after it
+  reports an expiry. With presence enabled, the host raises an earlier receipt
+  time on a peer Advertise to the latest peer expiry time. This bound applies
+  across peers, so the time can also advance when another peer expired. Compare
+  times within half the 32-bit clock range (about 24.9 days).
+- With a slot, the first Advertise after expiry restores the object. Later
+  renewals under the same owner epoch can be silent. Without a slot, the runtime
+  delivers every refresh. Apply the same comparison in both cases.
+- The ordered reader keeps the binding's original receipt time. Use its batch
+  ordinal to order changes within an attachment.
 
 Presence requires the `axoloty/1` profile. Enabling it on a `coaty/3` transport
 fails `start()` with `AxolotyError.invalidConfiguration(option: "presence", …)`

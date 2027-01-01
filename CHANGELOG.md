@@ -9,6 +9,13 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Fixed
+
+- With presence enabled, a queued peer Advertise that arrives after an expiry
+  now wins the time comparison against it. The host raises older Advertise
+  timestamps to the last peer expiry time across the runtime. This keeps a
+  tracked object visible even when later renewals are silent (#1416).
+
 ## [1.11.0] - 2027-01-02
 
 ### Added
