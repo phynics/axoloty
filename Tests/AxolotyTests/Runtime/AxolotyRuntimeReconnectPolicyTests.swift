@@ -286,4 +286,54 @@ extension AxolotyRuntimeTests {
             #expect(await calls() == 1)
         }
     }
+
+    @Test("A runtime started with a policy reconnects by itself and reports its states")
+    func startWithReconnect() async throws {
+        let transport = LossyTransport()
+        let sleep = ManualSleep()
+        let runtime = AxolotyRuntime(definition: try makeDefinition(), transport: transport)
+        var states = await runtime.states().makeAsyncIterator()
+        #expect(await states.next() == .initialized)
+        try await runtime.start(reconnect: .backoff(), timing: sleep.timing)
+        #expect(await states.next() == .running)
+        await transport.refuseStarts(1)
+        await transport.lose()
+        try await waitUntil("first wait") { sleep.waits.count == 1 }
+        #expect(await states.next() == .reconnecting)
+        // Each reader has its own stream, which starts with the present state.
+        var late = await runtime.states().makeAsyncIterator()
+        #expect(await late.next() == .reconnecting)
+        try await sleep.end(1)
+        try await sleep.end(2)
+        #expect(await states.next() == .running)
+        #expect(await late.next() == .running)
+        #expect(await transport.starts == 3)
+
+        await runtime.stop()
+        #expect(await states.next() == .stopped)
+        #expect(await states.next() == nil)
+        await runtime.close()
+        var ended = await runtime.states().makeAsyncIterator()
+        #expect(await ended.next() == .closed)
+        #expect(await ended.next() == nil)
+        await #expect(throws: AxolotyError.self) { try await runtime.start(reconnect: .backoff()) }
+    }
+
+    @Test("The first connection of a start with a policy is not retried")
+    func startWithReconnectFailure() async throws {
+        let transport = LossyTransport()
+        await transport.refuseStarts(1)
+        let sleep = ManualSleep()
+        let runtime = AxolotyRuntime(definition: try makeDefinition(), transport: transport)
+        var states = await runtime.states().makeAsyncIterator()
+        await #expect(throws: AxolotyError.self) {
+            try await runtime.start(reconnect: .backoff(), timing: sleep.timing)
+        }
+        // A close after the failure does not hide it from a slow reader.
+        await runtime.close()
+        #expect(await states.next() == .failed)
+        #expect(await states.next() == nil)
+        #expect(sleep.waits.isEmpty)
+        #expect(await transport.starts == 1)
+    }
 }

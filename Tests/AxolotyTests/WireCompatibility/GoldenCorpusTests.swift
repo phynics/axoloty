@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import Axoloty
 import AxolotyWire
 import Foundation
 import Testing
@@ -225,5 +226,30 @@ struct WireGoldenCorpusTests {
             #expect(value.leaseMS == leaseMS, "\(id): leaseMs changed")
             #expect(value.ownerEpoch == ownerEpoch, "\(id): ownerEpoch changed")
         }
+    }
+
+    private static let encodedFamilies: [String: RuntimeEventFamily] = [
+        "advertise": .advertise, "deadvertise": .deadvertise, "channel": .channel, "associate": .associate,
+        "discover": .discover, "resolve": .resolve, "query": .query, "retrieve": .retrieve, "update": .update,
+        "complete": .complete, "call": .call, "return": .returnEvent
+    ]
+
+    @Test("the envelope codec turns each JSON golden into its CBOR golden")
+    func envelopeCodec() throws {
+        let directory = try corpusDirectory()
+        var families: Set<String> = []
+        for `case` in try manifest().cases where !`case`.jsonSurrogate {
+            // The IO goldens wrap the bare value of an IO route.
+            guard let family = Self.encodedFamilies[`case`.family] else { continue }
+            families.insert(`case`.family)
+            let json = try bytes(`case`, directory, `case`.json)
+            #expect(try RuntimeEnvelopeCodec(profile: .coaty3JSON).encode(json, as: family) == json, "\(`case`.id)")
+            #expect(
+                try RuntimeEnvelopeCodec(profile: .axoloty1CBOR).encode(json, as: family)
+                    == bytes(`case`, directory, `case`.cbor),
+                "\(`case`.id): the codec and the CBOR golden differ"
+            )
+        }
+        #expect(families == Set(Self.encodedFamilies.keys))
     }
 }

@@ -4,8 +4,13 @@
 
 /// One publication that waits for room, and the caller that waits with it.
 struct RuntimePublicationWaiter {
+    enum Work {
+        case publication(RuntimeOperation)
+        case replacement(RuntimeReplacement)
+    }
+
     let id: UInt64
-    let operation: RuntimeOperation
+    let work: Work
     let continuation: CheckedContinuation<RuntimeReceipt, Never>
 }
 
@@ -24,6 +29,12 @@ extension ProtocolExecutor {
     /// - Returns: The receipt of the publication, or `capacityExceeded` when no
     ///   room was found in time.
     func publish(_ operation: RuntimeOperation, waitingUntil deadline: ContinuousClock.Instant) async -> RuntimeReceipt {
+        await perform(.publication(operation), waitingUntil: deadline)
+    }
+
+    func perform(
+        _ work: RuntimePublicationWaiter.Work, waitingUntil deadline: ContinuousClock.Instant
+    ) async -> RuntimeReceipt {
         guard publicationWaiters.count < definition.capacities.dispatch else {
             return refuseWaitingPublication("too many publications wait for room")
         }
@@ -38,7 +49,7 @@ extension ProtocolExecutor {
                     return
                 }
                 publicationWaiters.append(RuntimePublicationWaiter(
-                    id: id, operation: operation, continuation: continuation
+                    id: id, work: work, continuation: continuation
                 ))
                 servePublicationWaiters()
                 guard publicationWaiters.contains(where: { $0.id == id }) else { return }
@@ -59,28 +70,52 @@ extension ProtocolExecutor {
         servesPublicationWaiters = true
         defer { servesPublicationWaiters = false }
         while let waiter = publicationWaiters.first {
-            let hasPlace = state == .reconnecting
-                ? offlineOperations.count < definition.capacities.dispatch
-                // An operation that was accepted earlier goes first.
-                : offlineOperations.isEmpty && remainingOutboundCapacity > 0
-            let isPublishable = state == .running || state == .reconnecting
-            // An oversized payload gets its refusal at once.
-            let isOversized = waiter.operation.payload.count > definition.capacities.protocolMaximumPayloadBytes
-            if isPublishable, !isOversized {
-                guard hasPlace else { return }
-                guard outboundBudget?.admits(waiter.operation.payload.count, afterReleasing: 0, bytes: 0) != false else {
-                    retryPublicationWaitersLater()
-                    return
-                }
-            }
-            let receipt = publish(waiter.operation, nowMS: monotonicNowMS())
-            if receipt == .rejected(.capacityExceeded), isPublishable, !isOversized,
-               fitsAfterSends(waiter.operation.capability) {
-                return
-            }
+            guard let receipt = receiptWithoutWaiting(for: waiter.work) else { return }
             publicationWaiters.removeFirst()
             waiter.continuation.resume(returning: receipt)
         }
+    }
+
+    /// Does the work if it has room.
+    ///
+    /// - Returns: The receipt, or `nil` while the work has to wait.
+    private func receiptWithoutWaiting(for work: RuntimePublicationWaiter.Work) -> RuntimeReceipt? {
+        switch work {
+        case .publication(let operation):
+            return receiptWithoutWaiting(for: operation)
+        case .replacement(let replacement):
+            switch replace(replacement) {
+            case .finished(let receipt):
+                return receipt
+            case .waitsForSends:
+                return nil
+            case .waitsForBudget:
+                retryPublicationWaitersLater()
+                return nil
+            }
+        }
+    }
+
+    private func receiptWithoutWaiting(for operation: RuntimeOperation) -> RuntimeReceipt? {
+        let hasPlace = state == .reconnecting
+            ? offlineOperations.count < definition.capacities.dispatch
+            // An operation that was accepted earlier goes first.
+            : offlineOperations.isEmpty && remainingOutboundCapacity > 0
+        let isPublishable = state == .running || state == .reconnecting
+        // An oversized payload gets its refusal at once.
+        let isOversized = operation.payload.count > definition.capacities.protocolMaximumPayloadBytes
+        if isPublishable, !isOversized {
+            guard hasPlace else { return nil }
+            guard outboundBudget?.admits(operation.payload.count, afterReleasing: 0, bytes: 0) != false else {
+                retryPublicationWaitersLater()
+                return nil
+            }
+        }
+        let receipt = publish(operation, nowMS: monotonicNowMS())
+        if receipt == .rejected(.capacityExceeded), isPublishable, !isOversized, fitsAfterSends(operation.capability) {
+            return nil
+        }
+        return receipt
     }
 
     private func retryPublicationWaitersLater() {

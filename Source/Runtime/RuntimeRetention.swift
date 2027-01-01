@@ -146,6 +146,15 @@ final class RuntimeFrameBudget: Sendable {
         }
     }
 
+    /// Whether frames of these sizes fit together now.
+    func admits(_ counts: [Int]) -> Bool {
+        usage.withLock { state in
+            counts.allSatisfy { $0 <= limits.maximumPayloadBytes }
+                && counts.count <= limits.maximumRetainedFrames - state.frames
+                && counts.reduce(0, +) <= limits.maximumRetainedBytes - state.bytes
+        }
+    }
+
     /// How many frames of the largest size surely fit now.
     var room: Int {
         usage.withLock {

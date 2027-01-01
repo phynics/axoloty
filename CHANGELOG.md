@@ -13,6 +13,28 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 - `RuntimeEventContext.reportsExpiry` says for each peer Advertise whether
   `presenceExpiries()` will report the end of its lease (#1371).
+- `AxolotyRuntime.replace(objectID:object:leaseMS:waitingAtMost:)` changes the
+  bytes of an advertised object. It queues the Deadvertise and the new
+  Advertise together or refuses both, with or without a lease (#1409).
+- `AxolotyRuntime.start(reconnect:)` starts a runtime that restores a lost
+  connection itself, as `withRunning` does. `AxolotyRuntime.states()` reports
+  the lifecycle state and each change as a stream (#1409).
+- `RuntimeEnvelopeCodec` converts a JSON event envelope or object to the
+  payload of the transport. For `axoloty/1` it writes deterministic CBOR and
+  makes UUIDs only of the identifier fields of the event schema (#1409).
+
+### Deprecated
+
+- `AxolotyRuntime.lifecycleState()`: use `state()`, which also reports a
+  runtime that was never started.
+- `RuntimeOneWayOperation.associate(_:)` and
+  `RuntimeRequest.call(correlationID:payload:timeoutMS:)`. The runtime always
+  refused them. Use `.associateInContext(contextName:payload:)` and
+  `.call(correlationID:operation:payload:timeoutMS:)` (#1409).
+- Four cases that the runtime never produces: `RuntimeObservation.lifecycle`,
+  `RuntimeObservation.capabilities`, `RuntimeRejection.staleTransport` and
+  `RuntimeEventProvenance.replay`. A `switch` that names them still compiles
+  without a warning. Only code that creates one gets the warning.
 
 ### Changed
 
@@ -29,6 +51,10 @@ fork, through CoatySwift 2.4.0, remain documented in the
   deliver new readings while blocking stale answers, and report full repeat
   caches and suppressed answers. Host tests can supply the clock and inspect
   retained reader state (#1408).
+- After a reconnect, a leased object whose first Advertise was never sent goes
+  out at the first presence tick. Before, it waited for its next refresh, up
+  to two ninths of the lease. A leased replacement needs this, because its
+  withdrawal is sent again after the reconnect (#1409).
 
 ## [1.10.0] - 2026-12-31
 

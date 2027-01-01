@@ -1098,7 +1098,7 @@ extension AxolotyRuntimeTests {
         #expect(await runtime.conformanceObservation().actions.count == 2)
         let stopping = Task { await runtime.stop() }
         try await waitForPresence("stop to disarm the timer") {
-            let state = await runtime.lifecycleState()
+            let state = await runtime.state()
             return state == .stopping && clock.sleepingUntil == nil
         }
         let closing = Task { await runtime.close() }

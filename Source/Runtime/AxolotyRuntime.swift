@@ -202,6 +202,9 @@ actor ProtocolExecutor {
     /// Bounds the whole of ``stop()``. Tests shorten it before stopping.
     var shutdownDeadline: Duration = .seconds(5)
     private(set) var shutdownDeadlinePassed = false
+    /// The readers of ``states()``. They go at the first terminal state.
+    var stateStreams: [UInt64: AsyncStream<RuntimeState>.Continuation] = [:]
+    var lastStateStreamID: UInt64 = 0
     private var terminationWaiters: [UInt64: CheckedContinuation<RuntimeLifecycleState, Never>] = [:]
     private var lastTerminationWaiterID: UInt64 = 0
     /// Scoped requests and observations, in installation order.
@@ -296,7 +299,7 @@ actor ProtocolExecutor {
     var pendingRequestCapabilities: [UUID16: ProtocolCapability] = [:]
     private var pendingReconnectCause: RuntimeReconnectCause = .requested
     private var reconnectsInFlight = 0
-    /// `nil` unless ``AxolotyRuntime/withRunning(reconnect:_:)`` reconnects by itself.
+    /// `nil` unless the runtime was started with a policy that reconnects by itself.
     var automaticReconnect: RuntimeAutomaticReconnect?
     var typedIoState: RuntimeTypedIoState
     var pendingTypedIoToken: RuntimeTypedIoPublicationToken? = nil
@@ -888,6 +891,7 @@ actor ProtocolExecutor {
         guard previous != next else { return }
         state = next
         if !orderedReaders.isEmpty { transitionOrderedReaders(to: next) }
+        reportStateToReaders()
         let observation = RuntimeLifecycleObservation(
             from: previous,
             to: next,
@@ -954,7 +958,7 @@ actor ProtocolExecutor {
         })
     }
 
-    private func terminationState() -> RuntimeLifecycleState? {
+    func terminationState() -> RuntimeLifecycleState? {
         switch state {
         case .failed, .stopped, .closed: return state
         case .starting, .running, .reconnecting, .stopping: return nil

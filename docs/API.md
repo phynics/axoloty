@@ -78,9 +78,11 @@ names the refused topic filter. A client that only publishes needs permission
 to subscribe to `coaty/3/<namespace>/+/+` and `coaty/3/<namespace>/+/+/+`.
 
 `state()` reports the public lifecycle states `initialized`, `starting`,
-`running`, `reconnecting`, `stopping`, `stopped`, `failed`, and `closed`;
-`lifecycleState()` reports the equivalent `RuntimeLifecycleState` without
-`initialized`. `run()` owns the normal long-lived lifecycle; `start()` and
+`running`, `reconnecting`, `stopping`, `stopped`, `failed`, and `closed`.
+`states()` returns the present state and then each change as a stream. A slow
+reader gets only the newest state. The stream ends after the first `stopped`,
+`failed` or `closed`. `lifecycleState()` is deprecated since 1.11.0: it reports
+a runtime that was never started as `stopped`. `run()` owns the normal long-lived lifecycle; `start()` and
 `stop()` are useful for callers that own their surrounding task, and `close()`
 permanently closes the instance and finishes its streams.
 
@@ -151,7 +153,18 @@ Call and wait for its Return.
 
 #### Automatic reconnects
 
-`withRunning` reconnects by itself:
+`withRunning` and `start(reconnect:)` reconnect by themselves. Use
+`start(reconnect:)` when the runtime lives longer than one call, for example in
+a service object, and stop or close it yourself:
+
+```swift
+try await runtime.start(reconnect: .backoff())
+for await state in await runtime.states() {
+    showConnected(state == .running)
+}
+```
+
+Both take the same policy:
 
 - The default policy is `.backoff()`. The first wait is at most 500
   milliseconds. The wait doubles after each failed attempt, up to 30 seconds,
@@ -163,9 +176,10 @@ Call and wait for its Return.
 - A first connection that fails is thrown and not retried, as is a terminal
   failure.
 
-`start()` and `run()` do not reconnect. Over MQTT the runtime then stays in
-`.reconnecting` until you call `reconnect()`. One call makes one attempt and
-does not throw, so run a loop next to your work:
+`start()` without a policy and `run()` do not reconnect. Over MQTT the runtime
+then stays in `.reconnecting` until you call `reconnect()`. One call makes one
+attempt and does not throw. If you need your own schedule, run a loop next to
+your work:
 
 ```swift
 func keepConnected(_ runtime: AxolotyRuntime) async throws {
@@ -291,7 +305,39 @@ responses. The runtime supplies its configured source identity when it
 translates each value to the shared protocol operation. Associate accepts a
 context name through `.associateInContext(contextName:payload:)`. A context name
 is required: the runtime rejects `.associate(_:)`, and a `call` without an
-operation, with `malformedFrame`.
+operation, with `malformedFrame`. Both forms are deprecated since 1.11.0.
+Use `.associateInContext(contextName:payload:)` and
+`.call(correlationID:operation:payload:timeoutMS:)`.
+
+If you build your envelopes as JSON, `RuntimeEnvelopeCodec` gives you the
+payload for either transport:
+
+```swift
+let codec = RuntimeEnvelopeCodec(profile: transport.wireProfile)
+let payload = try codec.encode(Array(json), as: .advertise)
+let receipt = await runtime.publish(.advertise(payload))
+```
+
+For `coaty/3` it returns the JSON. For `axoloty/1` it writes the deterministic
+CBOR form of the same envelope. `encodeObject(_:)` does the same for one object,
+for `advertise(objectID:object:leaseMS:)` and `replace`. The rules:
+
+- Only the identifier fields of the event schema become CBOR UUIDs: `objectId`,
+  `parentObjectId` and `locationId` of each object that the event carries, the
+  `objectIds` of a Deadvertise, and `ioSourceId` and `ioActorId` of an
+  Associate. Every other string stays text, also when it looks like a UUID.
+  This includes the `objectId` of a Discover and objects inside `privateData`,
+  `parameters` or `result`.
+- A number with an integral value from -2^63 to 2^64-1 becomes a CBOR integer,
+  also when it is written as `1.0` or `1e2`. Any other number becomes the
+  nearest `Double`, so digits beyond its precision are lost. A number beyond
+  the range of a `Double` is refused.
+- Malformed JSON, a repeated key in any object, an invalid identifier and a payload above
+  `maximumPayloadBytes` throw `AxolotyError.invalidArgument`. The codec does
+  not check required fields. The runtime does that when you publish.
+
+The codec is for complete envelopes. A `RuntimeValueCodec.json()` value in a
+[typed contract](#typed-contracts) still works on `coaty/3` only.
 
 `RuntimeEventValue` contains an owned payload and a `RuntimeEventContext` with
 source identity, optional correlation, namespace, route classification,
@@ -369,8 +415,10 @@ retained. Free slots are used before terminal records are reclaimed, oldest
 first.
 Responses for cancelled, expired or mismatched correlations are rejected
 without mutation.
-Reconnect restores profile subscriptions and local advertisements, but it does
-not replay accepted request commands or reopen their pending correlations.
+Reconnect restores the profile subscriptions. It advertises the runtime's
+identity, its IO endpoints and the objects with a lease again. It does not
+repeat an Advertise that you published without a lease, and it does not replay
+accepted request commands or reopen their pending correlations.
 
 Application event streams are registered before startup and use one bounded
 `RuntimeBufferingPolicy`: `failAfterDrop` (the default), `fail`, `dropOldest`,
@@ -774,7 +822,9 @@ let read = try RuntimeCallContract(
   unchanged, so unknown fields and number lexemes survive.
 - The transport selects the wire profile. A value is encoded when it is
   submitted, not when the request or publication is made. `encoded` bytes are
-  for one profile only, and nothing transcodes them.
+  for one profile only, and no contract transcodes them. For a complete JSON
+  envelope, see `RuntimeEnvelopeCodec` under
+  [Operations and events](#operations-and-events).
 - Codecs run on the caller's task or the handler's task, never on the runtime.
 - Call parameters must be an object or an array.
 - An object holds a limited number of top-level fields. This is for every contract
@@ -1121,8 +1171,8 @@ must be in `1_000...3_600_000` milliseconds.
 
 `AxolotyRuntime.advertise(objectID:object:leaseMS:)` publishes one application
 object with an explicit lease and retains the exact envelope bytes. A repeated
-identical declaration is idempotent; withdraw the object with a local
-Deadvertise before declaring different bytes or a different lease. The runtime
+identical declaration is idempotent. To declare different bytes or a different
+lease, call `replace(objectID:object:leaseMS:waitingAtMost:)`. The runtime
 refreshes accepted objects, the identity, and typed IO endpoints from one
 bounded timer. Refresh phases are deterministic per object, so objects spread
 across the interval and a reconnect does not resynchronize them.
@@ -1138,6 +1188,38 @@ so a consumer can observe a healing Advertise before the expiry report that
 preceded it. To order them, compare times as described below. Expiry does not release
 Associate routing rows; a re-announce, the owner's Deadvertise, or a transport reset
 does. A peer that declares no lease never expires.
+
+### Replace an advertised object
+
+Peers keep the first bytes of an object until its owner withdraws it. To change
+an object, call `replace`:
+
+```swift
+let receipt = await runtime.replace(
+    objectID: sensorID, object: newBytes, leaseMS: 45_000, waitingAtMost: .seconds(1)
+)
+```
+
+- The runtime queues a Deadvertise and the new Advertise together, or refuses
+  both. If the receipt is a rejection, the previous object is still advertised.
+  One rejection is different: if the withdrawal fills an event stream that
+  fails the runtime, the receipt is `.rejected(.notRunning(.failed))` and the
+  withdrawal can still go out. The runtime is then terminal.
+- After a connection loss, the runtime sends a leased replacement that was not
+  yet sent at the first timer tick after the reconnect. It does not wait for
+  the next refresh.
+- It needs two places in the dispatch queue, and three for an object with an
+  `objectType` other than the core one. With `waitingAtMost`, it waits for
+  them, and for messages that were queued for a reconnect. Without enough
+  room in time the receipt is `.rejected(.capacityExceeded)`.
+- An object that the runtime does not hold is only advertised.
+- With `leaseMS`, the runtime refreshes the new bytes, and a repeat of the same
+  declaration sends nothing. A lease needs enabled presence. Without `leaseMS`
+  the object has no lease and each call sends it again, on both profiles.
+- Handlers and event streams of the same runtime get both events.
+- The runtime refuses its own identity and its IO endpoints.
+- A runtime with hosted limits needs room for the old and the new bytes until
+  both messages are sent.
 
 ### Order expiries and advertisements
 
@@ -1425,8 +1507,9 @@ need replayed stream values. `RuntimeDiagnostic` values carry a monotonic
 `sequence`, a runtime `timestampMS`, and an optional typed
 `RuntimeObservation`. The stream observation families are `reconnect`,
 `admission`, `request`, `presence`, and `transportFailure`. The
-`RuntimeObservation` cases `lifecycle` and `capabilities` carry snapshot state
-and are not emitted as stream values. Each case owns its values. A request
+`RuntimeObservation` cases `lifecycle` and `capabilities` were never emitted
+as stream values and are deprecated since 1.11.0. Read the same state from the
+snapshot. Each case owns its values. A request
 observation records a correlation and outcome, never the request or response
 payload. A presence observation records identities and counts, never object
 metadata. The free-form `detail` string is for bounded operational context;

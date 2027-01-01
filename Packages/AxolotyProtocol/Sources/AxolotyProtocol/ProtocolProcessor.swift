@@ -322,6 +322,33 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         localObjectIndex(sourceID: sourceID, objectID: objectID) != nil
     }
 
+    /// Checks a local Advertise without publishing it or changing any state.
+    ///
+    /// After this check, ``processOutbound(_:nowMS:sink:)`` refuses the same
+    /// operation only for its identity or for missing room.
+    ///
+    /// - Parameter operation: The Advertise to check.
+    /// - Returns: How many publications the Advertise emits.
+    /// - Throws: ``ProtocolError`` with the code of the refusal.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func checkLocalAdvertise(_ operation: ProtocolLocalOperation) throws(ProtocolError) -> Int {
+        guard operation.capability == .advertise, capabilities.contains(.advertise) else {
+            throw ProtocolError(.unsupportedCapability)
+        }
+        guard operation.payload.length <= maximumPayloadBytes else { throw ProtocolError(.capacityExceeded) }
+        guard let advertised = payloadReader.validatedContent(of: operation.payload, for: .advertise)?.advertised else {
+            throw ProtocolError(.malformedPayload)
+        }
+        if presenceState != .disabled, case .rejected(let code) = advertised.presence { throw ProtocolError(code) }
+        let filters = payloadReader.outboundEventTypeFilters(for: operation, advertised: advertised)
+        do throws(ProtocolRouteError) {
+            try payloadReader.checkPublicationFilters(filters, capability: .advertise, budget: routeBudget)
+        } catch {
+            throw ProtocolError(error.code)
+        }
+        return filters.secondary == nil ? 1 : 2
+    }
+
     /// Ends an association whose external route the transport cannot subscribe to.
     ///
     /// The same Associate then establishes it again, so a peer can repeat it.

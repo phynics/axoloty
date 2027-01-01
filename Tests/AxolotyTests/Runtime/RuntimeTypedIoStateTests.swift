@@ -171,7 +171,7 @@ struct RuntimeTypedIoStateTests {
 
     @Test("each publication outcome keeps its reason in the receipt", arguments: [
         (.rejected(.notRunning(.reconnecting)), .notAssociated),
-        (.rejected(.staleTransport), .notAssociated),
+        (.rejected(staleTransportRejection()), .notAssociated),
         (.ignored, .notAssociated),
         (nil, .notAssociated),
         (.rejected(.malformedPayload), .rejected(.malformedPayload)),
@@ -287,3 +287,19 @@ private func makeFixture(policy: IoPublicationPolicy, endpointCount: Int = 1) th
         sources: sources, sourceRegistryID: registryID
     )
 }
+
+/// Makes the deprecated `staleTransport` rejection without a warning at the call site.
+private protocol LegacyRejection {
+    static var legacyStaleTransport: Self { get }
+}
+
+extension RuntimeRejection: LegacyRejection {
+    @available(*, deprecated)
+    fileprivate static var legacyStaleTransport: RuntimeRejection { .staleTransport }
+}
+
+private func staleTransportRejection() -> RuntimeRejection {
+    func make<Rejection: LegacyRejection>(_: Rejection.Type) -> Rejection { Rejection.legacyStaleTransport }
+    return make(RuntimeRejection.self)
+}
+

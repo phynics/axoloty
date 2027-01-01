@@ -11,6 +11,9 @@ public enum RuntimeEventProvenance: Sendable, Equatable {
     /// Created by a local runtime operation.
     case local
     /// Replayed by a bounded test or diagnostic adapter.
+    ///
+    /// The runtime never delivers an event with this provenance.
+    @available(*, deprecated, message: "The runtime never delivers an event with this provenance.")
     case replay
 }
 

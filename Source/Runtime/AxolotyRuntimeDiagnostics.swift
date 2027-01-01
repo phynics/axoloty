@@ -185,6 +185,10 @@ public enum RuntimeRejection: Sendable, Equatable {
     /// The finite runtime storage is saturated.
     case capacityExceeded
     /// A transport callback belongs to an earlier start epoch.
+    ///
+    /// The runtime never returns it. It ignores such a callback and reports
+    /// ``RuntimeDiagnostic/Kind/staleTransportFrame``.
+    @available(*, deprecated, message: "The runtime never returns this rejection.")
     case staleTransport
 }
 

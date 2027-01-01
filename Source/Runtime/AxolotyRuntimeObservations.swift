@@ -273,6 +273,9 @@ public struct RuntimeCapabilityInformation: Sendable, Equatable {
 /// payload, or transport handle.
 public enum RuntimeObservation: Sendable, Equatable {
     /// A runtime lifecycle transition.
+    ///
+    /// The runtime never emits it. Read ``AxolotyRuntime/states()``.
+    @available(*, deprecated, message: "The runtime never emits this observation. Read states().")
     case lifecycle(RuntimeLifecycleObservation)
     /// A reconnect attempt.
     case reconnect(RuntimeReconnectObservation)
@@ -285,5 +288,8 @@ public enum RuntimeObservation: Sendable, Equatable {
     /// A transport failure.
     case transportFailure(RuntimeTransportObservation)
     /// The capabilities and capacities supported by this runtime.
+    ///
+    /// The runtime never emits it. Read ``AxolotyRuntime/diagnosticsSnapshot()``.
+    @available(*, deprecated, message: "The runtime never emits this observation. Read diagnosticsSnapshot().")
     case capabilities(RuntimeCapabilityInformation)
 }

@@ -534,6 +534,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty0A7RuntimeC5start9reconnectyAA0B15ReconnectPolicyV_tYaKF",
+          "name": "start(reconnect:)",
+          "kind": "swift.method",
+          "declaration": "func start(reconnect: RuntimeReconnectPolicy) async throws",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty0A7RuntimeC5startyyYaKF",
           "name": "start()",
           "kind": "swift.method",
@@ -566,6 +573,13 @@
           "name": "expire(nowMS:)",
           "kind": "swift.method",
           "declaration": "@discardableResult func expire(nowMS: UInt32) async -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty0A7RuntimeC6statesScSyAA0B5StateOGyYaF",
+          "name": "states()",
+          "kind": "swift.method",
+          "declaration": "func states() async -> AsyncStream<RuntimeState>",
           "classification": "intentional-stable-api"
         },
         {
@@ -636,6 +650,13 @@
           "name": "publish(_:)",
           "kind": "swift.method",
           "declaration": "func publish(_ publication: RuntimeTypedPublication) async throws(RuntimePublicationError)",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty0A7RuntimeC7replace8objectID0D07leaseMS13waitingAtMostAA0B7ReceiptO0A4Wire6UUID16V_Says5UInt8VGs6UInt32VSgs8DurationVtYaF",
+          "name": "replace(objectID:object:leaseMS:waitingAtMost:)",
+          "kind": "swift.method",
+          "declaration": "func replace(objectID: UUID16, object: [UInt8], leaseMS: UInt32? = nil, waitingAtMost limit: Duration = .zero) async -> RuntimeReceipt",
           "classification": "intentional-stable-api"
         },
         {
@@ -2613,6 +2634,52 @@
           "name": "RuntimeRequestError.cancelled",
           "kind": "swift.enum.case",
           "declaration": "case cancelled",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty20RuntimeEnvelopeCodecV",
+          "name": "RuntimeEnvelopeCodec",
+          "kind": "swift.struct",
+          "declaration": "struct RuntimeEnvelopeCodec",
+          "classification": "intentional-stable-api",
+          "conformances": [
+            "Swift.Equatable",
+            "Swift.Sendable"
+          ]
+        },
+        {
+          "identifier": "s:7Axoloty20RuntimeEnvelopeCodecV12encodeObjectySays5UInt8VGAgA0A5ErrorOYKF",
+          "name": "encodeObject(_:)",
+          "kind": "swift.method",
+          "declaration": "func encodeObject(_ json: [UInt8]) throws(AxolotyError) -> [UInt8]",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty20RuntimeEnvelopeCodecV19maximumPayloadBytesSivp",
+          "name": "maximumPayloadBytes",
+          "kind": "swift.property",
+          "declaration": "let maximumPayloadBytes: Int",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty20RuntimeEnvelopeCodecV6encode_2asSays5UInt8VGAH_AA0B11EventFamilyOtAA0A5ErrorOYKF",
+          "name": "encode(_:as:)",
+          "kind": "swift.method",
+          "declaration": "func encode(_ json: [UInt8], as family: RuntimeEventFamily) throws(AxolotyError) -> [UInt8]",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty20RuntimeEnvelopeCodecV7profile0A4Wire0F7ProfileOvp",
+          "name": "profile",
+          "kind": "swift.property",
+          "declaration": "let profile: WireProfile",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:7Axoloty20RuntimeEnvelopeCodecV7profile19maximumPayloadBytesAC0A4Wire0I7ProfileO_Sitcfc",
+          "name": "init(profile:maximumPayloadBytes:)",
+          "kind": "swift.init",
+          "declaration": "init(profile: WireProfile, maximumPayloadBytes: Int = WireBufferConfig.maxPayloadSize)",
           "classification": "intentional-stable-api"
         },
         {
@@ -4847,6 +4914,13 @@
         },
         {
           "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty19RuntimeRequestErrorO",
+          "name": "!=(_:_:)",
+          "kind": "swift.func.op",
+          "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
+          "classification": "intentional-stable-api"
+        },
+        {
+          "identifier": "s:SQsRi_zRi0_zrlE2neoiySbx_xtFZ::SYNTHESIZED::s:7Axoloty20RuntimeEnvelopeCodecV",
           "name": "!=(_:_:)",
           "kind": "swift.func.op",
           "declaration": "static func != (lhs: borrowing Self, rhs: borrowing Self) -> Bool",
