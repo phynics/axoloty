@@ -443,3 +443,53 @@ extension AxolotyRuntimeTests {
         }
     }
 }
+
+extension AxolotyRuntimeTests {
+    @Test("One tick ends Discover and expires both peers across UInt32 wrap", .timeLimit(.minutes(1)))
+    func orderedReaderSimultaneousExpiry() async throws {
+        let host = try ScopedReaderHost()
+        let start = UInt64(UInt32.max) - 499
+        host.clock.advance(to: start)
+        try await host.run(owned: false) {
+            let runtime = host.runtime
+            try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+                let round = try await reader.discover(payload: [0xa0], timeoutMS: 1_000)
+                for id in [host.first, host.second] {
+                    try #require(await runtime.receive(try presenceAdvertiseFrame(id)) == .accepted)
+                }
+                // Leave the start and both announcements unread across the wrap.
+                try await host.clock.tick(at: start + 950)
+                #expect(await runtime.diagnosticsSnapshot().activeObjects == 2)
+                #expect(await runtime.diagnosticsSnapshot().pendingRequests == 1)
+                try await host.clock.tick(at: start + 1_000)
+                #expect(await runtime.diagnosticsSnapshot().activeObjects == 0)
+                #expect(try await reader.read().change == .started(deadlineMS: start + 1_000))
+                for id in [host.first, host.second] {
+                    let batch = try await reader.read()
+                    #expect(batch.change == .announced(.init(sourceID: id, objectID: id), .leased))
+                    #expect(batch.commitMS == start)
+                }
+                let end = try await reader.read()
+                #expect(end.change == .ended(.deadline))
+                #expect(end.round == round)
+                #expect(end.ordinal == 4)
+                #expect(end.commitMS == start + 1_000)
+                var expired = Set<Reader.Key>()
+                for ordinal in 5...6 {
+                    let batch = try await reader.read()
+                    #expect(batch.commitMS == end.commitMS)
+                    #expect(batch.ordinal == UInt64(ordinal))
+                    #expect(batch.round == nil)
+                    guard case .removed(let keys, .expired) = batch.change else {
+                        Issue.record("Expected expiry, received \(batch.change)")
+                        return
+                    }
+                    #expect(keys.count == 1)
+                    expired.formUnion(keys)
+                }
+                #expect(expired == [host.key, Reader.Key(sourceID: host.second, objectID: host.second)])
+            }
+            await host.checkDetached()
+        }
+    }
+}
