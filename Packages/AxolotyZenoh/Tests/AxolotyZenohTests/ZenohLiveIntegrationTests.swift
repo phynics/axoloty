@@ -874,7 +874,11 @@ struct ZenohLiveIntegrationTests {
     }
 
     func findUnusedLoopbackPort() throws -> UInt16 {
+        #if os(Linux)
         let sock = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        #endif
         guard sock >= 0 else { throw ZenohLiveTestFailure.timeout("socket allocation") }
         defer { close(sock) }
         var addr = sockaddr_in()

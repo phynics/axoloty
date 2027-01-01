@@ -6,6 +6,7 @@ import AxolotyStaticRuntime
 import AxolotyTestSupport
 import AxolotyWire
 import Foundation
+import AxolotyStackTestSupport
 import Testing
 @testable import Axoloty
 
@@ -53,7 +54,7 @@ extension ProtocolTraceTests {
         }
     }
 
-    @Test("Peer overflow leaves room for local ownership at every preset")
+    @Test("Peer overflow leaves room for local ownership at every preset", LargeStack())
     func peerAdvertiseAtCapacity() async {
         do {
             var tiny = try StaticRuntimeTiny(registryID: ObjectID(uuid: .zero))

@@ -912,6 +912,6 @@ private actor LoopbackEndpoint: AxolotyRuntimeTransport {
 
     func deliver(route: String, payload: [UInt8]) {
         guard let activeNamespace, route.hasPrefix("coaty/3/\(activeNamespace)/") else { return }
-        receive?(.profile(route: route, payload: payload, nowMS: 1))
+        receive?(.profile(route: route, payload: payload, nowMS: monotonicNowMS()))
     }
 }

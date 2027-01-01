@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
-import Axoloty
+@testable import Axoloty
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 import AxolotyTestSupport
 @_spi(AxolotyRuntimeAdapter) import AxolotyWire
@@ -193,6 +193,6 @@ private actor ProfiledBusEndpoint: AxolotyRuntimeTransport {
     func deliver(route: String, payload: [UInt8]) {
         let prefix = wireProfile == .axoloty1CBOR ? "axoloty/1/" : "coaty/3/"
         guard let activeNamespace, route.hasPrefix("\(prefix)\(activeNamespace)/") else { return }
-        receive?(.profile(route: route, payload: payload, nowMS: 1))
+        receive?(.profile(route: route, payload: payload, nowMS: monotonicNowMS()))
     }
 }

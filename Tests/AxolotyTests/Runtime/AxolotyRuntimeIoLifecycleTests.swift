@@ -6,6 +6,7 @@ import AxolotyStaticRuntime
 import AxolotyTestSupport
 import AxolotyWire
 import Foundation
+import AxolotyStackTestSupport
 import Testing
 @testable import Axoloty
 
@@ -19,7 +20,7 @@ struct IoLifecycleReplay: Decodable {
 }
 
 extension AxolotyRuntimeIoTests {
-    @Test("a broker will releases source and actor associations before restart on host and static peers")
+    @Test("a broker will releases source and actor associations before restart on host and static peers", LargeStack())
     func endpointWillReplay() async {
         do {
             let url = try #require(Bundle.module.url(forResource: "axoloty-io-lifecycle", withExtension: "json"))

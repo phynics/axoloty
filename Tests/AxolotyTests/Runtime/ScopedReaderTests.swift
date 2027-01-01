@@ -53,7 +53,7 @@ struct ScopedReaderHost: Sendable {
             namespace: "presence", profile: .axoloty1CBOR
         )
         let payload = try RuntimeWirePayload.advertiseEnvelope(object: presenceObject(first), profile: .axoloty1CBOR)
-        #expect(await runtime.receive(.profile(route: route, payload: payload, nowMS: 0)) == .accepted)
+        #expect(await runtime.receive(.profile(route: route, payload: payload, nowMS: monotonicNowMS())) == .accepted)
     }
 
     func checkDetached() async {

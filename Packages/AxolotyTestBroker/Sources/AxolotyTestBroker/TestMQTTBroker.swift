@@ -84,13 +84,17 @@ public final class TestMQTTBroker: Sendable {
         return bound.localAddress?.port ?? configuration.port
     }
 
-    /// Closes the listener and releases the event loop group.
+    /// Closes the listener before returning and starts asynchronous cleanup
+    /// of the connections and event loop. The port can be rebound immediately.
     public func stop() {
         if let bound = channel.withLockedValue({ $0 }) {
             try? bound.close().wait()
         }
         channel.withLockedValue { $0 = nil }
-        try? group.syncShutdownGracefully()
+        // The listener closes on our own NIO thread. Group finalization,
+        // however, needs a Dispatch worker. Waiting for it here can exhaust
+        // the cooperative pool when multiple tests stop brokers together.
+        group.shutdownGracefully { _ in }
     }
 
     /// The bound port, or `0` before ``start()``.

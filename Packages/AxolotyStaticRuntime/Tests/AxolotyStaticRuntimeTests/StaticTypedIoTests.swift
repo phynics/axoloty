@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyStackTestSupport
 import Testing
 import AxolotyObjectModel
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
@@ -77,7 +78,7 @@ private enum TypedDynamicHandler {
     }
 }
 
-@Suite("Static typed IO", .serialized)
+@Suite("Static typed IO", LargeStack(), .serialized)
 struct StaticTypedIoTests {
     private let sourceJSON: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000011","objectType":"coaty.IoSource","coreType":"IoSource","name":"typed-source","valueType":"com.example.bool"}"#
     private let actorJSON: StaticString = #"{"objectId":"00000000-0000-4000-8000-000000000021","objectType":"coaty.IoActor","coreType":"IoActor","name":"typed-actor","valueType":"com.example.bool"}"#

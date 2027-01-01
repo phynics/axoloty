@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyStackTestSupport
 import Testing
 import AxolotyObjectModel
 import AxolotyProtocol
@@ -91,7 +92,7 @@ private func presenceReceive(
     }
 }
 
-@Suite("Static presence")
+@Suite("Static presence", LargeStack())
 struct StaticPresenceTests {
     private static let peer = "00000000-0000-4000-8000-000000000301"
     private static let other = "00000000-0000-4000-8000-000000000302"

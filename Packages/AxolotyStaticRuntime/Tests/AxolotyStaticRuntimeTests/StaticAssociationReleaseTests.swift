@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyStackTestSupport
 import Testing
 import AxolotyObjectModel
 import AxolotyProtocol
@@ -50,7 +51,7 @@ private enum ReleaseBoolHandler {
 /// must release that peer's Associate slots and report the false IoState to the
 /// surviving local actor without dispatching the synthesized release as a
 /// second Deadvertise event.
-@Suite("Static association release")
+@Suite("Static association release", LargeStack())
 struct StaticAssociationReleaseTests {
     @Test("a peer deadvertise releases its association and reports it once")
     func deadvertiseReleasesAssociation() throws {

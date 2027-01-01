@@ -933,7 +933,7 @@ extension AxolotyRuntimeTests {
             let correlation = try await fixture.correlations(event: "DSC")[0]
             func reply(_ source: String, _ value: [UInt8]) async {
                 let route = "coaty/3/test/RSV/\(source)/\(correlation)"
-                #expect(await runtime.receive(.profile(route: route, payload: value, nowMS: 7)) == .accepted)
+                #expect(await runtime.receive(.profile(route: route, payload: value, nowMS: monotonicNowMS())) == .accepted)
             }
             func announce() async {
                 let route = "coaty/3/test/ADV:CoatyObject/\(peerA)"

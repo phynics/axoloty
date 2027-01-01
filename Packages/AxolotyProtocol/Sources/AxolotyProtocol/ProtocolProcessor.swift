@@ -121,7 +121,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
     // needs one more copy of them on the stack.
     private var associations: InlineArray<capacity, Association> = InlineArray(repeating: Association())
     private var objects: InlineArray<capacity, ObjectRecord> = InlineArray(repeating: ObjectRecord())
-    private var requests: ProtocolRequestLedger<capacity>
+    private var requests = ProtocolRequestLedger<capacity>(limit: capacity)
     private var generation: UInt32 = 0
     private let capabilities: ProtocolCapabilities
     private let payloadReader: ProtocolPayloadReader
@@ -161,7 +161,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         // delegating initializer needs one more copy of it on the stack.
         self.capabilities = capabilities
         self.payloadReader = ProtocolPayloadReader(codec: wireCodec.constrained(to: maximumPayloadBytes))
-        self.requests = ProtocolRequestLedger(limit: maximumPendingCorrelations)
+        self.requests.limitRequests(to: maximumPendingCorrelations)
         self.maximumObjects = min(max(0, maximumObjects), capacity)
         self.presenceState = .disabled
     }
@@ -193,7 +193,7 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
         self.capabilities = capabilities
         self.payloadReader = ProtocolPayloadReader(codec: wireCodec.constrained(to: maximumPayloadBytes))
-        self.requests = ProtocolRequestLedger(limit: maximumPendingCorrelations)
+        self.requests.limitRequests(to: maximumPendingCorrelations)
         self.maximumObjects = min(max(0, maximumObjects), capacity)
         self.presenceState = presencePolicy == .enabled ? .active : .disabled
     }

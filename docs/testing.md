@@ -20,6 +20,12 @@ contains orchestration scripts and fixtures outside SwiftPM test discovery.
 Test targets use recursive directory ownership; individual Swift test files
 must not be added to a manifest source allowlist or exclusion list.
 
+Tests can stop independent in-process brokers in parallel. `TestMQTTBroker.stop()`
+waits for the listener to close on its dedicated NIO thread so a replacement can
+bind the port. It schedules event loop shutdown and returns without waiting for
+Dispatch to finalize the group. Observe client disconnects explicitly when they
+are part of the assertion.
+
 The versioned, typed execution manifest is the sole source of truth for
 commands, filters, deadlines, expected duration, cadence, required local/CI
 gates, network/broker/hardware policy, resource ownership, isolation lanes,
@@ -467,6 +473,21 @@ host:
 4. Exercise TLS with a test CA and verify rejection of an untrusted endpoint.
 5. Attach logs, result bundle, wire captures, and the completed version record
    to the release ticket.
+
+On macOS, tests that keep large fixed-capacity runtime fixtures across calls use
+the `LargeStack` trait. It gives their Swift jobs 4 MiB of stack in debug builds
+where the compiler can materialize several copies. The host creation and session
+stack measurements run separately and retain their 400 KiB and 100 KiB limits.
+
+For the untrusted TLS check, record the broker's handshake error and verify it
+received no MQTT CONNECT. On macOS, Network.framework can withhold the failure
+from MQTTNIO until the connection deadline. Axoloty forwards a connection error
+as soon as MQTTNIO supplies one. If the timer wins, the result is
+`brokerUnavailable` after `connectionTimeoutMS` (10 seconds by default).
+That timeout alone cannot distinguish a trust failure from an unreachable
+broker. For 1.x we keep system trust and full certificate verification and
+make no guarantee of an immediate certificate-specific error
+([#1418](https://github.com/phynics/axoloty/issues/1418)).
 
 Legacy CoatySwift 2.4.0 may be run as an informational oracle when investigating
 a historical discrepancy. Its failure does not override a documented CoatyJS

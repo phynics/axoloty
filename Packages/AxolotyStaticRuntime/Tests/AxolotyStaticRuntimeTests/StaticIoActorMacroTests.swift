@@ -4,6 +4,7 @@ import AxolotyProtocol
 import AxolotyObjectModel
 import AxolotyStaticRuntime
 import AxolotyWire
+import AxolotyStackTestSupport
 import Testing
 
 private struct MacroJSONValue: JSONIoValue {
@@ -130,7 +131,7 @@ private func registeredEntry<Handler: StaticIoActorHandler>(
     type.staticIoHandlerEntry
 }
 
-@Suite("Static IO actor macro", .serialized)
+@Suite("Static IO actor macro", LargeStack(), .serialized)
 struct StaticIoActorMacroTests {
     @Test("heterogeneous generated handlers dispatch through generic registration")
     func heterogeneousHandlersDispatch() {
