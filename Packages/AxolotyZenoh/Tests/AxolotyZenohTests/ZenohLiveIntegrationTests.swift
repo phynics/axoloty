@@ -297,7 +297,7 @@ struct ZenohLiveIntegrationTests {
         while ContinuousClock.now < deadline {
             let (peer, _) = try makeCPeer(mode: "publish", route: route)
             try peer.run()
-            peer.waitUntilExit()
+            try await waitForProcessExit(peer, description: "C publisher shutdown")
             if peer.terminationStatus != 0 {
                 Issue.record("independent C publisher exited with status \(peer.terminationStatus)")
                 return
@@ -315,8 +315,8 @@ struct ZenohLiveIntegrationTests {
         try peer.run()
         let output = CPeerOutput(pipe: outputPipe)
         defer {
+            outputPipe.fileHandleForReading.readabilityHandler = nil
             if peer.isRunning { peer.terminate() }
-            peer.waitUntilExit()
         }
         try await waitFor("independent C subscriber readiness") { output.text.contains("READY") }
 
@@ -418,12 +418,8 @@ struct ZenohLiveIntegrationTests {
         let initialRouter = try startDedicatedRouter(at: routerPath, endpoint: dedicatedEndpoint)
         var restartedRouter: Process?
         defer {
-            if initialRouter.isRunning { kill(initialRouter.processIdentifier, SIGKILL) }
-            initialRouter.waitUntilExit()
-            if let restartedRouter {
-                if restartedRouter.isRunning { kill(restartedRouter.processIdentifier, SIGKILL) }
-                restartedRouter.waitUntilExit()
-            }
+            await stopRouter(initialRouter)
+            if let restartedRouter { await stopRouter(restartedRouter) }
         }
         try await Task.sleep(for: .milliseconds(300))
 
@@ -450,7 +446,7 @@ struct ZenohLiveIntegrationTests {
         }
 
         kill(initialRouter.processIdentifier, SIGKILL)
-        initialRouter.waitUntilExit()
+        try await waitForProcessExit(initialRouter, description: "initial router shutdown")
         let enteredRecovery = await eventually { await sender.state() == .reconnecting }
         #expect(enteredRecovery)
 
@@ -547,10 +543,7 @@ struct ZenohLiveIntegrationTests {
             router.standardError = FileHandle.nullDevice
             try router.run()
             print("ZENOH_LIVE_RESTART_STAGE router-restarted pid=\(router.processIdentifier)")
-            defer {
-                if router.isRunning { kill(router.processIdentifier, SIGKILL) }
-                router.waitUntilExit()
-            }
+            defer { await stopRouter(router) }
             let routerRestored = await eventually {
                 bindingRouterCount(binding) > 0 && bindingRouterCount(subscriber) > 0
             }
@@ -580,7 +573,7 @@ struct ZenohLiveIntegrationTests {
             await subscriber.stop()
             print("ZENOH_LIVE_RESTART_STAGE subscriber-stopped")
             if router.isRunning { kill(router.processIdentifier, SIGKILL) }
-            router.waitUntilExit()
+            try await waitForProcessExit(router, description: "replacement router shutdown")
             print("ZENOH_LIVE_RESTART_STAGE router-stopped")
             #expect(sessionsDetectedLoss, "Zenoh sessions did not report router absence")
             #expect(runtimeEnteredRecovery, "runtime did not enter reconnecting before router restart")
@@ -663,21 +656,29 @@ struct ZenohLiveIntegrationTests {
         throw ZenohLiveTestFailure.timeout(description)
     }
 
-    private func waitForProcessExit(
+    func stopRouter(_ router: Process) async {
+        guard router.isRunning else { return }
+        kill(router.processIdentifier, SIGKILL)
+        do {
+            try await waitForProcessExit(router, description: "router shutdown")
+        } catch {
+            Issue.record(error)
+        }
+    }
+
+    // On macOS waitUntilExit() can block a cooperative thread even after
+    // Foundation has reported the child's termination status.
+    func waitForProcessExit(
         _ process: Process,
         description: String,
         timeout: Duration = .seconds(10)
     ) async throws {
-        let deadline = ContinuousClock.now + timeout
-        while process.isRunning, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+        do {
+            try await waitFor(description, timeout: timeout) { !process.isRunning }
+        } catch {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            throw error
         }
-        guard !process.isRunning else {
-            process.terminate()
-            process.waitUntilExit()
-            throw ZenohLiveTestFailure.timeout(description)
-        }
-        process.waitUntilExit()
     }
 
     private func bindingRouterCount(_ binding: ZenohBinding) -> UInt32 {
@@ -931,7 +932,10 @@ private final class CPeerOutput: @unchecked Sendable {
     init(pipe: Pipe) {
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             guard let self else { return }
             self.lock.withLock { self.storage += String(decoding: data, as: UTF8.self) }
         }

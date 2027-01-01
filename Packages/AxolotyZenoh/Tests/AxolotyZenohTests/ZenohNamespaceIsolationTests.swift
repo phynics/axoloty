@@ -43,12 +43,8 @@ extension ZenohLiveIntegrationTests {
         let initialRouter = try isoStartRouter(at: routerPath, endpoint: dedicatedEndpoint)
         var restartedRouter: Process?
         defer {
-            if initialRouter.isRunning { kill(initialRouter.processIdentifier, SIGKILL) }
-            initialRouter.waitUntilExit()
-            if let restartedRouter {
-                if restartedRouter.isRunning { kill(restartedRouter.processIdentifier, SIGKILL) }
-                restartedRouter.waitUntilExit()
-            }
+            await stopRouter(initialRouter)
+            if let restartedRouter { await stopRouter(restartedRouter) }
         }
         try await Task.sleep(for: .milliseconds(300))
 
@@ -242,7 +238,7 @@ extension ZenohLiveIntegrationTests {
 
             // 4. Kill and restart zenohd on the same endpoint -> verify recovery and post-restart isolation.
             kill(initialRouter.processIdentifier, SIGKILL)
-            initialRouter.waitUntilExit()
+            try await waitForProcessExit(initialRouter, description: "initial router shutdown")
             let reconnectDeadline = ContinuousClock.now + .seconds(12)
             var reconnecting = false
             while ContinuousClock.now < reconnectDeadline {

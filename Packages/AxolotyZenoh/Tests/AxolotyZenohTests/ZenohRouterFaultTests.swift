@@ -131,7 +131,7 @@ extension ZenohLiveIntegrationTests {
             let before = try await fixture.publishUntilStuck(size: size)
             let waiting = call("second")
             #expect(await eventually { await runtime.diagnosticsSnapshot().pendingRequests == 2 })
-            fixture.router.kill()
+            try await fixture.killRouter()
             #expect(await eventually(timeout: lossLimit) { await runtime.state() == .reconnecting })
             await #expect(throws: RuntimeRequestError.disconnected) { try await open.value }
             await #expect(throws: RuntimeRequestError.disconnected) { try await waiting.value }
@@ -151,7 +151,7 @@ extension ZenohLiveIntegrationTests {
     @Test("a receive error when the router returns needs a reconnect", .timeLimit(.minutes(2)))
     func receiveErrorWhenRouterReturns() async throws {
         try await withFaultFixture { fixture in
-            fixture.router.kill()
+            try await fixture.killRouter()
             #expect(await eventually(timeout: lossLimit) { await fixture.runtime.state() == .reconnecting })
             let failures = await fixture.runtime.diagnosticsSnapshot().transportFailures
             fixture.session.failFirstPollAfterRouterReturn()
@@ -282,9 +282,16 @@ private final class RouterFaultFixture: Sendable {
         try await startRecorder()
     }
 
+    func killRouter() async throws {
+        // Foundation can block indefinitely in waitUntilExit() after SIGKILL
+        // of a stopped process on macOS. Keep the test deadline effective.
+        guard let killed = router.kill() else { return }
+        try await suite.waitForProcessExit(killed, description: "the killed router to exit")
+    }
+
     func stop() async {
         // A stuck send ends only when the router reads or dies.
-        router.kill()
+        do { try await killRouter() } catch { Issue.record(error) }
         calls.release()
         await runtime.close()
         await responder?.close()
@@ -538,30 +545,35 @@ private final class FaultyRouter: Sendable {
         guard let pid = process.withLock({ $0?.processIdentifier }) else { return }
         send(SIGSTOP)
         DispatchQueue.global().asyncAfter(deadline: .now() + 75) { [weak self] in
-            guard let self, process.withLock({ $0?.processIdentifier }) == pid else { return }
-            kill()
+            self?.kill(matching: pid)
         }
     }
 
     func resume() { send(SIGCONT) }
 
-    func kill() {
-        send(SIGKILL)
-        process.withLock { router in
-            router?.waitUntilExit()
-            router = nil
+    @discardableResult
+    func kill(matching pid: Int32? = nil) -> Process? {
+        process.withLock { current in
+            guard let router = current, pid == nil || router.processIdentifier == pid else { return nil }
+            current = nil
+            send(SIGKILL, to: router)
+            return router
         }
     }
 
     private func send(_ signal: Int32) {
         process.withLock { router in
-            guard let router, router.isRunning else { return }
-            #if os(Linux)
-            _ = Glibc.kill(router.processIdentifier, signal)
-            #else
-            _ = Darwin.kill(router.processIdentifier, signal)
-            #endif
+            if let router { send(signal, to: router) }
         }
+    }
+
+    private func send(_ signal: Int32, to router: Process) {
+        guard router.isRunning else { return }
+        #if os(Linux)
+        _ = Glibc.kill(router.processIdentifier, signal)
+        #else
+        _ = Darwin.kill(router.processIdentifier, signal)
+        #endif
     }
 
     deinit { kill() }
