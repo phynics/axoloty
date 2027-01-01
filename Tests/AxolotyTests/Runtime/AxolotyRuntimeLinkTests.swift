@@ -380,6 +380,11 @@ private final class LinkTestClock: Sendable {
 }
 
 private extension ProtocolExecutor {
+    var orderedResourcesReleased: Bool {
+        orderedReaders.isEmpty && orderedDeadline == nil && orderedDeadlineTask == nil
+            && links.openDiscovers.isEmpty && links.unsentRepetitions.isEmpty
+    }
+
     // Observe retained publications without a link report or a subsequent
     // Discover, either of which could clean up an already closed request.
     func readerCacheBytes() -> Int {
@@ -621,6 +626,8 @@ extension AxolotyRuntimeLinkTests {
             let bytes = await runtime.executor.readerCacheBytes()
             return bytes == 0 && clock.sleeperCount == 0
         }
+        #expect(await runtime.executor.orderedResourcesReleased)
+        #expect(await runtime.conformanceObservation().state.pendingCorrelationIDs.isEmpty)
         #expect(await runtime.diagnosticsSnapshot().pendingRequests == 0)
         await runtime.close()
     }

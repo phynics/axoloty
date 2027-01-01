@@ -32,15 +32,19 @@ guarantee. A run can recover and still lose messages. Count both.
 
 ## Delivery order
 
-Progress on 31 December 2026:
+Progress on 1 January 2027:
 
 - **Step A is ready in Core.** [#1379](https://github.com/phynics/axoloty/issues/1379) and [#1380](https://github.com/phynics/axoloty/issues/1380) are in 1.10.0.
   Embedded [#200](https://github.com/phynics/axoloty-embedded/issues/200) and [#201](https://github.com/phynics/axoloty-embedded/issues/201) still need the new pin and a
   qualification of each profile.
-- **Steps B and C have experimental host APIs.** [#1371](https://github.com/phynics/axoloty/issues/1371) and
-  [#1382](https://github.com/phynics/axoloty/issues/1382) stay open for consumer evidence.
-- **Step D is blocked** by step A and by the dashboard work in Embedded [#202](https://github.com/phynics/axoloty-embedded/issues/202).
-  Its verdict checks ([#203](https://github.com/phynics/axoloty-embedded/issues/203)) are done.
+- **Steps B and C remain experimental.** A [tracking snapshot](./proposals/tracking-trial.md#the-deadline)
+  cannot establish when a displaced peer last renewed. The [dashboard comparison](https://github.com/phynics/axoloty-embedded/issues/202)
+  eliminated polling and stream merging but retained one recovery timer.
+  [The reader report](./proposals/scoped-reader-trial.md#consumer-results) explains why neither consumer can switch yet.
+- **Step D needs a qualified firmware candidate.** Embedded finished the
+  dashboard comparison and the [verdict checks](https://github.com/phynics/axoloty-embedded/issues/203).
+  [The physical trial](https://github.com/phynics/axoloty-embedded/issues/204) still needs
+  both observers to recover through the same 100 outages.
 - **Step E2 has a first result.** The command tests ([#1383](https://github.com/phynics/axoloty/issues/1383)) are done. In the
   [catalogue comparison](https://github.com/phynics/axoloty/issues/1384#issuecomment-8244357516) Gnostic could not remove
   any code, so it keeps its fallback. A [rerun](https://github.com/phynics/axoloty/issues/1384#issuecomment-8249719198)

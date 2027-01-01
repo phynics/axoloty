@@ -188,3 +188,51 @@ controls with the original cases.
 ```sh
 heavy make test-one FILTER='orderedReader|scopedReader|ReaderProjectionTests'
 ```
+
+## Consumer results
+
+Keep the reader and the [tracking snapshot](./tracking-trial.md#the-deadline)
+experimental. Both consumer fixtures used scripted frames. The
+[physical trial](./v2-sensor-trial.md) tests recovery of an unleased sensor.
+Even a successful run cannot establish a catalogue deadline for leased peers.
+
+### Persistent dashboard
+
+In [Embedded's comparison](https://github.com/phynics/axoloty-embedded/blob/efb197bdaa1bcc60391e107d80c78eb2957603ae/docs/sensor-watch-ordered-reader.md),
+the reader reduced application coordination from 91 lines to 53 and
+long-lived tasks from five to two. The dashboard stopped polling and
+merging streams. It still needs a recovery timer in the second task because
+cancelling a pending read ends the attachment. That misses the
+[application target](./v2-plan.md#e2-prove-the-reduction-in-application-code).
+
+A departure before the first observation still permits a late answer to
+introduce the departed peer. [#1408](https://github.com/phynics/axoloty/issues/1408)
+also records the clock, retained state and repeat-cache information that
+the external fixture cannot inspect. The [Core clock test](../../Tests/AxolotyTests/Runtime/OrderedReaderTests.swift)
+uses an internal clock to expire two leases and a Discover on one tick
+across a UInt32 wrap. The [capacity tests](../../Tests/AxolotyTests/Runtime/OrderedReaderCapacityTests.swift)
+fill the shared key, change and byte limits separately and check that the
+other readers can still drain. These tests give the fixture no new API.
+
+### Borrowed catalogue
+
+[Gnostic's paired runs](https://github.com/phynics/axoloty/issues/1384#issuecomment-8244357516)
+distinguished the two [G8 histories](./tracking-trial.md#the-deadline)
+when the reader attached before the first announcement. It removed the
+lost provider at 45,975 ms and kept the healthy provider visible. A snapshot
+alone cannot distinguish those histories by the deadline. A late reader
+missed the original lease. With Discover answers lost, the healthy provider
+stayed invisible until about 55,010 ms. The prototype added 141 lines and
+removed no production code.
+
+The [rerun](https://github.com/phynics/axoloty/issues/1384#issuecomment-8249719198)
+on `fb5530ba` covered withdrawals and bursts only. A provider-only withdrawal
+removed both known objects. The reader handled 257 objects with raised
+limits. With defaults, 64 back-to-back objects caused one reset in each
+run because markers also consume batches. The dashboard and catalogue reader
+experiments on `fb5530ba` used the same runtime sources as 1.10.0.
+
+Keep the catalogue fallback, periodic Discover and ordinary withdrawal
+stream. The rerun did not cover the late answer after an unseen departure,
+overlapping lookups or the full catalogue comparison. Retiring the fallback
+still requires [Gnostic confirmation](https://github.com/phynics/axoloty/issues/1371#issuecomment-8115689280).
