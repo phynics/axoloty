@@ -34,17 +34,24 @@ guarantee. A run can recover and still lose messages. Count both.
 
 Progress on 1 January 2027:
 
-- **Step A is ready in Core.** [#1379](https://github.com/phynics/axoloty/issues/1379) and [#1380](https://github.com/phynics/axoloty/issues/1380) are in 1.10.0.
-  Embedded [#200](https://github.com/phynics/axoloty-embedded/issues/200) and [#201](https://github.com/phynics/axoloty-embedded/issues/201) still need the new pin and a
-  qualification of each profile.
+- **Step A is complete.** Core 1.10.0 shipped [#1379](https://github.com/phynics/axoloty/issues/1379)
+  and [#1380](https://github.com/phynics/axoloty/issues/1380).
+  [Embedded adopted the release](https://github.com/phynics/axoloty-embedded/pull/233)
+  and qualified both ESP32-C6 sensor profiles. All four firmware profiles
+  reproduced byte for byte. The two previous Zenoh certificates were superseded.
 - **Steps B and C remain experimental.** A [tracking snapshot](./proposals/tracking-trial.md#the-deadline)
   cannot establish when a displaced peer last renewed. The [dashboard comparison](https://github.com/phynics/axoloty-embedded/issues/202)
   eliminated polling and stream merging but retained one recovery timer.
-  [The reader report](./proposals/scoped-reader-trial.md#consumer-results) explains why neither consumer can switch yet.
-- **Step D needs a qualified firmware candidate.** Embedded finished the
-  dashboard comparison and the [verdict checks](https://github.com/phynics/axoloty-embedded/issues/203).
-  [The physical trial](https://github.com/phynics/axoloty-embedded/issues/204) still needs
-  both observers to recover through the same 100 outages.
+  The [reader now supports timed reads](./proposals/scoped-reader-trial.md#persistent-dashboard)
+  and reports early departures for an exact source and object ([#1408](https://github.com/phynics/axoloty/issues/1408)).
+  Rerun the dashboard to see whether it can drop the timer.
+- **Step D waits for the [silent-router fix](https://github.com/phynics/axoloty-embedded/issues/231).**
+  [Embedded's work order](https://github.com/phynics/axoloty-embedded/issues/162)
+  puts the direct publishing checks first, then requires hardware evidence for
+  a router that keeps TCP open but stops responding. The qualification cut a
+  relay 100 times with the router running and used fresh observers. The
+  [physical trial](https://github.com/phynics/axoloty-embedded/issues/204)
+  must restart the router 100 times while the original observer stays attached.
 - **Step E2 has a first result.** The command tests ([#1383](https://github.com/phynics/axoloty/issues/1383)) are done. In the
   [catalogue comparison](https://github.com/phynics/axoloty/issues/1384#issuecomment-8244357516) Gnostic could not remove
   any code, so it keeps its fallback. A [rerun](https://github.com/phynics/axoloty/issues/1384#issuecomment-8249719198)
@@ -62,7 +69,7 @@ define the expected observations.
 | B | Core [#1371](https://github.com/phynics/axoloty/issues/1371) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) | S1–S7. Replay the same inputs with 1.8.0 sampling, 1.9.0’s flag and the experimental read. Measure what each can tell the consumer. |
 | E1 | Gnostic [#784](https://github.com/phynics/Gnostic/issues/784#issuecomment-7951100499) | Try scoped Discover, Query and Call on 1.8.0. Count manual correlations, waiters, cancellation and payload work before and after. Report each unported path. |
 | C | Core [#1382](https://github.com/phynics/axoloty/issues/1382) with [the persistent dashboard](https://github.com/phynics/axoloty-embedded/issues/202) and Gnostic | W1–W8 and L1–L5. Test a paused reader across reconnect and a full queue followed by silence first. Reuse existing scopes. Record any fact the consumer cannot observe. |
-| D | Embedded [#203](https://github.com/phynics/axoloty-embedded/issues/203) and [#204](https://github.com/phynics/axoloty-embedded/issues/204) after A and C | Prove the verdict rejects injected faults before running the [paired observers](./proposals/v2-sensor-trial.md). Report each observer’s worst cycle. Complete loss accounting needs [#183](https://github.com/phynics/axoloty-embedded/issues/183) and queue peaks need [#186](https://github.com/phynics/axoloty-embedded/issues/186). |
+| D | Embedded [#203](https://github.com/phynics/axoloty-embedded/issues/203) and [#204](https://github.com/phynics/axoloty-embedded/issues/204) after A, C and [#231](https://github.com/phynics/axoloty-embedded/issues/231) | Prove the verdict rejects injected faults before running the [paired observers](./proposals/v2-sensor-trial.md). Report each observer’s worst cycle. Complete loss accounting needs [#183](https://github.com/phynics/axoloty-embedded/issues/183) and queue peaks need [#186](https://github.com/phynics/axoloty-embedded/issues/186). |
 | E2 | Core [#1384](https://github.com/phynics/axoloty/issues/1384) and [#1383](https://github.com/phynics/axoloty/issues/1383) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) and [#933](https://github.com/phynics/Gnostic/issues/933) after B, C and E1 | G1–G9 and the command tests. Compare catalogue decisions and actual provider effects under identical faults. Count application code across every helper. Stop on a false eviction, hidden loss or replay. |
 | F | [Product owners](https://github.com/phynics/axoloty/issues/1381) after D and E2 | Review both reports, mixed-version compatibility, migration and rollback. Publish only the claims the evidence supports. Each release still needs approval. |
 
@@ -104,6 +111,8 @@ Neither follows from adopting v2.
   a long application run and a decision on [proposed ADR 0027](./adr/0027-stable-zenoh-host-product.md).
   [Encryption and identity](https://github.com/phynics/axoloty/issues/1285)
   wait for a design that includes devices under [ADR 0025](./adr/0025-zenoh-encryption-waits-for-devices.md).
+- **Apple MQTT.** [#1411](https://github.com/phynics/axoloty/issues/1411) tracks slow
+  connection refusal on macOS. The iPhone trial has separate acceptance criteria.
 - **Timeline composition.** Test [foreground use, lock and resume on an iPhone](https://github.com/phynics/axoloty/issues/1372).
   Linux trials showed that [an old MQTT will can arrive after a restart](https://github.com/phynics/axoloty/issues/1373)
   and that [two runtimes can share an identity without forwarding messages](https://github.com/phynics/axoloty/issues/1374).

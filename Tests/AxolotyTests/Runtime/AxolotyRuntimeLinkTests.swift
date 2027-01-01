@@ -632,3 +632,190 @@ extension AxolotyRuntimeLinkTests {
         await runtime.close()
     }
 }
+
+extension AxolotyRuntimeLinkTests {
+    @Test("Timed reads share a sleeper and leave their registrations available during silence", .timeLimit(.minutes(1)))
+    func orderedReaderTimedWait() async throws {
+        let controlled = clock.clock
+        let runtime = AxolotyRuntime(
+            definition: try makeDefinition(), transport: transport,
+            nowMS: controlled.nowMS, sleepUntilMS: controlled.sleepUntilMS
+        )
+        try await runtime.start()
+        defer { await runtime.close() }
+        let idle = await runtime.orderedReaderSnapshot()
+        #expect(idle.registrations == 0)
+        try await runtime.withOrderedReader(objectTypes: ["test.Object"]) { first in
+            try await runtime.withOrderedReader(objectTypes: ["test.Object"]) { second in
+                #expect(first.nowMS == 1_000)
+                let a = Task { try await first.next(untilMS: 1_100) }
+                let b = Task { try await second.next(untilMS: 1_200) }
+                defer { a.cancel(); b.cancel() }
+                try await waitUntil("both timed reads") {
+                    await runtime.orderedReaderSnapshot().timedReads == 2 && clock.sleeperCount == 1
+                }
+                await #expect(throws: RuntimeOrderedReader.Failure.busy) { try await first.next() }
+                clock.advance(by: 100)
+                guard case .deadline = try await a.value else { Issue.record("expected first deadline"); return }
+                let pending = await runtime.orderedReaderSnapshot()
+                #expect(pending.timedReads == 1)
+                #expect(pending.hasDeadlineTask)
+                #expect(pending.registrations == 2)
+                clock.advance(by: 100)
+                guard case .deadline = try await b.value else { Issue.record("expected second deadline"); return }
+                #expect(await runtime.orderedReaderSnapshot().hasDeadlineTask == false)
+                let round = try await first.discover(payload: Array("{}".utf8), timeoutMS: 500)
+                // Equality is late. A queued value still belongs to a later read.
+                guard case .deadline = try await first.next(untilMS: 1_200) else {
+                    Issue.record("same-tick start incorrectly consumed"); return
+                }
+                clock.advance(by: 2)
+                guard case .batch(let start) = try await first.next(untilMS: 1_201) else {
+                    Issue.record("lost earlier commit"); return
+                }
+                #expect(start.round == round)
+                #expect(start.ordinal == 1)
+                #expect(start.commitMS == 1_200)
+            }
+        }
+        #expect(await runtime.orderedReaderSnapshot() == idle)
+        try await waitUntil("reader clock quiescence") { clock.sleeperCount == 0 }
+    }
+
+    @Test("A read can wake between presence sweeps across a receipt clock wrap", .timeLimit(.minutes(1)))
+    func orderedReaderTimedPresence() async throws {
+        let controlled = clock.clock
+        let start = UInt64(UInt32.max) - 2
+        clock.advance(by: start - controlled.nowMS())
+        let runtime = AxolotyRuntime(
+            definition: try presenceBuilder().finish(), transport: TestTransport(wireProfile: .axoloty1CBOR),
+            nowMS: controlled.nowMS, sleepUntilMS: controlled.sleepUntilMS
+        )
+        try await runtime.start()
+        defer { await runtime.close() }
+        try await runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+            let wait = Task { try await reader.next(untilMS: start + 5) }
+            defer { wait.cancel() }
+            try await waitUntil("presence and reader timers") { clock.sleeperCount == 2 }
+            clock.advance(by: 5)
+            guard case .deadline = try await wait.value else {
+                Issue.record("missing deadline across wrap")
+                return
+            }
+            #expect(reader.nowMS == start + 5)
+            #expect(clock.sleeperCount == 1)
+            #expect(await runtime.orderedReaderSnapshot().hasDeadlineTask == false)
+        }
+    }
+
+    @Test("A timed read does not retire Discover or consume a later answer",
+          .timeLimit(.minutes(1)), arguments: [4_999, 5_000, 5_001])
+    func orderedReaderReadBoundary(elapsed: Int) async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        defer { await runtime.close() }
+        try await runtime.withOrderedReader(objectTypes: ["test.Object"]) { reader in
+            let round = try await reader.discover(payload: Array("{}".utf8), timeoutMS: 10_000)
+            _ = try await reader.next()
+            try await runtime.expectPublications(2, on: base)
+            let segment = try #require(await base.publications().last?.route.split(separator: "/").last)
+            let id = try #require(UUID16(parsing: String(segment)))
+            let wait = Task { try await reader.next(untilMS: 6_000) }
+            defer { wait.cancel() }
+            try await waitUntil("read suspended") { await runtime.orderedReaderSnapshot().timedReads == 1 }
+            clock.advance(by: UInt64(elapsed))
+            let answer = try resolve(from: firstHost, objectID: firstHost, round: id)
+            try #require(await runtime.receive(answer) == .accepted)
+            let result = try await wait.value
+            switch result {
+            case .batch(let batch):
+                #expect(elapsed == 4_999)
+                #expect(batch.round == round)
+            case .deadline:
+                #expect(elapsed >= 5_000)
+                #expect(try await reader.next()?.round == round)
+            case .end:
+                Issue.record("timed read ended the attachment")
+            }
+            let snapshot = await runtime.orderedReaderSnapshot()
+            #expect(snapshot.rounds == 1)
+            #expect(snapshot.bytes == 2)
+            #expect(snapshot.keys == 1)
+            #expect(snapshot.repeatEntries == 1)
+            #expect(snapshot.timedReads == 0)
+            #expect(snapshot.batches == 0)
+            #expect(snapshot.changes == 0)
+        }
+    }
+
+    @Test("A timed read cancelled in silence retires the last timer", .timeLimit(.minutes(1)))
+    func orderedReaderCancelTimedRead() async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        defer { await runtime.close() }
+        let idle = await runtime.orderedReaderSnapshot()
+        try await runtime.withOrderedReader(objectTypes: ["test.Object"]) { reader in
+            let task = Task { try await reader.next(untilMS: 2_000) }
+            try await clock.waitForSleeper()
+            task.cancel()
+            guard case .end = try await task.value else { Issue.record("expected cancelled read"); return }
+            #expect(await runtime.orderedReaderSnapshot() == idle)
+            try await waitUntil("cancelled sleeper") { clock.sleeperCount == 0 }
+        }
+    }
+}
+
+extension AxolotyRuntimeLinkTests {
+    @Test("Report the repeat cache boundary and suppressed answers only to their round",
+          .timeLimit(.minutes(1)), arguments: [true, false])
+    func orderedReaderRepeatNotices(full: Bool) async throws {
+        let runtime = try makeRuntime()
+        try await runtime.start()
+        defer { await runtime.close() }
+        let baseline = await runtime.orderedReaderSnapshot()
+        try await runtime.withOrderedReader(
+            objectTypes: ["test.Object"], sourceID: firstHost, objectID: firstHost, limits: .init(keys: 1)
+        ) { reader in
+            let round = try await reader.discover(payload: Array("{}".utf8), timeoutMS: 5_000)
+            _ = try await reader.next()
+            try await runtime.expectPublications(2, on: base)
+            let segment = try #require(await base.publications().last?.route.split(separator: "/").last)
+            let id = try #require(UUID16(parsing: String(segment)))
+            let key = RuntimeOrderedReader.Key(sourceID: firstHost, objectID: firstHost)
+            if full {
+                for index in 100...355 {
+                    let other = try #require(UUID16(parsing: "33333333-1111-4111-8111-100000000\(index)"))
+                    let reply = try resolve(from: other, objectID: firstHost, round: id)
+                    try #require(await runtime.receive(reply) == .accepted)
+                }
+                let notice = try await reader.next()
+                guard let batch = notice else {
+                    Issue.record("missing full-cache notice")
+                    return
+                }
+                #expect(batch.change == .repeatCacheFull)
+                #expect(batch.round == round)
+                #expect(batch.event == nil)
+                #expect(await runtime.orderedReaderSnapshot().repeatEntries == 256)
+            }
+            let first = try resolve(from: firstHost, objectID: firstHost, type: full ? "test.Object" : "other", round: id)
+            try #require(await runtime.receive(first) == .accepted)
+            if full { #expect(try await reader.next()?.change == .answered(key)) }
+            transport.report(1, hasNewLink: true)
+            try await waitUntil("link and deadline timers") { clock.sleeperCount == 2 }
+            clock.advance(by: 100)
+            try await runtime.expectPublications(4, on: base)
+            let repeated = try resolve(from: firstHost, objectID: firstHost, round: id)
+            let receipt = await runtime.receive(repeated)
+            #expect(receipt == (full ? .accepted : .ignored))
+            await reader.finish(round: round)
+            let next = try await reader.next()
+            let expected: RuntimeOrderedReader.Change = full ? .answered(key) : .repeatSuppressed(key)
+            try #require(next?.change == expected)
+            #expect(next?.round == round)
+            #expect(try await reader.next()?.change == .ended(.completed))
+            #expect(await runtime.orderedReaderSnapshot().repeatEntries == 0)
+        }
+        #expect(await runtime.orderedReaderSnapshot() == baseline)
+    }
+}

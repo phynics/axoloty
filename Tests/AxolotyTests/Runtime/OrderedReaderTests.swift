@@ -493,3 +493,51 @@ extension AxolotyRuntimeTests {
         }
     }
 }
+
+extension AxolotyRuntimeTests {
+    @Test("A provisioned peer can leave before its first answer without hiding later readings",
+          .timeLimit(.minutes(1)), arguments: [false, true])
+    func orderedReaderUnseenDeparture(provider: Bool) async throws {
+        let host = try ScopedReaderHost()
+        let runtime = host.runtime
+        let key = Reader.Key(sourceID: host.first, objectID: host.second)
+        try await host.run(owned: false) {
+            try await runtime.withOrderedReader(
+                objectTypes: ["coaty.IoSource"], sourceID: host.first, objectID: host.second,
+                channel: "sensor", limits: .init(keys: 1)
+            ) { reader in
+                let round = try await reader.discover(payload: [0xa0], timeoutMS: 5_000)
+                _ = try await reader.read()
+                try await waitUntil("Discover sent") { await host.transport.sentCount() == 1 }
+                let route = try #require(await host.transport.publications().first?.route)
+                let segment = try #require(route.split(separator: "/").last)
+                let id = try #require(UUID16(parsing: String(segment)))
+                let removal = try RuntimeWirePayload.deadvertise(
+                    uuid: provider ? host.first : host.second, profile: .axoloty1CBOR
+                )
+                let value = try RuntimeWirePayload.advertiseEnvelope(object: presenceObject(host.second), profile: .axoloty1CBOR)
+                let late = try host.frame(.resolve, value, correlation: id)
+                let unrelated = try host.frame(.deadvertise, removal, source: host.second)
+                try #require(await runtime.receive(unrelated) == .accepted)
+                #expect(await runtime.orderedReaderSnapshot().keys == 0)
+                try #require(await runtime.receive(try host.frame(.deadvertise, removal)) == .accepted)
+                let pending = await runtime.orderedReaderSnapshot()
+                #expect(pending.keys == 1)
+                #expect(pending.batches == 1)
+                #expect(pending.changes == 1)
+                #expect(pending.bytes == removal.count + 1)
+                try #require(await runtime.receive(late) == .accepted)
+                try #require(await runtime.receive(try host.frame(.channel, value, channel: "sensor")) == .accepted)
+                try #require(await runtime.receive(late) == .accepted)
+                await reader.finish(round: round)
+                let departure = try await reader.read()
+                try #require(departure.change == .removed([key], .withdrawn))
+                #expect(departure.event?.context.sourceID == host.first)
+                let reading = try await reader.read()
+                try #require(reading.change == .reading(key))
+                #expect(try await reader.read().change == .ended(.completed))
+            }
+            await host.checkDetached()
+        }
+    }
+}

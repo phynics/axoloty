@@ -86,11 +86,12 @@ extension ProtocolExecutor {
         }
     }
 
-    /// Presence already sweeps on its own clock. Other runtimes need at most
-    /// one sleeper, even when no frame arrives after the last Discover.
-    private func scheduleOrderedDeadline() {
-        guard presencePolicy == .disabled else { return }
-        let next = orderedReaders.compactMap { $0.round?.deadline }.min()
+    /// Presence sweeps service rounds on enabled hosts. Timed reads need a
+    /// precise wake even between sweeps or during a transport interruption.
+    func scheduleOrderedDeadline() {
+        let read = orderedReaders.compactMap { $0.readDeadline }.min()
+        let round = presencePolicy == .disabled ? orderedReaders.compactMap { $0.round?.deadline }.min() : nil
+        let next = [read, round].compactMap { $0 }.min()
         guard next != orderedDeadline else { return }
         orderedDeadlineTask?.cancel()
         orderedDeadline = next
@@ -99,8 +100,13 @@ extension ProtocolExecutor {
         orderedDeadlineTask = Task { [weak self, clock = presenceClock] in
             await clock.sleepUntilMS(next)
             guard !Task.isCancelled else { return }
-            await self?.expireOrderedRounds(at: clock.nowMS())
+            await self?.wakeOrderedReaders(at: clock.nowMS())
         }
+    }
+
+    private func wakeOrderedReaders(at now: UInt64) {
+        for reader in orderedReaders { expireOrderedRead(reader, at: now) }
+        expireOrderedRounds(at: now)
     }
 
     /// Transport epoch and recovery generation serve different purposes.

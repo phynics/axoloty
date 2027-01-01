@@ -58,9 +58,10 @@ extension ProtocolExecutor {
                     change = .answered(key)
                 case .channel:
                     guard let channel = reader.channel, let delivered = event.context.channelIdentifier,
-                          channel.utf8.elementsEqual(delivered.utf8),
-                          reader.keys[key] != .withdrawn else { continue }
-                    membership = reader.keys[key] ?? .known(nil)
+                          channel.utf8.elementsEqual(delivered.utf8) else { continue }
+                    // New readings are independent of the fence against stale Resolve.
+                    let prior = reader.keys[key]
+                    membership = prior == .withdrawn ? .known(nil) : prior ?? .known(nil)
                     change = .reading(key)
                 default:
                     continue
@@ -128,7 +129,12 @@ extension ProtocolExecutor {
     private func observeOrderedWithdrawal(
         _ envelope: WireReader, source: UUID16, event: RuntimeEventValue, now: UInt64
     ) {
-        for reader in orderedReaders where !reader.keys.isEmpty {
+        for reader in orderedReaders where reader.source == nil || reader.source == source {
+            // Deadvertise carries no type. Only an exact subscription identifies
+            // a peer object before the reader has seen it.
+            let provisioned = reader.source == source ? reader.object : nil
+            guard provisioned != nil || !reader.keys.isEmpty else { continue }
+            var namesObject = false
             // The scratch set is bounded by the registered keys, even when
             // the wire list contains many more identifiers.
             var seen = Set<RuntimeOrderedReader.Key>()
@@ -138,6 +144,7 @@ extension ProtocolExecutor {
                 try envelope.readIdentifierElements("objectIds") { id in
                     guard let id else { return }
                     if id == source { hasPeerLeft = true }
+                    if id == provisioned { namesObject = true }
                     let key = RuntimeOrderedReader.Key(sourceID: source, objectID: id)
                     guard let membership = reader.keys[key], membership != .withdrawn,
                           seen.insert(key).inserted else { return }
@@ -146,7 +153,9 @@ extension ProtocolExecutor {
             } catch {
                 return
             }
-            if hasPeerLeft {
+            if let provisioned, reader.keys.isEmpty, hasPeerLeft || namesObject {
+                removed.append(.init(sourceID: source, objectID: provisioned))
+            } else if hasPeerLeft {
                 for (key, membership) in reader.keys
                 where key.sourceID == source && membership != .withdrawn && !seen.contains(key) {
                     removed.append(key)
@@ -169,7 +178,11 @@ extension ProtocolExecutor {
         _ keys: [RuntimeOrderedReader.Key], from reader: OrderedSubscription, reason: RuntimeOrderedReader.Removal,
         at now: UInt64, event: RuntimeEventValue? = nil
     ) {
-        guard offerOrdered(.removed(keys, reason), to: reader, at: now, event: event) else { return }
+        // Only an unseen, provisioned key can add a fence without prior membership.
+        let addingKey = reader.round != nil && reader.keys.isEmpty
+        guard offerOrdered(.removed(keys, reason), to: reader, at: now, event: event, addingKey: addingKey) else {
+            return
+        }
         for key in keys {
             if reader.round != nil {
                 reader.keys[key] = .withdrawn

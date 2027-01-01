@@ -586,6 +586,34 @@ objects and can issue one Discover at a time. Read batches serially with
 invalidates earlier work. A gap ends the reader and requires a fresh
 attachment. The caller owns the runtime and any retry policy.
 
+For a wake-up without detaching, call `next(untilMS:)` with an absolute time
+on the reader's monotonic clock (`reader.nowMS`). The result is `.batch` for a
+commit before that time, even if you resume later. A `.deadline` leaves any
+later batch queued, including one committed at the deadline. It also leaves
+the Discover open until its own deadline or completion. A terminal marker
+takes precedence and the next read returns `.end`. Cancelling either form of
+read ends the attachment.
+
+With both `sourceID` and `objectID` set, a withdrawal of that object or its
+provider produces `.removed` even before the first matching delivery. A
+broader reader can only identify objects it already knows. In either case
+the reader blocks stale Resolve for those keys through the end of the round
+and still delivers new matching Channel readings.
+
+On transports that repeat Discover, `.repeatCacheFull` marks the 256th
+distinct answer identity in the round, including answers outside the
+reader's filter. Further identities can arrive more than once.
+`.repeatSuppressed` identifies a suppressed answer within the selected
+source and object IDs. Suppression precedes type filtering. Neither notice
+proves that the peer is present.
+
+For tests, `AxolotyRuntime.init(definition:transport:nowMS:sleepUntilMS:)`
+accepts a monotonic millisecond clock and a cancellation-aware wait on that
+clock. It drives reader, presence and link deadlines. The transport still
+supplies frame receipt times. Call `await runtime.orderedReaderSnapshot()`
+to inspect logical charges across readers, including queued work, open
+rounds, pending timed reads, the shared timer and repeat entries.
+
 The default limits allow 64 unread batches, including the markers for rounds and
 reconnects. A burst of 64 objects can therefore end the reader with a `batches`
 gap. If more objects can arrive before you read them, pass larger `limits`. The
