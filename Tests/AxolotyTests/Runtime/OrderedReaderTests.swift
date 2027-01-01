@@ -161,6 +161,9 @@ extension AxolotyRuntimeTests {
                 #expect(try await reader.read().change == .displaced(host.key))
                 #expect(await runtime.receive(try host.announce(host.first)) == .accepted)
                 #expect(try await reader.read().change == .announced(host.key, .untracked))
+                // The runtime keeps the lease of the object without a slot, and the lease ends.
+                try await host.clock.tick(at: 1_500)
+                #expect(try await reader.read().change == .removed([host.key], .expired))
             }
         }
     }

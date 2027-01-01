@@ -40,18 +40,27 @@ public struct RuntimeEventContext: Sendable, Equatable {
     public let receiptTimeMS: UInt32
     /// Whether the event came from transport, a local operation, or replay.
     public let provenance: RuntimeEventProvenance
-    /// Whether the runtime tracks the peer object of this Advertise. `nil` for
-    /// every other event, also for an Advertise of this runtime.
+    /// Whether the object table has a slot for the peer object of this
+    /// Advertise. `nil` for every other event, also for an Advertise of this
+    /// runtime.
     ///
-    /// `false` means that the object table is full. The runtime then cannot
-    /// report the end of the object's presence lease in
-    /// ``AxolotyRuntime/presenceExpiries()``. With presence, the peer's next
-    /// refresh delivers the object again with the current value.
-    ///
-    /// An object of this runtime can replace a tracked peer object. The
-    /// application learns this only from the next refresh. If the peer is lost
-    /// before that, neither an event nor an expiry reports it.
+    /// `false` means that the table is full. With presence, the peer's next
+    /// refresh then delivers the object again with the current value. To know
+    /// whether the end of the object is reported, read ``reportsExpiry``.
     public internal(set) var isTracked: Bool?
+    /// Whether ``AxolotyRuntime/presenceExpiries()`` reports the end of the
+    /// lease of this Advertise. `nil` for every other event, also for an
+    /// Advertise of this runtime.
+    ///
+    /// It can be `true` although ``isTracked`` is `false`, because the runtime
+    /// also keeps the leases of objects without a slot. It stays true if an
+    /// object of this runtime takes the slot later: the runtime reserves one
+    /// place for each slot. If it still cannot keep such a lease,
+    /// ``RuntimeDiagnostics/presenceExpiriesDropped`` counts the lost
+    /// report. `false` means that the peer declared no lease, that this runtime
+    /// has no presence, or that the runtime cannot keep another lease. Use a
+    /// deadline of your own then.
+    public internal(set) var reportsExpiry: Bool?
 
     /// Creates event context from boundary-owned values.
     public init(

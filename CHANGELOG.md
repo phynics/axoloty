@@ -9,7 +9,20 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Added
+
+- `RuntimeEventContext.reportsExpiry` says for each peer Advertise whether
+  `presenceExpiries()` will report the end of its lease (#1371).
+
 ### Changed
+
+- On `axoloty/1` with presence, a host runtime now reports the end of a peer
+  object that has no slot in its object table. It keeps up to 4,096 such leases.
+  Before, a peer that was lost while it had no slot ended without a report, also
+  when an object of the runtime had taken its slot. An application that reads
+  `presenceExpiries()` can get reports that it did not get before. An
+  experimental ordered reader gets the end of such an object as `.removed`.
+  Static runtimes do not change (#1371, ADR 0028).
 
 - Experimental ordered readers can wait until a commit deadline without
   detaching. They report early departures for an exact source and object,

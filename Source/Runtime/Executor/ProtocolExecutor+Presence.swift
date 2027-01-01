@@ -3,6 +3,28 @@
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 @_spi(AxolotyProtocol) import AxolotyWire
 
+extension ProtocolExecutor {
+    /// One local object that the runtime refreshes for its lease.
+    struct LocalPresenceRecord {
+        enum Owner { case runtime, application }
+
+        let sourceID: UUID16
+        let objectID: UUID16
+        let owner: Owner
+        let envelope: [UInt8]
+        let lease: RuntimeFrameLease?
+        let intervalMS: UInt64
+        let phaseMS: UInt64
+        var nextRefreshAtMS: UInt64 = 0
+        var pendingBatch: RuntimePresencePublicationToken?
+
+        func nextPhase(after nowMS: UInt64) -> UInt64 {
+            let offset = (phaseMS + intervalMS - nowMS % intervalMS) % intervalMS
+            return nowMS + (offset == 0 ? intervalMS : offset)
+        }
+    }
+}
+
 // Presence: local advertisements, lease refresh and peer expiry.
 extension ProtocolExecutor {
     func peerTrackingSnapshot() -> RuntimePeerTrackingSnapshot? {
@@ -308,7 +330,13 @@ extension ProtocolExecutor {
             removed = true
             reportPresenceExpiry(sourceID: expired.sourceID, objectID: expired.objectID, atMS: nowMS)
         }
+        for lease in peerLeases.takeExpired(nowMS: atMS) {
+            reportPresenceExpiry(sourceID: lease.sourceID, objectID: lease.objectID, atMS: nowMS)
+        }
         for host in takeLostHosts(nowMS: nowMS) {
+            for lease in peerLeases.takeLeases(of: host.sourceID, ownerEpoch: host.ownerEpoch) {
+                reportPresenceExpiry(sourceID: lease.sourceID, objectID: lease.objectID, atMS: nowMS, hostLost: true)
+            }
             while let objectID = processor.endPresence(sourceID: host.sourceID, ownerEpoch: host.ownerEpoch) {
                 removed = true
                 reportPresenceExpiry(sourceID: host.sourceID, objectID: objectID, atMS: nowMS, hostLost: true)
@@ -317,6 +345,51 @@ extension ProtocolExecutor {
         if removed {
             diagnosticsSnapshotValue.presenceGeneration = processor.stateInPlace().generation
         }
+    }
+
+    /// Keeps the lease of an accepted peer Advertise that found no slot, and
+    /// forgets the lease of an object that has a slot again or was withdrawn.
+    func followPeerLeases(_ capability: ProtocolCapability, sourceID: UUID16, payload: ByteSlice, nowMS: UInt32) {
+        guard sourceID != definition.sourceID else { return }
+        payload.withBytes { bytes, length in
+            let envelope = frameCodec.reader(bytes: bytes.assumingMemoryBound(to: UInt8.self), length: length)
+            switch capability {
+            case .advertise:
+                let isFull = processor.stateInPlace().activeObjects >= definition.capacities.protocolMaximumObjects
+                guard isFull || !peerLeases.isEmpty, let objectID = advertisedObjectID(in: envelope) else { return }
+                let key = RuntimePeerLeases.Key(sourceID: sourceID, objectID: objectID)
+                guard let lease = advertisedLease(in: envelope, nowMS: nowMS),
+                      !processor.tracksPeerObject(objectID, of: sourceID) else {
+                    peerLeases.remove(key)
+                    return
+                }
+                peerLeases.store(lease, for: key)
+            case .deadvertise where !peerLeases.isEmpty:
+                try? envelope.readIdentifierElements("objectIds") { objectID in
+                    guard let objectID else { return }
+                    peerLeases.remove(.init(sourceID: sourceID, objectID: objectID))
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    /// Whether ``presenceExpiries()`` is going to report the end of this lease.
+    func reportsExpiry(of objectID: UUID16, from sourceID: UUID16, isTracked: Bool, payload: [UInt8]) -> Bool {
+        guard presencePolicy == .enabled else { return false }
+        guard isTracked else { return peerLeases.contains(.init(sourceID: sourceID, objectID: objectID)) }
+        return payload.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return false }
+            return advertisedLease(in: frameCodec.reader(bytes: base, length: buffer.count), nowMS: 0) != nil
+        }
+    }
+
+    /// The processor accepted the envelope, so its presence fields are valid.
+    private func advertisedLease(in envelope: WireReader, nowMS: UInt32) -> RuntimePeerLeases.Lease? {
+        guard let leaseMS = envelope.readInt("leaseMs").flatMap(UInt32.init(exactly:)),
+              let ownerEpoch = envelope.readInt("ownerEpoch").flatMap(UInt32.init(exactly:)) else { return nil }
+        return .init(ownerEpoch: ownerEpoch, leaseMS: leaseMS, lastSeenMS: nowMS)
     }
 
     private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt64, hostLost: Bool = false) {
@@ -331,6 +404,7 @@ extension ProtocolExecutor {
 
     func resumePresence(nowMS: UInt64) {
         processor.resumePresence(nowMS: UInt32(truncatingIfNeeded: nowMS))
+        peerLeases.restart(atMS: UInt32(truncatingIfNeeded: nowMS))
         presenceRefreshDeferred = false
         for index in localPresence.indices {
             localPresence[index].pendingBatch = nil

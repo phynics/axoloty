@@ -252,6 +252,23 @@ public struct ProtocolProcessor<let capacity: Int>: ~Copyable {
         }
     }
 
+    /// Returns the lease that the next new local object would end, because it
+    /// takes the slot of this peer object.
+    ///
+    /// - Parameter nowMS: The time that the local Advertise is going to use.
+    /// - Returns: `nil` if a slot is free or if the replaced object has no lease.
+    @_spi(AxolotyRuntimeAdapter)
+    public mutating func nextReplacedPeerLease(
+        nowMS: UInt32
+    ) -> (sourceID: UUID16, objectID: UUID16, ownerEpoch: UInt32, leaseMS: UInt32, lastSeenMS: UInt32)? {
+        var activeCount = 0
+        for index in 0..<capacity where objects[index].active { activeCount += 1 }
+        guard activeCount >= maximumObjects, let index = replaceablePeer(nowMS: nowMS),
+              objects[index].leaseMS > 0 else { return nil }
+        let object = objects[index]
+        return (object.sourceID, object.id, object.ownerEpoch, object.leaseMS, object.lastSeenMS)
+    }
+
     /// Returns the complete association projection for a local or remote source.
     public borrowing func ioAssociationState(forSource id: UUID16) -> IoAssociationState {
         associationState(matchingSource: id, actor: nil)

@@ -2447,6 +2447,13 @@
           "classification": "intentional-stable-api"
         },
         {
+          "identifier": "s:7Axoloty19RuntimeEventContextV13reportsExpirySbSgvp",
+          "name": "reportsExpiry",
+          "kind": "swift.property",
+          "declaration": "var reportsExpiry: Bool? { get }",
+          "classification": "intentional-stable-api"
+        },
+        {
           "identifier": "s:7Axoloty19RuntimeEventContextV17channelIdentifierSSSgvp",
           "name": "channelIdentifier",
           "kind": "swift.property",

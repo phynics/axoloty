@@ -35,7 +35,7 @@ struct AxolotyRuntimeLivelinessTests {
         await runtime.stop()
     }
 
-    @Test("Host loss cannot expire a peer object that already lost its slot")
+    @Test("Host loss also ends a peer object that already lost its slot")
     func peerTrackingSnapshotAfterHostLoss() async throws {
         let runtime = AxolotyRuntime(
             definition: try presenceBuilder(capacities: RuntimeCapacities(protocolMaximumObjects: 1)).finish(),
@@ -54,6 +54,7 @@ struct AxolotyRuntimeLivelinessTests {
         #expect(await runtime.peerTrackingSnapshot()?.objects.isEmpty == true)
         await runtime.stop()
         var iterator = expiries.makeAsyncIterator()
+        #expect(await iterator.next() == RuntimePresenceExpiry(sourceID: peer, objectID: peer, atMS: 2_500))
         #expect(await iterator.next() == nil)
     }
 

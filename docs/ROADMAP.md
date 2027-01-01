@@ -73,15 +73,17 @@ define the expected observations.
 | E2 | Core [#1384](https://github.com/phynics/axoloty/issues/1384) and [#1383](https://github.com/phynics/axoloty/issues/1383) with Gnostic [#917](https://github.com/phynics/Gnostic/issues/917) and [#933](https://github.com/phynics/Gnostic/issues/933) after B, C and E1 | G1–G9 and the command tests. Compare catalogue decisions and actual provider effects under identical faults. Count application code across every helper. Stop on a false eviction, hidden loss or replay. |
 | F | [Product owners](https://github.com/phynics/axoloty/issues/1381) after D and E2 | Review both reports, mixed-version compatibility, migration and rollback. Publish only the claims the evidence supports. Each release still needs approval. |
 
-### Why tracking stays open
+### How tracking was closed
 
 `RuntimeEventContext.isTracked` answers whether a delivered peer Advertise
 had a slot. A local object can take that slot later without another
 notification. In [case G8](./proposals/v2-conformance.md#a-deadline-that-snapshots-alone-cannot-guarantee),
-a lost peer and a healthy one produce identical tracking reads until after
-the removal deadline. Keep Gnostic’s fallback while measuring the gap.
-A public read, extra freshness information and a displacement notification
-each need a separate decision. The optional observation product
+a lost peer and a healthy one produced identical tracking reads until after
+the removal deadline. Since 1.11.0 a host runtime keeps the lease of an
+object without a slot, and `presenceExpiries()` reports its end
+([ADR 0028](./adr/0028-host-keeps-leases-of-untracked-objects.md)). Gnostic
+can remove its fallback once its own rerun confirms this. The optional
+observation product
 [#1044](https://github.com/phynics/axoloty/issues/1044) also waits for
 [consumer evidence](https://github.com/phynics/Gnostic/issues/707).
 

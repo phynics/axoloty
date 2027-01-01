@@ -161,7 +161,7 @@ public struct RuntimePeerTrackingSnapshot: Sendable {
     public let transportEpoch: UInt64
 }
 
-/// One peer object removed by the local presence lease.
+/// One peer object whose presence lease ended without a refresh.
 public struct RuntimePresenceExpiry: Sendable, Equatable {
     /// The peer source that advertised the object.
     public let sourceID: UUID16

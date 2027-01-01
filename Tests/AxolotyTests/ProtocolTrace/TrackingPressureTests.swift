@@ -44,8 +44,8 @@ private struct TrialCatalogue {
     }
 }
 
-// Copy this driver unchanged to the tagged trees. Each observation has its
-// own test file so a historical build needs only the API it shipped.
+// Each observation has its own test file so a historical build needs only the
+// API it shipped. Trees up to 1.10.0 report no expiry at the end of a replay.
 struct TrackingTrial {
     struct Sample: Equatable, Sendable {
         let full: Bool
@@ -181,7 +181,13 @@ struct TrackingTrial {
         #expect(catalogue.edits == 0)
         await host.close()
         while let event = await events.next() { Issue.record("unexpected delivery \(event.context.sourceID)") }
-        for await expiry in expiries { Issue.record("unexpected expiry \(expiry.objectID)") }
+        // Every sampled observation above is the same in both histories. Only the
+        // lease that the runtime keeps for X tells them apart (ADR 0028). The
+        // peer without a slot is never refreshed, so its lease ends in both.
+        var expired: [UUID16] = []
+        for await expiry in expiries { expired.append(expiry.sourceID) }
+        #expect(expired.count == (healthy ? 1 : 2))
+        #expect(Set(expired) == (healthy ? [peers[slots]] : [target, peers[slots]]))
         print("tracking metrics \(name) slots=\(slots) healthy=\(healthy) reads=\(prefix.samples.count) "
             + "flags=\(prefix.flags.count) falseRemoval=\(falseRemoval) bytes=\(catalogue.bytes) "
             + "maxRead=\(longest) rowBytes=\(prefix.samples.map(\.bytes).max() ?? 0)")

@@ -72,7 +72,9 @@ public struct RuntimeDiagnostics: Sendable, Equatable {
     public var presenceResets: UInt64 = 0
     /// Number of presence changes observed without payload bytes.
     public var presenceChanges: UInt64 = 0
-    /// Expiry reports dropped because the presence expiry stream was full.
+    /// Expiry reports dropped because the presence expiry stream was full, or
+    /// because the runtime could not keep the lease of a peer object that lost
+    /// its slot to an object of this runtime.
     public var presenceExpiriesDropped: UInt64 = 0
     /// The latest presence observation, or `nil` before the first change.
     public var lastPresence: RuntimePresenceObservation?

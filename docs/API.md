@@ -535,17 +535,31 @@ What changes for an object that is not tracked:
 
 - With [presence](#soft-state-presence), the application gets the
   Advertise again with each refresh, by default every 10 seconds.
-- `presenceExpiries()` does not report it. If its owner is lost without a
-  Deadvertise, the application is not told. A normal withdrawal still arrives.
 - When a slot is free, the next Advertise of the object is tracked again.
 
-Each Advertise of a peer says in `RuntimeEventContext.isTracked` if the runtime tracks
-the object. The value is `nil` for other events and for the runtime's own Advertise.
-Give an object with `isTracked == false` a deadline of your own, and extend it with each
-refresh. When the object is tracked again, its next Advertise has `isTracked == true`, and
-`presenceExpiries()` reports its end. If an object of the runtime replaces a tracked peer
-object, the application sees the change only with the peer's next refresh. If the peer is
-lost before that, no event reports it. Without presence there is no refresh and no expiry.
+A host runtime still reports the end of such an object. It keeps the lease of each
+peer object without a slot, up to 4,096 of them, and `presenceExpiries()` reports a
+lease that ends without a refresh. This also holds when an object of the runtime
+replaces a tracked peer object: beyond the 4,096 places, the runtime reserves one
+place for each slot of the object table. If it still cannot keep the lease of
+such an object, `diagnosticsSnapshot().presenceExpiriesDropped` counts the lost
+report. A normal withdrawal arrives as before. An
+[experimental ordered reader](#experimental-ordered-reader) gets the end of an
+object without a slot as `.removed`, as for a tracked object.
+
+Each Advertise of a peer has two values in its `RuntimeEventContext`. Both are `nil`
+for other events and for the runtime's own Advertise.
+
+| Value | Meaning |
+|---|---|
+| `isTracked` | The object has a slot. If not, each refresh delivers it again. |
+| `reportsExpiry` | `presenceExpiries()` reports the end of this lease. It is `false` if the peer declared no lease, if the runtime has no presence, or if the runtime already keeps 4,096 leases. |
+
+Give an object with `reportsExpiry == false` a deadline of your own, and extend it with
+each refresh. A static runtime does not keep such leases, so a device needs that
+deadline for each object with `isTracked == false`
+([ADR 0028](adr/0028-host-keeps-leases-of-untracked-objects.md)). Without presence
+there is no refresh and no expiry.
 
 To see that the limit is reached, compare `activeObjects` with
 `capabilities.maximumObjects` in `diagnosticsSnapshot()`. Peers cannot see it.
@@ -1114,7 +1128,8 @@ bounded timer. Refresh phases are deterministic per object, so objects spread
 across the interval and a reconnect does not resynchronize them.
 
 `AxolotyRuntime.presenceExpiries()` returns a bounded stream of
-`RuntimePresenceExpiry` values for peer objects removed by lease expiry. On
+`RuntimePresenceExpiry` values for peer objects whose lease ended without a refresh,
+with or without a [slot in the object table](#object-limits). On
 Zenoh, it also returns the objects of a host that is gone, after about 3 seconds
 instead of the rest of the lease; see
 [When a host is lost](transports/zenoh.md#when-a-host-is-lost). The

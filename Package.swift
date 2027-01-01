@@ -303,6 +303,7 @@ let package = Package(
                 "Runtime/RuntimeSupport.swift",
                 "Runtime/RuntimeEventSink.swift",
                 "Runtime/RuntimeRetention.swift",
+                "Runtime/RuntimePeerLeases.swift",
                 "Runtime/RuntimePresenceClock.swift",
                 "Runtime/RuntimeOrderedReader.swift",
                 "Runtime/CoatyRoute.swift",

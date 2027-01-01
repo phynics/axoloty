@@ -169,25 +169,6 @@ final class RuntimeTransportNotices: Sendable {
 // owner rather than weakening the repository-wide type-size rule.
 // swiftlint:disable:next type_body_length
 actor ProtocolExecutor {
-    struct LocalPresenceRecord {
-        enum Owner { case runtime, application }
-
-        let sourceID: UUID16
-        let objectID: UUID16
-        let owner: Owner
-        let envelope: [UInt8]
-        let lease: RuntimeFrameLease?
-        let intervalMS: UInt64
-        let phaseMS: UInt64
-        var nextRefreshAtMS: UInt64 = 0
-        var pendingBatch: RuntimePresencePublicationToken?
-
-        func nextPhase(after nowMS: UInt64) -> UInt64 {
-            let offset = (phaseMS + intervalMS - nowMS % intervalMS) % intervalMS
-            return nowMS + (offset == 0 ? intervalMS : offset)
-        }
-    }
-
     static let presenceTickMS: UInt64 = 50
 
     let definition: RuntimeDefinition
@@ -334,6 +315,8 @@ actor ProtocolExecutor {
     /// One random owner epoch per runtime instance, not per process.
     let presenceEpoch: Int
     var localPresence: [LocalPresenceRecord] = []
+    /// Leases of peer objects without a slot in the processor's table.
+    var peerLeases = RuntimePeerLeases()
     var nextPresenceBatchID: UInt64 = 0
     var presenceTask: Task<Void, Never>?
     var presenceRefreshDeferred = false
@@ -395,10 +378,14 @@ actor ProtocolExecutor {
         )
         self.diagnosticStream = diagnostics.stream
         self.diagnosticContinuation = diagnostics.continuation
-        // All tracked peers can expire in one presence tick.
+        // All leases can end in one presence tick.
         let presenceExpiries = AsyncStream<RuntimePresenceExpiry>.makeStream(
-            bufferingPolicy: .bufferingOldest(max(capacities.stream, capacities.protocolMaximumObjects))
+            bufferingPolicy: .bufferingOldest(
+                max(capacities.stream, capacities.protocolMaximumObjects)
+                    + RuntimePeerLeases.defaultCapacity + capacities.protocolMaximumObjects
+            )
         )
+        self.peerLeases = RuntimePeerLeases(reserve: capacities.protocolMaximumObjects)
         self.presenceExpiryStream = presenceExpiries.stream
         self.presenceExpiryContinuation = presenceExpiries.continuation
         if presencePolicy == .disabled { presenceExpiries.continuation.finish() }
@@ -609,6 +596,7 @@ actor ProtocolExecutor {
         pendingReleases = 0
         pendingReservedReplies = 0
         localPresence.removeAll()
+        peerLeases.removeAll()
         if definition.capacities.hosted != nil {
             for registration in eventRegistrations { registration.continuation.finish() }
             eventContinuation.finish()

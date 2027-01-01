@@ -343,7 +343,8 @@ public final class AxolotyRuntime: Sendable {
         await executor.peerTrackingSnapshot()
     }
 
-    /// Returns the bounded stream of peer objects removed by presence expiry.
+    /// Returns the bounded stream of peer objects whose lease ended without a
+    /// refresh, with or without a slot in the object table.
     ///
     /// The stream finishes at shutdown and is empty and finished when presence
     /// is disabled. When its buffer fills, it retains the older reports.

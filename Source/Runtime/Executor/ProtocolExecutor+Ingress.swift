@@ -138,6 +138,11 @@ extension ProtocolExecutor {
                             return .ignored
                         }
                         if case .accepted = outcome {
+                            if presencePolicy == .enabled {
+                                followPeerLeases(
+                                    capability, sourceID: sourceID, payload: payloadSlice, nowMS: processorNowMS
+                                )
+                            }
                             if let commitMS, presencePolicy == .enabled,
                                capability == .advertise, actionSink.count == 0 {
                                 observeOrderedRenewal(source: sourceID, payload: payload, receiptMS: nowMS, at: commitMS)

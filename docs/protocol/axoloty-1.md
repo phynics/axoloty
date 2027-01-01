@@ -240,11 +240,13 @@ nesting and field limits.
 
 When the object table is full, a new Advertise of a peer is delivered but not
 tracked. The receiver then cannot tell a refresh from an announcement: it
-delivers each one, and it does not report the expiry of the lease. A new local
-object replaces a tracked peer object. `coaty/3` follows the same rule. A static
-runtime has as many object slots as its `capacity`. See
-[Object limits](../API.md#object-limits) and
-[ADR 0021](../adr/0021-untracked-objects-on-axoloty-1.md).
+delivers each one. A new local object replaces a tracked peer object. `coaty/3`
+follows the same rule. A static runtime has as many object slots as its
+`capacity`, and it does not report the expiry of a lease without a slot. A host
+runtime keeps up to 4,096 such leases and reports their expiry. See
+[Object limits](../API.md#object-limits),
+[ADR 0021](../adr/0021-untracked-objects-on-axoloty-1.md) and
+[ADR 0028](../adr/0028-host-keeps-leases-of-untracked-objects.md).
 
 Frame capacity covers the encoded envelope and excludes route bytes.
 [ADR 0017](../adr/0017-configurable-payload-limits.md) defines capacity per
