@@ -113,7 +113,8 @@ extension AxolotyRuntimeTests {
             }
             await host.checkDetached()
             try await runtime.withReaders(8) { readers in
-                #expect(try await readers[7].discover(payload: [0xa0], timeoutMS: 5_000) == 1)
+                let reused = try await readers[7].discover(payload: [0xa0], timeoutMS: 5_000)
+                #expect(reused == 1)
             }
             await host.checkDetached()
         }
