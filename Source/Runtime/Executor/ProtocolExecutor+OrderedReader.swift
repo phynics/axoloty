@@ -15,7 +15,7 @@ final class OrderedReaderToken: Sendable {
 /// All mutable registration state belongs to one ProtocolExecutor.
 final class OrderedSubscription {
     typealias Reader = RuntimeOrderedReader
-    typealias Read = Result<Reader.Batch?, Reader.Failure>
+    typealias Read = Result<Reader.ReadResult, Reader.Failure>
 
     struct Round {
         let start: UInt64
@@ -48,6 +48,7 @@ final class OrderedSubscription {
     var fences: Set<Reader.Key> = []
     var round: Round?
     var waiting: CheckedContinuation<Read, Never>?
+    var readDeadline: UInt64?
     var queue: [Entry] = []
     var unreadChanges = 0
     var unreadBytes = 0
@@ -118,17 +119,54 @@ extension ProtocolExecutor {
             && orderedReaders.contains { $0.token === token && $0.generation == batch.generation }
     }
 
-    func nextOrderedBatch(_ token: OrderedReaderToken) async -> OrderedSubscription.Read {
+    func orderedReaderSnapshot() -> RuntimeOrderedReader.Snapshot {
+        let requests = orderedReaders.compactMap { $0.round?.id }
+        return .init(
+            registrations: orderedReaders.count,
+            keys: orderedReaders.reduce(0) { $0 + $1.keys.count },
+            batches: orderedReaders.reduce(0) { $0 + $1.queue.count },
+            changes: orderedReaders.reduce(0) { $0 + $1.unreadChanges },
+            bytes: orderedReaders.reduce(0) { $0 + $1.bytes },
+            rounds: requests.count, timedReads: orderedReaders.count { $0.readDeadline != nil },
+            hasDeadlineTask: orderedDeadlineTask != nil,
+            repeatEntries: requests.reduce(0) { $0 + (links.openDiscovers[$1]?.answerCount ?? 0) }
+        )
+    }
+
+    func nextOrderedBatch(_ token: OrderedReaderToken, untilMS: UInt64?) async -> OrderedSubscription.Read {
         if Task.isCancelled { detachOrderedReader(token) }
         guard let reader = orderedReaders.first(where: { $0.token === token }) else {
             return .success(token.terminal.withLock { marker in
                 defer { marker = nil }
-                return marker
+                return marker.map(RuntimeOrderedReader.ReadResult.batch) ?? .end
             })
         }
         guard reader.waiting == nil else { return .failure(.busy) }
-        if !reader.queue.isEmpty { return .success(reader.dequeue()) }
-        return await withCheckedContinuation { reader.waiting = $0 }
+        if let first = reader.queue.first {
+            if let untilMS, first.batch.commitMS >= untilMS { return .success(.deadline) }
+            return .success(.batch(reader.dequeue()))
+        }
+        if let untilMS, presenceClock.nowMS() >= untilMS { return .success(.deadline) }
+        return await withCheckedContinuation {
+            reader.waiting = $0
+            reader.readDeadline = untilMS
+            if untilMS != nil { scheduleOrderedDeadline() }
+        }
+    }
+
+    func expireOrderedRead(_ reader: OrderedSubscription, at now: UInt64) {
+        guard let deadline = reader.readDeadline, now >= deadline else { return }
+        resumeOrderedRead(reader, with: .deadline)
+    }
+
+    private func resumeOrderedRead(_ reader: OrderedSubscription, with result: RuntimeOrderedReader.ReadResult) {
+        let waiting = reader.waiting
+        reader.waiting = nil
+        if reader.readDeadline != nil {
+            reader.readDeadline = nil
+            scheduleOrderedDeadline()
+        }
+        waiting?.resume(returning: .success(result))
     }
 
     /// Detach before resuming a waiter. The first terminal transition wins.
@@ -139,9 +177,8 @@ extension ProtocolExecutor {
         retireOrderedRound(reader, end: .cancelled)
         reader.discardUnread()
         reader.keys.removeAll()
-        if let waiting = reader.waiting {
-            reader.waiting = nil
-            waiting.resume(returning: .success(marker))
+        if reader.waiting != nil {
+            resumeOrderedRead(reader, with: marker.map(RuntimeOrderedReader.ReadResult.batch) ?? .end)
         } else {
             token.terminal.withLock { $0 = marker }
         }
@@ -179,9 +216,10 @@ extension ProtocolExecutor {
             return false
         }
         let batch = reader.batch(change, at: now, event: event)
-        if let waiting = reader.waiting {
-            reader.waiting = nil
-            waiting.resume(returning: .success(batch))
+        // The actor can accept a delivery before a due sleeper runs.
+        expireOrderedRead(reader, at: now)
+        if reader.waiting != nil {
+            resumeOrderedRead(reader, with: .batch(batch))
         } else {
             reader.queue.append(.init(batch: batch, cost: cost))
             reader.unreadBytes += bytes

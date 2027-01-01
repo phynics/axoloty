@@ -9,6 +9,14 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+### Changed
+
+- Experimental ordered readers can wait until a commit deadline without
+  detaching. They report early departures for an exact source and object,
+  deliver new readings while blocking stale answers, and report full repeat
+  caches and suppressed answers. Host tests can supply the clock and inspect
+  retained reader state (#1408).
+
 ## [1.10.0] - 2026-12-31
 
 ### Changed

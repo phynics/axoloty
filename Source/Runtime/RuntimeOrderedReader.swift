@@ -90,6 +90,10 @@ public struct RuntimeOrderedReader: Sendable {
         case displaced(Key)
         /// One batch without duplicates. Named objects come first, in wire order.
         case removed([Key], Removal)
+        /// This round retained its last distinct answer identity. Further identities may repeat.
+        case repeatCacheFull
+        /// Link repetition suppressed this identity before object-type filtering.
+        case repeatSuppressed(Key)
         /// The Discover was admitted. Its deadline is exclusive.
         case started(deadlineMS: UInt64)
         /// A deadline, caller completion or cancellation retired the request.
@@ -134,6 +138,38 @@ public struct RuntimeOrderedReader: Sendable {
         public let event: RuntimeEventValue?
     }
 
+    /// The result of waiting for a batch up to an exclusive commit time.
+    public enum ReadResult: Sendable {
+        /// A committed change or a terminal marker.
+        case batch(Batch)
+        /// No earlier change was available. The attachment stays open.
+        case deadline
+        /// The attachment has ended and any terminal marker has been consumed.
+        case end
+    }
+
+    /// Logical retention across the ordered readers of one host.
+    public struct Snapshot: Sendable, Equatable {
+        /// Attached readers, including idle ones.
+        public let registrations: Int
+        /// Membership entries including keys fenced during discovery.
+        public let keys: Int
+        /// Committed batches awaiting a read.
+        public let batches: Int
+        /// Unread changes, counting each key of a removal separately.
+        public let changes: Int
+        /// Encoded bytes charged for unread deliveries and active Discover payloads.
+        public let bytes: Int
+        /// Open Discover requests, each with one deadline.
+        public let rounds: Int
+        /// Outstanding reads with a time limit.
+        public let timedReads: Int
+        /// Whether the executor has scheduled a shared reader timer.
+        public let hasDeadlineTask: Bool
+        /// Distinct answers retained for repetition of active reader requests.
+        public let repeatEntries: Int
+    }
+
     /// A refused reader operation.
     public enum Failure: Error, Equatable {
         /// An empty or oversized interest or an unsupported limit.
@@ -155,8 +191,26 @@ public struct RuntimeOrderedReader: Sendable {
     /// - Returns: One committed batch or nil after termination.
     /// - Throws: `Failure.busy` if another read is suspended.
     public func next() async throws(Failure) -> Batch? {
+        guard case .batch(let batch) = try await read(untilMS: nil) else { return nil }
+        return batch
+    }
+
+    /// Samples the same monotonic clock as the batch commit times.
+    public var nowMS: UInt64 { executor.presenceClock.nowMS() }
+
+    /// Reads a batch committed before the deadline, even if the caller resumes later.
+    /// Later batches stay queued. Terminal markers take precedence over the deadline.
+    /// Cancelling the task still ends the attachment.
+    /// - Parameter untilMS: Exclusive absolute time on the reader clock, in milliseconds.
+    /// - Returns: A batch, a nonterminal deadline, or the end of the attachment.
+    /// - Throws: `Failure.busy` if another read is suspended.
+    public func next(untilMS: UInt64) async throws(Failure) -> ReadResult {
+        try await read(untilMS: untilMS)
+    }
+
+    private func read(untilMS: UInt64?) async throws(Failure) -> ReadResult {
         let result = await withTaskCancellationHandler {
-            await executor.nextOrderedBatch(token)
+            await executor.nextOrderedBatch(token, untilMS: untilMS)
         } onCancel: {
             Task { await executor.detachOrderedReader(token) }
         }
@@ -188,6 +242,30 @@ public struct RuntimeOrderedReader: Sendable {
 }
 
 extension AxolotyRuntime {
+    /// Creates a runtime with a controlled clock for host observation tests.
+    /// The clock also drives presence and link repetition. Transport receipt times stay independent.
+    /// - Parameters:
+    ///   - definition: The finished host definition.
+    ///   - transport: The transport to run.
+    ///   - nowMS: A nondecreasing millisecond clock with room for future deadlines.
+    ///   - sleepUntilMS: Waits until an absolute clock time or cancellation. Support concurrent waits.
+    @_spi(AxolotyExperimental)
+    public convenience init(
+        definition: RuntimeDefinition, transport: AxolotyRuntimeTransport,
+        nowMS: @escaping @Sendable () -> UInt64,
+        sleepUntilMS: @escaping @Sendable (UInt64) async -> Void
+    ) {
+        let clock = RuntimePresenceClock(nowMS: nowMS, sleepUntilMS: sleepUntilMS)
+        self.init(definition: definition, transport: transport, presence: RuntimePresenceEnvironment(clock: clock))
+    }
+
+    /// Samples all reader reservations in one executor turn, including after detach.
+    /// - Returns: Logical charges excluding allocator overhead and values already handed off.
+    @_spi(AxolotyExperimental)
+    public func orderedReaderSnapshot() async -> RuntimeOrderedReader.Snapshot {
+        await executor.orderedReaderSnapshot()
+    }
+
     /// Atomically attaches one empty reader to an already running runtime.
     /// The caller owns discovery policy, decoding and the lifetime of the runtime.
     /// - Parameters:

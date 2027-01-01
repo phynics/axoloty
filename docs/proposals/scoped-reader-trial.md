@@ -141,8 +141,12 @@ show what a reader that attaches late can observe.
 - Suppose source S announces object O and the reader has no key for S's
   own identity. A Deadvertise `[S]` says that S left, so the reader reports
   the removal of O and of every other object of S that it knows. The first
-  version of the reader missed this. A withdrawal cannot remove an object that
-  the reader never saw.
+  version of the reader missed this.
+- When a reader selects both S and O, either `[S]` or `[O]` from S removes O
+  even before its first observation. The withdrawal reserves one key during
+  an open round to block late answers. Matching Channel readings can still
+  arrive, and they do not lift that restriction. A broader reader cannot
+  infer the types of unknown objects from a Deadvertise.
 
 ### Storage and outstanding work
 
@@ -158,7 +162,8 @@ each distinct matching key once. A full queue refuses a new Discover before send
 A committed batch that cannot fit ends that reader.
 
 The executor needs no task per key, frame or reader. Presence ticks service
-deadlines when enabled. Otherwise readers share a single deadline task.
+Discover deadlines when enabled. Readers share one task for timed reads
+and, on hosts without presence, Discover deadlines.
 The caller supplies one serial consumer. The reader retains a membership
 index, including withdrawal fences until the round ends. It leaves the
 latest values, decoding scratch and freshness policy to the caller.
@@ -201,18 +206,21 @@ Even a successful run cannot establish a catalogue deadline for leased peers.
 In [Embedded's comparison](https://github.com/phynics/axoloty-embedded/blob/efb197bdaa1bcc60391e107d80c78eb2957603ae/docs/sensor-watch-ordered-reader.md),
 the reader reduced application coordination from 91 lines to 53 and
 long-lived tasks from five to two. The dashboard stopped polling and
-merging streams. It still needs a recovery timer in the second task because
-cancelling a pending read ends the attachment. That misses the
+merging streams. On Core `fb5530ba` it still needed a second task for the
+recovery timer because cancelling a pending read ended the attachment.
+That missed the
 [application target](./v2-plan.md#e2-prove-the-reduction-in-application-code).
 
-A departure before the first observation still permits a late answer to
-introduce the departed peer. [#1408](https://github.com/phynics/axoloty/issues/1408)
-also records the clock, retained state and repeat-cache information that
-the external fixture cannot inspect. The [Core clock test](../../Tests/AxolotyTests/Runtime/OrderedReaderTests.swift)
-uses an internal clock to expire two leases and a Discover on one tick
-across a UInt32 wrap. The [capacity tests](../../Tests/AxolotyTests/Runtime/OrderedReaderCapacityTests.swift)
-fill the shared key, change and byte limits separately and check that the
-other readers can still drain. These tests give the fixture no new API.
+The [experimental API](../API.md#experimental-ordered-reader) now addresses
+[the five gaps](https://github.com/phynics/axoloty/issues/1408) from that run.
+The [link tests](../../Tests/AxolotyTests/Runtime/AxolotyRuntimeLinkTests.swift)
+check commits at 4,999, 5,000 and 5,001 ms, timeouts in silence, a controlled
+clock, retained state and notices for full and suppressed repeat entries.
+The [reader tests](../../Tests/AxolotyTests/Runtime/OrderedReaderTests.swift)
+cover departure before first evidence and two leases expiring with a Discover
+on one tick across a UInt32 wrap. The [capacity tests](../../Tests/AxolotyTests/Runtime/OrderedReaderCapacityTests.swift)
+fill the shared key, change and byte limits separately. Rerun the dashboard
+with timed reads before counting any reduction in tasks or claiming recovery.
 
 ### Borrowed catalogue
 

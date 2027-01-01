@@ -133,7 +133,7 @@ extension ProtocolExecutor {
                             parseFailure = "route profile differs from the runtime profile"
                         }
                         if outcome == .rejected(.capacityExceeded) { recordInboundCapacityRejection() }
-                        if case .accepted = outcome, isRepeatedAnswer(borrowed.routingKey, payload: payload) {
+                        if case .accepted = outcome, isRepeatedAnswer(borrowed.routingKey, payload: payload, at: commitMS) {
                             actionSink.removeAll()
                             return .ignored
                         }

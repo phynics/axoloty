@@ -47,18 +47,25 @@ struct RuntimeOpenDiscover {
     let publication: OwnedProtocolPublication
     var isRepeated = false
     private var answers: Set<Answer> = []
+    var answerCount: Int { answers.count }
 
     init(publication: OwnedProtocolPublication) {
         self.publication = publication
     }
 
-    /// Notes an answer.
-    ///
-    /// - Returns: Whether the requester has it already because of a repeated request.
-    mutating func isRepetition(_ answer: Answer) -> Bool {
-        if answers.contains(answer) { return isRepeated }
-        if answers.count < Self.maximumAnswers { answers.insert(answer) }
-        return false
+    enum Disposition {
+        case deliver
+        case filledCache
+        case suppress
+    }
+
+    /// The last identity that fits is still deliverable. Later identities
+    /// cannot be remembered, so they can arrive again after a repetition.
+    mutating func record(_ answer: Answer) -> Disposition {
+        if answers.contains(answer) { return isRepeated ? .suppress : .deliver }
+        guard answers.count < Self.maximumAnswers else { return .deliver }
+        answers.insert(answer)
+        return answers.count == Self.maximumAnswers ? .filledCache : .deliver
     }
 }
 
@@ -250,12 +257,24 @@ extension ProtocolExecutor {
 
     /// Whether an answer to a repeated Discover brings an object that the
     /// requester already has from the same host.
-    func isRepeatedAnswer(_ key: ProtocolRoutingKey, payload: [UInt8]) -> Bool {
+    func isRepeatedAnswer(_ key: ProtocolRoutingKey, payload: [UInt8], at now: UInt64?) -> Bool {
         guard key.capability == .resolve, let correlationID = key.correlationID,
               links.openDiscovers[correlationID] != nil,
               let objectID = advertisedObjectID(in: payload) else { return false }
-        return links.openDiscovers[correlationID]?.isRepetition(
-            RuntimeOpenDiscover.Answer(sourceID: key.sourceID, objectID: objectID)
-        ) == true
+        let answer = RuntimeOpenDiscover.Answer(sourceID: key.sourceID, objectID: objectID)
+        guard let disposition = links.openDiscovers[correlationID]?.record(answer),
+              disposition != .deliver else { return false }
+        guard let now, let reader = orderedReaders.first(where: { $0.round?.id == correlationID }) else {
+            return disposition == .suppress
+        }
+        // Every source uses this request's cache, including out-of-filter answers.
+        if disposition == .filledCache {
+            offerOrdered(.repeatCacheFull, to: reader, at: now)
+        } else if reader.source == nil || reader.source == key.sourceID,
+                  reader.object == nil || reader.object == objectID {
+            let identity = RuntimeOrderedReader.Key(sourceID: key.sourceID, objectID: objectID)
+            offerOrdered(.repeatSuppressed(identity), to: reader, at: now)
+        }
+        return disposition == .suppress
     }
 }
