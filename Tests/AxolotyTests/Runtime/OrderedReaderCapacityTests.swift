@@ -82,7 +82,9 @@ extension AxolotyRuntimeTests {
             }
         }
         // Even keys, which survive a drain, must be available after scope exit.
-        try await runtime.withOrderedReader(objectTypes: ["test.Object"], channel: "probe") { reader in
+        try await runtime.withOrderedReader(
+            objectTypes: ["test.Object"], channel: "probe", limits: .init(bytes: bytes)
+        ) { reader in
             try #require(await runtime.receive(probe) == .accepted)
             let batch = try await reader.next()
             #expect(batch?.ordinal == 1)
