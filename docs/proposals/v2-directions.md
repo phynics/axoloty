@@ -197,6 +197,27 @@ needs row 2.
    sends `axoloty/1` over MQTT?
 4. Does the Zenoh host library run on iOS and Linux arm64? If it does, MQTT
    can leave the direction and rows 2, 3 and 5 get simpler.
+   [A first check](#zenoh-on-ios-and-linux-arm64-a-first-check) answers yes
+   for Linux arm64 and for the iOS simulator. A real iPhone is not tested.
+
+### Zenoh on iOS and Linux arm64: a first check
+
+One study on a Mac with Apple silicon, at `a156df8e`, on 1 January 2027. It
+changed no source of the adapter. None of its runs is an official tier run.
+
+| Platform | Result | What support still needs |
+| --- | --- | --- |
+| Linux arm64 | The upstream `zenoh-c` and `zenohd` 1.10.2 archives work. All tests of the offline tier (127) and of the live tier (24 and 13) pass in a Linux arm64 VM | Two checksums in the provisioning, an arm64 development image, a CI job, and an ADR that replaces [ADR 0010](../adr/0010-zenoh-supported-host-matrix.md) |
+| iOS simulator | `zenoh-c` 1.10.2 builds from source for the device and the simulator, without shared memory, which does not compile for iOS. An application with the `Zenoh` trait builds for both. In the simulator two runtimes exchange Channel messages through a router, as peers over TCP, and as peers found by multicast | A reproducible XCFramework with a checksum, a binary target for iOS, a CI job, and an ADR: [ADR 0006](../adr/0006-zenoh-host-dependency-packaging.md) rejected a binary target and a build from source |
+| iPhone | Not tested | The local network permission and the multicast entitlement, which the simulator does not enforce. Sockets after suspension and lock. One message was lost in the simulator after 59 s in the background with a router restart, and the study does not say whether the runtime reported it |
+
+The tier runner refuses to run outside the pinned container, so the study ran
+the commands of each node directly. Peer discovery in the VM needed the
+multicast flag on its network interface, which is a property of that VM.
+
+For Linux arm64, platform reach no longer depends on MQTT. For iOS, that
+conclusion waits for a test on a device, like the MQTT test of
+[#1372](https://github.com/phynics/axoloty/issues/1372).
 
 ## What stays open
 
@@ -216,8 +237,10 @@ needs row 2.
 - **`axoloty/1` or `axoloty/2`.** Two Advertise routes, two Update routes and
   several replies per request came from Coaty and are part of the frozen
   bytes. Removing them is a new profile with new device evidence.
-- **Zenoh on iOS and Linux arm64.** Nobody has checked whether the host
-  library can be built and tested there. Until then MQTT stays.
+- **Zenoh on a real iPhone.**
+  [A first check](#zenoh-on-ios-and-linux-arm64-a-first-check) built and ran
+  the adapter in the iOS simulator. The local network permission, suspension
+  and lock on a device are not tested. Until then MQTT stays for iOS.
 - **Outside users.** The count covers four repositories. Users elsewhere are
   unknown.
 
