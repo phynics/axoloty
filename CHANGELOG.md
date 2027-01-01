@@ -9,6 +9,8 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.11.0] - 2027-01-02
+
 ### Added
 
 - `RuntimeEventContext.reportsExpiry` says for each peer Advertise whether
@@ -55,6 +57,13 @@ fork, through CoatySwift 2.4.0, remain documented in the
   out at the first presence tick. Before, it waited for its next refresh, up
   to two ninths of the lease. A leased replacement needs this, because its
   withdrawal is sent again after the reconnect (#1409).
+
+### Fixed
+
+- On macOS, a refused MQTT connection over plain TCP now fails at once with
+  its cause. Before, it waited 10 seconds for the binding deadline and reported
+  a timeout. Plain TCP on macOS now uses SwiftNIO sockets. TLS on macOS and
+  every connection on iOS still use Network.framework (#1411).
 
 ## [1.10.0] - 2026-12-31
 
@@ -1420,7 +1429,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/phynics/axoloty/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/phynics/axoloty/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/phynics/axoloty/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/phynics/axoloty/compare/v1.7.0...v1.8.0
