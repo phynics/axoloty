@@ -71,12 +71,7 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
     private let maximumPayloadBytes: Int
     private let qos: MQTTQoS = .atMostOnce
 
-#if canImport(Network)
-    private let eventLoopGroup: EventLoopGroup = NIOTSEventLoopGroup(loopCount: 1)
-#else
-    private let eventLoopGroup: EventLoopGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-#endif
-
+    private let eventLoopGroup: EventLoopGroup
     private let configuration: MQTTBindingConfiguration
     private let clientIdentifier = "axoloty-runtime-\(UUID().uuidString)"
     /// Replaced when `shutDownClient(if:)` closed its connection.
@@ -111,10 +106,25 @@ final class RuntimeMQTTClient: RuntimeMQTTClientAdapter, @unchecked Sendable {
         self.maximumPayloadBytes = configuration.maximumPayloadBytes
         self.pingInterval = .milliseconds(pingIntervalMS)
         self.disconnectTimeout = .milliseconds(disconnectTimeoutMS)
+        self.eventLoopGroup = Self.makeEventLoopGroup(usesTLS: configuration.usesTLS)
         self.client = Self.makeClient(
             configuration: configuration, identifier: clientIdentifier, eventLoopGroup: eventLoopGroup
         )
         addListeners(to: client)
+    }
+
+    private static func makeEventLoopGroup(usesTLS: Bool) -> EventLoopGroup {
+#if os(macOS)
+        // Network.framework waits on ECONNREFUSED and MQTTNIO exposes no
+        // waitForActivity option. Use sockets for plain TCP so connect fails
+        // with the refusal. Apple TLS still requires Transport Services.
+        if !usesTLS { return MultiThreadedEventLoopGroup(numberOfThreads: 1) }
+#endif
+#if canImport(Network)
+        return NIOTSEventLoopGroup(loopCount: 1)
+#else
+        return MultiThreadedEventLoopGroup(numberOfThreads: 1)
+#endif
     }
 
     private static func makeClient(

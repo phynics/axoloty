@@ -144,6 +144,35 @@ struct InProcessBrokerBindingTests {
         #expect(await runtime.state() == .closed)
     }
 
+#if os(macOS)
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"),
+        arguments: ["127.0.0.1", "::1"]
+    )
+    func refusedLoopbackConnectionFailsPromptly(host: String) async throws {
+        // A bound, non-listening socket can time out on Darwin. Close the
+        // ephemeral listener to get a real TCP refusal.
+        let broker = TestMQTTBroker(configuration: .init(host: host))
+        let port = try broker.start()
+        broker.stop()
+        let binding = try MQTTBinding(configuration: MQTTBindingConfiguration(host: host, port: UInt16(port)))
+        let start = ContinuousClock.now
+        do {
+            try await binding.start(receive: { _ in }, lastWill: nil)
+            await binding.stop()
+            Issue.record("Unexpected connection to a stopped broker")
+        } catch {
+            let elapsed = start.duration(to: .now)
+            #expect(elapsed < .seconds(2))
+            guard case let .network(cause, _) = error else {
+                Issue.record("Expected connection refused, got \(error)")
+                return
+            }
+            #expect(String(describing: cause).contains("Connection refused"))
+        }
+    }
+#endif
+
 #if canImport(Glibc)
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
     func connectionTimeoutBoundsTheExitDuringAHangingConnect() async throws {
