@@ -9,12 +9,29 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ## [Unreleased]
 
+## [1.11.1] - 2027-01-02
+
 ### Fixed
 
 - With presence enabled, a queued peer Advertise that arrives after an expiry
   now wins the time comparison against it. The host raises older Advertise
   timestamps to the last peer expiry time across the runtime. This keeps a
   tracked object visible even when later renewals are silent (#1416).
+- `TestMQTTBroker.stop()` no longer blocks a thread of the Swift concurrency
+  pool until the event loops have ended. It returns when the listener is
+  closed, so tests that stop several brokers in parallel cannot block each
+  other (#1418).
+- Creating a host runtime needs less stack in a debug build: the request
+  ledger is initialized in place. On macOS arm64 the creation now stays below
+  the 400 KiB limit of its test (#1418).
+- The test suite passes natively on macOS 27 with Xcode 27.3, and the Zenoh
+  tests compile there again. The changes are in the tests (#1418).
+
+### Changed
+
+- `docs/testing.md` states what a TLS connection to an untrusted broker reports
+  on macOS: the connection is refused, but the error can be `brokerUnavailable`
+  after the connection deadline, without the certificate as the cause (#1418).
 
 ## [1.11.0] - 2027-01-02
 
@@ -1436,7 +1453,8 @@ and reproducible compatibility and resource evidence.
 Initial Axoloty prerelease as an independently maintained, modernized fork of
 CoatySwift.
 
-[Unreleased]: https://github.com/phynics/axoloty/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/phynics/axoloty/compare/v1.11.1...HEAD
+[1.11.1]: https://github.com/phynics/axoloty/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/phynics/axoloty/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/phynics/axoloty/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/phynics/axoloty/compare/v1.8.0...v1.9.0

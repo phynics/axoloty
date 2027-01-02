@@ -1,7 +1,7 @@
-# Axoloty 1.11.0 support matrix
+# Axoloty 1.11.1 support matrix
 
 This matrix records the support level for the current implementation, backed
-by behavioral test evidence. [`VERSION`](../VERSION) is `1.11.0`. Typed IO
+by behavioral test evidence. [`VERSION`](../VERSION) is `1.11.1`. Typed IO
 endpoint ergonomics and the optional SensorThings products are part of the
 product surface. Support levels use a consistent vocabulary:
 
@@ -104,7 +104,7 @@ API absences and typed failures; see
 | Platform | Support level | Evidence |
 |---|---|---|
 | Linux | Validated | Canonical platform. The [CI workflow](../.github/workflows/ci.yml) runs the required checks in the pinned Linux container, including host tests and the hardware-free Embedded Swift gate. |
-| macOS | Best effort | `Package.swift` declares macOS 26.0. MQTT uses SwiftNIO sockets for plain TCP so a refused connection fails promptly. TLS uses Network.framework. Follow the [manual macOS procedure](./testing.md#manual-macos-oracle) to verify a build. Recorded [macOS arm64 Zenoh tier results](./dependencies/zenoh.md#host-macos-266-arm64-xcode-27-swift-64-native) cover that transport and configuration. |
+| macOS | Best effort | `Package.swift` declares macOS 26.0. MQTT uses SwiftNIO sockets for plain TCP so a refused connection fails promptly. TLS uses Network.framework. Follow the [manual macOS procedure](./testing.md#manual-macos-oracle) to verify a build. 1.11.1 passed it on macOS 27.0.1 with Xcode 27.3 on arm64, except a TLS connection with a custom trusted CA, which was not tested ([#1418](https://github.com/phynics/axoloty/issues/1418)). Recorded [macOS arm64 Zenoh tier results](./dependencies/zenoh.md#host-macos-266-arm64-xcode-27-swift-64-native) cover that transport and configuration. |
 | iOS | Experimental, unvalidated | `Package.swift` declares iOS 26.0. MQTT uses Network.framework with or without TLS. The [manual build and device procedure](testing.md#manual-iphone-mqtt-check) awaits results. No dedicated iOS CI. macOS results do not establish iOS validation. |
 | ESP32-C6 Embedded Swift | Validated at 0.8 (embedded scope) | 313 on-device vector tests. Six physical harness scenarios: two-device exchange, host interop, CoatyJS bidirectional, last-will, broker-restart. Zero hot-path allocations. Scope: Advertise/Deadvertise, Discover/Resolve only. These counts are historical. Embedded [superseded both Core 1.0.1 certificates](https://github.com/phynics/axoloty-embedded/tree/main/releases/revocations). Verify the exact profile, pin and [release image](https://github.com/phynics/axoloty-embedded/issues/167) before claiming device support. |
 
