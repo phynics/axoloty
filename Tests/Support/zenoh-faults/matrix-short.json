@@ -1,0 +1,13 @@
+{
+  "warmUpSeconds": 15,
+  "recoverySeconds": 20,
+  "settleSeconds": 15,
+  "repeat": 1,
+  "faults": [
+    {"kind": "drop", "seconds": 3},
+    {"kind": "drop", "seconds": 12},
+    {"kind": "kill", "host": "ea", "seconds": 20},
+    {"kind": "restarts", "hosts": ["a1", "ea", "b1", "eb"], "count": 5, "everySeconds": 5},
+    {"kind": "stop", "host": "a2", "seconds": 12}
+  ]
+}

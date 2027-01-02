@@ -1,0 +1,3 @@
+{"type":"host","host":"ea","run":1,"fromMS":1000000,"atMS":1010000,"sequence":100,"refused":0,"possiblyLostFrames":5,"unattributed":0,"receiveDrops":0,"streamDrops":0}
+{"type":"host","host":"ea","run":1,"fromMS":1049000,"atMS":1050000,"sequence":500,"refused":0,"possiblyLostFrames":8,"unattributed":0,"receiveDrops":0,"streamDrops":0}
+{"type":"host","host":"ea","run":2,"fromMS":1070000,"atMS":1071000,"sequence":10,"refused":1,"possiblyLostFrames":4,"unattributed":0,"receiveDrops":0,"streamDrops":0}

@@ -1,0 +1,8 @@
+{"type":"run","atMS":1000000,"layout":{"name":"fixture","hosts":[{"name":"ea","lan":"a","role":"entry-point"},{"name":"a1","lan":"a","role":"peer"},{"name":"a2","lan":"a","role":"peer"},{"name":"eb","lan":"b","role":"entry-point"},{"name":"b1","lan":"b","role":"peer"},{"name":"c","lan":null,"role":"client"}]}}
+{"type":"clock","host":"a1","phase":"start","offsetMS":3,"errorMS":1}
+{"type":"settled","id":"start","fromMS":1000000,"toMS":1010000}
+{"type":"fault","id":"drop","kind":"drop","fromMS":1010000,"toMS":1022000,"actions":[{"fromMS":1010000,"beganMS":1010100,"toMS":1022000,"clientEntryPoints":{"c":"ea"}}]}
+{"type":"settled","id":"drop","fromMS":1040000,"toMS":1050000}
+{"type":"fault","id":"kill","kind":"kill","fromMS":1050000,"toMS":1070000,"actions":[{"host":"ea","fromMS":1050000,"beganMS":1050100,"toMS":1070000,"clientEntryPoints":{"c":"ea"}}]}
+{"type":"settled","id":"kill","fromMS":1090000,"toMS":1100000}
+{"type":"end","atMS":1100001}
