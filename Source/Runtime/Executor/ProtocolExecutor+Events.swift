@@ -13,19 +13,20 @@ extension ProtocolExecutor {
         case .associationChanged(let value): payload = value.delivery.payload
         case .externalRouteActivated, .externalRouteDeactivated: return
         }
-        let makeValue = {
+        let peerAnnouncement = delivery.routingKey.capability == .advertise && !owned.isPublication
+            && delivery.routingKey.sourceID != definition.sourceID
+        let event = { (timeMS: UInt32) in
             var context = RuntimeEventContext(
                 sourceID: delivery.routingKey.sourceID,
                 correlationID: delivery.routingKey.correlationID,
                 namespace: self.definition.namespace,
                 route: delivery.routeClassification,
                 channelIdentifier: self.channelIdentifier(for: delivery),
-                receiptTimeMS: nowMS,
+                receiptTimeMS: timeMS,
                 provenance: owned.isPublication ? .local : .transport
             )
             // The processor stored or skipped the object before this delivery.
-            if delivery.routingKey.capability == .advertise, !owned.isPublication,
-               delivery.routingKey.sourceID != self.definition.sourceID {
+            if peerAnnouncement {
                 if let objectID = self.advertisedObjectID(in: payload) {
                     let sourceID = delivery.routingKey.sourceID
                     let isTracked = self.processor.tracksPeerObject(objectID, of: sourceID)
@@ -42,11 +43,15 @@ extension ProtocolExecutor {
         if let commitMS, !orderedReaders.isEmpty {
             switch delivery.routingKey.capability {
             case .advertise, .deadvertise, .resolve, .channel:
-                observeOrderedDelivery(makeValue(), at: commitMS)
+                observeOrderedDelivery(event(nowMS), at: commitMS)
             default:
                 break
             }
         }
+        // The ordered reader has ordinals. Only the separate event and
+        // expiry streams need a common ordering timestamp.
+        let eventMS = peerAnnouncement ? peerAnnouncementTime(receiptMS: nowMS) : nowMS
+        let makeValue = { event(eventMS) }
         let matching = eventRegistrations.filter { registration in
             registration.continuation.isAccepting
                 && registration.selectors.contains { matches($0, delivery: delivery) }
