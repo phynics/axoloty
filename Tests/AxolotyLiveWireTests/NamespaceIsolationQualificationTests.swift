@@ -9,6 +9,7 @@ import AxolotyTestBroker
 import AxolotyTestSupport
 @_spi(AxolotyRuntimeAdapter) import AxolotyWire
 import Foundation
+import AxolotyStackTestSupport
 import Testing
 
 extension InProcessBrokerBindingTests {
@@ -93,7 +94,7 @@ extension InProcessBrokerBindingTests {
         }
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WIRE_MQTT_BINDING_NETWORK_LIVE"] != "1"), LargeStack())
     func mqttTopologyANamespaceIsolationBeforeAndAfterReconnect() async throws {
         let timeout = Duration.seconds(30)
         let eightMiB = 8 * 1024 * 1024

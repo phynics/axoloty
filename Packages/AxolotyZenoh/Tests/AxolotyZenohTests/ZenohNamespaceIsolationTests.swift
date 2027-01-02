@@ -11,6 +11,7 @@ import Darwin
 
 @testable import Axoloty
 import AxolotyObjectModel
+import AxolotyStackTestSupport
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
 @_spi(AxolotyExperimental) import AxolotyStaticRuntime
 import AxolotyWire
@@ -34,20 +35,16 @@ extension ZenohLiveIntegrationTests {
     private static let isoSharedIoSourceID = "30000000-0000-4000-8000-000000000031"
     private static let isoSharedIoActorID = "30000000-0000-4000-8000-000000000032"
 
-    @Test("qualifies Topology A namespace isolation (2 KiB common vs 8 MiB hosted) before and after router restart")
+    @Test("qualifies Topology A namespace isolation (2 KiB common vs 8 MiB hosted) before and after router restart", LargeStack())
     func topologyANamespaceIsolationBeforeAndAfterRouterRestart() async throws {
         let routerPath = try #require(ProcessInfo.processInfo.environment["AXOLOTY_ZENOH_LIVE_ROUTER"])
-        let port = try isoUnusedLoopbackPort()
+        let port = try findUnusedLoopbackPort()
         let dedicatedEndpoint = "tcp/127.0.0.1:\(port)"
         let initialRouter = try isoStartRouter(at: routerPath, endpoint: dedicatedEndpoint)
         var restartedRouter: Process?
         defer {
-            if initialRouter.isRunning { kill(initialRouter.processIdentifier, SIGKILL) }
-            initialRouter.waitUntilExit()
-            if let restartedRouter {
-                if restartedRouter.isRunning { kill(restartedRouter.processIdentifier, SIGKILL) }
-                restartedRouter.waitUntilExit()
-            }
+            await stopRouter(initialRouter)
+            if let restartedRouter { await stopRouter(restartedRouter) }
         }
         try await Task.sleep(for: .milliseconds(300))
 
@@ -241,7 +238,7 @@ extension ZenohLiveIntegrationTests {
 
             // 4. Kill and restart zenohd on the same endpoint -> verify recovery and post-restart isolation.
             kill(initialRouter.processIdentifier, SIGKILL)
-            initialRouter.waitUntilExit()
+            try await waitForProcessExit(initialRouter, description: "initial router shutdown")
             let reconnectDeadline = ContinuousClock.now + .seconds(12)
             var reconnecting = false
             while ContinuousClock.now < reconnectDeadline {
@@ -834,26 +831,6 @@ extension ZenohLiveIntegrationTests {
         let encoded = TracePayloadCBOR.encode(json)
         if encoded.count >= count { return encoded }
         return isoChannelCBORFrame(count: count)
-    }
-
-    private func isoUnusedLoopbackPort() throws -> UInt16 {
-        let sock = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
-        guard sock >= 0 else { throw IsoTestError.timeout("socket allocation") }
-        defer { close(sock) }
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        addr.sin_port = 0
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, length) }
-        }
-        guard bound == 0 else { throw IsoTestError.timeout("ephemeral port bind") }
-        let read = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &length) }
-        }
-        guard read == 0 else { throw IsoTestError.timeout("getsockname") }
-        return UInt16(bigEndian: addr.sin_port)
     }
 
     private func isoStartRouter(at path: String, endpoint: String) throws -> Process {

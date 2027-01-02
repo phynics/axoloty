@@ -47,9 +47,14 @@ let package = Package(
             // The embedded-core-consumer gate remains the enforcing portability check.
             swiftSettings: [.treatWarning("EmbeddedRestrictions", as: .warning)]
         ),
+        .target(
+            name: "AxolotyStackTestSupport",
+            path: "Tests/AxolotyStackTestSupport"
+        ),
         .testTarget(
             name: "AxolotyStaticRuntimeTests",
             dependencies: [
+                "AxolotyStackTestSupport",
                 "AxolotyStaticRuntime",
                 "AxolotyProtocol",
                 "AxolotyObjectModel",

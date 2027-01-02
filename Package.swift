@@ -159,6 +159,7 @@ let package = Package(
                 .target(name: "AxolotyZenoh", condition: .when(traits: ["Zenoh"])),
                 .target(name: "AxolotyTransportContractTestSupport", condition: .when(traits: ["Zenoh"])),
                 .target(name: "AxolotyProtocolTraceTestSupport", condition: .when(traits: ["Zenoh"])),
+                .target(name: "AxolotyStackTestSupport", condition: .when(traits: ["Zenoh"])),
                 .target(name: "AxolotyTestBroker", condition: .when(traits: ["Zenoh"])),
                 .target(name: "AxolotyMQTT", condition: .when(traits: ["Zenoh"])),
                 .target(name: "Axoloty", condition: .when(traits: ["Zenoh"])),
@@ -393,6 +394,7 @@ let package = Package(
         .testTarget(
             name: "AxolotyTests",
             dependencies: [
+                "AxolotyStackTestSupport",
                 "Axoloty",
                 "AxolotyWire",
                 "AxolotyProtocol",
@@ -411,6 +413,7 @@ let package = Package(
         .testTarget(
             name: "AxolotyLiveWireTests",
             dependencies: [
+                "AxolotyStackTestSupport",
                 "AxolotyMQTT",
                 "Axoloty",
                 "AxolotyWire",
@@ -452,9 +455,14 @@ let package = Package(
             dependencies: ["AxolotySensorThingsModel", "AxolotySensorThings", "Axoloty", "AxolotyObjectModel", "AxolotyProtocol", "AxolotyTestSupport", "AxolotyWire"],
             path: "Packages/AxolotySensorThings/Tests/AxolotySensorThingsTests"
         ),
+        .target(
+            name: "AxolotyStackTestSupport",
+            path: "Packages/AxolotyStaticRuntime/Tests/AxolotyStackTestSupport"
+        ),
         .testTarget(
             name: "AxolotyStaticRuntimeTests",
             dependencies: [
+                "AxolotyStackTestSupport",
                 "AxolotyStaticRuntime",
                 "AxolotyProtocol",
                 "AxolotyObjectModel",

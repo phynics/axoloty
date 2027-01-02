@@ -5,6 +5,7 @@ import AxolotyProtocol
 import AxolotyStaticRuntime
 import AxolotyTestSupport
 import AxolotyWire
+import AxolotyStackTestSupport
 import Testing
 @testable import Axoloty
 
@@ -63,7 +64,7 @@ struct RequestLedgerParityTests {
         #expect(runtime.state.generation == staticBefore.generation &+ 1)
     }
 
-    @Test
+    @Test(LargeStack())
     func fullLedgerFreesTheSameRequestsOnBothRuntimes() async throws {
         let transport = TestTransport()
         let host = AxolotyRuntime(

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyStackTestSupport
 import Testing
 import AxolotyObjectModel
 import AxolotyProtocol
@@ -72,7 +73,7 @@ private func makeRuntime<let capacity: Int>() throws -> StaticRuntime<capacity, 
     return runtime
 }
 
-@Suite("Static local Associate", .serialized)
+@Suite("Static local Associate", LargeStack(), .serialized)
 struct StaticLocalAssociateTests {
     @Test("a local Associate gives one event and one activation, and its echo gives nothing")
     func localAssociateGivesOneEvent() throws {

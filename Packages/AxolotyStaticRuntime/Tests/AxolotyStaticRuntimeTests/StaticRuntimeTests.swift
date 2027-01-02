@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyStackTestSupport
 import Testing
 import AxolotyStaticRuntime
 import AxolotyProtocol
@@ -18,7 +19,7 @@ private func staticUUID(_ literal: StaticString) -> UUID16 {
     UUID16(parsing: staticPayload(literal))!
 }
 
-@Suite("Axoloty static runtime")
+@Suite("Axoloty static runtime", LargeStack())
 struct StaticRuntimeTests {
     @Test("selected payload capacity is enforced before sink mutation")
     func selectedPayloadCapacity() throws {
