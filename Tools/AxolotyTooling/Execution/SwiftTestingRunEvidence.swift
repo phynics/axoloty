@@ -13,12 +13,16 @@ enum SwiftTestingRunEvidence {
     /// appear when every test was skipped.
     static func showsTestThatRan(in output: String) -> Bool {
         output.split(whereSeparator: \.isNewline).contains { line in
-            let line = line.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("◇ Test "), line.hasSuffix(" started.") {
-                return !line.hasPrefix("◇ Test run ")
+            // Xcode prints SF Symbols and two spaces instead of the portable glyphs.
+            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard fields.count == 2 else { return false }
+            let body = fields[1].trimmingCharacters(in: .whitespaces)
+            guard body.hasPrefix("Test "), !body.hasPrefix("Test run ") else { return false }
+            switch fields[0] {
+            case "◇", "\u{1007C8}": return body.hasSuffix(" started.")
+            case "✔", "\u{10105B}": return body.contains(" passed after ")
+            default: return false
             }
-            return line.hasPrefix("✔ Test ") && line.contains(" passed after ")
-                && !line.hasPrefix("✔ Test run ")
         }
     }
 }

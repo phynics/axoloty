@@ -268,14 +268,15 @@ struct AxolotyRuntimeLinkTests {
     }
 
     private func resolve(
-        from sourceID: UUID16, objectID: UUID16, type: String = "test.Object", round: UUID16? = nil
+        from sourceID: UUID16, objectID: UUID16, type: String = "test.Object", round: UUID16? = nil,
+        nowMS: UInt32 = 1
     ) throws -> RuntimeInboundFrame {
         let route = try CoatyRoute.route(
             for: ProtocolRoutingKey(capability: .resolve, sourceID: sourceID, correlationID: round ?? correlationID),
             namespace: "links", profile: .coaty3JSON
         )
         let object = #"{"objectId":"\#(CoatyRoute.uuidString(objectID))","coreType":"CoatyObject","objectType":"\#(type)","name":"n"}"#
-        return .profile(route: route, payload: Array(#"{"object":\#(object)}"#.utf8), nowMS: 1)
+        return .profile(route: route, payload: Array(#"{"object":\#(object)}"#.utf8), nowMS: nowMS)
     }
 }
 
@@ -409,12 +410,12 @@ extension AxolotyRuntimeLinkTests {
         try await runtime.expectPublications(2, on: base)
         let segment = try #require(await base.publications().last?.route.split(separator: "/").last)
         let id = try #require(UUID16(parsing: String(segment)))
-        let first = try resolve(from: firstHost, objectID: firstHost, round: id)
+        let first = try resolve(from: firstHost, objectID: firstHost, round: id, nowMS: monotonicNowMS())
         #expect(await runtime.receive(first) == .accepted)
         #expect(await runtime.executor.readerCacheBytes() == 2)
         transport.report(1, hasNewLink: true)
         try await clock.waitForSleeper()
-        let last = try resolve(from: secondHost, objectID: firstHost, round: id)
+        let last = try resolve(from: secondHost, objectID: firstHost, round: id, nowMS: monotonicNowMS())
         async let lastReceipt: RuntimeReceipt = race ? runtime.receive(last) : .ignored
         switch path {
         case "stop": await runtime.stop()

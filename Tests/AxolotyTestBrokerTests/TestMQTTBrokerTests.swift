@@ -24,6 +24,38 @@ struct TestMQTTBrokerTests {
         #expect(firstPort != secondPort)
     }
 
+    @Test("parallel stops release their listeners before returning")
+    func parallelStops() async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<16 {
+                group.addTask {
+                    let broker = TestMQTTBroker()
+                    let port = try broker.start()
+                    broker.stop()
+                    #expect(broker.port == 0)
+                    let replacement = TestMQTTBroker(configuration: .init(port: port))
+                    defer { replacement.stop() }
+                    #expect(try replacement.start() == port)
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
+    @Test("stop closes the client connections before it returns")
+    func stopClosesConnections() async throws {
+        let broker = TestMQTTBroker()
+        let port = try broker.start()
+        let client = try BrokerClient(port: port, identifier: "stop-client")
+        defer { Task { await client.shutdown() } }
+        try await client.connect(will: ("axoloty/test/stop", "gone"))
+        try await waitFor("connection registration") {
+            broker.connections().contains { $0.clientID == "stop-client" && $0.active }
+        }
+        broker.stop()
+        #expect(broker.connections().contains { $0.active } == false)
+    }
+
     @Test("records a connection when a client connects")
     func connectIsRecorded() async throws {
         let broker = TestMQTTBroker()

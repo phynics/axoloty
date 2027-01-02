@@ -22,6 +22,11 @@
     },
     {
       "manifest": "Package.swift",
+      "name": "AxolotyStackTestSupport",
+      "reason": "Test-only executor for large inline fixtures on macOS."
+    },
+    {
+      "manifest": "Package.swift",
       "name": "AxolotyTestSupport",
       "reason": "Root-only test helper is outside the shipped module boundaries."
     },
@@ -651,6 +656,7 @@
         "AxolotyObjectModel",
         "AxolotyProtocol",
         "AxolotyProtocolTraceTestSupport",
+        "AxolotyStackTestSupport",
         "AxolotyStaticRuntime",
         "AxolotyTestBroker",
         "AxolotyTransportContractTestSupport",

@@ -70,10 +70,16 @@ struct ProtocolRequestLedger<let capacity: Int>: ~Copyable {
 
     /// Kept in admission order, so the first match is the oldest.
     private var records: InlineArray<capacity, Record> = InlineArray(repeating: Record())
-    private let limit: Int
+    private var limit: Int
 
     init(limit: Int) {
         self.limit = min(max(0, limit), capacity)
+    }
+
+    /// Constrain an empty ledger during processor construction. Initializing
+    /// the inline records in place avoids a ledger-sized debug stack temporary.
+    mutating func limitRequests(to maximum: Int) {
+        limit = min(max(0, maximum), limit)
     }
 
     // MARK: - Projections

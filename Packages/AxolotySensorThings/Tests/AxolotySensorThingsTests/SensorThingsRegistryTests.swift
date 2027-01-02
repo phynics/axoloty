@@ -3,7 +3,7 @@
 import AxolotyProtocol
 import AxolotyTestSupport
 import Testing
-import Axoloty
+@testable import Axoloty
 import AxolotyObjectModel
 import AxolotyWire
 @testable import AxolotySensorThings
@@ -204,7 +204,7 @@ func registryReadsLargePayloads() async throws {
     let retrieve = Array(#"{"objects":[\#(sensors.joined(separator: ","))]}"#.utf8)
     #expect(retrieve.count > 2_048)
     #expect(await runtime.receive(.profile(
-        route: "coaty/3/registry-tests/RTV/\(sender)/\(correlation)", payload: retrieve, nowMS: 2
+        route: "coaty/3/registry-tests/RTV/\(sender)/\(correlation)", payload: retrieve, nowMS: monotonicNowMS()
     )) == .accepted)
     var added: Set<ObjectID> = []
     var total = 0

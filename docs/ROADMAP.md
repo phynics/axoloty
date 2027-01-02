@@ -8,8 +8,10 @@ tracks progress and decisions.
 
 ## Current checkpoint
 
-[`VERSION`](../VERSION) identifies the current released version (`1.11.0`).
-[This release](./releases/1.11.0.md) reports the end of a peer object that has
+[`VERSION`](../VERSION) identifies the current released version (`1.11.1`).
+[1.11.1](./releases/1.11.1.md) fixes the order of a queued refresh and an
+expiry report, and makes the test suite pass on macOS again.
+[1.11.0](./releases/1.11.0.md) reports the end of a peer object that has
 no slot in the object table, replaces an advertised object in one step, lets a
 runtime that was started with `start` reconnect by itself, and encodes JSON
 envelopes for both profiles. The [six Core products](#10-scope) remain frozen.
@@ -126,8 +128,8 @@ Neither follows from adopting v2.
 - **Apple MQTT.** 1.11.0 reports a refused connection on macOS at once
   ([#1411](https://github.com/phynics/axoloty/issues/1411)). The iPhone trial has
   separate acceptance criteria.
-- **Presence.** A refresh that waits behind the presence tick can leave a live
-  tracked peer reported as expired ([#1416](https://github.com/phynics/axoloty/issues/1416)).
+- **Presence.** 1.11.1 fixes a refresh that waited behind the presence tick and
+  left a live tracked peer reported as expired ([#1416](https://github.com/phynics/axoloty/issues/1416)).
 - **Timeline composition.** Test [foreground use, lock and resume on an iPhone](https://github.com/phynics/axoloty/issues/1372).
   Linux trials showed that [an old MQTT will can arrive after a restart](https://github.com/phynics/axoloty/issues/1373)
   and that [two runtimes can share an identity without forwarding messages](https://github.com/phynics/axoloty/issues/1374).
@@ -148,7 +150,8 @@ the `axoloty/1` CBOR profile
 encoding, and 0.9.0, which closed
 [epic #845](https://github.com/phynics/axoloty/issues/845) and moved firmware
 and device qualification into `phynics/axoloty-embedded`. The release records
-are [`docs/releases/1.11.0.md`](./releases/1.11.0.md),
+are [`docs/releases/1.11.1.md`](./releases/1.11.1.md),
+[`docs/releases/1.11.0.md`](./releases/1.11.0.md),
 [`docs/releases/1.10.0.md`](./releases/1.10.0.md),
 [`docs/releases/1.9.0.md`](./releases/1.9.0.md),
 [`docs/releases/1.8.0.md`](./releases/1.8.0.md),

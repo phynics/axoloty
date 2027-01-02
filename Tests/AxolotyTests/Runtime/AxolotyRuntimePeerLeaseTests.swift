@@ -84,6 +84,112 @@ private func expiry(_ source: UUID16, at time: UInt32) -> RuntimePresenceExpiry 
 }
 
 extension AxolotyRuntimeTests {
+    @Test("a queued refresh supersedes an expiry even when later renewals are silent",
+          arguments: [UInt64(0), UInt64(UInt32.max) - 950])
+    func queuedRefreshAfterExpiry(start: UInt64) async throws {
+        let clock = PresenceTestClock(nowMS: start)
+        let transport = TestTransport(wireProfile: .axoloty1CBOR)
+        var builder = try presenceBuilder()
+        let announcements = try builder.events(matching: .family(.advertise))
+        let runtime = AxolotyRuntime(
+            definition: try builder.finish(), transport: transport,
+            nowMS: clock.clock.nowMS, sleepUntilMS: clock.clock.sleepUntilMS
+        )
+        try await runtime.start()
+        defer { await runtime.close() }
+        var events = announcements.makeAsyncIterator()
+        var expiries = await runtime.presenceExpiries().makeAsyncIterator()
+        await transport.deliver(try presenceAdvertiseFrame(owner, nowMS: UInt32(truncatingIfNeeded: start)))
+        let first = try await nextValue(&events, timeout: .seconds(5))
+        #expect(first.context.isTracked == true)
+
+        // Hold one stamped frame in the transport receive queue until the tick has run.
+        let queue = AsyncStream<RuntimeInboundFrame>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        clock.advance(to: start + 900)
+        queue.continuation.yield(try presenceAdvertiseFrame(owner, nowMS: UInt32(truncatingIfNeeded: start + 900)))
+        queue.continuation.finish()
+        try await clock.tick(at: start + 1_000)
+        let ended = try await nextValue(&expiries, timeout: .seconds(5))
+        for await frame in queue.stream { await transport.deliver(frame) }
+        let refreshed = try await nextValue(&events, timeout: .seconds(5))
+        #expect(refreshed.context.isTracked == true)
+        #expect(Int32(bitPattern: ended.atMS &- refreshed.context.receiptTimeMS) <= 0)
+
+        // A later renewal is silent. A new object proves the queue drained
+        // and that a newer receipt keeps its own timestamp.
+        try await clock.tick(at: start + 1_100)
+        let later = UInt32(truncatingIfNeeded: start + 1_100)
+        await transport.deliver(try presenceAdvertiseFrame(owner, nowMS: later))
+        await transport.deliver(try presenceAdvertiseFrame(other, nowMS: later))
+        let next = try await nextValue(&events, timeout: .seconds(5))
+        #expect(next.context.sourceID == other)
+        #expect(next.context.receiptTimeMS == later)
+    }
+
+    @Test("a queued Advertise and its Deadvertise keep their order after an expiry", .timeLimit(.minutes(1)))
+    func queuedWithdrawalAfterExpiry() async throws {
+        let clock = PresenceTestClock(nowMS: 0)
+        var builder = try presenceBuilder()
+        let announcements = try builder.events(matching: .family(.advertise))
+        let withdrawals = try builder.events(matching: .family(.deadvertise))
+        let runtime = AxolotyRuntime(
+            definition: try builder.finish(), transport: TestTransport(wireProfile: .axoloty1CBOR),
+            nowMS: clock.clock.nowMS, sleepUntilMS: clock.clock.sleepUntilMS
+        )
+        try await runtime.start()
+        defer { await runtime.close() }
+        var advertised = announcements.makeAsyncIterator()
+        var withdrawn = withdrawals.makeAsyncIterator()
+        var expiries = await runtime.presenceExpiries().makeAsyncIterator()
+        func withdraw(_ source: UUID16, nowMS: UInt32) async throws -> UInt32 {
+            let route = try CoatyRoute.route(
+                for: ProtocolRoutingKey(capability: .deadvertise, sourceID: source), namespace: "presence",
+                eventTypeFilter: nil, profile: .axoloty1CBOR
+            )
+            let payload = try RuntimeWirePayload.deadvertise(uuid: source, profile: .axoloty1CBOR)
+            try #require(await runtime.receive(.profile(route: route, payload: payload, nowMS: nowMS)) == .accepted)
+            return try await nextValue(&withdrawn, timeout: .seconds(5)).context.receiptTimeMS
+        }
+        func announce(_ source: UUID16, nowMS: UInt32) async throws -> UInt32 {
+            try #require(await runtime.receive(presenceAdvertiseFrame(source, nowMS: nowMS)) == .accepted)
+            return try await nextValue(&advertised, timeout: .seconds(5)).context.receiptTimeMS
+        }
+
+        // Another peer expires while both frames of the owner wait with earlier times.
+        #expect(try await announce(other, nowMS: 0) == 0)
+        try await clock.tick(at: 1_000)
+        #expect(try await nextValue(&expiries, timeout: .seconds(5)).atMS == 1_000)
+        let shown = try await announce(owner, nowMS: 900)
+        let gone = try await withdraw(owner, nowMS: 950)
+        #expect(shown == 1_000)
+        #expect(Int32(bitPattern: gone &- shown) > 0)
+        // A new Advertise behind the withdrawal ties with it and wins.
+        let again = try await announce(owner, nowMS: 960)
+        #expect(Int32(bitPattern: gone &- again) <= 0)
+        // The next removal is later again, and a time past the bound is kept.
+        let goneAgain = try await withdraw(owner, nowMS: 970)
+        #expect(Int32(bitPattern: goneAgain &- again) > 0)
+        #expect(try await announce(owner, nowMS: 2_000) == 2_000)
+        #expect(try await withdraw(owner, nowMS: 2_000) == 2_000)
+    }
+
+    @Test("the ordered reader keeps the original receipt times", .timeLimit(.minutes(1)))
+    func expiryOrderingPreservesOtherReceipts() async throws {
+        let host = try await SmallHost()
+        defer { await host.runtime.close() }
+        try await host.announce(owner, leaseMS: 1_000)
+        try await host.clock.tick(at: 1_000)
+        try await host.runtime.withOrderedReader(objectTypes: ["coaty.IoSource"]) { reader in
+            await host.transport.deliver(try presenceAdvertiseFrame(owner, nowMS: 900))
+            let batch = try await reader.next()
+            #expect(batch?.event?.context.receiptTimeMS == 900)
+            #expect(batch?.commitMS == 1_000)
+            try await host.withdraw(owner)
+            let removal = try await reader.next()
+            #expect(removal?.event?.context.receiptTimeMS == 1)
+        }
+    }
+
     // MARK: - Leases of peer objects without a slot (#1371)
 
     @Test("a displaced peer is reported once it is lost and never while it refreshes", arguments: [false, true])

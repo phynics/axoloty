@@ -13,7 +13,7 @@ struct AxolotyRuntimeIoTests {
     @Test("builder seals typed and dynamic endpoint registrations")
     func builderRegistration() throws {
         let identity = try RuntimeIdentity(
-            id: ObjectID(bytes: ByteSlice(bytes: "00000000-0000-4000-8000-000000000091", length: 36))!.uuid,
+            id: #require(UUID16(parsing: "00000000-0000-4000-8000-000000000091")),
             name: "host-io"
         )
     var builder = try RuntimeBuilder(identity: identity, namespace: "host-io")
@@ -41,7 +41,7 @@ struct AxolotyRuntimeIoTests {
     @Test("catalogue capacity bounds endpoint registration")
     func catalogueCapacity() throws {
         let identity = try RuntimeIdentity(
-            id: ObjectID(bytes: ByteSlice(bytes: "00000000-0000-4000-8000-0000000000a1", length: 36))!.uuid,
+            id: #require(UUID16(parsing: "00000000-0000-4000-8000-0000000000a1")),
             name: "catalogue-limit"
         )
         let capacities = try RuntimeCapacities(ioEndpoints: 64, ioCatalogue: 1)
@@ -76,7 +76,7 @@ struct AxolotyRuntimeIoTests {
     @Test("host IO lifecycle publishes endpoint advertisements and deadvertisements")
     func endpointLifecycleWirePublications() async throws {
         let identity = try RuntimeIdentity(
-            id: ObjectID(bytes: ByteSlice(bytes: "00000000-0000-4000-8000-0000000000b1", length: 36))!.uuid,
+            id: #require(UUID16(parsing: "00000000-0000-4000-8000-0000000000b1")),
             name: "host-io-wire"
         )
         var builder = try RuntimeBuilder(identity: identity, namespace: "host-io-wire")
@@ -158,7 +158,7 @@ struct AxolotyRuntimeIoTests {
     @Test("host raw actor receives all 17 JSON-start non-JSON payloads while JSON actor rejects malformed JSON and empty payloads reject")
     func hostRawVsJsonAndEmptyAdmission() async throws {
         let identity = try RuntimeIdentity(
-            id: ObjectID(bytes: ByteSlice(bytes: "00000000-0000-4000-8000-0000000000c0", length: 36))!.uuid,
+            id: #require(UUID16(parsing: "00000000-0000-4000-8000-0000000000c0")),
             name: "host-raw-gate"
         )
         let profileSourceID = "00000000-0000-4000-8000-0000000000c1"

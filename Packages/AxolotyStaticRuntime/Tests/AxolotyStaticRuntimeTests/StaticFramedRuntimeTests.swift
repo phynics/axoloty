@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Atakan DULKER. Licensed under the MIT License.
 
+import AxolotyStackTestSupport
 import Testing
 import AxolotyObjectModel
 @_spi(AxolotyRuntimeAdapter) import AxolotyProtocol
@@ -91,7 +92,7 @@ private enum FramedBinaryActor {
     }
 }
 
-@Suite("Static framed runtime", .serialized)
+@Suite("Static framed runtime", LargeStack(), .serialized)
 struct StaticFramedRuntimeTests {
     private static let registryUUID: StaticString = "00000000-0000-4000-8000-000000000001"
     private static let sourceUUID: StaticString = "00000000-0000-4000-8000-000000000011"

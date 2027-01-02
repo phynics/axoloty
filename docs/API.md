@@ -3,7 +3,7 @@
 This document describes the current host and portable APIs. The exact public
 declarations of the frozen Core products are recorded in the generated
 [symbol baseline](./api/core-1.0-public-symbols.json). `VERSION` remains the
-release authority. The current released API is Axoloty 1.11.0.
+release authority. The current released API is Axoloty 1.11.1.
 
 ## Core 1.0 surface
 
@@ -1235,9 +1235,20 @@ let isGone = Int32(bitPattern: expiry.atMS &- advertisement.context.receiptTimeM
   the expiry of a lost host can come 2.5 seconds after its last Advertise. Before 1.7.0,
   most of the lease lay between them. An ignored expiry is not repeated.
 - The delay between the two streams has no upper limit.
-- An Advertise can wait in the receive queue while the lease of its object ends. The
-  object is then reported as expired although its owner is alive. The next refresh of
-  the owner has a later time, by default within about 10 seconds.
+- **An Advertise wins a tie.** A queued refresh can reach the runtime after it
+  reports an expiry. With presence enabled, the host raises an earlier receipt
+  time on a peer Advertise to the latest peer expiry time. This bound applies
+  across peers, so the time can also advance when another peer expired. Compare
+  times within half the 32-bit clock range (about 24.9 days).
+- **A Deadvertise follows the same order.** After an expiry, the time of a peer
+  Deadvertise that waited in the queue is one millisecond later than the events
+  before it, so it stays later than the Advertise that it withdraws. Compare a
+  Deadvertise with an Advertise of the same object as you compare an expiry.
+- With a slot, the first Advertise after expiry restores the object. Later
+  renewals under the same owner epoch can be silent. Without a slot, the runtime
+  delivers every refresh. Apply the same comparison in both cases.
+- The ordered reader keeps the binding's original receipt time. Use its batch
+  ordinal to order changes within an attachment.
 
 Presence requires the `axoloty/1` profile. Enabling it on a `coaty/3` transport
 fails `start()` with `AxolotyError.invalidConfiguration(option: "presence", …)`
@@ -1287,7 +1298,7 @@ A portable codec setting alone leaves all runtime and transport limits intact.
 Limits below are for the complete encoded frame, including its protocol
 envelope but excluding the route and transport packet overhead.
 
-| Composition | 1.2.0 | 1.3.0 to 1.11.0 |
+| Composition | 1.2.0 | 1.3.0 to 1.11.1 |
 | --- | --- | --- |
 | Common runtime and default MQTT or experimental host Zenoh binding | 2,048 bytes | Unchanged |
 | Hosted runtime with explicitly configured MQTT or experimental host Zenoh | No hosted opt-in | Up to 8 MiB, with matching runtime and binding limits |

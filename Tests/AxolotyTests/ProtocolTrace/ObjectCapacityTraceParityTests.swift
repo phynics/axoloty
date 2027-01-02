@@ -5,6 +5,7 @@ import AxolotyProtocol
 import AxolotyStaticRuntime
 import AxolotyTestSupport
 import AxolotyWire
+import AxolotyStackTestSupport
 import Testing
 @_spi(AxolotyExperimental) @testable import Axoloty
 
@@ -19,7 +20,7 @@ extension ProtocolTraceTests {
         var hasPresence: Bool { self == .axoloty1WithPresence }
     }
 
-    @Test("A full table delivers peers untracked and gives slots to own objects", arguments: ObjectCapacityCase.allCases)
+    @Test("A full table delivers peers untracked and gives slots to own objects", LargeStack(), arguments: ObjectCapacityCase.allCases)
     func fullObjectTable(_ kind: ObjectCapacityCase) async throws {
         try await checkFullTable(ObjectCapacityPair<1>.self, kind)
         try await checkFullTable(ObjectCapacityPair<16>.self, kind)
