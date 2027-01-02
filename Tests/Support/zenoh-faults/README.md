@@ -58,8 +58,9 @@ node Tests/Support/zenoh-faults/analyze-faults.mjs <output>
 
 Two functions in `run-faults.mjs` depend on the kind of host. `hostCommand` returns
 the local command that runs something on a host: `docker exec` for a host with
-`container`, and `ssh` for a host with `ssh` (for example `"ssh": "tester@a1.lan"`).
-The login must work without a password prompt. `packetDropCommand` returns the command
+`container`, `ssh` for a host with `ssh` (for example `"ssh": "tester@a1.lan"`), both
+for a container on a remote machine, and the plain command for a host with
+`"local": true`. The login must work without a password prompt. `packetDropCommand` returns the command
 that sets or removes the packet rule on the host of `link`:
 
 | Field of `link` | Meaning |

@@ -30,18 +30,26 @@ export const quote = argument => `'${String(argument).replaceAll("'", "'\\''")}'
 /**
  * The local command that runs `argv` on a host.
  *
- * A host is a container on this machine (`container`) or a machine that `ssh`
- * reaches without a password prompt (`ssh`, for example `"user@host"`). The
- * controller only uses standard input, standard output and the exit status.
- * The probes write their logs on their own host, so a fault cannot hold them up.
+ * A host runs its probe in one of four places: a container on this machine
+ * (`container`), a machine that `ssh` reaches without a password prompt (`ssh`,
+ * for example `"user@host"`), a container on such a machine (both), or this
+ * machine itself (`local: true`). The controller only uses standard input,
+ * standard output and the exit status. The probes write their logs on their
+ * own host, so a fault cannot hold them up.
  */
 export function hostCommand(host, argv) {
-  if (host.container) return ["docker", "exec", "-i", host.container, ...argv];
+  const command = host.container ? ["docker", "exec", "-i", host.container, ...argv] : argv;
   if (host.ssh) {
     if (host.ssh.startsWith("-")) throw new Error(`host ${host.name} has an ssh target that starts with "-"`);
-    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host.ssh, argv.map(quote).join(" ")];
+    // One shared connection for each host: a fault must not wait for a login.
+    return [
+      "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+      "-o", "ControlMaster=auto", "-o", "ControlPersist=120", "-o", "ControlPath=~/.ssh/axoloty-faults-%C",
+      "--", host.ssh, command.map(quote).join(" "),
+    ];
   }
-  throw new Error(`host ${host.name} has neither a container nor an ssh target`);
+  if (host.container || host.local === true) return command;
+  throw new Error(`host ${host.name} has no container, no ssh target and is not local`);
 }
 
 // The anchor must be under "com.apple/": the default rule set of macOS only

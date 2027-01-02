@@ -206,11 +206,17 @@ test("the controller reads the entry point of a client from its connections", ()
 
 test("commands for a host name the host, the probe and the rule", () => {
   assert.deepEqual(hostCommand({ name: "a1", container: "f00" }, ["true"]), ["docker", "exec", "-i", "f00", "true"]);
-  assert.throws(() => hostCommand({ name: "a1" }, ["true"]), /a1 has neither a container nor an ssh target/);
+  assert.throws(() => hostCommand({ name: "a1" }, ["true"]), /a1 has no container, no ssh target and is not local/);
+  assert.deepEqual(hostCommand({ name: "a1", local: true }, ["true"]), ["true"]);
+  const ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMaster=auto",
+    "-o", "ControlPersist=120", "-o", "ControlPath=~/.ssh/axoloty-faults-%C", "--", "tester@a1.example"];
   assert.deepEqual(
     hostCommand({ name: "a1", ssh: "tester@a1.example" }, ["sh", "-c", "echo 'it'; exit 3", "sh"]),
-    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", "tester@a1.example",
-      `'sh' '-c' 'echo '\\''it'\\''; exit 3' 'sh'`],
+    [...ssh, `'sh' '-c' 'echo '\\''it'\\''; exit 3' 'sh'`],
+  );
+  assert.deepEqual(
+    hostCommand({ name: "a1", ssh: "tester@a1.example", container: "f00" }, ["true"]),
+    [...ssh, "'docker' 'exec' '-i' 'f00' 'true'"],
   );
   assert.throws(() => hostCommand({ name: "a1", ssh: "-oProxyCommand=x" }, ["true"]), /starts with "-"/);
   assert.equal(quote("a b"), "'a b'");
