@@ -2,8 +2,8 @@
 
 [#1286](https://github.com/phynics/axoloty/issues/1286) tracks this plan. It
 defines the layouts, the deadlines, the faults, the measurements and the probe
-for the runs that are still open. The owner approves the deadlines and provides
-the machines before the first run. Nothing here changes the product.
+for the runs that are still open. The owner approved the deadlines on 2027-01-02 and
+provides the machines before the first run. Nothing here changes the product.
 
 The [first run](../dependencies/zenoh.md#two-networks-for-1286) used containers
 on two Linux machines and an overlay network. It read its counters only at the
@@ -47,7 +47,10 @@ number, the send time of the sender and a checksum over all of it.
 
 ## Deadlines
 
-The owner declares these before each run. The values below are the proposal.
+The owner approved these values on 2027-01-02 for all runs of this plan. The
+dry run and the first run both exceeded the 2 s of a healthy pair in a layout
+with two entry points. Such a layout is then listed as not supported for local
+traffic that needs this deadline; the deadline does not move.
 A pair is **local** when both hosts are on one LAN and **remote** otherwise.
 A pair is **healthy** during a fault when the fault touches neither host and
 no link that their messages need.
@@ -151,7 +154,6 @@ profile and needs its own ADR.
   entry point. A client machine outside both LANs. A laptop for L4.
 - Administrator rights for the packet filter on one entry point of each LAN.
 - A time window in which the machines run nothing else that loads the network.
-- The approved deadlines.
 
 ## Done when
 

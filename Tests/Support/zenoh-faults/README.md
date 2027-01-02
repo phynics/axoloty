@@ -56,11 +56,25 @@ node Tests/Support/zenoh-faults/run-faults.mjs layout.json Tests/Support/zenoh-f
 node Tests/Support/zenoh-faults/analyze-faults.mjs <output>
 ```
 
-Two functions in `run-faults.mjs` depend on the kind of host, and today support
-containers and `nftables` only: `hostCommand` returns the local command that runs
-something on a host, and `packetDropCommand` returns the command that sets or removes
-the packet rule. Each probe logs to a file on its own host, so a fault cannot block
-its output.
+Two functions in `run-faults.mjs` depend on the kind of host. `hostCommand` returns
+the local command that runs something on a host: `docker exec` for a host with
+`container`, and `ssh` for a host with `ssh` (for example `"ssh": "tester@a1.lan"`).
+The login must work without a password prompt. `packetDropCommand` returns the command
+that sets or removes the packet rule on the host of `link`:
+
+| Field of `link` | Meaning |
+|---|---|
+| `host` | The entry point that drops the packets |
+| `peerAddress` | The address of the other entry point |
+| `filter` | `"nft"` (default, Linux) or `"pf"` (macOS) |
+| `sudo` | `true` runs `nft` or `pfctl` through `sudo -n`; the account needs a rule without a password for that tool |
+
+The `nft` rule lives in a table of its own, and the `pf` rule in the anchor
+`com.apple/axoloty_faults`, so no other rule changes. On a Mac the controller enables
+pf with a reference and gives it back when the drop ends. The `ssh` and `pf` commands
+have unit tests only; no run has used them yet.
+
+Each probe logs to a file on its own host, so a fault cannot block its output.
 
 Keep `recoverySeconds` of the matrix longer than the longest deadline. Otherwise a
 pair that recovers in time still fails in the quiet time that follows.
@@ -97,4 +111,5 @@ then asks the operator to change the network, and takes the time of each answer.
 - **The entry point of a client** comes from its TCP connections, read before each
   fault. Where this is not possible, its pairs count as touched by the fault.
 - **A pair that is hit again before it recovered** is measured from the last hit. With
-  a restart every 5 seconds, a 10 second deadline cannot be judged for each restart.
+  a restart every 5 seconds, a 10 second deadline cannot be judged for each restart,
+  so the plan leaves 15 seconds between two restarts.

@@ -7,7 +7,7 @@ import test from "node:test";
 import {
   analyze, counterGrowth, firstFreshArrival, load, longestSilence, pathBetween, qualifies, report, ruleFor,
 } from "../zenoh-faults/analyze-faults.mjs";
-import { checkMatrix, connectedEntryPoint, hostCommand, packetDropCommand, probeArguments } from "../zenoh-faults/run-faults.mjs";
+import { checkMatrix, connectedEntryPoint, hostCommand, packetDropCommand, probeArguments, quote } from "../zenoh-faults/run-faults.mjs";
 
 const fixtures = path.resolve(import.meta.dirname, "../fixtures/zenoh-faults");
 const { marks, lines } = load(fixtures);
@@ -206,7 +206,22 @@ test("the controller reads the entry point of a client from its connections", ()
 
 test("commands for a host name the host, the probe and the rule", () => {
   assert.deepEqual(hostCommand({ name: "a1", container: "f00" }, ["true"]), ["docker", "exec", "-i", "f00", "true"]);
-  assert.throws(() => hostCommand({ name: "a1" }, ["true"]), /a1 has no container/);
+  assert.throws(() => hostCommand({ name: "a1" }, ["true"]), /a1 has neither a container nor an ssh target/);
+  assert.deepEqual(
+    hostCommand({ name: "a1", ssh: "tester@a1.example" }, ["sh", "-c", "echo 'it'; exit 3", "sh"]),
+    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", "tester@a1.example",
+      `'sh' '-c' 'echo '\\''it'\\''; exit 3' 'sh'`],
+  );
+  assert.throws(() => hostCommand({ name: "a1", ssh: "-oProxyCommand=x" }, ["true"]), /starts with "-"/);
+  assert.equal(quote("a b"), "'a b'");
+  assert.deepEqual(packetDropCommand({ peerAddress: "10.0.0.2", sudo: true }, false), ["sudo", "-n", "nft", "delete table inet axoloty_faults"]);
+  const [shell, flag, drop] = packetDropCommand({ peerAddress: "10.0.0.2", filter: "pf", sudo: true }, true);
+  assert.deepEqual([shell, flag], ["sh", "-c"]);
+  assert.match(drop, /^printf 'block drop quick from 10\.0\.0\.2 to any\\nblock drop quick from any to 10\.0\.0\.2\\n' \| sudo -n pfctl -q -a com\.apple\/axoloty_faults -f - && /);
+  assert.match(drop, /&& \{ \[ -s \/tmp\/axoloty-faults\.pf-token \] \|\| sudo -n pfctl -E 2>&1 \| sed -n 's\/\^Token : \/\/p' > \/tmp\/axoloty-faults\.pf-token; \}$/);
+  assert.match(packetDropCommand({ peerAddress: "10.0.0.2", filter: "pf" }, false)[2], /^pfctl -q -a com\.apple\/axoloty_faults -F rules; if .* pfctl -q -X /);
+  assert.throws(() => packetDropCommand({ peerAddress: "10.0.0.2", filter: "ipfw" }, true), /neither "nft" nor "pf"/);
+  assert.throws(() => packetDropCommand({ peerAddress: "1; flush", filter: "pf" }, true), /not an IP address/);
   const [, rule] = packetDropCommand({ peerAddress: "10.0.0.2" }, true);
   assert.match(rule, /ip saddr 10\.0\.0\.2 drop/);
   assert.match(rule, /ip daddr 10\.0\.0\.2 drop/);

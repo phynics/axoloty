@@ -24,30 +24,63 @@ const log = text => process.stderr.write(`${new Date().toISOString()} ${text}\n`
 
 // MARK: - What a real run replaces
 
+/** Quotes one argument for the shell that `ssh` starts on the remote host. */
+export const quote = argument => `'${String(argument).replaceAll("'", "'\\''")}'`;
+
 /**
  * The local command that runs `argv` on a host.
  *
- * Only containers on this machine are supported. A remote host would return
- * `["ssh", host.ssh, "--", ...argv.map(quote)]` here, and needs nothing else:
- * the controller only uses standard input, standard output and the exit status.
+ * A host is a container on this machine (`container`) or a machine that `ssh`
+ * reaches without a password prompt (`ssh`, for example `"user@host"`). The
+ * controller only uses standard input, standard output and the exit status.
  * The probes write their logs on their own host, so a fault cannot hold them up.
  */
 export function hostCommand(host, argv) {
   if (host.container) return ["docker", "exec", "-i", host.container, ...argv];
-  throw new Error(`host ${host.name} has no container, and no other kind of host is supported yet`);
+  if (host.ssh) {
+    if (host.ssh.startsWith("-")) throw new Error(`host ${host.name} has an ssh target that starts with "-"`);
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host.ssh, argv.map(quote).join(" ")];
+  }
+  throw new Error(`host ${host.name} has neither a container nor an ssh target`);
 }
+
+// The anchor must be under "com.apple/": the default rule set of macOS only
+// evaluates anchors below that name, and the controller does not change it.
+const pfAnchor = "com.apple/axoloty_faults";
+const pfToken = "/tmp/axoloty-faults.pf-token";
 
 /**
  * The command that starts or stops dropping all packets between a host and
- * `peerAddress`. It owns one nftables table, so it never touches another rule.
- * A Mac as entry point would use `pfctl` with an anchor of its own instead.
+ * `peerAddress`.
+ *
+ * With `filter: "nft"` (the default) it owns one nftables table, and with
+ * `filter: "pf"` one pf anchor on a Mac, so it never touches another rule. pf
+ * is enabled with a reference that the release gives back, so a Mac on which
+ * pf was off is off again afterwards. `sudo: true` runs the tool through
+ * `sudo -n`, which needs a rule without a password for `nft` or `pfctl`.
  */
-export function packetDropCommand({ peerAddress, nft = "nft" }, isDropping) {
-  const name = "inet axoloty_faults";
-  if (!isDropping) return [nft, `delete table ${name}`];
+export function packetDropCommand({ peerAddress, filter = "nft", nft = "nft", sudo = false }, isDropping) {
+  const root = sudo ? ["sudo", "-n"] : [];
   const family = { 4: "ip", 6: "ip6" }[net.isIP(peerAddress)];
   if (!family) throw new Error(`link.peerAddress ${peerAddress} is not an IP address`);
-  return [nft, [
+  if (filter === "pf") {
+    const pfctl = [...root, "pfctl", "-q"].join(" ");
+    if (!isDropping) {
+      return ["sh", "-c", [
+        `${pfctl} -a ${pfAnchor} -F rules`,
+        `if [ -s ${pfToken} ]; then ${pfctl} -X "$(cat ${pfToken})"; rm -f ${pfToken}; fi`,
+      ].join("; ")];
+    }
+    const rules = `block drop quick from ${peerAddress} to any\\nblock drop quick from any to ${peerAddress}\\n`;
+    return ["sh", "-c", [
+      `printf '${rules}' | ${pfctl} -a ${pfAnchor} -f -`,
+      `{ [ -s ${pfToken} ] || ${[...root, "pfctl"].join(" ")} -E 2>&1 | sed -n 's/^Token : //p' > ${pfToken}; }`,
+    ].join(" && ")];
+  }
+  if (filter !== "nft") throw new Error(`link.filter ${filter} is neither "nft" nor "pf"`);
+  const name = "inet axoloty_faults";
+  if (!isDropping) return [...root, nft, `delete table ${name}`];
+  return [...root, nft, [
     `table ${name} {`,
     `chain input { type filter hook input priority -300; ${family} saddr ${peerAddress} drop; };`,
     `chain output { type filter hook output priority -300; ${family} daddr ${peerAddress} drop; };`,
