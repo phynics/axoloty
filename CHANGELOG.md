@@ -13,14 +13,16 @@ fork, through CoatySwift 2.4.0, remain documented in the
 
 ### Fixed
 
-- With presence enabled, a queued peer Advertise that arrives after an expiry
-  now wins the time comparison against it. The host raises older Advertise
-  timestamps to the last peer expiry time across the runtime. This keeps a
-  tracked object visible even when later renewals are silent (#1416).
+- With presence enabled, a peer Advertise that the runtime received before an
+  expiry and processed after it now wins the time comparison against it. The
+  host raises older Advertise timestamps to the last peer expiry time across
+  the runtime, and keeps a queued Deadvertise later than the Advertise before
+  it. This keeps a tracked object visible even when later renewals are silent
+  (#1416).
 - `TestMQTTBroker.stop()` no longer blocks a thread of the Swift concurrency
-  pool until the event loops have ended. It returns when the listener is
-  closed, so tests that stop several brokers in parallel cannot block each
-  other (#1418).
+  pool until the event loops have ended. It returns when the listener and the
+  client connections are closed, so tests that stop several brokers in
+  parallel cannot block each other (#1418).
 - Creating a host runtime needs less stack in a debug build: the request
   ledger is initialized in place. On macOS arm64 the creation now stays below
   the 400 KiB limit of its test (#1418).

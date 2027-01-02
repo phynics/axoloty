@@ -427,24 +427,37 @@ extension ProtocolExecutor {
         return .init(ownerEpoch: ownerEpoch, leaseMS: leaseMS, lastSeenMS: nowMS)
     }
 
-    /// An expiry may overtake a stamped frame. A tie makes the announcement
-    /// win in the public comparison, even if all later renewals are silent.
-    /// A single bound avoids retaining expired keys across the runtime's lifetime.
-    func peerAnnouncementTime(receiptMS: UInt32) -> UInt32 {
-        guard let lastPeerExpiryMS else { return receiptMS }
-        let expiryMS = UInt32(truncatingIfNeeded: lastPeerExpiryMS)
-        guard Int32(bitPattern: expiryMS &- receiptMS) > 0,
-              presenceClock.nowMS() - lastPeerExpiryMS <= UInt64(Int32.max) else { return receiptMS }
-        return expiryMS
+    /// The event time of a peer Advertise or Deadvertise.
+    ///
+    /// An expiry may overtake a stamped frame, so its time becomes a lower
+    /// bound for the frames that the runtime processes after it. The times
+    /// then never decrease in the order of processing. An Advertise takes
+    /// the bound: a tie makes it win in the public comparison, even if all
+    /// later renewals are silent. A removal must be later than the Advertise
+    /// before it, so a Deadvertise at or behind the bound moves the bound by
+    /// one millisecond. A single bound avoids retaining expired keys across
+    /// the runtime's lifetime.
+    func peerPresenceTime(receiptMS: UInt32, removes: Bool) -> UInt32 {
+        guard let boundMS = peerPresenceBoundMS else { return receiptMS }
+        // Past half the 32-bit range the comparison below means nothing.
+        let nowMS = presenceClock.nowMS()
+        guard boundMS >= nowMS || nowMS - boundMS <= UInt64(Int32.max) else { return receiptMS }
+        let behindMS = Int32(bitPattern: UInt32(truncatingIfNeeded: boundMS) &- receiptMS)
+        guard removes ? behindMS >= 0 : behindMS > 0 else { return receiptMS }
+        if removes { peerPresenceBoundMS = boundMS + 1 }
+        return UInt32(truncatingIfNeeded: removes ? boundMS + 1 : boundMS)
     }
 
     private func reportPresenceExpiry(sourceID: UUID16, objectID: UUID16, atMS: UInt64, hostLost: Bool = false) {
-        lastPeerExpiryMS = atMS
+        // Withdrawals can have moved the bound past the clock by their count.
+        // An expiry is a removal too and stays later than the events before it.
+        let eventMS = peerPresenceBoundMS.map { $0 > atMS ? $0 + 1 : atMS } ?? atMS
+        peerPresenceBoundMS = eventMS
         if !orderedReaders.isEmpty {
             observeOrderedExpiry(source: sourceID, object: objectID, reason: hostLost ? .hostLost : .expired, at: atMS)
         }
         let result = presenceExpiryContinuation.yield(
-            RuntimePresenceExpiry(sourceID: sourceID, objectID: objectID, atMS: UInt32(truncatingIfNeeded: atMS))
+            RuntimePresenceExpiry(sourceID: sourceID, objectID: objectID, atMS: UInt32(truncatingIfNeeded: eventMS))
         )
         if case .dropped = result { diagnosticsSnapshotValue.presenceExpiriesDropped &+= 1 }
     }

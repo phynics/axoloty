@@ -40,9 +40,11 @@ public struct RuntimeEventContext: Sendable, Equatable {
     /// contains no transport topic or broker-specific routing detail.
     public let channelIdentifier: String?
     /// Monotonic receipt time supplied by the binding. With presence enabled,
-    /// a peer Advertise queued across an expiry is stamped no earlier than
-    /// the runtime's most recent peer expiry, so the two streams agree.
-    /// Ordered reader batches retain the binding's original timestamp.
+    /// a peer Advertise or Deadvertise queued across an expiry is stamped no
+    /// earlier than the runtime's most recent peer expiry, and such a
+    /// Deadvertise one millisecond later than the events before it, so the
+    /// streams agree on the order. Ordered reader batches retain the
+    /// binding's original timestamp.
     public let receiptTimeMS: UInt32
     /// Whether the event came from transport, a local operation, or replay.
     public let provenance: RuntimeEventProvenance

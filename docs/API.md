@@ -1240,6 +1240,10 @@ let isGone = Int32(bitPattern: expiry.atMS &- advertisement.context.receiptTimeM
   time on a peer Advertise to the latest peer expiry time. This bound applies
   across peers, so the time can also advance when another peer expired. Compare
   times within half the 32-bit clock range (about 24.9 days).
+- **A Deadvertise follows the same order.** After an expiry, the time of a peer
+  Deadvertise that waited in the queue is one millisecond later than the events
+  before it, so it stays later than the Advertise that it withdraws. Compare a
+  Deadvertise with an Advertise of the same object as you compare an expiry.
 - With a slot, the first Advertise after expiry restores the object. Later
   renewals under the same owner epoch can be silent. Without a slot, the runtime
   delivers every refresh. Apply the same comparison in both cases.

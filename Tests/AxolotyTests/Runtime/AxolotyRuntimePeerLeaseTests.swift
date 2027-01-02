@@ -126,7 +126,54 @@ extension AxolotyRuntimeTests {
         #expect(next.context.receiptTimeMS == later)
     }
 
-    @Test("only ordinary Advertise events need the expiry ordering bound", .timeLimit(.minutes(1)))
+    @Test("a queued Advertise and its Deadvertise keep their order after an expiry", .timeLimit(.minutes(1)))
+    func queuedWithdrawalAfterExpiry() async throws {
+        let clock = PresenceTestClock(nowMS: 0)
+        var builder = try presenceBuilder()
+        let announcements = try builder.events(matching: .family(.advertise))
+        let withdrawals = try builder.events(matching: .family(.deadvertise))
+        let runtime = AxolotyRuntime(
+            definition: try builder.finish(), transport: TestTransport(wireProfile: .axoloty1CBOR),
+            nowMS: clock.clock.nowMS, sleepUntilMS: clock.clock.sleepUntilMS
+        )
+        try await runtime.start()
+        defer { await runtime.close() }
+        var advertised = announcements.makeAsyncIterator()
+        var withdrawn = withdrawals.makeAsyncIterator()
+        var expiries = await runtime.presenceExpiries().makeAsyncIterator()
+        func withdraw(_ source: UUID16, nowMS: UInt32) async throws -> UInt32 {
+            let route = try CoatyRoute.route(
+                for: ProtocolRoutingKey(capability: .deadvertise, sourceID: source), namespace: "presence",
+                eventTypeFilter: nil, profile: .axoloty1CBOR
+            )
+            let payload = try RuntimeWirePayload.deadvertise(uuid: source, profile: .axoloty1CBOR)
+            try #require(await runtime.receive(.profile(route: route, payload: payload, nowMS: nowMS)) == .accepted)
+            return try await nextValue(&withdrawn, timeout: .seconds(5)).context.receiptTimeMS
+        }
+        func announce(_ source: UUID16, nowMS: UInt32) async throws -> UInt32 {
+            try #require(await runtime.receive(presenceAdvertiseFrame(source, nowMS: nowMS)) == .accepted)
+            return try await nextValue(&advertised, timeout: .seconds(5)).context.receiptTimeMS
+        }
+
+        // Another peer expires while both frames of the owner wait with earlier times.
+        #expect(try await announce(other, nowMS: 0) == 0)
+        try await clock.tick(at: 1_000)
+        #expect(try await nextValue(&expiries, timeout: .seconds(5)).atMS == 1_000)
+        let shown = try await announce(owner, nowMS: 900)
+        let gone = try await withdraw(owner, nowMS: 950)
+        #expect(shown == 1_000)
+        #expect(Int32(bitPattern: gone &- shown) > 0)
+        // A new Advertise behind the withdrawal ties with it and wins.
+        let again = try await announce(owner, nowMS: 960)
+        #expect(Int32(bitPattern: gone &- again) <= 0)
+        // The next removal is later again, and a time past the bound is kept.
+        let goneAgain = try await withdraw(owner, nowMS: 970)
+        #expect(Int32(bitPattern: goneAgain &- again) > 0)
+        #expect(try await announce(owner, nowMS: 2_000) == 2_000)
+        #expect(try await withdraw(owner, nowMS: 2_000) == 2_000)
+    }
+
+    @Test("the ordered reader keeps the original receipt times", .timeLimit(.minutes(1)))
     func expiryOrderingPreservesOtherReceipts() async throws {
         let host = try await SmallHost()
         defer { await host.runtime.close() }

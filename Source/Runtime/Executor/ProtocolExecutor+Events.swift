@@ -13,8 +13,9 @@ extension ProtocolExecutor {
         case .associationChanged(let value): payload = value.delivery.payload
         case .externalRouteActivated, .externalRouteDeactivated: return
         }
-        let peerAnnouncement = delivery.routingKey.capability == .advertise && !owned.isPublication
-            && delivery.routingKey.sourceID != definition.sourceID
+        let fromPeer = !owned.isPublication && delivery.routingKey.sourceID != definition.sourceID
+        let peerAnnouncement = fromPeer && delivery.routingKey.capability == .advertise
+        let peerWithdrawal = fromPeer && delivery.routingKey.capability == .deadvertise
         let event = { (timeMS: UInt32) in
             var context = RuntimeEventContext(
                 sourceID: delivery.routingKey.sourceID,
@@ -50,7 +51,8 @@ extension ProtocolExecutor {
         }
         // The ordered reader has ordinals. Only the separate event and
         // expiry streams need a common ordering timestamp.
-        let eventMS = peerAnnouncement ? peerAnnouncementTime(receiptMS: nowMS) : nowMS
+        let eventMS = peerAnnouncement || peerWithdrawal
+            ? peerPresenceTime(receiptMS: nowMS, removes: peerWithdrawal) : nowMS
         let makeValue = { event(eventMS) }
         let matching = eventRegistrations.filter { registration in
             registration.continuation.isAccepting
