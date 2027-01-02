@@ -59,6 +59,8 @@ no link that their messages need.
 | Remote pair, after the link between the LANs carries packets again | A fresh message within 10 s |
 | Any pair with a host that was killed or stopped, after it runs again | A fresh message within 10 s |
 | Client `c`, after its entry point is lost | A fresh message from the other LAN within 5 s |
+| Remote pair behind a killed entry point, after it runs again | A fresh message within 10 s |
+| Client `c` and a host of the other LAN, during a drop between the LANs | As a remote pair |
 | Laptop `m`, after it has an address on the new LAN | A fresh message from every host within 15 s |
 
 ## Faults
@@ -70,7 +72,7 @@ the healthy deadline for 60 s.
 |---|---|
 | Drop all packets between the LANs for 3 s, 12 s and 60 s | A packet filter rule on one entry point, in both directions |
 | Kill an entry point for 20 s | `SIGKILL`, then start the process again |
-| Kill and restart a host at once, 50 times, one every 5 s | `SIGKILL` and start; peers and entry points in turn |
+| Kill and restart a host at once, 50 times, one every 15 s | `SIGKILL` and start; peers and entry points in turn. The pause is longer than the 10 s deadline, so that each restart is judged by itself |
 | Stop a receiver for 12 s while others send 30 KB | `SIGSTOP`, then `SIGCONT` |
 | Move the laptop to the other LAN during a stream (L4) | The operator changes the network by hand and marks the time |
 
@@ -87,8 +89,12 @@ each fault and each pair:
 - the longest silence, and the time from the end of the fault to the first
   fresh message;
 - missing messages, and messages later than the deadline of the pair;
-- loss without a report: missing messages of a sender minus the
-  `possiblyLostFrames` that this sender counted in the same window;
+- loss without a report: for each sender, the missing messages at all its
+  receivers, minus the messages that its runtime refused and the
+  `possiblyLostFrames` that it counted in the same window. The counter is per
+  host, not per pair, and it does not see loss at an entry point on the way. A
+  result above zero proves unreported loss; zero does not prove that every loss
+  was reported;
 - messages with a wrong checksum, and messages whose payload names another
   Channel than the one they arrived on;
 - hosts that needed a restart, and pairs with one silent direction after the
@@ -102,7 +108,8 @@ declarations or stops forwarding (2874, 2718).
 
 Lateness uses the send time in the payload, so the clocks of the hosts must
 agree. Each host records its clock offset at the start and at the end of a run.
-A run with an offset above 50 ms reports silence and loss only.
+A run with an offset above 50 ms reports silence and loss only. The probe reports
+once per second, so a time to the first fresh message can read up to 1 s too high.
 
 ## The probe
 
@@ -126,6 +133,10 @@ and no tier depends on it.
 
 A dry run on one machine, with containers as in the first run, proves the probe,
 the controller and the analysis. It is not evidence for a layout.
+[`Tests/Support/zenoh-faults`](../../Tests/Support/zenoh-faults/README.md) has the
+commands. The real runs still need two additions to the controller: commands over
+`ssh`, and packet rules with `pf` on macOS. The controller reads the current entry
+point of the client from `/proc/net/tcp`, which works only on Linux.
 
 ## Decision that the runs inform
 
