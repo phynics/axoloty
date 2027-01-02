@@ -1,0 +1,4 @@
+{"type":"host","host":"a2","run":1,"fromMS":1000000,"atMS":1010000,"sequence":100,"refused":2,"possiblyLostFrames":1,"unattributed":0,"receiveDrops":0,"streamDrops":0}
+{"type":"host","host":"a2","run":1,"fromMS":1010000,"atMS":1030000,"sequence":300,"refused":4,"possiblyLostFrames":2,"unattributed":0,"receiveDrops":0,"streamDrops":0}
+{"type":"host","host":"a2","run":1,"fromMS":1030000,"atMS":1039500,"sequence":395,"refused":4,"possiblyLostFrames":3,"unattributed":0,"receiveDrops":0,"streamDrops":0}
+{"type":"host","host":"a2","run":1,"fromMS":1039500,"atMS":1050000,"sequence":500,"refused":4,"possiblyLostFrames":3,"unattributed":0,"receiveDrops":0,"streamDrops":0}
