@@ -1,6 +1,7 @@
 # How well does Axoloty 1.x meet its goals?
 
-Assessment for the [v2 specification](./axoloty-v2.md), 2026-12-27.
+Assessment of 2026-12-27, written for the v2 specification of that day.
+The [v2 goals](./axoloty-v2.md) replace that specification.
 Release and issue status below refers to the [review baseline](#scope-of-the-review).
 
 **Axoloty succeeds at sharing a bounded protocol. Applications still have to

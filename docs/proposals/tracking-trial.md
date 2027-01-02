@@ -13,6 +13,34 @@ can replace it. The sample can also miss a short period of saturation.
 > led to that decision. The observations that it compares are still identical in
 > both runs. The driver now also checks the expiry reports, which differ.
 
+## The read that the trial tested
+
+This section comes from the v2 specification of 27 December 2026.
+[ADR 0028](../adr/0028-host-keeps-leases-of-untracked-objects.md) later
+solved the deadline case without this read. The read stays experimental.
+
+The [decision on Core #1371](https://github.com/phynics/axoloty/issues/1371#issuecomment-8115689280)
+approves a later **prototype**. Keep `RuntimeEventContext.isTracked` for
+1.9.0. It describes a delivered peer Advertise at its commit. Other events
+have no such flag. A separate displacement notification is deferred.
+
+The proposed `AxolotyRuntime.peerTrackingSnapshot()` reads all active
+peer rows in one executor turn. Each row gives source, object and whether
+the processor manages its lease. The result includes the transport epoch.
+Outside `running` return `nil`. An empty running result means zero
+tracked peers. A row can still be awaiting an
+expiry pass. No row gives a last receipt time, object payload or history.
+
+Use one read at a time. Capture the runtime, attachment, transport epoch
+and a revision for each key being checked. Discard the whole result after
+an attachment or epoch change. Otherwise apply it only to keys whose
+revisions still match. Include removal and re-creation in that comparison.
+Retry skipped keys together. Traffic on Y must never postpone a decision
+on X. A missing key establishes only that it had no slot at that instant.
+It cannot prove withdrawal, expiry or death. Never start a new lease at
+read time. Keep Gnostic's existing fallback until integration proves the
+[catalogue cases](./v2-conformance.md#catalogue-timing).
+
 ## The deadline
 
 In [G8](./v2-conformance.md#a-deadline-that-snapshots-alone-cannot-guarantee),

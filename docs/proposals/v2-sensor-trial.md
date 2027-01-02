@@ -1,7 +1,7 @@
 # Can the original dashboard recover?
 
 [Embedded #204](https://github.com/phynics/axoloty-embedded/issues/204)
-tracks this [v2 trial](./axoloty-v2.md). This document defines how to run
+tracks this trial for [v2 goal 6](./axoloty-v2.md#6-standing-qualification-and-tooling). This document defines how to run
 and judge it. Keep the existing firmware runtime, recovery and largest-frame
 release checks. Run this trial under a separate name.
 

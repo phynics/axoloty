@@ -2,9 +2,14 @@
 
 Axoloty shares one bounded protocol implementation between hosts and
 devices. The next goal is to let their applications recover from a lost
-connection with less code. The owner adopted the [v2 specification](./proposals/axoloty-v2.md)
-on 27 December 2026. [Epic #1381](https://github.com/phynics/axoloty/issues/1381)
-tracks progress and decisions.
+connection with less code. The owner adopted a v2 specification on
+27 December 2026. On 1 January 2027 the owner decided that v2 is a breaking
+Core 2.0, and the [v2 goals](./proposals/axoloty-v2.md) replaced that
+specification. The goals are proposed and await adoption.
+[Epic #1423](https://github.com/phynics/axoloty/issues/1423)
+tracks progress and decisions. It replaces
+[epic #1381](https://github.com/phynics/axoloty/issues/1381), which holds the
+record of the 1.x trials.
 
 ## Current checkpoint
 
@@ -21,13 +26,34 @@ own evidence.
 **1.11.0 is provisionally the last feature release of 1.x.** The owner decided
 this on 1 January 2027. Later 1.x releases take fixes.
 
-**V2 sets the goals.** No date, Core 2.0 release or successor wire profile
-has been chosen. Use compatible 1.x improvements first. The
+**V2 is Core 2.0.** The owner decided on 1 January 2027 that v2 is a
+breaking release with a redesigned host API. No date has been chosen. v2
+introduces `axoloty/2`. Migration from 1.x is not a goal. On 2 January 2027
+the owner decided that Core 2.0 has one carrier, Zenoh, and that MQTT and
+`coaty/3` leave. The iPhone and a link for phones are later work. The
 [1.x assessment](./proposals/v1-assessment.md) explains why shared protocol
 tests alone cannot tell a dashboard whether a reading is fresh or a
 catalogue whether a provider is still there.
 
+## What v2 aims for
+
+The [v2 goals](./proposals/axoloty-v2.md) give the evidence and the measures
+for each goal.
+
+| Goal | Outcome |
+| --- | --- |
+| 1 | An application keeps a bounded account of what its runtime observed, through an outage, a late join and overload, and learns where that account has a gap. |
+| 2 | Core 2.0 has one way each to start, publish, request and observe. A command returns an outcome that says what the caller may conclude. |
+| 3 | Core 2.0 speaks a native profile, `axoloty/2`, with addressed commands, and a host application runs on it with stable products, including `AxolotyZenoh`. |
+| 4 | On a device, one layer owns link recovery, and a refused publish carries a reason. |
+| 5 | Anyone can rerun the check behind a support claim, and the inspector works on Zenoh. |
+| 6 | Links are authenticated and encrypted. This goal does not gate Core 2.0. |
+
 ## What v2 must prove
+
+These two outcomes come from the specification of 27 December 2026. They
+remain the pass conditions of the trials on 1.x, and goals 1, 2 and 5 build
+on their results.
 
 | Outcome | Pass condition |
 | --- | --- |
@@ -107,10 +133,12 @@ Keep `coaty/3` sealed and test it against pinned CoatyJS. Preserve host and
 static behavior on `axoloty/1`. Reconnection never gives permission to
 repeat an admitted command. A missing answer can leave the outcome unknown.
 
-An independently useful change can ship under the [versioning policy](./versioning.md)
-when its own tests and review pass. A Core major needs a demonstrated
-incompatibility. A new wire profile needs a separate [migration decision](./proposals/v2-plan.md#version-and-scope-decisions).
-Neither follows from adopting v2.
+A fix can ship in 1.x under the [versioning policy](./versioning.md)
+when its own tests and review pass. Core 2.0 is decided and needs no further
+demonstrated incompatibility. It introduces `axoloty/2` under the
+[conditions of the plan](./proposals/v2-plan.md#version-and-scope-decisions).
+Core 2.0 has one carrier, Zenoh. The goals list the
+[platforms](./proposals/axoloty-v2.md#carrier-and-platforms).
 
 ### Work with separate acceptance criteria
 

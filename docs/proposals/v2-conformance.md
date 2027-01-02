@@ -1,7 +1,7 @@
 # Axoloty v2 conformance cases
 
-The [specification](./axoloty-v2.md) sets the goals. These 40 cases define
-the expected outcomes. The timing example follows from the specified inputs.
+The [v2 goals](./axoloty-v2.md) name the outcomes. These 40 cases define
+what the 1.x trials expect. The timing example follows from the specified inputs.
 Record actual runtime and device results in the [owning issues](../ROADMAP.md).
 
 ## Test method
@@ -18,6 +18,115 @@ Run both host and static requester and responder roles where supported.
 Use host fixtures for scheduling, application policy and transport faults.
 A synthetic static responder can exercise operations the stock sensor
 does not subscribe to. Label those results separately.
+
+## Shared protocol rules
+
+These rules come from the v2 specification of 27 December 2026. Cases P1–P7,
+B1–B4 and S1–S7 test them. Core 1.10.0 shipped the exact Discover matcher
+([#1379](https://github.com/phynics/axoloty/issues/1379)) and the check of
+every generated route and envelope
+([#1380](https://github.com/phynics/axoloty/issues/1380)).
+
+### Declare the communication environment
+
+Record the wire profile, transport and version, topology, namespace, roles,
+operations, selectors, numeric ranges and presence policy at both ends. Specify each
+direction's maximum **encoded envelope** and **route** in bytes, plus value
+storage, object slots, actions, pending requests, queue counts, retained
+bytes and clock service intervals. The [sensor configuration](./v2-sensor-trial.md#configuration)
+uses `axoloty/1` CBOR on Zenoh, 512 envelope bytes and 128 route bytes.
+
+| Participant | Sends | Must handle |
+| --- | --- | --- |
+| Reference sensor | Primary and alternate Advertise, Resolve, Channel | Discover by exact type list |
+| Each host observer | Discover | Primary Advertise, matching Resolve, Channel and any valid withdrawal |
+| Separate parity fixtures | Both directions of the tested exchange | The declared capabilities of that fixture, with presence explicitly enabled for leased cases |
+
+Use fixed-width wire ranges independent of native integer size. Check
+conversion before narrowing. A value outside the operation's range cannot
+wrap, truncate or partially change state. [Test target widths](#target-integer-width)
+before advertising the same range on both targets.
+
+Validate known mismatches before startup. Report the unsupported capability
+or the resource, required amount and available limit locally. Unknown peer
+capacity remains unknown. Keep larger traffic in another namespace and give
+exact external IO routes distinct names because they
+[bypass namespace matching](../API.md#namespace-isolation).
+There is [no capacity negotiation](https://github.com/phynics/axoloty/issues/1092#issuecomment-7945157671).
+
+For an opt-in constrained deployment, preflight **every** generated route
+and envelope, including lifecycle announcements, both Advertise routes,
+replies and repetitions. Admit the whole operation or reject it before
+mutation or publication. No partial emission, displaced peer or stranded
+request on refusal. A subsequent transport failure can still interrupt
+transmission. The current [host topic setting](../../Source/Runtime/AxolotyRuntimeConfiguration.swift#L61-L66)
+limits ingress. Enforcing a deployment's outbound limit is additional work.
+
+Reject oversized input before copying it into runtime storage. Count a
+carrier drop where the carrier discards it. Where the processor sees a
+rejection, compare its structured result and unchanged state. Both paths
+must deliver zero application values for that frame.
+
+### Answer the same Discover
+
+The common responder offers one object by exact `objectTypes` membership.
+The host can request the type and restrict which sources and objects it
+accepts locally. That restriction cannot direct the wire request.
+
+1. Validate the route, correlation, envelope and field kinds with the
+   selected wire codec. Preserve the profile's normal handling of unknown
+   data. A malformed envelope takes the existing rejection path.
+2. For this responder require `objectTypes` alone among the
+   [four selectors](../../Packages/AxolotyWire/Sources/AxolotyWire/WireDTOs.swift#L307-L331).
+   An empty array has no match. An absent list, `coreTypes`, `objectId`,
+   `externalId` or a combination is outside this offer. Reject an unsupported
+   local request before sending. On receipt leave unsupported forms to an
+   explicitly registered handler, if any. Never answer only part of a filter.
+3. Visit the entire array within the frame bound. More than 512 entries
+   or a non-text element anywhere invalidates the typed match.
+   Compare complete decoded UTF-8 bytes, case sensitive, without Unicode
+   normalization. Scan without allocating a table of offsets or copying
+   every string.
+4. One or more hits cause **one** Resolve per delivered request for the
+   offered object, using the request correlation and the responder's source.
+   A repeated request can earn another answer. A mismatch, unsupported form
+   or invalid list produces zero replies from this offer.
+
+The shared matcher belongs in `AxolotyProtocol` over `AxolotyWire` readers.
+Return match, no match, unsupported selector or invalid list before
+running any responder. The binding maps the Discover interest to its
+subscription grammar. The application supplies no wildcard string.
+Follow the [optional-field rules](../../Packages/AxolotyWire/Sources/AxolotyWire/WireDTOFields.swift#L23-L33).
+For example, `objectTypes: null` supplies no list. A valid list alongside
+`objectId: null` still selects by type.
+Keep raw delivery, typed registration priority, busy-handler behavior and
+[existing ID-only dispatch](../../Source/Runtime/AxolotyRuntimeRequestMatching.swift)
+intact. Keep any wider sensor support, including core-type lookup, as an
+explicit separate offer with its own tests. Review changed firmware reply
+counts before replacing the shipped responder.
+
+### Preserve existing protocol decisions
+
+- Use [ADR 0021](../adr/0021-untracked-objects-on-axoloty-1.md) when the
+  table fills. A new peer is delivered even without a slot. A new local
+  object may replace an unleased peer first, then the least recently heard
+  leased peer, breaking ties by lowest slot. All local means refuse.
+- On `axoloty/1` with presence enabled, an accepted renewal of a held lease
+  under the same owner epoch can update the processor with zero deliveries.
+  A tracked unleased object can have a repeated Advertise rejected as a
+  duplicate. The secondary object-type route alone cannot substitute for the
+  [primary Advertise](../../Packages/AxolotyProtocol/Sources/AxolotyProtocol/ProtocolProcessor.swift#L589-L599).
+- Keep [soft-state presence](../API.md#soft-state-presence) opt-in.
+  Displacement, lease expiry and the first return to an empty slot leave
+  Associate rows intact. On an owning withdrawal or replacement of a held
+  endpoint, [preserve a row](../protocol/coaty-core-3.md#event-families)
+  if another active record still names that ID. A reset clears associations.
+  `coaty/3` has no lease expiry.
+
+The static runtime calls this processor synchronously, drains each bounded
+batch and copies only what survives the call. The host owns values before
+crossing isolation. Neither an adapter nor the device loop implements its
+own protocol decisions.
 
 ## Shared decisions
 
