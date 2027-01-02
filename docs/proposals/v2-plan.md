@@ -15,8 +15,10 @@ The rules that the steps test are in the [conformance cases](./v2-conformance.md
 the [tracking trial](./tracking-trial.md), the [reader trial](./scoped-reader-trial.md)
 and the [command trial](./command-recovery-trial.md). The
 [1.x assessment](./v1-assessment.md) identifies the baseline. The
-[roadmap](../ROADMAP.md) and [epic #1381](https://github.com/phynics/axoloty/issues/1381)
-link each step to its owning issues.
+[roadmap](../ROADMAP.md) and the closed
+[epic #1381](https://github.com/phynics/axoloty/issues/1381) link each step to
+its owning issues. [Epic #1423](https://github.com/phynics/axoloty/issues/1423)
+tracks v2 now.
 
 ## Decisions already in force
 

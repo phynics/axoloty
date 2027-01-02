@@ -5,7 +5,8 @@ specification of 27 December 2026 and the six goals of 1 January 2027. The
 owner's [decisions of 1 and 2 January](#decisions-in-force) are in force. The
 seven goals and their measures await adoption.
 The [v2 specification](./v2-spec.md) says how v2 reaches the goals.
-[Epic #1381](https://github.com/phynics/axoloty/issues/1381) tracks the work.
+[Epic #1423](https://github.com/phynics/axoloty/issues/1423) tracks the work,
+and [#1424](https://github.com/phynics/axoloty/issues/1424) tracks the prototype.
 
 Axoloty 1.x shares one bounded protocol implementation between hosts and
 small devices. That part works. The [1.x assessment](./v1-assessment.md)

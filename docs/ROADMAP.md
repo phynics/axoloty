@@ -6,8 +6,10 @@ connection with less code. The owner adopted a v2 specification on
 27 December 2026. On 1 January 2027 the owner decided that v2 is a breaking
 Core 2.0, and the [v2 goals](./proposals/axoloty-v2.md) replaced that
 specification. The goals are proposed and await adoption.
-[Epic #1381](https://github.com/phynics/axoloty/issues/1381)
-tracks progress and decisions.
+[Epic #1423](https://github.com/phynics/axoloty/issues/1423)
+tracks progress and decisions. It replaces
+[epic #1381](https://github.com/phynics/axoloty/issues/1381), which holds the
+record of the 1.x trials.
 
 ## Current checkpoint
 
