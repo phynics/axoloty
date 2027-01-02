@@ -6,7 +6,14 @@ read and measure what Gnostic can remove on its existing pin. These three
 experiments can proceed on today's wire profiles. Releases, new public
 symbols and device qualification each require a separate decision.
 
-The [specification](./axoloty-v2.md) defines the target. The
+**This plan covers the trials on 1.x, steps A to F.** On 1 January 2027 the
+owner decided that v2 is a breaking Core 2.0. The [v2 goals](./axoloty-v2.md)
+state what Core 2.0 is for. No plan for Core 2.0 itself exists yet. The
+results of these steps are its evidence.
+
+The rules that the steps test are in the [conformance cases](./v2-conformance.md),
+the [tracking trial](./tracking-trial.md), the [reader trial](./scoped-reader-trial.md)
+and the [command trial](./command-recovery-trial.md). The
 [1.x assessment](./v1-assessment.md) identifies the baseline. The
 [roadmap](../ROADMAP.md) and [epic #1381](https://github.com/phynics/axoloty/issues/1381)
 link each step to its owning issues.
@@ -210,24 +217,39 @@ separately. An offline replay cannot substitute for a live test.
 
 ## Version and scope decisions
 
-- **Compatible additions.** Use a 1.x minor for additive frozen Core APIs.
-  Follow the [versioning policy](../versioning.md) for corrections,
-  inventories, release and migration notes. Review changed delivery or
-  side-effect counts even if all symbols still compile.
-- **Core 2.0.** Require a demonstrated break in a frozen product that a
-  compatible change cannot solve. Keep a deprecated symbol for at least one
-  minor release after deprecation and remove it only in a major. Supply
-  paired migration examples and the mixed-version results.
-- **Independent implementation.** Give another team the wire documents,
-  fixtures and expected outcomes without the Swift processor. Require
-  discovery, reading exchange and recovery in both roles. Record every
-  inferred rule. This tests specification completeness on today's profile.
-- **Native successor.** Keep [`coaty/3`](../protocol/coaty-core-3.md) sealed
-  and [`axoloty/1`](../protocol/axoloty-1.md) separate. Consider `axoloty/2`
-  if an application-level target check cannot prevent unintended execution
-  on old receivers. Require zero wrong-handler calls across a two-provider
-  restart, device costs, a separate profile decision and a staged migration
-  with no silent fallback.
+The owner's decisions of 1 January 2027 replace the earlier rules in this
+section. The [v2 goals](./axoloty-v2.md#decisions-in-force) list them.
+
+- **1.x.** 1.11.0 is provisionally the last feature release. Later 1.x
+  releases take fixes. Follow the [versioning policy](../versioning.md) for
+  corrections, inventories, release and migration notes. Review changed
+  delivery or side-effect counts even if all symbols still compile.
+- **Core 2.0.** Decided. It is a breaking release with a redesigned host
+  API. The earlier condition, a demonstrated break that a compatible change
+  cannot solve, no longer applies. Remove a deprecated symbol only in a
+  major. The policy also keeps it for at least one minor release after
+  deprecation, which the seven symbols deprecated in 1.11.0 have not had.
+  Core 2.0 takes a recorded exception for them, decided on 2 January 2027.
+  Supply paired migration examples and the mixed-version results.
+- **Independent implementation.** Done once in
+  [#1386](https://github.com/phynics/axoloty/issues/1386). A separate
+  implementer got the wire documents, fixtures and expected outcomes without
+  the Swift processor. The missing rules are in the specification now.
+  [Goal 6](./axoloty-v2.md#6-standing-qualification-and-tooling) makes the
+  peer a standing check.
+- **Native successor.** Decided. v2 introduces
+  `axoloty/2`, which
+  [goal 3](./axoloty-v2.md#3-a-native-protocol-axoloty2-and-a-stable-host-stack-on-it)
+  defines. Keep [`coaty/3`](../protocol/coaty-core-3.md) sealed. The profile
+  still requires zero wrong-handler calls across a two-provider restart,
+  measured device costs, its own profile ADR and no silent fallback to
+  [`axoloty/1`](../protocol/axoloty-1.md).
+- **Migration.** Not a goal. Core 2.0 does not have to interoperate with 1.x
+  peers. The [versioning policy](../versioning.md) still requires a migration
+  note for each removed public symbol.
+- **Transports.** Core 2.0 has one carrier, Zenoh, decided on 2 January 2027.
+  MQTT and `coaty/3` leave. The goals list the
+  [platforms](./axoloty-v2.md#carrier-and-platforms).
 
 ## Claims that need separate evidence
 

@@ -244,3 +244,236 @@ Keep the catalogue fallback, periodic Discover and ordinary withdrawal
 stream. The rerun did not cover the late answer after an unseen departure,
 overlapping lookups or the full catalogue comparison. Retiring the fallback
 still requires [Gnostic confirmation](https://github.com/phynics/axoloty/issues/1371#issuecomment-8115689280).
+
+## Watch rules that the cases expect
+
+These rules come from the v2 specification of 27 December 2026. Cases
+[W1–W8](./v2-conformance.md#host-observation-and-recovery) and
+[L1–L5](./v2-conformance.md#saturation-and-teardown) test them. No public
+watch type is approved. [Goal 1 of v2](./axoloty-v2.md#1-trustworthy-local-evidence-through-disruption)
+replaces the single watch with an ordered feed and changes one rule. A late
+joiner gets a defined initial state, where these rules say that a watch
+starts empty.
+
+The following is pseudocode. The device supplies storage, a clock and a
+polling loop. The host uses one scoped reader. The application chooses the
+source, interprets the value and decides whether stale data is usable.
+
+```text
+sensor = object(type = "axoloty.sensor.Node", id = provisionedID)
+device.offer(sensor, discoverBy = objectTypes)
+device.publish("sensor-readings", reading)
+
+interest = discover(sensor.type).accept(sourceID, sensor.id)
+                               .read("sensor-readings", decodeReading)
+host.withWatch(interest, limits = dashboard, policy = recoverSensor) { changes in
+    for change in changes
+        dashboard.apply(change)
+}
+```
+
+This is the target for two consumer experiments. It requires evidence that
+today's separate streams can lose. Start with existing scopes and the
+tracking read. If a case fails, isolate the missing fact before proposing
+a runtime change. No public watch type or additional product is approved.
+
+### Registration and order
+
+A watch borrows a running runtime. Its interest contains a finite list of
+exact types, optional source and object restrictions and, for a single
+sensor, one exact Channel with a reading decoder. A catalogue can also ask
+for identity lifecycle events for sources it observes. These name
+`(source, source)` and count against the same limits.
+
+Register one reader, its limits and all inputs together before submitting
+Discover. Refuse the entire registration if it cannot fit. Start empty at
+that local commit. A pre-existing row cannot supply an initial value.
+An earlier frame still waiting for protocol processing may commit after
+registration. Keep its original receipt time.
+
+Within a runtime attachment, key by **source ID and object ID**. Another
+source using the same object ID has a separate entry. Keep any owner epoch
+for equality checks only. Distinguish runtime instance, watch lifetime,
+connection recovery and discovery round. Guard work that crosses an await
+against the lifetime and revision it observed.
+
+Apply accepted inputs, deadlines, resets and cancellations in one local
+order. Give each output batch the next watch ordinal, even on the same
+millisecond. Reduce changes in that order. A processor generation, a
+transport epoch and a timestamp each answer different questions.
+An obsolete timer must recheck its key and revision. The watch reports
+local observation order. Neither a Channel nor a Deadvertise identifies the
+owner's start, so a delayed wire frame can still look new.
+
+### Independent facts for each key
+
+| Fact | What can change it |
+| --- | --- |
+| Latest announcement | A matching peer Advertise introduces the object. A replacement, an end or an interruption changes its status. |
+| Latest answer | A valid correlated Resolve reports an answer to that round. It can introduce a provisional object. It confers no lease or owner epoch. |
+| Tracking | Unknown, observed without a slot, tracked without managed expiry, or tracked with managed expiry. Keep the observation point. A sampled value describes only that sample. |
+| Reading | Never received, fresh or stale. Retain receipt time and any uncertainty independently. A lease or answer cannot make a reading fresh. |
+
+Each output carries its watch lifetime, ordinal and recovery generation.
+For a key change include the key, cause, updated facts and receipt time
+where available. Supply the owned envelope and context for application
+decoding. Keep at most the latest announcement, answer and reading per key.
+Preserve competing sources separately. Deliver a differing answer with its
+provenance, leaving conflict resolution to the application.
+
+Separate content changes, evidence changes, round results and gaps. An
+unchanged renewal causes zero object edits. Silent internal time updates
+need no callback until an observable fact changes. In these fixtures the
+same key and identical encoded object and private data count as unchanged.
+Ignore lease metadata for that comparison. Applications can recognize
+further equivalences in their own schema.
+
+| Accepted input | Required effect |
+| --- | --- |
+| New or re-admitted Advertise | Apply the type and key restrictions. Record tracking and genuine evidence. A different owner epoch ends continuity. Clear the current reading for that incarnation. A replacement of a known key by an out-of-interest type ends its old membership. |
+| Renewal | Update genuine lease evidence when available, even on a zero-action renewal. Repeated unchanged untracked deliveries extend evidence without duplicate entries. Never reinterpret a held same-epoch renewal as new metadata. |
+| Resolve | Check the round and payload. Record each accepted answer, upsert by key and preserve advertised metadata separately. It can confirm an answer while reading age and lease validity remain unchanged. |
+| Tracking lost | Remove the expectation of managed expiry. Carry forward the last genuine evidence time if known. Otherwise mark coverage uncertain. No new lease, withdrawal or claim of death. |
+| Withdrawal or removal | Apply an owner's Deadvertise to the named keys only. Distinguish it from lease timeout and an early host-loss removal when the cause is available. End the affected evidence, retain a last reading only as history. |
+| Channel | Ignore unrelated channels, sources, types and IDs. Require a single matching object and valid reading fields. A reading may arrive first. It creates no announcement or answer. A malformed candidate reports a decode failure and leaves age unchanged. |
+| Interruption | Invalidate affected evidence once, or the whole watch if the affected set is unknown. Retire the round. A connection, retained row or [rebased lease clock](../../Packages/AxolotyProtocol/Sources/AxolotyProtocol/ProtocolProcessor.swift#L424-L441) restores no evidence. |
+
+After a known key's withdrawal, expiry or replacement, ignore answers for
+that key from the round already in flight. Keep that marker against the
+key budget until the round closes. A later accepted Advertise can introduce
+it again. An unknown withdrawal creates no record. A new search can produce
+a provisional answer. Gnostic decides whether losing an identity also
+affects older siblings and ongoing operations.
+
+Revalidate each fact separately after an interruption. A genuine silent
+renewal of a previously known lease can confirm that lease. It cannot
+restore a reading or reconstruct a missed payload. Mark a fact uncertain
+when its evidence is unavailable. A design relying on snapshots alone
+must expose that limit and fail any case requiring stronger evidence.
+
+### Clocks and silence
+
+Use one monotonic host clock. Measure reading age from binding handoff,
+before runtime and observer queues. The Zenoh binding
+[stamps after polling](../../Packages/AxolotyZenoh/Sources/AxolotyZenoh/ZenohBindingReceivePump.swift#L283-L296).
+Time in the native queue and the sensor's own sample age remain unknown.
+Use the processor's transition clock for lease decisions. Record both
+when they differ. Decoding or presenting a queued value cannot reset its age.
+
+For a deadline `d` act at the first scheduled check with `now >= d`.
+Continue age checks through reconnect. Before the first reading, count
+from attachment or a new incarnation. Report missing data once. After
+each valid reading count from its receipt. An already overdue value arrives
+stale. Latch stale until a fresh value arrives. Report interruption even
+if the reading is still young.
+
+Unleased, untracked and provisional objects need a finite evidence horizon
+chosen by the caller. Count from matching evidence for that key. Keep
+separate horizons for answers and announcements. Reaching a horizon means
+evidence is too old for that policy. Only the application removes a
+provider from its active list. Release expired key storage once no other
+fact, deadline or fence needs it.
+
+Use extended monotonic milliseconds on hosts. For 32-bit time compare
+`Int32(bitPattern: now &- due) >= 0` only within half the counter range.
+Require relative durations in `1...2,147,483,647` ms and service within
+that half-range. If continuity cannot be established, invalidate the
+affected evidence. Never order two commits by clock subtraction.
+
+### Discovery rounds
+
+One watch has at most one active Discover and one pending request to search
+again. An episode is a bounded set of attempts to answer one trigger.
+
+1. **Trigger.** Attach, recovery, missing or stale evidence, a manual search
+   or an opted-in periodic sweep can start an episode. A stale condition
+   triggers once when it begins. Coalesce simultaneous triggers into one
+   pending search. Remember the latest triggering ordinal. Only a round
+   started after it can satisfy that search. A new recovery generation
+   retires old work.
+2. **Issue.** Wait for a usable runtime and the minimum interval from the
+   previous attempt start. Register the reply path and a fresh runtime
+   correlation before publication. Reserve an ordered start marker with the
+   round ID, attempt start and deadline. Commit it on admission before
+   exposing any answers. A consumer can freeze its object revisions at
+   that marker. Charge every attempted admission, including a transient
+   refusal, to the attempt limit. Refuse permanent configuration
+   errors immediately. Never queue an offline Discover for later replay.
+3. **Accept.** Stamp a candidate when the runtime executor accepts it
+   for this watch. Require `start <= commit < deadline` on that clock,
+   the current runtime, watch, recovery generation, round, correlation,
+   Resolve family and matching key. Decode owned candidates serially in
+   that order. Count only valid matches. A later decode can finish a
+   timely candidate after the deadline. A reset prevents it from updating
+   the new generation. [Zenoh repetition](../../Source/Runtime/Executor/ProtocolExecutor+Links.swift#L165-L203)
+   may resend an eligible open request under the same ID. It never starts
+   another round or extends the deadline.
+4. **Finish.** Stop intake at the deadline. Place the round result after
+   all earlier candidates. Include its start ordinal with every answer and
+   result. Record admission, end reason, accepted replies, distinct
+   keys and local drops separately. A single known sensor may finish on
+   its first valid answer. A catalogue holds the window open for other
+   sources. Repeated keys update one entry. A limit, drop or deadline
+   cannot establish completeness, uniqueness or absence.
+5. **Retry.** When the requested evidence is missing, try again within
+   the episode budget. On exhaustion report unresolved once. Honor a newer
+   pending trigger even if it arrived during the last attempt. Otherwise
+   wait for a new trigger. A periodic sweep skips missed ticks. No burst on resume.
+   The [sensor policy](./v2-sensor-trial.md#recovery-policy) asks once more
+   after data resumes, including when the host saw no connection change.
+
+Report a refusal with its reason and no admitted round. End an admitted
+round once on the first applicable result, reply limit, deadline, reset,
+cancellation, scope exit or failure. A terminal watch gap carries the
+interrupted round ID when its separate result could not be delivered.
+
+A [repeat cache](../../Source/Runtime/Executor/ProtocolExecutor+Links.swift#L30-L64)
+can remember a key before application validation, suppressing a later usable
+answer on the same ID. Keep the existing delivery behavior. If no usable
+answer arrives, retry with a new ID within budget.
+
+A reply already queued by an existing [request scope](../API.md#scoped-requests-and-observations)
+can still drain after reset. It belongs to the old round. Never deliberately
+reuse correlations across observers or attempts. Unchanged wire profiles
+cannot distinguish a collision or an indistinguishable late replay.
+
+### Capacity, loss and shutdown
+
+The runtime bounds watch count, selectors, keys, unread changes, in-flight
+work and retained bytes. Validate all limits and checked arithmetic before
+registration. Charge fixed metadata by slot and variable storage by bytes,
+including keys held for a round, queued envelopes, retained values,
+requests, decoding scratch and pending repetitions. Measure physical bytes
+once per allocation while any owner holds it. Each queued reference also
+needs one count reservation and its full logical length in that watch's
+budget and any shared scope budget. Include a fixed terminal result and one
+blocked reader per watch. Use one bounded coordinator and timer service,
+with no task per key or frame.
+
+Filter unrelated input before charging a watch. Check negative transitions
+against existing keys even when they carry no type. Reserve the entire
+change batch before making it visible. Process UUIDs in a Deadvertise in
+wire order, once per key. Skip opaque strings as in
+[`RuntimeDeparture`](../../Source/Runtime/AxolotyRuntimeTypedObservation.swift#L15-L24).
+A watch cannot veto a committed protocol change.
+
+| Failure | Visible result |
+| --- | --- |
+| Invalid or oversized frame | Local rejection or carrier counter. No matching evidence. |
+| Known recoverable transport interruption or receive loss | Uncertainty and recovery. A count of possibly lost outbound frames measures exposure only. |
+| Full running [runtime ingress](../../Source/Runtime/Executor/ProtocolExecutor+Ingress.swift#L8-L24) | Runtime failure reaches all dependent watches. |
+| Watch key, queue or byte limit | Detach that watch, discard its unread backlog, retire its work and wake the reader. Return one terminal gap with the exhausted limit on the next read, even in silence. Subsequent reads finish. |
+| Shared budget exhausted | Reserve in watch registration order. Each watch denied a required batch ends with a shared-budget gap. Admitted readers keep their data. Only reserved capacity guarantees isolation. |
+
+A checked drop from an underlying reply collector makes its search
+incomplete. Keep usable answers and report the count. A missing committed
+watch change instead breaks the observation order and ends that watch.
+Dropping a diagnostic alone says nothing about a particular key.
+
+A batch already handed to the reader precedes a gap. Treat the old
+projection as uncertain on a gap. Recovery needs a new watch and fresh
+evidence. On cancellation, scope exit, stop or failure, the first terminal
+transition wins. Detach exactly once, release readers, timers, correlations,
+keys, repeat caches and reservations without waiting for another frame.
+Already submitted transport work can finish. Account for it separately at
+quiescence. A borrowed runtime stays with its owner.

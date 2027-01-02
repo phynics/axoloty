@@ -87,6 +87,28 @@ the barrier and leave both copies of a dual Update retired. This checks
 Core session replacement. It cannot exercise a consumer's persisted queue,
 firmware rollback or a broker redelivering a frame.
 
+## What a caller may conclude
+
+These rules come from the v2 specification of 27 December 2026.
+[Goal 2 of v2](./axoloty-v2.md#2-one-small-core-20-api-with-explicit-command-outcomes)
+makes them part of the Core 2.0 API.
+
+Automatic interest recovery may repeat discovery and supported declarations.
+It must never resubmit an admitted Call or Update. Keep one-way publication
+policy separate. Start with [`collect`](../API.md#scoped-requests-and-observations)
+for a bounded reply set. Keep its existing completion and drain semantics.
+
+| What the caller sees | What it may conclude |
+| --- | --- |
+| Local refusal before admission | No submission by this attempt. The caller may retry a transient refusal inside its deadline. |
+| Admitted, then no usable reply, cancellation or loss | Execution unknown. Reconcile using the application's durable operation ID. |
+| Valid return or remote error | This responder reported this result. Other providers may have acted too. |
+| Several replies, or a filtered first reply | Reply selection cannot restrict execution. Keep [both Update routes](../API.md#request-delivery-and-migration) and count actual effects. |
+
+An application may retain private data, filters, schema versions and
+unknown fields in an owned raw payload. A decoding failure must be
+distinguishable from a remote error, a local refusal and a silent peer.
+
 ## Reproduce
 
 Use a separate checkout per revision. Copy only the new Swift test file
