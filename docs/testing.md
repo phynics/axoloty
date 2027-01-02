@@ -21,10 +21,10 @@ Test targets use recursive directory ownership; individual Swift test files
 must not be added to a manifest source allowlist or exclusion list.
 
 Tests can stop independent in-process brokers in parallel. `TestMQTTBroker.stop()`
-waits for the listener to close on its dedicated NIO thread so a replacement can
-bind the port. It schedules event loop shutdown and returns without waiting for
-Dispatch to finalize the group. Observe client disconnects explicitly when they
-are part of the assertion.
+waits for the listener and the client connections to close on its dedicated NIO
+thread, so a replacement can bind the port and no connection is recorded as
+open. It schedules event loop shutdown and returns without waiting for Dispatch
+to finalize the group.
 
 The versioned, typed execution manifest is the sole source of truth for
 commands, filters, deadlines, expected duration, cadence, required local/CI

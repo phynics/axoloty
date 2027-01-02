@@ -84,13 +84,22 @@ public final class TestMQTTBroker: Sendable {
         return bound.localAddress?.port ?? configuration.port
     }
 
-    /// Closes the listener before returning and starts asynchronous cleanup
-    /// of the connections and event loop. The port can be rebound immediately.
+    /// Closes the listener and the client connections before returning, and
+    /// starts asynchronous cleanup of the event loop. The port can be rebound
+    /// immediately, and the will of each connected client is published.
     public func stop() {
         if let bound = channel.withLockedValue({ $0 }) {
             try? bound.close().wait()
         }
         channel.withLockedValue { $0 = nil }
+        // As before 1.11.1, no connection is open or recorded when this returns.
+        let open = state.withLockedValue { $0.connections.values.map(\.channel) }
+        for connection in open { connection.close(promise: nil) }
+        for connection in open {
+            try? connection.closeFuture.wait()
+            // The close handlers have run once the loop takes another task.
+            try? connection.eventLoop.submit {}.wait()
+        }
         // The listener closes on our own NIO thread. Group finalization,
         // however, needs a Dispatch worker. Waiting for it here can exhaust
         // the cooperative pool when multiple tests stop brokers together.
