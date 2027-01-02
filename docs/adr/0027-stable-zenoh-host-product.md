@@ -21,8 +21,8 @@ should be able to update Axoloty without rewriting its Zenoh configuration.
 | A real application passes a long run on Zenoh | Open. Gnostic uses Zenoh as its main transport. The long run is outstanding. |
 | Fault tests pass, including the report of possible loss | Met on Linux x86_64. See the [host run](../dependencies/zenoh.md#zenoh-fault-tests-for-1278). Both Zenoh tiers also pass natively on macOS 27 for 1.11.1. |
 | One `zenoh-c` update preserves the Swift API | Met. [#1348](https://github.com/phynics/axoloty/pull/1348) moved from 1.10.0 to 1.10.2 without a public API change. |
-| One minor release preserves the trimmed API | Met. 1.9.0, 1.10.0 and 1.11.0 kept the inventory of 1.8.0. The changes proposed below would break it once more; see [What the freeze should not include](#what-the-freeze-should-not-include). |
-| Trim the public API and replace the stable product list | Partial. The trim shipped in 1.8.0. This ADR proposes a second, smaller trim and still awaits acceptance. |
+| One minor release preserves the trimmed API | Met. 1.9.0, 1.10.0 and 1.11.0 kept the inventory of 1.8.0, and [the freeze](#what-the-freeze-covers) keeps it unchanged. |
+| Trim the public API and replace the stable product list | Partial. The trim shipped in 1.8.0, and the owner declined a second one for 1.x. This ADR still awaits acceptance. |
 
 ### What applications use on 2027-01-02
 
@@ -52,8 +52,8 @@ first release that adopts this decision. Cover the normal Swift import of
 `AxolotyZenoh` with the [Zenoh trait](0018-opt-in-root-zenoh-product.md).
 This includes `ZenohBinding`, `ZenohBindingMode`, `ZenohBindingConfiguration`,
 their public members, defaults, conformances and documented behavior in
-client, peer and router modes, after the changes in
-[What the freeze should not include](#what-the-freeze-should-not-include). Keep the [symbol inventory](../api/zenoh-public-symbols.json)
+client, peer and router modes, under the rules in
+[What the freeze covers](#what-the-freeze-covers). Keep the [symbol inventory](../api/zenoh-public-symbols.json)
 and release comparison in `zenoh-offline`. Review behavior separately.
 After promotion, minor releases must preserve the API. Patch releases may
 only fix bugs under the versioning policy.
@@ -64,56 +64,46 @@ SPI, the native ABI and the C façade are outside this Swift promise.
 [embedded consumer contract](../embedded-consumer-contract.md).
 Host results do not qualify devices or extend the [support matrix](../SUPPORT_MATRIX.md).
 
-## What the freeze should not include
+## What the freeze covers
 
-A stable product keeps each public symbol until the next major release. Four parts
-of the 1.8.0 inventory cost more to keep than any consumer gains from them. Each
-item is a separate decision of the owner. None is implemented.
+The owner decided on 2027-01-02 to freeze the inventory of 1.8.0 as it is and to
+add two rules that change no symbol. Condition 4 stays met, and 1.x needs no
+further feature release for this product.
 
-1. **Make `ZenohBindingMode` a struct with `client`, `peer` and `router` as static
-   members.** A frozen enum promises that no mode is ever added, because a new case
-   breaks every exhaustive `switch` in an application. A call such as `mode: .peer`
-   compiles unchanged. A `switch` over the mode needs a `default`; no consumer has one.
-2. **Withdraw the four public constants** `defaultPayloadCapacity`,
-   `maximumHostedPayloadBytes`, `maximumExternalRouteCapacity` and
-   `maximumEndpointCount`. They turn limits of the current native library into
-   values that an application can compile against. The documentation of the
-   initializer and the text of `AxolotyError.invalidConfiguration` keep the numbers.
-   The promise then has two rules: a limit is never lowered within a major version,
-   and the default of `maximumPayloadBytes` stays 2,048 bytes. Nobody reads the
-   constants outside this repository.
-3. **Keep the endpoints as Zenoh endpoint strings, and add settings only as
-   parameters with a default.** A typed endpoint would need a second type for each
-   future link kind. The Zenoh syntax already carries parameters. A new setting,
-   for example for authenticated links under
+1. **Endpoints stay Zenoh endpoint strings, and a new setting is a parameter with
+   a default.** A typed endpoint would need a second type for each future link
+   kind. The Zenoh syntax already carries parameters. A new setting, for example
+   for authenticated links under
    [ADR 0025](0025-zenoh-encryption-waits-for-devices.md), becomes one more
-   parameter of the initializer with a default, and the old initializer stays as an
+   parameter of the initializer with a default. The old initializer stays as an
    overload, so that the symbol comparison sees an addition.
-4. **Promise the methods of `ZenohBinding` only as its conformance to
+2. **The methods of `ZenohBinding` are promised only as its conformance to
    `AxolotyRuntimeTransport`.** They must be public, because the protocol is. The
    product promises how a runtime behaves over the binding. It does not promise a
    result to an application that calls `start`, `perform`, `classifyRoute` or a
-   handler setter itself. `docs/API.md` and the DocC of the class say so.
+   handler setter itself. On promotion, `docs/API.md` and the DocC of the class
+   say so.
 
-Items 1 and 2 remove or change public symbols. `AxolotyZenoh` is experimental, so
-the versioning policy allows this in a minor release with a changelog entry, but
-two owner decisions stand against it as they are written:
+### Changes the owner declined for 1.x
 
-- 1.11.0 is provisionally the last feature release of 1.x. Items 1 and 2 need a
-  1.12.0, or they wait for 2.0.
-- Condition 4 asks for one minor release without a breaking change. A second trim
-  makes the release after it the one that counts.
+Two changes would have removed or changed public symbols. They would have needed
+a 1.12.0 and would have reset condition 4. A 2.0 can take them up.
 
-The alternative is to accept items 3 and 4 only, which change no symbol, and to
-freeze the inventory of 1.8.0 as it is. The cost is the enum and the four constants
-for the life of 1.x.
+- Make `ZenohBindingMode` a struct with `client`, `peer` and `router` as static
+  members. The frozen enum means that 1.x cannot add a mode, because a new case
+  breaks every exhaustive `switch` in an application. No consumer has such a
+  `switch`.
+- Withdraw the four public constants `defaultPayloadCapacity`,
+  `maximumHostedPayloadBytes`, `maximumExternalRouteCapacity` and
+  `maximumEndpointCount`. They stay, so 1.x does not lower a limit and keeps the
+  2,048-byte default of `maximumPayloadBytes`.
 
 ## Consequences
 
 ### Cost of freezing the API
 
-This proposal identifies four risks in the 1.8.0 inventory. The section above
-proposes an answer to each.
+The 1.8.0 inventory carries four risks. The rules above answer the second and
+the fourth. 1.x accepts the first and the third.
 
 - A new mode can break exhaustive switches over `ZenohBindingMode`.
 - The configuration initializer takes string arrays, optional defaults and
